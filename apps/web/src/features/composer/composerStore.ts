@@ -9,7 +9,7 @@ import type { TalosClient } from '../../lib/client.ts'
 import { hostFrom } from '../../lib/hostWords.ts'
 import { prepareImageForAttachment } from '../../lib/imageCompression.ts'
 import { MAX_UPLOAD_BYTES } from '../../lib/socketClient.ts'
-import type { Storage } from '../../lib/storage.ts'
+import type { DraftSwap, Storage } from '../../lib/storage.ts'
 import { UploadStalledError, uploadWithStallLimit } from '../../lib/uploadStall.ts'
 import { fileKey, interrupted, keepFile, type LocalFile, NO_ROOM } from '../../lib/waitingFiles.ts'
 import { useWaitingEditStore } from '../threads/waitingEditStore.ts'
@@ -213,7 +213,7 @@ export const useComposerStore = create<State>((set, get) => ({
   takeSendFailure(threadId) {
     const v = ownValue(get().sendFailure, threadId)
     if (v !== undefined) set((s) => ({ sendFailure: { ...s.sendFailure, [threadId]: undefined } }))
-    if (firsts.get(threadId)?.failed) firsts.delete(threadId) // its words are in the box from here on
+    dropFirsts(threadId, (f) => f.failed === true) // their words are in the box from here on
     return v
   },
   folders: {},
@@ -319,12 +319,13 @@ const bump = (m: Map<string, number>, k: string, by: number) => void m.set(k, (m
 
 export async function loadDraft(storage: Storage, threadId: string): Promise<string> {
   const stored = (await storage.get<string>('drafts', threadId)) ?? ''
+  const known = stored === (seenDraft.get(threadId) ?? '')
   seenDraft.set(threadId, stored)
   otherTabDraft.delete(threadId)
   bump(loads, threadId, 1)
   const f = firsts.get(threadId)
   if (!f) return withoutFailed(threadId, stored)
-  if (stored !== wholeDraft(f)) f.rest = stored // another tab's newer draft: the box shows it, and the words stay in front of it
+  if (!known && stored !== wholeDraft(f)) f.rest = stored // another tab's newer draft: the box shows it, and the words stay in front of it
   return f.rest
 }
 
@@ -393,51 +394,105 @@ export async function keepCarried(storage: Storage, threadId: string, words: str
 }
 
 /**
- * The first message of a thread that is not made yet, from Send until it is on its way into its thread. `words` stay in the
- * stored draft of its box, in front of `rest` (what the box holds now), so a reload or a switch to another Mac finds them
- * there. A box that opens meanwhile shows only the rest. `files`: sent with it, and still in the stored list (useChipRefs.ts).
+ * A message from Send until it is stored to go out (the first one of a new thread: until it is on its way into its thread).
+ * `words` stay in the stored draft of its box, in front of `rest` (what the box holds now), so an app that is closed meanwhile
+ * finds them there. A box that opens meanwhile shows only the rest. `files`: sent with it, and still in the stored list
+ * (useChipRefs.ts). `out`: it is stored to go out, and its words are no part of the draft any more. `edits`: the edit count at Send.
  */
-export type FirstMessage = { words: string; rest: string; files: Chip[]; failed?: true }
-const firsts = new Map<string, FirstMessage>()
-const wholeDraft = (f: FirstMessage): string =>
-  f.words && f.rest.trim() ? `${f.words}\n\n${f.rest}` : f.words || f.rest
-export const firstFiles = (threadId: string): Chip[] => firsts.get(threadId)?.files ?? []
+export type FirstMessage = { words: string; files: Chip[]; edits: number; failed?: true; out?: true }
+type Waiting = { sends: FirstMessage[]; rest: string }
+const firsts = new Map<string, Waiting>()
+const wholeDraft = ({ sends, rest }: Waiting): string => {
+  const words = sends.flatMap((f) => (f.out || !f.words ? [] : [f.words])).join('\n\n')
+  return words && rest.trim() ? `${words}\n\n${rest}` : words || rest
+}
+export const firstFiles = (threadId: string): Chip[] => firsts.get(threadId)?.sends.flatMap((f) => f.files) ?? []
+function dropFirsts(threadId: string, which: (f: FirstMessage) => boolean): void {
+  const w = firsts.get(threadId)
+  if (!w) return
+  w.sends = w.sends.filter((f) => !which(f))
+  if (w.sends.length === 0) firsts.delete(threadId)
+}
 
-/** Send in the box of a thread that is not made yet, just before the box is emptied. */
-export function keepFirst(storage: Storage, threadId: string, words: string, files: Chip[]): FirstMessage {
-  const f: FirstMessage = { words, rest: '', files }
-  const saved = !draftUnsaved(threadId) && (seenDraft.get(threadId) ?? '') === words
-  firsts.set(threadId, f)
+/**
+ * Send, just before the box is emptied. `now`: words not saved yet are saved at once (making a thread takes long). Else the save
+ * the box has waiting does it, unless the message is stored first.
+ */
+export function keepFirst(
+  storage: Storage,
+  threadId: string,
+  words: string,
+  files: Chip[],
+  now: boolean,
+): FirstMessage {
+  const f: FirstMessage = { words, files, edits: editVer.get(threadId) ?? 0 }
+  const w = firsts.get(threadId) ?? { sends: [], rest: '' }
+  w.sends.push(f)
+  w.rest = ''
+  firsts.set(threadId, w)
+  const saved = !draftUnsaved(threadId) && (seenDraft.get(threadId) ?? '') === wholeDraft(w)
   sendEmptied.add(threadId)
-  if (!saved) void saveDraft(storage, threadId, '', true).catch(() => {}) // not stored: the words are still in this page
+  if (now && !saved) void saveDraft(storage, threadId, '', true).catch(() => {}) // not stored: the words are still in this page
   return f
 }
 
-/** The thread was not made. The words are the box's again: at once in the box they were sent from, else in the next one that takes them. */
+/**
+ * The message is being stored to go out: what the stored draft becomes in that same step. Until `done` a save of the box still
+ * writes the words; one made in between is put right by `endFirst`. Of two sends stored at once only the first finds the draft
+ * as it `was`: what the other would have made of it is not what is stored.
+ */
+export function takeFirst(threadId: string, f: FirstMessage): (DraftSwap & { done(): void }) | undefined {
+  const w = firsts.get(threadId)
+  if (!w?.sends.includes(f)) return undefined // a sign-out
+  const wrote = writes.get(threadId) ?? 0
+  const was = seenDraft.get(threadId) ?? ''
+  const now = wholeDraft({ ...w, sends: w.sends.filter((x) => x !== f) })
+  const changed = () => {
+    if (firsts.get(threadId) === w && (writes.get(threadId) ?? 0) === wrote) seenDraft.set(threadId, now)
+  }
+  const done = () => {
+    f.out = true
+    // its uploaded files too, or an app closed now would find them in the box again; one still on this device goes in `endFirst`
+    if (f.files.every((c) => c.local)) return
+    f.files = f.files.filter((c) => c.local)
+    useComposerStore.getState().setChips(threadId, (cur) => [...cur])
+  }
+  return { key: threadId, was, now, changed, done }
+}
+
+/** The message did not go. The words are the box's again: at once in the box they were sent from, else in the next one that takes them. */
 export function giveBackFirst(threadId: string, f: FirstMessage, here: boolean): void {
-  if (firsts.get(threadId) !== f) return
+  if (!firsts.get(threadId)?.sends.includes(f)) return
   sendEmptied.delete(threadId) // the box may never have shown itself empty: its next empty text is the owner's own deletion
   f.files = []
-  if (here) firsts.delete(threadId)
+  if (here) dropFirsts(threadId, (x) => x === f)
   else f.failed = true
 }
 
-/** The message is in its thread: only what came into the box after it stays in the stored draft. */
+/** The message is stored to go out, or in its thread: only what came into the box after it stays in the stored draft. */
 export async function endFirst(storage: Storage, threadId: string, f: FirstMessage): Promise<void> {
-  if (firsts.get(threadId) !== f) return // a sign-out
-  firsts.delete(threadId)
+  const w = firsts.get(threadId)
+  if (!w?.sends.includes(f)) return // a sign-out
+  dropFirsts(threadId, (x) => x === f)
   if (f.files.length > 0) useComposerStore.getState().setChips(threadId, (cur) => [...cur]) // the stored list is written anew
+  const next = wholeDraft(w)
+  // another send is under way: emptying the draft here would mark words the box has not saved yet as saved
+  if (!next && firsts.has(threadId) && draftUnsaved(threadId)) return
+  const edits = editVer.get(threadId) ?? 0
+  // newer words the box has not saved yet are not settled by this: its own save writes them
+  if (!next) return clearDraftAfterSend(storage, threadId, edits === f.edits || !draftUnsaved(threadId) ? edits : -1)
   const wrote = writes.get(threadId) ?? 0
   const ours = seenDraft.get(threadId) ?? ''
+  if (ours === next) return
   const reset = resets
   const twice = <T>(job: () => Promise<T>) => job().catch(job)
   try {
     const stored = (await twice(() => storage.get<string>('drafts', threadId))) ?? ''
     // a box that opened meanwhile has saved its own text, or another tab its draft: neither holds the sent words
     if (resets !== reset || (writes.get(threadId) ?? 0) !== wrote || stored !== ours) return
-    seenDraft.set(threadId, f.rest)
+    seenDraft.set(threadId, next)
     bump(writes, threadId, 1)
-    await twice(() => (f.rest ? storage.put('drafts', threadId, f.rest) : storage.del('drafts', threadId)))
+    await twice(() => storage.put('drafts', threadId, next))
   } catch {
     if (resets === reset) noteDraftEdit(threadId) // the next save of the box writes over it
   }
@@ -449,16 +504,17 @@ export async function endFirst(storage: Storage, threadId: string, f: FirstMessa
  * the store and the box's edits alone, and those words are saved by their own timer, hide or thread switch. Words typed and
  * deleted again are not newer words: their empty save was held back for this clear (`heldEmpty`), which finishes it. A failed
  * read is tried once more, or the part of the sent text that was already saved would come back in the box after a reload.
+ * `sentAt`: the edit count this settles, where the box was emptied before (`endFirst`).
  */
-export async function clearDraftAfterSend(storage: Storage, threadId: string): Promise<void> {
-  if (firsts.has(threadId)) return saveDraft(storage, threadId, '') // the first message under way stays
-  const settles = editVer.get(threadId) ?? 0
+export async function clearDraftAfterSend(storage: Storage, threadId: string, sentAt?: number): Promise<void> {
+  if (firsts.has(threadId)) return saveDraft(storage, threadId, '') // a message under way stays
+  const settles = sentAt ?? editVer.get(threadId) ?? 0
   const wrote = writes.get(threadId) ?? 0
   const loadedAt = loads.get(threadId) ?? 0
   const sentOver = seenDraft.get(threadId) ?? '' // what this page knew to be stored when it sent
   const reset = resets
   const read = async () => (await storage.get<string>('drafts', threadId)) ?? ''
-  sendEmptied.add(threadId)
+  if (sentAt === undefined) sendEmptied.add(threadId)
   const mine = { wrote, loadedAt }
   clearing.set(threadId, mine)
   try {
@@ -563,6 +619,10 @@ export const EMPTY_PICKS: PhonePick[] = []
 export const EMPTY_ASIDES: AsideDraft[] = []
 
 const aborts = new Map<string, AbortController>()
+const stopUpload = (key: string) => {
+  aborts.get(key)?.abort()
+  aborts.delete(key)
+}
 
 const STALL_NOTE = "Couldn't upload: no answer. Retry or remove it."
 
@@ -616,17 +676,55 @@ const addChip = (chips: Chip[], chip: Chip): Chip[] => {
 /**
  * Uploads files one by one. Every file has its chip before the first upload begins, so one that is still waiting is seen,
  * counts for the limit and is named after a restart. A file whose chip goes while it waits (removed, a session end) is skipped.
+ * All of them are saved on this device meanwhile, a photo as it was picked, so an app closed during an upload loses none. An
+ * upload waits only for its own file to be saved.
  */
 export async function uploadChips(client: TalosClient, threadId: string, files: File[], photo = false): Promise<void> {
   const resetsAtStart = composerResets()
   const queue = files.map((file) => ({ file, chip: startChip(newChipKey(file.name), file, undefined, photo) }))
   useComposerStore.getState().setChips(threadId, (c) => queue.reduce((cur, q) => addChip(cur, q.chip), c))
+  const storage = uploadStorage(client, threadId)
+  const saves = storage && saveBatch(storage, threadId, queue)
   for (const { file, chip } of queue) {
+    const save = saves?.get(chip.key)
+    const saved = save && (await save)
     if (composerResets() !== resetsAtStart) return // a sign-out wiped the composer: the rest are not attached
     const now = ownValue(useComposerStore.getState().chips, threadId)?.find((x) => x.key === chip.key)
-    if (now?.state === 'uploading') await uploadChip(client, threadId, file, chip.key, undefined, undefined, photo)
+    if (now?.state === 'uploading')
+      await uploadChip(client, threadId, file, chip.key, undefined, undefined, photo, saved)
+    else stopUpload(chip.key)
   }
 }
+
+/** Saves files whose upload has yet to begin, one after another. The copy of one that is removed before its upload is over goes with it. */
+function saveBatch(storage: Storage, threadId: string, queue: { file: File; chip: Chip }[]) {
+  const saves = new Map<string, Promise<LocalFile | undefined>>()
+  const waiting = queue.filter(({ chip }) => chip.state === 'uploading')
+  for (const { chip } of waiting) {
+    const ctl = new AbortController()
+    aborts.set(chip.key, ctl)
+    const drop = () => void storage.del('drafts', fileKey(threadId, chip.key)).catch(() => {})
+    ctl.signal.addEventListener('abort', drop)
+  }
+  let bytes = 0
+  let last: Promise<unknown> = Promise.resolve()
+  for (const { file, chip } of waiting) {
+    const save = last.then(async () => {
+      const signal = aborts.get(chip.key)?.signal
+      if (!signal) return undefined // removed, or signed out
+      const local = await keepFile(storage, fileKey(threadId, chip.key), file, bytes, signal).catch(() => undefined)
+      if (local) bytes += file.size // else no room: it goes up from memory, as long as the app is open
+      return local
+    })
+    saves.set(chip.key, save)
+    last = save
+  }
+  return saves
+}
+
+/** A question card uses the same chips but requires a completed upload before an answer. */
+const uploadStorage = (client: TalosClient, threadId: string): Storage | undefined =>
+  threadId.startsWith('question:') ? undefined : client.attachmentStorage
 
 /** Uploads one file into a thread's chips, a `photo` made smaller first. Resolves true when it is ready; false when it failed or was cancelled. */
 export async function uploadChip(
@@ -637,6 +735,7 @@ export async function uploadChip(
   fromText?: string,
   newKey?: string,
   photo = false,
+  saved?: LocalFile,
 ): Promise<boolean> {
   let file = picked
   const { setChips } = useComposerStore.getState()
@@ -651,7 +750,7 @@ export async function uploadChip(
       : addChip(c, chip),
   )
   if (chip.state === 'error') return false
-  const ctl = new AbortController()
+  const ctl = (saved && aborts.get(key)) ?? new AbortController()
   aborts.set(key, ctl)
   if (photo) {
     const resetsAtStart = composerResets()
@@ -663,15 +762,16 @@ export async function uploadChip(
     }
     patch({ file, name: file.name, preparing: false })
   }
-  // A question card uses the same chips but requires a completed upload before an answer.
-  const storage = threadId.startsWith('question:') ? undefined : client.attachmentStorage
+  const storage = uploadStorage(client, threadId)
   const savedKey = fileKey(threadId, key)
-  let local: LocalFile | undefined
+  let local = saved
   try {
     if (storage) {
       const chips = ownValue(useComposerStore.getState().chips, threadId) ?? []
       const other = chips.reduce((n, c) => n + (c.local?.file.size ?? 0), 0)
-      local = await keepFile(storage, savedKey, file, other, ctl.signal).catch(() => undefined)
+      // The picked file stays saved if the smaller photo in its place can not be.
+      if (local?.file !== file)
+        local = (await keepFile(storage, savedKey, file, other, ctl.signal).catch(() => undefined)) ?? local
       if (ctl.signal.aborted) return false
       const state = client.store.getState()
       if (state.connection !== 'online' || !state.devicePinned) {
@@ -685,7 +785,7 @@ export async function uploadChip(
     }
     const ref = await uploadWithStallLimit(client, file, {
       name: file.name,
-      ...(local ? { uploadId: local.ref.media_id, expectedHash: local.ref.sha256 } : {}),
+      ...(local?.file === file ? { uploadId: local.ref.media_id, expectedHash: local.ref.sha256 } : {}),
       signal: ctl.signal,
       onProgress: (f) => patch({ progress: f }),
     })
@@ -714,8 +814,7 @@ export async function uploadChip(
 
 /** Removes a chip; an upload still in flight is cancelled. */
 export function removeChip(threadId: string, key: string): void {
-  aborts.get(key)?.abort()
-  aborts.delete(key)
+  stopUpload(key)
   useComposerStore.getState().setChips(threadId, (c) => c.filter((x) => x.key !== key))
 }
 
@@ -727,8 +826,7 @@ export function removeChip(threadId: string, key: string): void {
 export async function replaceChipFile(client: TalosClient, threadId: string, key: string, file: File): Promise<void> {
   const { chips, setChips } = useComposerStore.getState()
   if (!ownValue(chips, threadId)?.some((c) => c.key === key)) return
-  aborts.get(key)?.abort()
-  aborts.delete(key)
+  stopUpload(key)
   void client.attachmentStorage?.del('drafts', fileKey(threadId, key)).catch(() => {})
   const next = newChipKey(file.name)
   setChips(threadId, (cur) => cur.map((c) => (c.key === key ? { ...c, key: next, drawing: undefined } : c)))

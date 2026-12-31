@@ -5,8 +5,8 @@
 // owner's home folder down to the session's folder (just that folder when it is not below home), parent first, as Claude Code
 // would have read them. Each a plain file opened without following a link, at most 64 KB of it and 256 KB in all; an `@path`
 // import is only words (following one could pull any readable file into the prompt). Each file sits between two marker lines
-// carrying a token made for this start, so no file can close its own block or fake another's.
-import { randomBytes } from 'node:crypto'
+// carrying a token made from the complete set of files, so no file can close its own block or fake another's.
+import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import {
@@ -127,12 +127,11 @@ export function instructionsText(
   own: string,
   top: string | null,
   mode: string,
-  token: string = randomBytes(9).toString('hex'),
   /** Folders whose files Claude Code loads itself as user memory (the config folders): not handed over twice. */
   loadedAlready: readonly string[] = [],
   /** The owner's claudeMdExcludes globs (matched against each file's absolute path, as Claude Code does). */
   excludes: readonly string[] = [],
-): { text: string; files: string[]; skipped: string[] } {
+): { text: string; files: string[]; skipped: string[]; token?: string } {
   const already = (p: string) => loadedAlready.some((d) => p === d || p.startsWith(`${d}/`))
   const globs = excludes.flatMap((g) => {
     try {
@@ -183,13 +182,17 @@ export function instructionsText(
         }
         total += Buffer.byteLength(text)
         files.push(path)
-        parts.push(
-          `<<<instruction-file ${token} ${path}>>>\n${text}${cut ? '\n(cut here: an instruction file is read up to 64 KB, 256 KB in all)' : ''}\n<<<end ${token}>>>`,
-        )
+        parts.push(text + (cut ? '\n(cut here: an instruction file is read up to 64 KB, 256 KB in all)' : ''))
       }
   if (parts.length === 0) return { text: '', files, skipped }
   const left = skipped.length > 0 ? `\nNot read: ${skipped.slice(0, 8).join('; ')}.` : ''
-  return { text: `${INSTRUCTIONS_HEADING}${left}\n\n${parts.join('\n\n')}`, files, skipped }
+  // Hash the exact inputs once read, with boundaries. Copying a marker into a file changes it. Even a
+  // collision cannot forge a marker: we only use a token absent from every path and body.
+  const source = JSON.stringify([files, parts, left])
+  let token = createHash('sha256').update(source).digest('hex').slice(0, 32)
+  while (source.includes(token)) token += '0'
+  const blocks = parts.map((text, i) => `<<<instruction-file ${token} ${files[i]}>>>\n${text}\n<<<end ${token}>>>`)
+  return { text: `${INSTRUCTIONS_HEADING}${left}\n\n${blocks.join('\n\n')}`, files, skipped, token }
 }
 
 /** The files `instructionsText` handed over in this prompt; only its own token marks one, so no file can name another. */

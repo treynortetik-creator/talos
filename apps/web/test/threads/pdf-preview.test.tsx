@@ -2,12 +2,16 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
+import { NearContext } from '../../src/features/threads/media.ts'
 import { PdfPreview } from '../../src/features/threads/PdfPreview.tsx'
+import { ClientProvider } from '../../src/lib/client.ts'
+import { setup } from '../cards/helpers.tsx'
 
+const destroy = vi.hoisted(() => vi.fn(async () => {}))
 vi.mock('../../src/features/threads/pdfDocument.ts', () => ({
   AnnotationMode: { DISABLE: 0 },
   openPdf: (url: string, onLocked: (wrong: boolean, unlock: (password: string) => void) => void) => ({
-    destroy: async () => {},
+    destroy,
     promise: new Promise<void>((resolve) => {
       if (url !== '/locked.pdf') return resolve()
       const unlock = (password: string) => (password === 'open-sesame' ? resolve() : onLocked(true, unlock))
@@ -22,6 +26,24 @@ vi.mock('../../src/features/threads/pdfDocument.ts', () => ({
   }),
 }))
 afterEach(cleanup)
+it('lets go of a PDF far from view, and draws it again on return', async () => {
+  const client = setup()
+  const at = (near: boolean) => (
+    <ClientProvider client={client}>
+      <NearContext.Provider value={{ near, seen: true }}>
+        <PdfPreview url="/a.pdf" id="md_1" name="a.pdf" />
+      </NearContext.Provider>
+    </ClientProvider>
+  )
+  const { rerender } = render(at(true))
+  const page = (await screen.findByRole('img', { name: 'a.pdf, page 1' })) as HTMLCanvasElement
+  expect(page.width).toBeGreaterThan(0)
+  rerender(at(false))
+  expect([destroy.mock.calls.length, page.width, screen.queryByRole('img')]).toEqual([1, 0, null])
+  rerender(at(true))
+  await screen.findByRole('img', { name: 'a.pdf, page 1' })
+  client.close()
+})
 it('asks for the password of a locked PDF and never stores, sends or logs it', async () => {
   const user = userEvent.setup()
   const fetched = vi.spyOn(globalThis, 'fetch')

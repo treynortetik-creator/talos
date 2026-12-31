@@ -125,15 +125,19 @@ struct WorkerFolderTests {
 @Suite("Worker rules")
 struct WorkerRulesTests {
   @Test func capParksTheLongestIdleNonBusyWorker() {
-    let live = [
-      WorkerPolicy.Live(threadId: "a", busy: false, lastActive: 100),
-      WorkerPolicy.Live(threadId: "b", busy: false, lastActive: 50),
-      WorkerPolicy.Live(threadId: "c", busy: true, lastActive: 10),
-    ]
+    func worker(_ id: String, _ active: Double, busy: Bool = false) -> WorkerPolicy.Live {
+      .init(threadId: id, busy: busy, lastActive: active)
+    }
+    let live = [worker("a", 100), worker("b", 50), worker("c", 10, busy: true)]
     #expect(WorkerPolicy.planStart(live: Array(live.prefix(2)), maxLive: 3) == .start)
     #expect(WorkerPolicy.planStart(live: live, maxLive: 3) == .parkThenStart("b"))
-    let allBusy = live.map { WorkerPolicy.Live(threadId: $0.threadId, busy: true, lastActive: $0.lastActive) }
-    #expect(WorkerPolicy.planStart(live: allBusy, maxLive: 3) == .hold)
+    #expect(WorkerPolicy.liveLimit(live, maxLive: 3, awake: 120, memory: 32 << 30, starting: true) == 4)
+    #expect(WorkerPolicy.liveLimit(live, maxLive: 3, awake: 650, memory: 32 << 30, starting: true) == 3)
+    let busy = live.map { worker($0.threadId, $0.lastActive, busy: true) }
+    #expect(WorkerPolicy.planStart(live: busy, maxLive: 3) == .hold)
+    let full = busy + [worker("d", 10)]
+    #expect(WorkerPolicy.planStart(live: full, maxLive: 3) == .hold)
+    #expect(WorkerPolicy.liveLimit(full, maxLive: 3, awake: 120, memory: 32 << 30, starting: false) == 4)
   }
 
   @Test func pointerNeverDuringADialogOrRecentTyping() {

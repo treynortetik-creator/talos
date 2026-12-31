@@ -227,8 +227,10 @@ describe('the gate, from an agent run', () => {
     const no = await cli(b, ['peer', 'accept', code2, '--name', 'two'], { terminal: false })
     expect(no.code).toBe(1)
     expect(b.relay.peers.rows.map((r) => r.name)).toEqual(['home'])
-    // and the same for a link
-    expect((await cli(b, ['peer', 'link', 'third'], { terminal: false })).code).toBe(1)
+    // Asking for a code only warns. Accepting one above still needs the owner's own request.
+    const link = await cli(b, ['peer', 'link', 'third'], { terminal: false })
+    expect(link.code, link.err).toBe(0)
+    expect(parsePeerLinkCode(codeOf(link.out))).toBeTruthy()
   })
 })
 

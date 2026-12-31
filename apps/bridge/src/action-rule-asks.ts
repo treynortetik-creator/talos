@@ -36,12 +36,13 @@ import {
 } from '@talos-app/protocol'
 import { addFromOwnerTap, allowWithoutCard, alwaysAllowedNow } from './always-allow.ts'
 import type { LedgerRow } from './cards-ledger.ts'
-import { type BridgeContext, defaultThreadRef } from './context.ts'
+import { type BridgeContext, defaultThreadRef, threadRef } from './context.ts'
 import { liveRuleProblemsAsync } from './doctor-guards.ts'
 import { cardCreateFrame, cardUpdateFrame } from './frames-out.ts'
 import { agentDirFromEnv } from './last-good.ts'
 import { sdkMainState } from './main-wake.ts'
 import { gazetteerPath } from './memory/reflex.ts'
+import { systemNotification } from './notify.ts'
 import { foldWhitespace } from './permission/hook-render.ts'
 import { stepCutOff } from './step-jobs/service.ts'
 import { assertFrameFits, type DurableResult } from './transport.ts'
@@ -512,7 +513,7 @@ export function isRuleAskCard(binding: Pick<CardBinding, 'payload'>): boolean {
   return typeof p === 'object' && p !== null && typeof p.action_rule === 'object' && p.action_rule !== null
 }
 
-type RulePayload = { rule: string; key: string; kind: SendKind | null }
+type RulePayload = { rule: string; key: string; kind: SendKind | null; session?: true }
 const payloadOf = (row: Pick<LedgerRow, 'binding'>): RulePayload | undefined =>
   isRuleAskCard(row.binding) ? (row.binding.payload as { action_rule: RulePayload }).action_rule : undefined
 
@@ -705,7 +706,10 @@ export class ActionRuleAsks {
       // a send kind: approved in the app only, never from a notification
       risk: kind ? ('high' as const) : ('low' as const),
       origin: 'background' as const,
-      payload: { v: 1, action_rule: { rule: c.rule, key, kind } satisfies RulePayload },
+      payload: {
+        v: 1,
+        action_rule: { rule: c.rule, key, kind, ...(c.thread ? { session: true } : {}) } satisfies RulePayload,
+      },
       payload_hash: `sha256:${'0'.repeat(64)}`,
       state: 'pending' as const,
       created_at: new Date(now).toISOString(),
@@ -734,10 +738,25 @@ export class ActionRuleAsks {
     }
     // an approval only for a card this process raised: one from before a restart is ended in words (recover)
     if (this.cards.get(p.key) !== row.id) return this.end(row, false, RULE_TEXT.used)
-    this.approvals.set(p.key, ctx.clock.now() + RULE_APPROVAL_MS)
+    const until = ctx.clock.now() + RULE_APPROVAL_MS
+    this.approvals.set(p.key, until)
     ctx.log.info('action rule: allowed once by the owner', { rule: p.rule })
     // The asker hears the answer first: recording "always" waits on a config sync and a notice, which can take many seconds.
+    const late = !this.waiters.get(p.key)?.size
     this.forget(p.key, { decision: 'allow', reason: 'owner' })
+    if (late) {
+      // approve stopped listening. Only the proven asker can take the one use, still by the exact call key.
+      // Never put arbitrary rule text in a trusted notice. The wake file needs a plain message id.
+      const rule = /^[A-Za-z0-9_.-]{1,80}$/.test(p.rule) ? `Rule "${p.rule}"` : 'A rule'
+      const note = systemNotification({
+        thread: threadRef(ctx, row.thread_id),
+        id: `n_${row.id.slice(2)}`,
+        ts: new Date(ctx.clock.now()).toISOString(),
+        text: `${rule} stopped a call. The owner approved card ${row.id} after you stopped waiting. If still needed, retry only that exact call once before ${new Date(until).toISOString()}. If time ran out or the call is unclear, ask again.`,
+      })
+      if (p.session) note.meta.for_session = 'thread'
+      void ctx.emit(note).catch(() => ctx.log.warn('late approval notice not sent', { card: row.id }))
+    }
     if (always && p.kind)
       await addFromOwnerTap(ctx, p.kind, row.thread_id).catch((e) =>
         ctx.log.warn('always allow not recorded', { card: row.id, error: (e as Error).message }),

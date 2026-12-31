@@ -162,6 +162,12 @@ export class RelayClient {
   private handshakeTimer: unknown = null
   private stopped = true
   private authed = false
+  private legacyThreads = false
+
+  /** As the relay last said. One that says nothing is older, and may itself read only 40 threads: the old count stays. */
+  get countsArchivedThreads(): boolean {
+    return this.legacyThreads
+  }
   private keyIndex = 0
   private lastKeyCount = 1
   private lastRx = 0
@@ -602,6 +608,7 @@ export class RelayClient {
       }
       if (frame.type === 'ready') {
         this.authed = true
+        this.legacyThreads = frame.presence.legacy_threads !== false
         this.o.log.info('relay authed', {
           after_ms: Math.max(0, this.o.clock.now() - (this.openedAt ?? this.o.clock.now())),
         })
@@ -640,6 +647,7 @@ export class RelayClient {
     }
     this.o.seqMemo?.note(seqSeenIn(frame))
     if (frame.type === 'ping') {
+      if (frame.legacy_threads !== undefined) this.legacyThreads = frame.legacy_threads
       const now = this.o.clock.now()
       if (!this.silenceTimer && atRelayPace(now - this.lastRelayPing)) this.watchSilence(ws, RELAY_SILENT_MS)
       this.lastRelayPing = now

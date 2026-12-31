@@ -5,7 +5,7 @@ import { IconFile } from '../../ui/icons.tsx'
 import { prefillComposer } from '../composer/composerStore.ts'
 import { audioPlayer, useAudio } from './audioPlayer.ts'
 import { MediaStatus } from './MediaStatus.tsx'
-import { mediaUrl, NearContext, removedAfterDays, useMediaGate } from './media.ts'
+import { mediaUrl, NearContext, removedAfterDays, savingData, useMediaGate } from './media.ts'
 import { safeFileName } from './shareAttachment.ts'
 
 /** Lets go of the file and the decoder an element holds; taking it out of the page alone does not, not at once. */
@@ -83,7 +83,7 @@ export function VideoPlayer({
       src={`${src}#t=${from}`}
       controls
       playsInline
-      preload="metadata"
+      preload={savingData() ? 'none' : 'metadata'}
       aria-label={att.name}
       data-testid="inline-video"
       onLoadedMetadata={(e) => {

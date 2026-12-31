@@ -69,37 +69,52 @@ for d in "$IN_AGENT" "$AGENT_DIR"; do
 done
 # ${LEFT_OUT[@]+...}: an empty list is an "unbound variable" to the Mac's bash 3.2 under set -u
 FIND_NOTES() { find "$WIKI" -mindepth 1 \( -type d \( -name '.*' -o -iname personal ${LEFT_OUT[@]+"${LEFT_OUT[@]}"} \) -prune \) -o \
-                 \( -type f -name '*.md' ! -name '_*' ! -name 'README.md' -print \) 2>/dev/null; }
-NOTES=$(FIND_NOTES | wc -l | tr -d ' ')
+                 \( -type f -name '*.md' ! -name '_*' ! -name 'README.md' -print0 \) 2>/dev/null; }
+# Keep the find exclusions above. Read each file once, using recall's folding, word and file-name rules.
+results=$(FIND_NOTES | python3 -c '
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import recall_rank as rank
+term = rank.fold(sys.argv[2])
+key = rank.name_key(term)
+forms = [term, term.replace(" ", "-"), term.replace("-", " "), term.replace("_", " ")]
+prefix, space, word = term.rpartition(" ")
+forms += [prefix + space + v for v in rank.variants(word)]
+# Preserve the original shell endings as literal fallbacks, including on multiword searches.
+forms.append(term[:-3] + "y" if term.endswith("ies") else term[:-1] if term.endswith("s") else term + "s")
+forms = list(dict.fromkeys(v for v in forms if v))
+paths = [os.fsdecode(p) for p in sys.stdin.buffer.read().split(b"\0") if p]
+print(len(paths))
+print(" ".join(json.dumps(v, ensure_ascii=False) for v in forms))
+hits = []
+for path in paths:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            raw = fh.read()
+    except OSError:
+        continue
+    name = rank.fold(os.path.basename(path))
+    text = rank.fold(raw)
+    best = 5 if key and rank.name_key(name) == key else 0
+    if not best and key and rank.name_key(rank.title_of(text)) == key:
+        best = 4
+    for v in forms:
+        if v in text or v in name[:-3]:
+            whole = rank.whole_at(v, text) >= 0 or rank.whole_at(v, name[:-3]) >= 0
+            best = max(best, (3 if v == term else 2) if whole else 1)
+    if best:
+        hits.append((bool(rank.status(raw).get("archived")), -best, path))
+for _, _, path in sorted(hits):
+    print(path)
+' "$HERE/memory" "$TERM_RAW") || { echo "! Could not search $WIKI"; exit 2; }
+NOTES=$(printf '%s\n' "$results" | head -1)
 if [ "$NOTES" -eq 0 ]; then
   echo "! $WIKI contains no notes yet."
   echo "  Nothing has been written, so this says nothing about the topic."
   exit 2
 fi
-
-# --- build the variants the rule asks a human to try -----------------------------
-lower=$(printf '%s' "$TERM_RAW" | tr '[:upper:]' '[:lower:]')
-variants=("$lower")
-add() { case " ${variants[*]} " in *" $1 "*) ;; *) variants+=("$1");; esac; }
-add "$(printf '%s' "$lower" | tr ' ' '-')"      # two words -> kebab
-add "$(printf '%s' "$lower" | tr '-' ' ')"      # kebab -> two words
-add "$(printf '%s' "$lower" | tr '_' ' ')"
-case "$lower" in
-  *ies) add "${lower%ies}y" ;;
-  *s)   add "${lower%s}" ;;
-  *)    add "${lower}s" ;;
-esac
-
-hits=""; tried=""
-for v in "${variants[@]}"; do
-  [ -z "$v" ] && continue
-  tried="$tried\"$v\" "
-  # -F: the terms are literal words, not patterns. Without it a term containing . or *
-  # silently over-matches and the "N notes matched" count is a lie. (Review 2026-08-26.)
-  found=$(FIND_NOTES | tr '\n' '\0' | xargs -0 grep -ilF -- "$v" 2>/dev/null || true)
-  [ -n "$found" ] && hits="$hits$found"$'\n'
-done
-hits=$(printf '%s' "$hits" | grep -v '^$' | sort -u)
+tried=$(printf '%s\n' "$results" | sed -n '2p')
+hits=$(printf '%s\n' "$results" | tail -n +3)
 
 if [ -n "$hits" ]; then
   n=$(printf '%s\n' "$hits" | grep -c .)

@@ -6,7 +6,8 @@ earlier run's summary that repeats an email, an event's payload. None of it may 
 
 `neutralize_control_tags` is a port of `neutralizeControlTags` in packages/protocol/src/untrusted.ts and must neutralise every tag that one
 does: change both together (apps/bridge/test/schedules/chronos-defuse-parity.test.ts compares them). A stock Mac's Python 3.9 knows Unicode 13
-only, so what the scan needs of Unicode 14 to 17 is listed here (_NEWER, _NEWER_HIDDEN). kit/hooks/_talos_defuse.py holds the kit's own port.
+only, so what the scan needs of Unicode 14 to 17 is listed here (_NEWER, _NEWER_HIDDEN). kit/hooks/_talos_tags.py is this
+file once more, byte for byte (the two are installed without each other): change both together.
 """
 import re
 import unicodedata

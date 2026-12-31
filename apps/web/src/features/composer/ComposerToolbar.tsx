@@ -159,7 +159,7 @@ export function ComposerToolbar(p: {
           : mentions.open && mentioned
             ? { 'aria-controls': MENTION_LIST, 'aria-activedescendant': mentionOptionId(mentioned) }
             : {})}
-        enterKeyHint="send"
+        enterKeyHint={touchOnly() ? 'enter' : 'send'}
         spellCheck={macSpellCheck()}
         className="composer-box mt-2 mb-1 block min-h-[44px] w-full resize-none overflow-y-auto bg-transparent px-2.5 text-text placeholder:text-text-2 focus-visible:outline-none"
       />

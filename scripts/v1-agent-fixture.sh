@@ -54,4 +54,4 @@ printf '\n## ACTIVE FIVE\n- the migration\n' >> memory/STATE.md
 printf '\n## 2026-08-30 - a correction I took\n' >> .learnings/LEARNINGS.md
 printf 'SOME_SERVICE_API_KEY=canary-must-survive\n' > .env
 printf '{\n  "mcpServers": {\n    "my-own-server": { "command": "my-server", "args": [] }\n  }\n}\n' > .mcp.json
-git init -q . && git add -A && git -c user.email=t@example.com -c user.name=t commit -qm "kit 1.x agent" >/dev/null
+git init -q . && git config gc.auto 0 && git config maintenance.auto false && git add -A && git -c user.email=t@example.com -c user.name=t commit -qm "kit 1.x agent" >/dev/null

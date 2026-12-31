@@ -327,6 +327,7 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
     },
     stop() {
       stopped = true
+      media.clearVideo()
       if (sweepTimer) clock.clearTimeout(sweepTimer)
       if (reconcileTimer) clock.clearTimeout(reconcileTimer)
       for (const fn of stoppers.splice(0)) fn()

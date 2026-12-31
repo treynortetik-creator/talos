@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IconArrowDown, IconClose, IconCopy, IconExpand } from '../../ui/icons.tsx'
 import { OVERLAY_BOX_CLASS, useFrameOverlay } from '../../ui/SandboxedFrame.tsx'
 import { fileTarget, PinButton } from '../files/pins.tsx'
-import { CopyFile } from './CopyFile.tsx'
+import { CopyFile, fileDrag } from './CopyFile.tsx'
 import { DelimitedTable } from './DelimitedTable.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
 import { mediaHref, mediaUrl, removedAfterDays, useMediaGate } from './media.ts'
@@ -104,7 +104,9 @@ function TextFullscreen({
       className={OVERLAY_BOX_CLASS}
     >
       <div className="flex items-center gap-2 border-b border-line bg-surface-2 px-3 py-1 font-mono text-xs text-text-2">
-        <span className="min-w-0 flex-1 truncate">{att.name}</span>
+        <span className="min-w-0 flex-1 truncate" {...fileDrag(att)}>
+          {att.name}
+        </span>
         <CopyFile att={att} />
         <button
           ref={closeBtn}
@@ -202,7 +204,9 @@ export function TextFileCard({ att, fallback }: { att: AttachmentRefT; fallback:
   return (
     <figure className="m-0 overflow-hidden rounded-card border border-line" data-testid="text-card">
       <figcaption className="flex items-center justify-between gap-2 border-b border-line bg-surface-2 py-1 pl-3 pr-1 font-mono text-xs text-text-2">
-        <span className="min-w-0 truncate">{att.name}</span>
+        <span className="min-w-0 truncate" {...(state === 'ready' && fileDrag(att))}>
+          {att.name}
+        </span>
         <div className="flex shrink-0 flex-wrap items-center justify-end">
           <span role="status" className="px-1">
             {copy === 'copied' ? TEXT.copied : copy === 'failed' ? TEXT.copyFailed : ''}

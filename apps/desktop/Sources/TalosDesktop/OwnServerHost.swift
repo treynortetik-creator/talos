@@ -17,6 +17,7 @@ final class OwnServerHost: ObservableObject {
   private var turning: Task<Bool, Never>?
   private var connecting: Task<Void, Never>?
   private var watching: Task<Void, Never>?
+  private var healthy: (relay: RelayOrigin, until: TimeInterval)?
   private var retrying: Task<Void, Never>?
   /// From the start of the server until the window is in, or can't get in by itself.
   private var bringing = false { didSet { if !bringing { WebController.shared.mending = false } } }
@@ -95,7 +96,14 @@ final class OwnServerHost: ObservableObject {
     if WebController.shared.relay != nil { await Self.backToChat(model: model) }
   }
 
-  /// While the app is open. The window also follows an address that was changed by the command and not by this app.
+  /// The menu can use a recent good answer too. A failed check, here or by the menu (it asks as soon as the agent loses the server),
+  /// leaves the next look due in three seconds.
+  func recentlyAnswered(_ relay: RelayOrigin) -> Bool {
+    guard let healthy, healthy.relay == relay, StatusCoordinator.shared.relayOK != false else { return false }
+    return ProcessInfo.processInfo.systemUptime < healthy.until
+  }
+
+  /// The window still follows address changes and forwards unsent messages between health checks.
   private func watch(model: SupervisorController) {
     guard watching == nil else { return }
     watching = Task { [weak self] in
@@ -111,13 +119,17 @@ final class OwnServerHost: ObservableObject {
         else { continue }
         await UnsentAtOldAddress.sendOn(web: web)
         if now != relay {
+          self.healthy = nil
           UnsentAtOldAddress.note(relay)
           web.configure(relay: now)
           self.connect(model: model)
           continue
         }
+        if self.recentlyAnswered(relay), !web.loadFailed { continue }
+        self.healthy = nil
         let ok = await look.answers(relay)
         guard self.turning == nil, web.relay == relay, !RemoveTalos.shared.isRunning else { continue }
+        if ok { self.healthy = (relay, ProcessInfo.processInfo.systemUptime + 30) }
         switch care.saw(answers: ok) {
         case .nothing: break
         case .repair:

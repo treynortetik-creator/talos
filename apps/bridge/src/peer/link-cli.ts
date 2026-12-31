@@ -126,8 +126,8 @@ export async function cmdPeerLink(e: LinkEnv, name: string, cap: number | undefi
   }
   if (!existing || remake) {
     try {
-      // the secret in the answer is dropped here: the relay holds it for the redeem, and nothing on this computer ever has it
-      connId = (await http.createPeer({ name, ...(cap ? { daily_cap: cap } : {}) })).conn_id
+      // Only the inbox id comes back. The bridge discards the secret.
+      connId = (await http.createLinkInbox({ name, ...(cap ? { daily_cap: cap } : {}) })).conn_id
       made = true
     } catch (err) {
       if (err instanceof RelayHttpError && err.status === 409)

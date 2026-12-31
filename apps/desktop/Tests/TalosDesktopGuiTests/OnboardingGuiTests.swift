@@ -168,8 +168,7 @@ struct OnboardingCoordinatorGuiTests {
     online = true  // the one button, pressed before the automatic check noticed
     co.actions.tryAgain()
     #expect(await pumpUntil(3) { co.flow.step == .phone })
-    #expect(c.provisions == 2)
-    #expect(co.flow.download == .done)
+    #expect(c.provisions == 2 && co.flow.download == .done)
   }
 
   @Test func aWindowClosedWhileOfflineGoesOnByItselfWhenItOpensAgainAndTheNetIsBack() async throws {
@@ -189,12 +188,10 @@ struct OnboardingCoordinatorGuiTests {
     defer { try? FileManager.default.removeItem(atPath: h) }
     co.send(.getStarted)
     #expect(await pumpUntil(3) { co.flow.tools == .needSpace(have: 19_160_000_000) })
-    #expect(co.flow.step == .appleTools)
-    #expect(c.provisions == 1 && c.reinstalls == 0)
+    #expect(co.flow.step == .appleTools && c.provisions == 1 && c.reinstalls == 0)
     co.actions.recheckSpace()  // still short: the same screen, a second look
     #expect(await pumpUntil(3) { c.provisions == 2 })
-    #expect(co.flow.tools == .needSpace(have: 19_160_000_000))
-    #expect(c.ignoredSpace == [false, false])  // Try again keeps the check
+    #expect(co.flow.tools == .needSpace(have: 19_160_000_000) && c.ignoredSpace == [false, false])  // Try again keeps the check
     co.actions.recheckSpace()  // room now: the run goes on
     #expect(await pumpUntil(5) { co.flow.step == .phone })
     #expect(c.provisions == 3)
@@ -206,8 +203,7 @@ struct OnboardingCoordinatorGuiTests {
     co.actions.getStarted(.ask)
     #expect(await pumpUntil(3) { co.flow.step == .join })
     co.send(.joinDone)  // the Join path as it runs today: a server was joined during setup
-    #expect(c.setAsides == 0)
-    #expect(co.extras.oldRelayNote == nil)
+    #expect(c.setAsides == 0 && co.extras.oldRelayNote == nil)
   }
 
   // MARK: the real wiring (OnboardingLive.wireOldRelay) and the real setup marker (written by runDownload), leftovers on a scratch disk
@@ -308,17 +304,21 @@ struct OnboardingCoordinatorGuiTests {
     pairing.onEvent?(.pairWords(["amber", "falcon", "river", "stone"]))
     co.wordsMatch(event: nil, button: NSButton())
     pairing.onEvent?(.pairConnected)
-    #expect(c.log == ["start", "show"], "the chat window opens last, once Talos runs and this Mac is signed in")
-    #expect(c.closed == 1)
+    #expect(c.log == ["start", "show"] && c.closed == 1, "the chat window opens last, once Talos runs and this Mac is signed in")
   }
 
-  @Test func aFailedStartKeepsTheScreenWithTheReasonAndStartAgainWorks() async throws {
-    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
+  @Test func startWaitsForClaudeAndAFailedStartKeepsTheScreenWithTheReasonAndStartAgainWorks() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: false, autoStart: false)
     defer { try? FileManager.default.removeItem(atPath: h) }
     c.startReasons = ["Another agent is already using this account."]
     co.send(.getStarted)
-    #expect(await pumpUntil(3) { if case .failed = co.flow.start { return true } else { return false } })
-    #expect(co.flow.step == .readiness && co.flow.start == .failed("Another agent is already using this account."))
+    #expect(await pumpUntil(3) { co.flow.step == .readiness && co.flow.claude == .signIn })
+    co.actions.startTalos()
+    #expect(c.agentStarts == 0 && co.flow.start == .idle)
+    c.facts = .fake()  // signed in somewhere else: the screen keeps looking, slowly, and notices
+    #expect(await pumpUntil(5) { co.flow.claude == .ready })
+    co.actions.startTalos()
+    #expect(await pumpUntil(3) { co.flow.start == .failed("Another agent is already using this account.") && co.flow.step == .readiness })
     #expect(c.closed == 0 && c.shown == 0)
     co.actions.startAgain()
     #expect(await pumpUntil(3) { co.flow.step == .phone })
@@ -359,11 +359,12 @@ struct LivePhonePairingGuiTests {
       """)
     var cfg = DesktopConfig.defaults
     cfg.talosAppCommand = [dir + "/talos-app"]
+    cfg.env["TALOS_APP_HOME"] = dir
     return World(dir: dir, web: web, relay: relay, cfg: cfg)
   }
 
-  func armed(_ p: PairingController) {
-    p.readDelay = 0.05
+  func armed(_ p: PairingController, connectWait: TimeInterval = 60) {
+    (p.readDelay, p.connectWait) = (0.05, connectWait)
     p.pinWait = PairingSession.defaultPinWait
     p.exitGrace = 15
     p.front = { _ in }
@@ -382,35 +383,36 @@ struct LivePhonePairingGuiTests {
 
   @Test func theLinkTheWordsAndTheOwnersYesGoThroughTheRealController() async throws {
     let w = try await world()
-    defer { w.relay.stop() }
     let p = PairingController.shared
-    armed(p)
+    defer { w.relay.stop(); p.connectWait = 60 }
+    armed(p, connectWait: 0.5)
     var events: [OnboardingFlow.Event] = []
     let live = LivePhonePairing(config: { w.cfg }, web: w.web, controller: p)
     live.onEvent = { events.append($0) }
     live.start()
     #expect(await pumpUntil(8) { events.contains(.pairWords(["aardvark", "adroitness", "absurd", "adviser"])) })
     #expect(events.contains(.pairLink("\(w.relay.origin)/enroll#0123456789ABCDEFGHJKMNPQRS")))
-    // the program was asked for a phone, not for this Mac, and no sign-in window opened for it
-    #expect(p.panelForTest == nil)
+    #expect(p.panelForTest == nil)  // no sign-in window for a phone
     let (win, b) = button()
     let at = b.convert(NSPoint(x: b.bounds.midX, y: b.bounds.midY), to: nil)
-    // a program's click (another process id) is refused: nothing is written
     let program = try guiMouse(.leftMouseUp, in: win, at: at, pid: 4242)
     #expect(!live.approve(event: program, button: b))
     #expect(!live.approve(event: nil, button: b))  // an Accessibility press has no mouse event
     await pump(0.3)
     #expect(answer(w) == "")
     #expect(!events.contains(.pairConnected))
-    // the owner's own click goes through, once. The screen may have laid out again since the refused click (the button moves), so the
-    // owner's click is aimed at the button where it is now, made only once Confirm is enabled (a click is counted for under a second).
+    // the owner's own click goes through, once: aimed at the button where it is now, and only once Confirm is enabled
     #expect(await pumpUntil(3) { p.confirmEnabled })
     let (nowWin, nowB) = button()
     let hand = try guiMouse(.leftMouseUp, in: nowWin, at: nowB.convert(NSPoint(x: nowB.bounds.midX, y: nowB.bounds.midY), to: nil), pid: 0)
     #expect(live.approve(event: hand, button: nowB))
     #expect(!live.approve(event: hand, button: nowB))  // a second yes writes nothing
+    #expect(await pumpUntil(8) { answer(w) == "y" && !p.isRunning })
+    #expect(await pumpUntil(4) { events.contains(.pairFailed(OnboardingCopy.pairNotYet)) })
+    #expect(!events.contains(.pairConnected) && !p.isBusy, "the phone is not on the list yet: said, and looked for further beside the rest")
+    let entry = #"{"devices":[{"id":"d_abcdefghijklmnopqrst","fingerprint":["aardvark","adroitness","absurd","adviser"],"pinned_at":"\#(PairingConfirmGuiTests.iso(Date()))"}]}"#
+    try Data(entry.utf8).write(to: URL(fileURLWithPath: w.dir + "/devices.json"))
     #expect(await pumpUntil(8) { events.contains(.pairConnected) })
-    #expect(answer(w) == "y")
     live.cancel()
   }
 
@@ -425,11 +427,9 @@ struct LivePhonePairingGuiTests {
     live.start()
     #expect(await pumpUntil(8) { events.contains { if case .pairWords = $0 { return true } else { return false } } })
     live.decline()
-    #expect(await pumpUntil(5) { p.phase == .mismatch })
-    #expect(await pumpUntil(5) { !p.isRunning })  // the child has read its answer and ended
+    #expect(await pumpUntil(5) { p.phase == .mismatch && !p.isRunning })  // the child has read its answer and ended
     #expect(answer(w) == "n")  // never a yes
-    #expect(!events.contains(.pairConnected))
-    #expect(p.phase == .mismatch)
+    #expect(!events.contains(.pairConnected) && p.phase == .mismatch)
     let links = events.filter { if case .pairLink = $0 { return true } else { return false } }.count
     live.start()  // the next code
     #expect(await pumpUntil(8) { events.filter { if case .pairLink = $0 { return true } else { return false } }.count > links })

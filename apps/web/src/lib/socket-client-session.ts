@@ -1,5 +1,6 @@
 // The client methods that start, stop and re-enroll it.
 
+import { onOpenThreads } from '../features/threads/liveReply.ts'
 import { isArchivedVoice } from './archivedVoice.ts'
 import { type ClientState, initialClientState, NoAnswerError, TalosClientError } from './client.ts'
 import { deleteDeviceKey, loadDeviceKey, saveMacKey } from './deviceKey.ts'
@@ -38,6 +39,7 @@ export function createClientSession(
   'start' | 'ensureDevice' | 'deviceKey' | 'knowMac' | 'onQueueWiped' | 'setPinned' | 'reconnect' | 'close'
 > {
   const { WS, configWaiters, isOnline, meta, queueKeptAt, set, setMeta, settleConfig, storage, store, writtenOn } = c
+  let offOpen = () => {}
   return {
     async start(o) {
       if (c.started) {
@@ -103,6 +105,7 @@ export function createClientSession(
         document.addEventListener('visibilitychange', c.onHiddenFlush)
         for (const ev of ACTIVITY_EVENTS) window.addEventListener(ev, c.onActivity, { passive: true, capture: true })
       }
+      offOpen = onOpenThreads(c.tellOpen)
       if (!isOnline()) setMeta({ networkOffline: true })
       c.connect()
       const go = () => {
@@ -206,6 +209,7 @@ export function createClientSession(
       c.stopPing()
       c.clearLinkTimers() // the probe and the stable timer
       c.blocked.stop()
+      offOpen()
       if (c.flushRetryTimer) clearTimeout(c.flushRetryTimer)
       c.flushRetryTimer = null
       writtenOn.clear()

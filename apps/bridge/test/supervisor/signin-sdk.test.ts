@@ -50,6 +50,7 @@ async function drive<T>(promise: Promise<T>): Promise<T> {
 type Opts = {
   probe: { v: boolean | null }
   limitMs?: number
+  accountUnread?: boolean
   /** Replaces the credentials stamp (the Mac's keychain reader, or none). */
   tokenStamp?: () => string | null | Promise<string | null>
 }
@@ -83,7 +84,7 @@ function rig(o: Opts) {
     claude: () => join(home, 'no-claude-here'),
     main: {
       signedOut: () => false,
-      status: () => ({ phase: 'running' }) as never,
+      status: () => ({ phase: 'running', accountUnread: o.accountUnread }) as never,
       stop: async () => void calls.push('main:stop'),
       start: async () => void calls.push('main:start'),
     },
@@ -146,26 +147,29 @@ async function finishLogin(r: ReturnType<typeof rig>) {
 }
 
 describe('the sdk runtime: the probe decides, no screen and no pane', () => {
-  it('two signed-out probes 15 seconds apart start a login and the card carries the link; a probe-only login restarts nobody', async () => {
-    const r = rig({ probe: { v: false } })
-    await r.driver.tick()
-    expect(r.spawned).toEqual([]) // one answer is not enough
-    r.clock.t += 16_000
-    await r.driver.tick()
-    await until(() => r.driver.link() !== null)
-    await r.desk.tick()
-    expect(r.spawned).toEqual(['login'])
-    expect(r.card()?.prompt?.url).toBe(LINK)
-    await finishLogin(r)
-    r.probeSays(true) // the account now answers signed in
-    r.exitLogin(0)
-    await drive(r.driver.settled())
-    await r.desk.tick()
-    expect(r.card()?.last?.outcome).toBe('signed_in')
-    expect(r.card()?.prompt).toBeUndefined()
-    expect(r.mainRestarted()).toBe(false)
-    expect(r.calls.filter((c) => c.startsWith('thread:'))).toEqual([])
-  })
+  it.each([false, true])(
+    'two signed-out probes 15 seconds apart start a login and the card carries the link; it starts only a Main that could not read the account (%p)',
+    async (accountUnread) => {
+      const r = rig({ probe: { v: false }, accountUnread })
+      await r.driver.tick()
+      expect(r.spawned).toEqual([]) // one answer is not enough
+      r.clock.t += 16_000
+      await r.driver.tick()
+      await until(() => r.driver.link() !== null)
+      await r.desk.tick()
+      expect(r.spawned).toEqual(['login'])
+      expect(r.card()?.prompt?.url).toBe(LINK)
+      await finishLogin(r)
+      r.probeSays(true) // the account now answers signed in
+      r.exitLogin(0)
+      await drive(r.driver.settled())
+      await r.desk.tick()
+      expect(r.card()?.last?.outcome).toBe('signed_in')
+      expect(r.card()?.prompt).toBeUndefined()
+      expect(r.mainRestarted()).toBe(accountUnread)
+      expect(r.calls.filter((c) => c.startsWith('thread:'))).toEqual([])
+    },
+  )
 })
 
 describe('authentication_failed in a turn is the truth', () => {

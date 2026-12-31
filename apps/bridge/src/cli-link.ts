@@ -116,7 +116,9 @@ export type RelayCalls = Pick<
   | 'deletePeer'
   | 'mintPeerLink'
   | 'rotatePeer'
->
+> & {
+  createLinkInbox(a: Parameters<RelayHttp['createPeer']>[0]): Promise<{ conn_id: string }>
+}
 
 /** The relay calls a command may make, each one an operation the live bridge signs. Same names and answers as `RelayHttp`. */
 export class BridgeRelay implements RelayCalls {
@@ -150,6 +152,9 @@ export class BridgeRelay implements RelayCalls {
   }
   createPeer(a: Parameters<RelayHttp['createPeer']>[0]) {
     return this.call<Awaited<ReturnType<RelayHttp['createPeer']>>>('peer_create', a)
+  }
+  createLinkInbox(a: Parameters<RelayHttp['createPeer']>[0]) {
+    return this.call<{ conn_id: string }>('peer_create', { ...a, for_link: true })
   }
   listPeers() {
     return this.call<Awaited<ReturnType<RelayHttp['listPeers']>>>('peer_list')

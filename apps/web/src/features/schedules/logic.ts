@@ -4,6 +4,7 @@ import type { HealthIssueT, SchedulerHealthT, ScheduleSnapshotT, ScheduleT } fro
 import {
   permissionWords as cardPermissionWords,
   dateOfRunKey,
+  isUsageLimitRun,
   runsInSession,
   runsOnDate,
   safeLine,
@@ -161,6 +162,8 @@ export function rowStatus(
   const ended = mk('–', 'Interrupted', 'muted', when(s.last_run?.started_at))
   const noAgent = { ...mk('⧗', `Waiting: ${o.agent} isn't running`, 'warn'), short: 'Waiting' }
   if (waitingOffline(s, o.nowMs, o.macOnline)) return noAgent
+  if (isUsageLimitRun(s.last_run) && ['stalled', 'pending', 'not_due'].includes(s.today))
+    return mk('!', 'Usage limit reached', 'warn', when(s.last_run?.started_at))
   switch (s.today) {
     case 'running':
       return { ...mk('', 'Running…', 'accent', null, true), short: 'Running' }

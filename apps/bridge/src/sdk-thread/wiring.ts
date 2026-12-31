@@ -15,6 +15,7 @@ import {
   type WorkerThread,
   wakeAudit,
 } from '@talos-app/protocol'
+import { loadEnv } from '../config.ts'
 import { noteInit } from '../nyx-agents/entry.ts'
 import { BACKFILL_EVERY_MS, backfillAllThreads } from '../usage/ledger-backfill.ts'
 import { SdkUsageRecorder } from '../usage/sdk-usage-recorder.ts'
@@ -162,6 +163,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
       return n
     },
     release: (id) => {
+      usage.release(id)
       live.end(id)
       releaseWorkerFiles(p.home, id)
     },
@@ -226,6 +228,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
           }),
         }
       : {}),
+    endsAtLastReply: () => loadEnv({ ...process.env, TALOS_APP_HOME: p.home }).fewerRequests?.threads === true,
     ...(p.options ? { options: p.options } : {}),
     ...(p.proc ? { proc: p.proc } : {}),
     ...(p.bounds ? { bounds: p.bounds } : {}),
@@ -277,6 +280,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
     post: (t, text, quiet) => p.post?.(t, text, quiet),
   })
   let prunedAt = Number.NEGATIVE_INFINITY
+  let trimmedAt = Number.NEGATIVE_INFINITY
   let backfilledAt = Number.NEGATIVE_INFINITY
   // the sessions run with the login env, so their transcripts are under that env's config folder (checks.ts resolves it for the child)
   const roots = () => {
@@ -304,6 +308,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
       all()
       notices.retry()
       if (!haveList()) return // no good thread list yet: nothing is started, and nothing is switched out on a guess
+      if (!stopping) void runner.checkPermission().catch(() => p.audit('sdk_thread_permission_failed'))
       const ids = new Set(mine().map((t) => t.id))
       if (!owedKicked) {
         // the first good list: a message a restored record still owes (read before the list was known) is delivered, once. Not as
@@ -390,6 +395,11 @@ export function createSdkRunner(p: SdkWiringPieces) {
           }),
         )
       await Promise.all(work)
+      const now = p.clock.now()
+      if (!stopping && now - trimmedAt >= 30_000) {
+        trimmedAt = now
+        await runner.trimIdle((id) => !inflight.has(id) && now - (typedAt.get(id) ?? -Infinity) >= TYPING_MS)
+      }
     },
   }
 }

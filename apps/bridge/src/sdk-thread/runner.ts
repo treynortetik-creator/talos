@@ -33,7 +33,7 @@ import {
   runningWork,
   workChanged,
 } from './background-tasks.ts'
-import { overLine, parkLine, roomFor, slotsHeld, waitingLine } from './cap-room.ts'
+import { excessIdle, overLine, parkLine, roomFor, slotsHeld, waitingLine } from './cap-room.ts'
 import { isNativeMaintenanceCommand } from './command-policy.ts'
 import { fitContext, sdkContextPath } from './context-meter.ts'
 import { notStartedLine, RESTART } from './control-notice.ts'
@@ -47,6 +47,7 @@ import { launchPastStall, type TryHost } from './launch-try.ts'
 import { wakesForWork, withLostWork } from './lost-work.ts'
 import { mcpDroppedLine, STALL_FAILED_DETAIL, safeMcpName } from './mcp-stall.ts'
 import { type OwnerStopHow, ownerStop } from './owner-stop.ts'
+import { applyThreadPermission } from './permission-change.ts'
 import type { SdkMessage, SdkQuery, SdkThreadPort, StoredSdk } from './port.ts'
 import {
   askedEntry,
@@ -294,8 +295,11 @@ export class SdkThreadRunner {
       return this.begin(rec, thread)
     }
     if (rec.steer.pending !== null) rec.steer.after = true // every message owed while a steer is in flight is a later one
-    if (this.draining || (rec.state === 'running' && rec.stoppedTurn === rec.entry.turn_started_at)) {
-      // A stop is in progress. Keep the pointer for delivery after the interrupted turn.
+    if (
+      this.draining ||
+      (rec.state === 'running' && (rec.stoppedTurn === rec.entry.turn_started_at || rec.last?.ending))
+    ) {
+      // A stop, or an end at the last reply, is in progress. Keep the pointer for delivery after the interrupted turn.
       rec.owed = true
       this.save(rec)
       return 'delivered'
@@ -312,6 +316,7 @@ export class SdkThreadRunner {
     const left = this.leftCut(rec)
     if (rec.state === 'running' && steerIn(rec, this.messageLine(left), this.p)) {
       this.toldCut(rec, left)
+      rec.last?.doubt() // one reply does not show that both messages were answered
       if (this.save(rec)) return 'delivered' // into the turn (steer.ts); not taken by its end, the next pointer
     }
     switch (rec.state) {
@@ -383,12 +388,28 @@ export class SdkThreadRunner {
     } else if (rec.state === 'stopping') await rec.ending?.done
   }
 
-  /** Parks a session that is at rest, to free memory: no turn, nothing owed, asked, scheduled or running in it, and nobody typing. */
+  private quiet(r: Rec): boolean {
+    return this.nap.rests(r) && !r.warm && !r.hasCrons && !holdsBackground(r) && !reportDue(r, this.p.clock.now())
+  }
+
+  private readonly canRest = (r: Rec): boolean =>
+    this.quiet(r) &&
+    !r.permission?.chosen && // it would go with the session, and the next one may ask less
+    !asksOwner(r) &&
+    !r.asks.pending().length &&
+    !this.p.holdsOpen?.(r.id) &&
+    (!this.p.messageWaits || this.p.messageWaits(r.id) === false)
+
+  async trimIdle(available: (id: string) => boolean): Promise<void> {
+    if (this.draining || this.detached) return
+    const excess = excessIdle(this.recs.values(), this.p, (r) => available(r.id) && this.canRest(r))
+    await Promise.all(excess.map((r) => this.endChild(r, 'idle', 'parked')))
+  }
+
+  /** Before an update the bridge has already checked open cards, jobs and wakes (memory-rest.ts). */
   async rest(threadId: string): Promise<void> {
     const rec = this.recs.get(threadId)
-    if (rec?.state !== 'idle' || rec.owed || rec.hasCrons || rec.warm || this.nap.active(rec)) return
-    if (holdsBackground(rec) || reportDue(rec, this.p.clock.now()) || this.p.messageWaits?.(threadId)) return
-    await this.park(threadId, 'idle')
+    if (rec && this.quiet(rec) && !this.p.messageWaits?.(threadId)) await this.park(threadId, 'idle')
   }
 
   /** The owner's Stop on the turn that is running: interrupted, or the session ended when that is not answered in time (owner-stop.ts). */
@@ -610,7 +631,7 @@ export class SdkThreadRunner {
     }
     // the live cap: a quiet SDK session of ours makes room; none that can, over the limit or hold (cap-room.ts)
     const [max, elsewhere] = [p.maxLive?.() ?? null, p.liveElsewhere?.() ?? 0]
-    const room = roomFor(this.recs.values(), now, max, elsewhere, p.keepLive?.() ?? null)
+    const room = roomFor(this.recs.values(), now, max, elsewhere, p.keepLive?.() ?? null, this.canRest)
     if (room === 'hold') {
       const held = hold(HOLD.cap)
       this.say(rec.id, waitingLine(rec, this.recs.values(), max, elsewhere, this.nameOf))
@@ -766,7 +787,8 @@ export class SdkThreadRunner {
         }
         rec.reply.offer(m)
         rec.asks.noteStep(m)
-        this.onMessage(rec, rec.asks.result(m))
+        rec.last?.message(m)
+        this.onMessage(rec, rec.asks.result(m.type === 'result' && rec.last ? rec.last.result(m) : m))
       }
     } catch (e) {
       err = e
@@ -926,6 +948,11 @@ export class SdkThreadRunner {
 
   private readonly late = (rec: Rec): void => this.steerLate(rec, true)
 
+  /** Only the live bridge can leave a permission request. It never goes into the thread's input. */
+  checkPermission(): Promise<void> {
+    return applyThreadPermission(this.p, this.recs, this.tryHost.mine, this.save.bind(this))
+  }
+
   /** A slash command typed on the phone for this thread: run (a sleeping thread is woken for it), or answered in words (never dropped). */
   async slash(threadId: string, text: string, from: { owner?: boolean } = {}): Promise<SlashAnswer> {
     const rec = this.recs.get(threadId)
@@ -960,6 +987,7 @@ export class SdkThreadRunner {
     if (rec.state !== 'idle' || !rec.input || rec.input.ended || this.nap.active(rec)) return false
     rec.steer.maintenance = isNativeMaintenanceCommand(text.split(/\s/, 1)[0] ?? '')
     useWarm(rec, this.p)
+    rec.last?.doubt(text)
     this.intoTurn(rec, text, false)
     return true
   }

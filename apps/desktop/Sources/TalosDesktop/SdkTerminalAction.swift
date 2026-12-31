@@ -8,6 +8,10 @@ import TalosSupervisor
 @MainActor
 enum SdkTerminalAction {
   static func open(_ thread: String, model: SupervisorController) {
+    guard model.workers?.options.sdkOnly != true else {
+      model.notice = "Talos can’t open a terminal for this thread on your Mac."
+      return
+    }
     let home = model.workersHome
     let on = SdkDefault.read(atPath: SupervisorController.configPath)
     switch SdkTerminalFlip.open(talosHome: home, thread: thread, nowMs: Date().timeIntervalSince1970 * 1000, sdkDefault: on) {

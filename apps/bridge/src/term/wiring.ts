@@ -23,7 +23,7 @@ import {
   TmuxCommands,
   testSocket,
 } from '../supervisor/tmux-commands.ts'
-import { writeControl } from '../worker/files.ts'
+import { readSupervisorWorkers, writeControl } from '../worker/files.ts'
 import { TermAudit } from './audit.ts'
 import { cleanEnv, type OpenSource, tmuxSourceOpener } from './control.ts'
 import { TermService, type TermServiceDeps } from './service.ts'
@@ -61,7 +61,7 @@ export function terminalFlip(ctx: BridgeContext, home: string): TerminalFlip {
     clock: ctx.clock,
     mainSdk: () => ctx.env.mainSdk === true,
     mainPaneIsApps: () => isMacAppHome(home, ctx.env.userHome),
-    noPanes: () => noPanesMarked(home),
+    noPanes: () => noPanesMarked(home) || readSupervisorWorkers(home)?.supervisor.sdk_only === true,
     anotherAgents: (id) => ctx.config.anotherAgents(id),
     runtime: (id) => {
       ctx.config.reloadIfChanged() // the owner may have edited it by hand

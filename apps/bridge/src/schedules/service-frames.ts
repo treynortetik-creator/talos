@@ -23,6 +23,7 @@ import { type Discovered, localZone } from './discovery.ts'
 import { withTalosAppPath } from './doctor-command.ts'
 import { proposerKey } from './kv-prune.ts'
 import type { ScheduleService } from './service.ts'
+import { stopsOf } from './service-repair.ts'
 import { excerptOf, MAIN_PROPOSER, NEEDS_V2, type Of, STALE_MS } from './service-shared.ts'
 import { heldKey } from './service-snapshot.ts'
 import { withMainMark } from './sidecar.ts'
@@ -299,6 +300,10 @@ export async function startRunNow(
   o: {
     where: Of<'schedule.run_now'>['where']
     again: boolean
+    /** A repair: the day (a date) of the run that failed. That day is run again, so the next regular run still comes. */
+    ds?: string | undefined
+    /** Main's rerun after a failure, not the owner's Run now: a pause since that failure still stops it. */
+    repair?: boolean
     /** Becomes true just before the step that can start the job; a throw after it may have started it (schedule_rerun). */
     progress?: { started: boolean }
   },
@@ -306,9 +311,10 @@ export async function startRunNow(
   const gate = runNowRefusal.call(this, job, o.where)
   if (!gate.ok) return gate
   const { untested, inSession } = gate
+  if (!o.repair) this.sidecar.setRunNow(job.id, stopsOf(this.lastGood, job.id), this.now())
   if (inSession) {
-    const ds = this.runNowDay(job)
-    const r = await this.offer(job.id, ds, null, null, 'run_now', o.again, o.progress)
+    const ds = o.ds ?? this.runNowDay(job)
+    const r = await this.offer(job.id, ds, null, null, 'run_now', o.again, o.progress, o.repair)
     if (r.ok && r.untested) return { ok: true, untested: true }
     if (!r.ok) {
       if (r.testRequired)
@@ -317,7 +323,7 @@ export async function startRunNow(
     }
   } else {
     if (o.progress) o.progress.started = true
-    const r = await d.adapter.startHeadless(job.id, { again: o.again })
+    const r = await d.adapter.startHeadless(job.id, { again: o.again, ds: o.ds })
     if (!r.ok) {
       return refuse(r.code, r.message)
     }

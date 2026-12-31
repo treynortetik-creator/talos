@@ -25,7 +25,7 @@ public enum PermissionMode: String, CaseIterable, Equatable, Sendable {
     switch self {
     case .auto: return "Does everyday work on its own; asks you about anything risky. A project works in its own folder without asking. Just looking at files doesn\u{2019}t ask."
     case .ask: return "Checks with you before it changes anything. Just looking at files doesn\u{2019}t ask."
-    case .bypass: return "Never asks. Only for an agent you fully trust."
+    case .bypass: return "Asks almost nothing. Only for an agent you fully trust."
     }
   }
 
@@ -55,7 +55,7 @@ public enum PermissionModeSetting {
     case custom
   }
 
-  public static let bypassLine = "Bypass never asks you, on this Mac or on your phone."
+  public static let bypassLine = "With Bypass, your agent asks you only when Claude itself or an ask-first rule of yours stops it."
   public static let customLine = "Your agent starts with its own custom setting (see Setup). Choosing one of the three above replaces it."
   public static let title = MacSettingsNativeRow.permissionMode.title
   public static let applies = "Applies now: Talos restarts your agent for you."

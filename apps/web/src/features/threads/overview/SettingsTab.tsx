@@ -15,7 +15,7 @@ import { OwnSession } from '../../thread-sessions/OwnSession.tsx'
 import { useThreadAgent } from '../../thread-sessions/threadAgent.ts'
 import { withArchiveToggled } from '../archiveTree.ts'
 import { ColorField, IconField, NameField, NotifyField, UpdateMacNote } from '../manage/ThreadFields.tsx'
-import { archiveNote, useThreadDeletes } from '../manage/threadLimit.ts'
+import { archiveNote, useArchivedCount, useThreadDeletes } from '../manage/threadLimit.ts'
 import { UnderPicker } from '../manage/UnderPicker.tsx'
 import type { ThreadForm } from '../manage/useThreadForm.ts'
 import { DeleteThread } from './DeleteThread.tsx'
@@ -29,6 +29,7 @@ export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadFor
   const other = useThreadAgent(thread.id)
   const pendingCards = useAwaitingOwner(thread.id).length
   const deletes = useThreadDeletes()
+  const counts = useArchivedCount()
   const activeCount = threads.filter((t) => !t.archived && t.id !== 'inbox').length
   const archiveBlocked = !live.archived && (isDefault || activeCount <= 1)
   const toggleArchive = () => apply((latest) => withArchiveToggled(latest, live.id))
@@ -106,7 +107,7 @@ export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadFor
             {live.archived ? 'Restore thread' : 'Archive thread'}
           </Button>
           <span className="text-xs text-text-2" data-testid="archive-only-note">
-            {archiveNote(deletes, live.archived)}
+            {archiveNote(deletes, live.archived, counts)}
           </span>
           <DeleteThread thread={live} form={form} waitingCards={pendingCards} />
         </div>

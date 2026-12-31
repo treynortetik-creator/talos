@@ -10,9 +10,10 @@ export function fleetLeadThread(config: AgentConfigT): string | undefined {
 
 /**
  * A thread is marked `fleet_lead` and no thread session can lead (`noWorkers`: there are none at all), so Main is the lead and
- * then runs in a terminal. Takes config.json as read, whatever is in it.
+ * stays in a terminal unless the owner opted in. Takes config.json as read, whatever is in it.
  */
-export function fleetLeadIsMain(config: AgentConfigT | undefined, noWorkers: boolean): boolean {
+export function mainNeedsFleetPane(config: AgentConfigT | undefined, noWorkers: boolean): boolean {
+  if (config?.sdk_fleet_leads === true) return false
   if (!Array.isArray(config?.threads) || !config.threads.some((t) => t?.session_opts?.fleet_lead === true)) return false
   return noWorkers || !fleetLeadThread({ ...config, threads: config.threads.filter((t) => t && typeof t === 'object') })
 }

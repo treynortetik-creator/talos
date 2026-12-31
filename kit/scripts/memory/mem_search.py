@@ -10,7 +10,7 @@ Output: {"model": ..., "results": [{"path","heading","score","distance","snippet
 folder), or {"model": ..., "batch": {query: [results]}}. Read-only on the index.
 
 The index is as old as its last run. A hit whose note is gone or no longer searchable is left out; when the note no longer holds the
-stored text, "heading" and "snippet" are empty (the old text is never printed). recall.py then shows a line of the note as it is.
+stored text, "heading" and "snippet" are empty (the old text is never printed). recall.py leaves such a hit out.
 """
 import argparse
 import json
@@ -62,6 +62,7 @@ def search(db, hf_name, query, topk):
             continue
         if not corpus.chunk_is_current(now, heading, text):
             heading, text = "", ""
+        text = corpus.without_updated(heading, text)
         d = float(dist)
         out.append({"path": path, "heading": heading or "",
                     "score": round(max(0.0, 1.0 - (d * d) / 2.0), 4),     # cosine similarity from L2 of unit vectors

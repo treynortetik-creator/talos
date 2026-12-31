@@ -101,7 +101,7 @@ export async function readLaunchReadiness(
   return {
     // `install` is the last `talos-app claude install` (null when there is none, or it is older than 30 minutes)
     claude: { ...claude, install: readInstallStatus(env.home) },
-    account: rule ? { ...account, problem: rule } : account,
+    account: rule ? { ...account, problem: rule, problemCode: 'company rule' } : account,
     ...(main?.runtime === 'sdk' && status?.phase === 'running' && status.note === MAIN_CONNECTION_WARNING
       ? { connectionWarning: MAIN_CONNECTION_WARNING }
       : {}),

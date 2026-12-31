@@ -14,6 +14,7 @@ import {
   type ChronosDetailT,
   type ChronosHealthT,
   type ChronosJobT,
+  type ChronosSnapshotT,
   type ChronosVerb,
   type ClaimResult,
   changeTimesProblem,
@@ -169,6 +170,13 @@ export function chronosPycache(home = homedir()): string {
   return join(home, '.cache', 'talos', 'chronos-pycache')
 }
 
+/** Takes the zone `inZone` added out of a validate answer: a card and the app know a one-time `at` only as local time. */
+function dropZone(out: unknown) {
+  const n = (out as { normalized?: { draft?: { when?: object }; set?: { when?: object } } } | null)?.normalized
+  const when = (n?.draft ?? n?.set)?.when as { zone?: unknown } | undefined
+  if (when) delete when.zone
+}
+
 export class ChronosAdapter implements SchedulerAdapter {
   readonly id = 'chronos'
   private snap: { at: number; p: Promise<ScheduleSnapshotT> } | null = null
@@ -181,6 +189,7 @@ export class ChronosAdapter implements SchedulerAdapter {
   private paths: string[] = []
   private ds = new Map<string, string>()
   private misses = new Map<string, { ds: string; quiet: boolean }>()
+  unsent: ChronosSnapshotT['unsent']
 
   constructor(private readonly o: ChronosAdapterOptions) {}
 
@@ -400,6 +409,7 @@ export class ChronosAdapter implements SchedulerAdapter {
     this.beat = { ageS: p.head.session_beat_age_s }
     this.ds.clear()
     this.misses = new Map(p.head.misses?.map((m) => [m.id, m]))
+    this.unsent = p.head.unsent
     const schedules = p.jobs.map((j) => {
       this.ds.set(j.id, j.ds)
       return this.rowOf(j, p.head.session_beat_age_s)
@@ -512,7 +522,19 @@ export class ChronosAdapter implements SchedulerAdapter {
     return { ok: true, change: { ...change, base_etag: raw } as ChronosChangeT }
   }
 
-  async validate(change: ChronosChangeT): Promise<ValidateResult> {
+  /** `change` as Chronos is sent it when its one-time `at` is meant in `zone`. A Chronos from before `once_zone` would refuse the key. */
+  private inZone(change: ChronosChangeT, zone: string | undefined): ChronosChangeT {
+    const when = change.op === 'create' ? change.draft.when : change.op === 'update' ? change.set.when : undefined
+    if (!zone || when?.type !== 'once' || !this.hasFeature('once_zone')) return change
+    const zoned = { ...when, zone }
+    return (
+      change.op === 'create'
+        ? { ...change, draft: { ...change.draft, when: zoned } }
+        : { ...change, set: { ...(change as { set: object }).set, when: zoned } }
+    ) as ChronosChangeT
+  }
+
+  async validate(change: ChronosChangeT, onceZone?: string): Promise<ValidateResult> {
     // Off a Mac there is no background timer yet (Chronos's Linux install loads nothing): a job that would run by itself in the
     // background would never run, so it is refused in words before Chronos is asked (Pantheon, Chronos on Linux)
     const background = headlessOffMac(change, this.o.ownerHost ?? ownerHost(), await this.tickAlive())
@@ -526,7 +548,8 @@ export class ChronosAdapter implements SchedulerAdapter {
     if (!based.ok) return based.result
     const carried = change
     change = based.change
-    const out = await this.raw(['validate'], change)
+    const out = await this.raw(['validate'], this.inZone(change, onceZone))
+    if (onceZone) dropZone(out)
     const answerTooClose = changeTimesProblem((out as { normalized?: unknown } | null)?.normalized)
     if (answerTooClose && !errOf(out))
       return { ok: false, code: 'schedule_invalid', errors: [{ path: 'when.times', message: answerTooClose }] }
@@ -547,7 +570,7 @@ export class ChronosAdapter implements SchedulerAdapter {
     return { ok: true, normalized, preview: r.preview, expectedEtag: r.expected_etag }
   }
 
-  async apply(change: ChronosChangeT, expectedEtag: string | null): Promise<ApplyResult> {
+  async apply(change: ChronosChangeT, expectedEtag: string | null, onceZone?: string): Promise<ApplyResult> {
     // the same refusal as validate's, at the writer too: a change that reaches apply by any other path is refused alike (Fable)
     const background = headlessOffMac(change, this.o.ownerHost ?? ownerHost(), await this.tickAlive())
     if (background) return { ok: false, code: 'schedule_invalid', message: background }
@@ -556,7 +579,10 @@ export class ChronosAdapter implements SchedulerAdapter {
       return { ok: false, code: 'schedule_conflict', message: 'The job changed after this change was drawn.' }
     change = based.change
     this.invalidate()
-    const a = await this.call('apply', ['apply'], { change, expected_etag: expectedEtag })
+    const a = await this.call('apply', ['apply'], {
+      change: this.inZone(change, onceZone),
+      expected_etag: expectedEtag,
+    })
     this.invalidate()
     const e = errOf(a)
     if (e) {
@@ -672,8 +698,9 @@ export class ChronosAdapter implements SchedulerAdapter {
 
   // ---- runs ------------------------------------------------------------------------------------------------------
 
-  async dueForSession(): Promise<DueForSession[]> {
-    const r = await this.call('due_session', ['due', '--for', 'session'])
+  async dueForSession(current?: string): Promise<DueForSession[]> {
+    const own = current ? ['--bridge-instance', current] : []
+    const r = await this.call('due_session', ['due', '--for', 'session', ...own])
     const e = errOf(r)
     if (e) throw new AdapterError('exit', `due: ${e.code}: ${e.message}`)
     // one slot that can't be read costs that slot, not the list; it is reported until Chronos prints it readably
@@ -759,9 +786,9 @@ export class ChronosAdapter implements SchedulerAdapter {
     return this.features.includes(f)
   }
 
-  async startHeadless(id: string, a: { again: boolean }) {
+  async startHeadless(id: string, a: { again: boolean; ds?: string | undefined }) {
     this.invalidate()
-    const r = await this.call('start', ['start', id], { again: a.again })
+    const r = await this.call('start', ['start', id], { again: a.again, ...(a.ds ? { ds: a.ds } : {}) })
     this.invalidate()
     const e = errOf(r)
     if (e)

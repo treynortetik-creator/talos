@@ -71,6 +71,12 @@ export function resolveWhen(when: unknown, c: Clocks): { ok: true; when: unknown
   return { ok: true, when: { ...w, at: wallOf(asked.ms, c.zone) } }
 }
 
+/** Did the agent give the one-time `at` with an offset? Then it named a moment, and the job stays at it when the Mac changes zone. */
+export const namesMoment = (when: unknown): boolean => {
+  const w = when as { type?: unknown; at?: unknown } | null | undefined
+  return w?.type === 'once' && typeof w.at === 'string' && HAS_OFFSET.test(w.at.trim())
+}
+
 /** What the agent is told with its card: which zone the job's times are in, what the time is there now, and if the job is off. */
 export function whenNote(when: When, now: number, zone: string, on: boolean): string {
   const clock = `the scheduler's zone is ${zone}, where it is now ${clockOf(now, zone)}`
@@ -148,10 +154,16 @@ export function onceTooLate(run: OnceRun | undefined, now: number, zone: string)
   return Boolean(run?.on) && now >= firesAt((run as OnceRun).at, zone) + (run as OnceRun).catchupMin * 60_000
 }
 
-/** What a saved one-time job does when its time has just passed (the scheduler still starts it, late). '' when that is not so. */
-export function lateStart(run: OnceRun | undefined, saved: ScheduleT, pausedAll: boolean, zone: string): string {
+/** What a saved one-time job does when its time has just passed (the scheduler still starts it, late). '' when that is not so. `at` is read in `atZone`, and all is said on the clock of `zone`. */
+export function lateStart(
+  run: OnceRun | undefined,
+  saved: ScheduleT,
+  pausedAll: boolean,
+  zone: string,
+  atZone = zone,
+): string {
   if (!run?.on || (saved.today !== 'waiting' && saved.today !== 'running')) return ''
-  const passed = ` Its time, ${shortWhen(new Date(firesAt(run.at, zone)).toISOString(), zone)}, has passed`
+  const passed = ` Its time, ${shortWhen(new Date(firesAt(run.at, atZone)).toISOString(), zone)}, has passed`
   if (!saved.paused && !pausedAll) return `${passed}, so it runs now.`
   const until = saved.window_ends ? ` before ${shortWhen(saved.window_ends, zone)}` : ''
   return `${passed} and it is paused: it runs only if you resume it${until}.`

@@ -957,7 +957,10 @@ export class WorkerManager {
     status.applyHold(w, r, new Date(nowMs).toISOString(), () => this.publish())
     const wasHeld = w.heldFor ?? null
     if (r.looked && wasHeld && !r.delivered && !r.state.pending) this.notices.heldAtDrop(w.id, w.notes, wasHeld)
-    else if (r.looked) this.notices.heldPointer(w.id, w.notes, r.held, r.state.leftover)
+    else if (r.looked) {
+      const quiet = r.held === 'enter_uncertain' && r.state.enterUncertain === 'line_still_in_box'
+      this.notices.heldPointer(w.id, w.notes, quiet ? null : r.held, r.state.leftover)
+    }
     if (r.looked && r.held !== wasHeld) {
       w.heldFor = r.held
       if (r.held) {

@@ -23,8 +23,17 @@ extension WorkerManager {
       f = r.file
     }
     let deafRuns = takeSavedDeafRuns()
+    let serverRuns = options.sdkOnly && TmuxServerCheck.runs(socket: options.socket)
     for (id, e) in f.threads {
+      // Without tmux a previous pane cannot be asked. While a tmux server of ours still runs it may be alive: its record is kept as it is
+      // for the next launch, and no second copy starts. With no server (the Mac restarted, say) the pane is gone (`adoptOne`).
+      if options.sdkOnly, !WorkersFile.restingStates.contains(e.state) || e.pane_pid > 0, serverRuns {
+        guard let data = try? JSONEncoder().encode(e) else { freezeOnUnreadableFile(); return false }
+        unreadableKept[id] = String(decoding: data, as: UTF8.self)
+        continue
+      }
       var r = Runtime(entry: e)
+      if options.sdkOnly { r.entry.pane_pid = 0 }
       r.restoreOwed()
       r.restartTimes = e.restarts.compactMap(ISOTime.parse)
       r.adoptPending = !WorkersFile.restingStates.contains(e.state)
@@ -55,6 +64,7 @@ extension WorkerManager {
       rt[id]?.deaf.watch = DeafWatch()
       dirty = true
     }
+    if options.sdkOnly { return notRunning() }  // `adopt` found no tmux server of ours
     let session = run(tmux(id).hasSession())
     guard session.ok else {
       if goneForSure(session, group: e.pane_pid) { notRunning() }

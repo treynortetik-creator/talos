@@ -55,7 +55,7 @@ is not indexed. It is refreshed by:
    Turn it off with `python3 scripts/talos-jobs.py disable talos-memory-index` if the other two are
    enough for you.
 
-A note you just wrote is in the lexical results immediately and in the semantic index at the next refresh.
+A note you just wrote is in the lexical results immediately. The next search outside a scheduled run starts a refresh for it (at most one every two minutes).
 Force one now: `~/.local/share/talos/venv/bin/python scripts/memory/mem_index.py`. `--full` wipes the index and rebuilds it, which is the only way to
 change the embedding model.
 
@@ -65,7 +65,7 @@ change the embedding model.
 
 | Line | Meaning |
 |---|---|
-| `semantic: live` | both arms ran |
+| `semantic: live` | both arms ran; `2 notes new or changed since the last index; the changed parts are found by words only` behind it: the output names up to five |
 | `semantic: NOT HERE YET` | a new agent: it is set up by itself soon; lexical until then, nothing to do |
 | `semantic: NOT INSTALLED` | no venv: lexical only (run `bash scripts/memory/setup.sh`) |
 | `semantic: NO INDEX` | venv present, index missing or empty: run `mem_index.py` |

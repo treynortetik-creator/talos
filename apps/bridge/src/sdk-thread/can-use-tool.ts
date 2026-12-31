@@ -226,7 +226,7 @@ const asksToSwitch = (toolUseID: string, input: Record<string, unknown>): boolea
   (input.metadata as { source?: unknown } | undefined)?.source === 'refusal_fallback_preference'
 
 /** What a call that reads a thread may hold: with anything else in it (`older` too), the owner is asked. */
-const READ_INPUTS = new Set(['thread_id', 'limit', 'before'])
+const READ_INPUTS = new Set(['thread_id', 'limit', 'before', 'short', 'message'])
 /**
  * A look at the thread's own messages and nothing else; the tool gives only those since the project's first message (tools/threads.ts). No allow rule
  * can say this: a rule names the tool, not the thread, and the tool also reads threads the owner linked. A call that something else stopped (an ask rule, a check of Claude Code's) is still the owner's to decide.

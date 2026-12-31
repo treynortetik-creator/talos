@@ -173,7 +173,7 @@ describe('worker tool scope', () => {
       const all = text(await h.bridge.callTool('schedules_list', {}))
       for (const id of ['trip-digest', 'garden-water', 'main-brief']) expect(all).toContain(id)
       // one job in full: its own yes, another thread's the same words as a job that does not exist
-      expect(text(await trip.callTool('schedules_list', { id: 'trip-digest' }))).toContain(
+      expect(text(await trip.callTool('schedules_list', { id: 'trip-digest', full: true }))).toContain(
         'Summarise yesterday and post it.',
       )
       const other = await trip.callTool('schedules_list', { id: 'garden-water' })

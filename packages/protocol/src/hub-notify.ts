@@ -25,6 +25,7 @@ export const HubNotify = z.looseObject({
  */
 export const HubTurnEnd = z.looseObject({
   t: z.literal('turn_end'),
+  background_agents: z.number().int().min(0).max(1000).optional(),
   id: z.string().min(1).max(64),
   thread_id: ThreadId,
   pid: z.number().int().positive(),

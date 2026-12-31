@@ -43,7 +43,9 @@ export function createOutboxEnqueue(c: SocketCtx) {
     // Written before it joins the in-memory queue: a frame that is not saved must not be sent later by a flush, or the
     // owner (told "couldn't send") would retry and the agent would get it twice.
     try {
-      await storage.put('outbox', entry.id, entry)
+      const draft = send.draft?.()
+      await storage.put('outbox', entry.id, entry, draft)
+      draft?.done()
     } catch (e) {
       // A reconnect read the row back, so it was saved and may be sent already.
       if (send.queued && c.epoch === began) return entry
@@ -123,6 +125,7 @@ export function createOutboxEnqueue(c: SocketCtx) {
     clientMsgId: string,
     fields: Record<string, unknown>,
     files?: WaitingFiles,
+    draft?: NewSend['draft'],
   ): Promise<SendResult> {
     const began = c.epoch
     // From the click until the row is in the queue (signing and saving can take seconds on a busy machine) no reload may
@@ -133,6 +136,7 @@ export function createOutboxEnqueue(c: SocketCtx) {
     // Known before its row can be seen, so whichever flush pass writes it reports to this send.
     const send: NewSend = { queued: false, written: false, retried: false }
     if (files) send.files = files
+    if (draft) send.draft = draft
     c.newSends.set(clientMsgId, send)
     try {
       await signAndStore(kind, threadId, clientMsgId, fields, order, send)

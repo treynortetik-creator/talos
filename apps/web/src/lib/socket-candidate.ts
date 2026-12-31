@@ -7,12 +7,14 @@ import {
   newUlid,
   QUIET_LINES_FEATURE,
   REPLY_PARTIAL_FEATURE,
+  REPLY_PIECES_FEATURE,
   SECRET_CARD_FEATURE,
   SESSION_LISTS_HELD_FEATURE,
   SESSION_THREAD_COMMANDS_FEATURE,
   THREAD_SLEEP_FEATURE,
   WIDE_FEATURES_FEATURE,
 } from '@talos-app/protocol'
+import { openThreads } from '../features/threads/liveReply.ts'
 import { HttpsSocket } from './https-socket.ts'
 import { releaseAllAcks } from './reloadHold.ts'
 import {
@@ -72,8 +74,13 @@ export function forgetCandidate(c: SocketCtx) {
   c.cand = null
 }
 
+/** The open conversations as `sock` tells them. Over HTTPS none: each faster update of a reply could cost a request of its own. */
+export const openOn = (sock: WebSocket): string[] => (sock instanceof HttpsSocket ? [] : openThreads())
+
 /** The first frame on a new socket, current or candidate. */
 export function sendHello(c: SocketCtx, sock: WebSocket) {
+  const open = openOn(sock)
+  c.toldOpen.set(sock, open.join())
   sock.send(
     JSON.stringify({
       v: 1,
@@ -85,6 +92,7 @@ export function sendHello(c: SocketCtx, sock: WebSocket) {
       last_seq: c.store.getState().lastSeq,
       seq_run: c.store.getState().seqRun,
       visible: c.isVisible(),
+      ...(open.length ? { open } : {}),
       // this build reads a features list of up to FEATURES_MAX: the relay then sends the bridge's whole list; and it draws a pairing code
       // (CardCodeSheet), so the relay may send this socket a `card.code` after its own tap
       client: {
@@ -98,6 +106,7 @@ export function sendHello(c: SocketCtx, sock: WebSocket) {
           SESSION_THREAD_COMMANDS_FEATURE,
           SESSION_LISTS_HELD_FEATURE, // keeps a thread's `/` list for LISTS_HELD_FRESH_MS: the relay sends an unchanged one now and then
           REPLY_PARTIAL_FEATURE, // may be sent `reply.partial` (the reply as it is written) while this page is on screen
+          REPLY_PIECES_FEATURE, // and only what was added to it
           SECRET_CARD_FEATURE, // draws the private card's hidden field and may send `secret.give` / `secret.keys`
           CATCHUP_SNAPSHOT_FEATURE, // takes one snapshot after a long absence (socket-catchup-snapshot.ts)
           // may be asked for a 5 s ping: a late tick is not silence here (socket-connection.ts startPing). Over HTTPS each ping is a

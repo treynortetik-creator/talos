@@ -1,5 +1,5 @@
 // Phone chrome mounted once in the shell: the left menu (every thread, schedules, settings), the session
-// drawer on the right, and the edge swipes that open them. Renders nothing at tablet width and up.
+// drawer on the right, and the edge swipes that open them.
 
 import { ownValue, type ThreadT } from '@talos-app/protocol'
 import { Archive } from 'lucide-react'
@@ -31,8 +31,7 @@ import { useBell } from '../bell/useBell.ts'
 import { useBrowserViewListed } from '../browser/listed.ts'
 import { noteChat } from '../bugreport/fromChat.ts'
 import { useSchedulesDot } from '../schedules/sync.ts'
-import { type ParkedListSearch, useListSearchReturn } from '../search/listSearch.ts'
-import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
+import { useListSearchReturn } from '../search/listSearch.ts'
 import { useTermViewListed } from '../terminal/openTerminal.ts'
 import { AgentMark } from '../thread-sessions/AgentMark.tsx'
 import { type MoreItem, MoreMenu } from '../threads/MoreMenu.tsx'
@@ -43,13 +42,14 @@ import { QuietGroup } from '../threads/QuietGroup.tsx'
 import { splitQuiet, useQuietThreadIds } from '../threads/quietThreads.ts'
 import { StatusWord } from '../threads/StatusPill.tsx'
 import { SUB_TOGGLE_PAD, SubThreadToggle } from '../threads/SubThreadToggle.tsx'
+import { useSidebarCollapsed } from '../threads/sidebarPref.ts'
 import { splitProjectGroups } from '../threads/splitProjects.ts'
 import { groupSubThreads, rolledUpUnread, type ThreadGroup, useOpenSubThreads } from '../threads/subThreads.ts'
 import { ThreadFileDrop } from '../threads/ThreadFileDrop.tsx'
 import { ThreadRowWithSettings } from '../threads/ThreadMoreButton.tsx'
 import { ThreadName } from '../threads/ThreadName.tsx'
 import { ThreadRowMenu } from '../threads/ThreadRowMenu.tsx'
-import { ThreadSearchResults, ThreadTools, useThreadSearch } from '../threads/ThreadSearch.tsx'
+import { type ThreadSearch, ThreadSearchResults, ThreadTools } from '../threads/ThreadSearch.tsx'
 import { useAgentName, useVisibleThreads } from '../threads/useThreads.ts'
 import { atWork, useWorkingThreads, WorkingIcon } from '../threads/workingThreads.tsx'
 import { attachEdgeSwipe } from './edgeSwipe.ts'
@@ -84,12 +84,13 @@ export function keepOnOpenerTap(e: Event) {
   if ((e.target as Element | null)?.closest?.('[data-phone-opener]')) e.preventDefault()
 }
 
-export function PhoneChrome() {
-  const phone = useMediaQuery(PHONE_QUERY)
+export function PhoneChrome({ phone, search }: { phone: boolean; search: ThreadSearch }) {
+  const collapsed = useSidebarCollapsed()
   const { pathname } = useLocation()
   const threadId = usePhonePanel((s) => s.thread) ?? undefined
   const open = usePhonePanel((s) => s.open)
   const set = usePhonePanel((s) => s.set)
+  const bellOpen = useBellStore((s) => s.open === 'phone')
   const [sessionSeen, setSessionSeen] = useState(false)
   const nav = useNavigate()
   const thread = useTalos((s) => s.threads.find((t) => t.id === threadId))
@@ -114,28 +115,29 @@ export function PhoneChrome() {
     })
   }, [phone, threadId, set])
 
-  // Leaving the screen closes the panel; so does resizing up to a tablet.
+  // Leaving the screen closes the panel. Rotating to a wide sidebar leaves the menu open for the return trip.
   useEffect(() => noteChat(pathname), [pathname])
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pathname is the trigger
   useEffect(() => {
     const s = usePhonePanel.getState()
     if (s.open && s.path !== pathname) set(null)
     setBellOpen(null)
   }, [pathname, set])
+  const previous = useRef({ phone, open })
   useEffect(() => {
-    if (!phone) set(null)
+    const was = previous.current
+    previous.current = { phone, open }
+    if (!phone && open === 'session') set(null)
+    if (phone && !was.phone && search.searching) set('menu')
+    else if ((was.phone || collapsed) && was.open === 'menu' && open !== 'menu') search.stop()
+  }, [phone, open, collapsed, search.searching, search.stop, set])
+  useEffect(() => {
     if (useBellStore.getState().open === (phone ? 'side' : 'phone')) setBellOpen(null)
-  }, [phone, set])
-  // Back from a search hit reopens the menu on its results (after the effect above, which closes a panel left open). The
-  // number remounts a menu that is still sliding out.
-  const [returned, setReturned] = useState<{ search: ParkedListSearch | null; n: number }>({ search: null, n: 0 })
-  useListSearchReturn(phone, (search) => {
-    setReturned((r) => ({ search, n: r.n + 1 }))
+  }, [phone])
+  // Back from a search hit reopens the menu on its results.
+  useListSearchReturn(phone, (parked) => {
+    search.start(parked)
     set('menu')
   })
-  useEffect(() => {
-    if (open !== 'menu') setReturned((r) => (r.search === null ? r : { ...r, search: null }))
-  }, [open])
   useEffect(() => {
     if (open === 'session') setSessionSeen(true)
   }, [open])
@@ -143,10 +145,11 @@ export function PhoneChrome() {
   const onMenu = (o: boolean) => {
     closeFrom('menu', o)
     // closing the menu on the results it came back with closes that search
-    if (!o && returned.search) returned.search.run.ended = true
+    if (!o && search.searching) search.close()
   }
 
-  if (!phone) return null
+  // A folded sidebar has no search box. Keep the drawer, and the bell's panel opened from it, until it is dismissed.
+  if (!phone && !(collapsed && (open === 'menu' || bellOpen))) return null
   return (
     <>
       <Sheet open={open === 'menu'} onOpenChange={onMenu}>
@@ -169,8 +172,7 @@ export function PhoneChrome() {
           className="frieze drawer-anim border-chrome-line bg-chrome p-0 pt-[env(safe-area-inset-top)] text-on-chrome has-data-[testid=thread-manage]:w-[min(88vw,22rem)]"
         >
           <MenuBody
-            key={returned.n}
-            initialSearch={returned.search}
+            search={search}
             onClose={() => set(null)}
             onEditThread={(t) => {
               set(null)
@@ -210,12 +212,11 @@ function SessionStatus({ threadId }: { threadId: string }) {
 }
 
 function MenuBody({
-  initialSearch,
+  search,
   onClose,
   onEditThread,
 }: {
-  /** The search to open on, after Back from one of its hits. */
-  initialSearch: ParkedListSearch | null
+  search: ThreadSearch
   onClose: () => void
   onEditThread: (t: ThreadT) => void
 }) {
@@ -225,7 +226,6 @@ function MenuBody({
   const agent = useAgentName()
   const threads = useVisibleThreads()
   const unread = useTalos((s) => s.unread)
-  const search = useThreadSearch(initialSearch)
   const [managing, setManaging] = useState(false)
   const openSubs = useOpenSubThreads()
   const quietIds = useQuietThreadIds()

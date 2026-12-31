@@ -1,7 +1,7 @@
 // The bridge builds the name index itself from the memory roots set in Talos (issue 2057): no kit hook, no kit folder layout.
 import { describe, expect, test } from 'bun:test'
 import { judgeNote } from '../src/memory/note-privacy.ts'
-import { lookupNotes } from '../src/memory/reflex.ts'
+import { lookupNotes, refreshIndex } from '../src/memory/reflex.ts'
 import { memoryIndexFixture } from './memory-index-fixture.ts'
 
 const setup = memoryIndexFixture()
@@ -21,6 +21,7 @@ describe('the bridge builds the index itself', () => {
       },
       [{ id: 'w', path: 'wiki' }],
     )
+    refreshIndex(s.ctx)
     expect(paths(s.ctx, 'Ask Sam Ortega')).toEqual([])
     expect(paths(s.ctx, 'Ask Ada Quill')).toEqual(['people/ada-quill.md'])
   })

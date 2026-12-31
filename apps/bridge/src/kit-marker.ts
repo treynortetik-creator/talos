@@ -1,6 +1,6 @@
 // Whether the root ./install.sh has put the Talos kit into an agent folder. The bridge's own install
 // (apps/bridge/scripts/install.sh) writes only .mcp.json, so a folder can have the bridge and none of Talos. A plain Claude
-// Code folder is still a supported choice (SETUP.md step 3, `talos-app adopt`): `start --no-kit` and adopt record it in the
+// Code folder is still a supported choice (docs/SETUP.md "Connect your Mac", `talos-app adopt`): `start --no-kit` and adopt record it in the
 // bridge home, never in the folder (adopt promises to change only .mcp.json and the app hooks there).
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'

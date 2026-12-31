@@ -3,7 +3,7 @@ import type { MainStopReason } from '@talos-app/protocol'
 import { MAIN_ERROR_LINE, type UsageLimitHit, wakesFor } from '../router/stop-reason-words.ts'
 import type { SdkMessage } from '../sdk-thread/port.ts'
 import { retrySignal } from '../sdk-thread/request-watch.ts'
-import { keepMainReset } from '../wake-me/limit-reset.ts'
+import { keepMainReset, mainResetKept } from '../wake-me/limit-reset.ts'
 import type { MainStateExtras } from './main-state.ts'
 
 /** How often the cut-turn marker is written again while a turn streams (well inside the five-minute continuation window). */ export const MARKER_REFRESH_MS = 60_000
@@ -64,9 +64,12 @@ export class MainOwnWaits {
     this.kept = true
     return this.setSignIn(false) || !before || before.resets_at !== this.limit.resets_at
   }
-  /** The last thing known is that Claude does not answer Main: the plan's limit is reached, or it is signed out. */
-  get waiting(): boolean {
-    return this.limit !== undefined || this.signIn
+  /**
+   * The last thing known is that Claude does not answer Main: the plan's limit is reached, or it is signed out. A new child clears what is
+   * known here, so what outlives a restart counts too: the kept reset, and `signInNeeded` (main-sign-in-need.ts).
+   */
+  waiting(signInNeeded = false): boolean {
+    return signInNeeded || this.limit !== undefined || this.signIn || (!!this.home && mainResetKept(this.home))
   }
   passed(nowMs: number): boolean {
     if (this.limit?.resets_at === undefined || Date.parse(this.limit.resets_at) > nowMs) return false

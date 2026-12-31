@@ -2,7 +2,6 @@
 // has them, and each start's plan, built by worker-spec.ts and checked by its validateSpec against what the supervisor itself
 // knows (Trusted): the Talos home, Main's ceiling read now, the claude it resolved, and the folder it checked on its own. A thread
 // with an MCP allow list (session_opts.mcp_allow) gets its plan from worker-mcp.ts, written before the launch (P3d3, part 7).
-import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import {
@@ -28,14 +27,15 @@ import { effectiveRuntime, readSdkDefault } from '../sdk-thread/default-runtime.
 import { workerDir } from '../worker/files.ts'
 import {
   FIX,
-  folderNarrowingRules,
   PROJECT_CHECK_FILE,
   projectCheckText,
+  type SettingsFolder,
   sessionSettingsFolders,
   sessionSettingsProblem,
   writeProjectCheck,
 } from '../worker/project-settings.ts'
 import { folderChain, sessionFilesProblem } from '../worker/session-files.ts'
+import { type KnownFolders, knownFolders } from './folder-record.ts'
 import { claimLeftOut, claimOnce, mcpLeftOutLine } from './launch-notes.ts'
 import { INSTRUCTIONS_ENTRY, instructionsDigest, type LaunchSpecInputs, launchSpecHash } from './launch-spec.ts'
 import { writeLockedMcp } from './locked-mcp.ts'
@@ -62,7 +62,6 @@ import {
   writeWorkerMcp,
 } from './worker-mcp.ts'
 import {
-  absolutize,
   agentScriptDenyRules,
   type CeilingAxis,
   FOLDER_NOT_NAMEABLE,
@@ -416,22 +415,26 @@ export function mainSettingsRefusal(i: PlannerInputs, threadId: string, read: Ma
 /**
  * The deny and ask rules of a sub-thread's parent folder (its own project settings and its repo roots'), made absolute where they
  * were written: carried into a sub-thread that keeps its own folder outside the parent's, so the parent's fence (a lead's
- * privacy rules) still holds there. A rule that cannot be read refuses the start, as the folder's own do.
+ * privacy rules) still holds there, with what earlier starts knew of that folder (folder-record.ts). A rule that cannot be read refuses
+ * the start when no earlier one recorded it, as the folder's own do.
  */
 function parentFolderRules(
   parentCwd: string,
-  agentDir: string,
-): { deny: string[]; ask: string[] } | { refused: string; rule: boolean } {
-  const pf = sessionSettingsFolders(realOrNull(parentCwd) ?? parentCwd, agentDir)
+  parentId: string | null,
+  i: PlannerInputs,
+): Omit<KnownFolders, 'save' | 'own'> | { refused: string; rule: boolean } {
+  const parent = realOrNull(parentCwd) ?? parentCwd
+  const pf = sessionSettingsFolders(parent, i.agentDir)
   if ('problem' in pf)
     return { refused: `sub-thread folder: the parent's project settings: ${pf.problem}`, rule: false }
-  const pr = folderNarrowingRules(pf.folders, absolutize)
+  const known = knownFolders(i.talosHome, parentId, parent, parentCwd, pf.folders, i.audit)
+  const pr = known.own
   if (pr.refused)
     return {
       refused: `the parent thread folder's permission rule cannot be carried over: ${pr.refused}; ${FIX}`,
       rule: true,
     }
-  return { deny: pr.deny, ask: pr.ask }
+  return { deny: [...pr.deny, ...known.deny], ask: [...pr.ask, ...known.ask], folders: known.folders }
 }
 
 /**
@@ -596,14 +599,19 @@ export function workerPlanner(given: PlannerInputs) {
       return refuse(`the agent folder: ${why}`)
     }
     const settingsWarning = isAgentFolder ? null : (filesWhy ?? settingsWhy)
-    const narrowing = isAgentFolder ? { deny: [], ask: [], refused: null } : folderNarrowingRules(loaded, absolutize)
-    // a deny or ask rule of the folder's that cannot be read is never dropped (that would widen what the session may do)
+    // with the roots an earlier start found and the `.git` there no longer names: their rules hold on
+    const known = knownFolders(i.talosHome, p.thread.id, folder, p.thread.cwd, loaded, audit)
+    const narrowing = isAgentFolder ? { deny: [], ask: [], refused: null } : known.own
+    // a deny or ask rule of the folder's that cannot be read is never dropped (that would widen what the session may do): the last
+    // good rules an earlier start recorded hold, and with none recorded the start is refused
     if (narrowing.refused) {
       audit?.('worker_folder_rule_refused', { thread: p.thread.id, why: narrowing.refused })
       return refuse(`the thread folder's permission rule cannot be carried over: ${narrowing.refused}; ${FIX}`)
     }
     const parentRules =
-      ownOutside && parentCwd !== null ? parentFolderRules(parentCwd, i.agentDir) : { deny: [], ask: [] }
+      ownOutside && parentCwd !== null
+        ? parentFolderRules(parentCwd, p.thread.sub?.parentId ?? null, i)
+        : { deny: [], ask: [], folders: [] }
     if ('refused' in parentRules) {
       if (parentRules.rule) audit?.('worker_folder_rule_refused', { thread: p.thread.id, why: parentRules.refused })
       return refuse(parentRules.refused)
@@ -635,10 +643,13 @@ export function workerPlanner(given: PlannerInputs) {
       }
     }
     const stateFolder = isAgentFolder ? null : folder
+    const carried = [...loaded, ...known.folders, ...parentRules.folders]
     // a project keeps its state file in its own folder (.talos-threads), never in the agent's
-    const where = project
-      ? { sharedOk: hookSharedState(hook.state), stateFence: folder }
-      : stateWhere(i, p.thread.id, hook.state, stateFolder, loaded, ownOutside && parentCwd, audit)
+    const placedBy = (folders: SettingsFolder[]) =>
+      stateWhere(i, p.thread.id, hook.state, stateFolder, folders, ownOutside && parentCwd, audit)
+    let where = project ? { sharedOk: hookSharedState(hook.state), stateFence: folder } : placedBy(carried)
+    // a root only an earlier start knew never refuses this one
+    if ('refused' in where && carried.length > loaded.length) where = placedBy(loaded)
     if ('refused' in where) return refuse(where.refused)
     const { sharedOk, stateFence } = where
     const sw = startSwitches(i, p.thread.id, folder, p.dry === true)
@@ -676,7 +687,11 @@ export function workerPlanner(given: PlannerInputs) {
       p.thread.memory === false || project ? { autoMemoryEnabled: false } : workerMemory(i, read, p.thread.id)
     const permissionFlag = main.permissionArgs.find((a) => PERMISSION_FLAGS.test(a)) ?? null
     try {
-      const sessionRules = sessionSettingsRules(i, read, [...fences, ...chain], !sw.threadFence)
+      const knownChain = folderChain(
+        folder,
+        known.folders.map((l) => l.folder),
+      )
+      const sessionRules = sessionSettingsRules(i, read, [...fences, ...chain, ...knownChain], !sw.threadFence)
       const inputs: WorkerInputs = {
         threadFence: sw.threadFence,
         threadId: p.thread.id,
@@ -715,8 +730,10 @@ export function workerPlanner(given: PlannerInputs) {
         userHome: i.userHome,
         // no file-tool edit of a settings file any session loads: every fenced folder's, ~/.claude and Main's config folder
         // outside the agent folder its own deny and ask rules, copied in (they only narrow); with the thread fence off, agents, skills and the like ask by card
-        settingsAsk: [...new Set([...parentRules.ask, ...narrowing.ask, ...sessionRules.ask])],
-        settingsDeny: [...new Set([...closed.deny, ...parentRules.deny, ...narrowing.deny, ...sessionRules.deny])],
+        settingsAsk: [...new Set([...parentRules.ask, ...narrowing.ask, ...known.ask, ...sessionRules.ask])],
+        settingsDeny: [
+          ...new Set([...closed.deny, ...parentRules.deny, ...narrowing.deny, ...known.deny, ...sessionRules.deny]),
+        ],
         osSandbox: sw.osSandbox,
         autoContinueAtLimit: sw.autoContinueAtLimit,
         // the thread's stored Always allow rules, read now: a rule removed since the last start is not in this file
@@ -754,14 +771,13 @@ export function workerPlanner(given: PlannerInputs) {
       }
       // the folder the bridge checks again at every permission request (in the fenced Talos home, out of the session's reach)
       const check = { v: 1 as const, folders: loaded, sources }
-      if (!p.dry) writeProjectCheck(i.talosHome, p.thread.id, check)
+      if (!p.dry) {
+        known.save() // before the check is replaced: from an older Talos that is the only record there is
+        writeProjectCheck(i.talosHome, p.thread.id, check)
+      }
       let systemPrompt: string | null = null
-      // the instruction files' markers carry a random token (a file cannot fake its end); the spec hashes the text with it
-      // replaced by a fixed word, so the same files are the same spec at every start (Fable R1-1)
-      const promptToken = randomBytes(9).toString('hex')
       // outside the agent folder: the preamble and the thread's instruction files (Claude Code loads none of them there)
-      if (!isAgentFolder)
-        systemPrompt = threadSystemPrompt(i, p, folder, loaded, promptToken, sharedOk, stateFence, lock !== null)
+      if (!isAgentFolder) systemPrompt = threadSystemPrompt(i, p, folder, loaded, sharedOk, stateFence, lock !== null)
       const rules = isAgentFolder ? null : threadRules(i.agentDir, p.thread.id)
       const argv = [spec.program, ...spec.args]
       // servers the lock left out of the file: audited, and told once per run per set (as Main's are), with a list or without
@@ -812,7 +828,6 @@ export function workerPlanner(given: PlannerInputs) {
               spec,
               check,
               systemPrompt,
-              promptToken,
               mcp,
               isAgentFolder,
               hook,
@@ -845,7 +860,6 @@ function specFiles(
     spec: { settingsJSON: string }
     check: Parameters<typeof projectCheckText>[0]
     systemPrompt: string | null
-    promptToken: string
     mcp: WorkerMcpPlan | null
     isAgentFolder: boolean
     hook: HookPlace
@@ -856,8 +870,7 @@ function specFiles(
   return {
     'settings.json': o.spec.settingsJSON,
     [PROJECT_CHECK_FILE]: projectCheckText(o.check),
-    // the instruction files' random token replaced by a fixed word: the same files are the same spec (Fable R1-1)
-    [INSTRUCTIONS_ENTRY]: o.systemPrompt === null ? null : o.systemPrompt.replaceAll(o.promptToken, 'TOKEN'),
+    [INSTRUCTIONS_ENTRY]: o.systemPrompt,
     // the agent folder's talos-app entry, which a session there loads itself (no file written for it) (Fable R1-3)
     'agent-mcp.json': !o.mcp && o.isAgentFolder ? talosMcpText(i.agentDir) : null,
     // the launch config's env, which arrives folded into the login environment and so is never in `env` (Fable R1-3)

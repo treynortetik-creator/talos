@@ -11,6 +11,6 @@ public enum LocalChatBanner {
 
 /// The strip above the same window while Claude is signed out: a message sent now gets no answer, and the button is the way out of that.
 public enum LocalChatSignIn {
-  public static let message = "Claude is signed out, so your agent can't answer."
+  public static let message = "Your agent can’t access Claude, so it can’t answer."
   public static let buttonTitle = MacWords.signInToClaude
 }

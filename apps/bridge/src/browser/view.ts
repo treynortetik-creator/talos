@@ -89,10 +89,12 @@ export type BrowserDeps = {
   deviceOk?(deviceId: string): boolean
   /** Ends what keeps the browser running, when the bridge stops. */
   dispose?(): Promise<void>
-  /** Closes the browser until `wake` or its own time runs out; false: it cannot be closed. */
+  /** Closes the browser until the next request. */
   rest?(): Promise<boolean>
-  /** Starts a browser `rest` closed; true when it was closed by it. */
-  wake?(): boolean
+  wake?(): void
+  idle?(): void
+  /** A tool call of this thread's session, or of Main's (empty): that agent may still need its open pages. */
+  usedBy?(thread: string): void
 }
 
 type Tab = { url: string; title: string }
@@ -203,6 +205,9 @@ export class BrowserService {
   /** Views whose page left before their open was handled (see TermService.gone). */
   private gone = new Map<string, number>()
   private stopped = false
+  private closing: Promise<boolean> | null = null
+  private rested = false
+  private users = 0
   /** Views waiting for the browser to come up after an install. */
   private upWaiters: Array<(up: boolean) => void> = []
   private lastDeviceCheck = Number.NEGATIVE_INFINITY
@@ -220,8 +225,6 @@ export class BrowserService {
     deviceId: string,
   ): Promise<void> {
     const viewId = frame.view_id
-    // closed to free memory (`rest`): the owner wants it now, so it is started again before anything is judged
-    if (!this.stopped && this.d.wake?.()) await this.chromeUp()
     if (this.stopped) return void this.sendClosed(viewId, 'ended')
     const left = this.gone.get(viewId)
     if (left !== undefined && this.d.clock.now() - left <= BROWSER_OPEN_MAX_AGE_MS)
@@ -235,11 +238,7 @@ export class BrowserService {
     // a view whose owner has closed it is leaving: it does not hold a place against the limit
     if ([...this.views.values()].filter((v) => !v.closing).length >= BROWSER_MAX_OPEN)
       return void this.sendClosed(viewId, 'refused')
-    const down = !this.d.chrome.reachable
-    const mb = this.installableMb()
-    if (down && !(frame.install === true && mb !== null))
-      return void this.sendClosed(viewId, 'refused', this.whyDown(), mb ?? undefined)
-    // counted before the first await: two opens at once must not both pass the limit
+    // Reserve the view before waiting for Chrome so a close or revoke can still reach it.
     const view: View = {
       viewId,
       deviceId,
@@ -279,16 +278,26 @@ export class BrowserService {
       tabsSaid: '',
     }
     this.views.set(viewId, view)
-    if (down) {
+    // a browser that is starting, or up and wedged, must not outlast the relay's own limit
+    const answerInTime = () => {
+      view.answer = this.d.clock.setTimeout(() => {
+        this.d.log.warn('the browser did not answer in time; view refused', { view_id: viewId })
+        this.closeView(view, 'refused', true, this.d.chrome.reachable ? undefined : this.whyDown())
+      }, BROWSER_ANSWER_MS)
+    }
+    answerInTime()
+    if (this.d.wake && (!this.d.chrome.reachable || this.closing)) await this.ready()
+    if (view.closed || view.closing) return
+    if (!this.d.chrome.reachable) {
+      this.answered(view)
+      const mb = this.installableMb()
+      if (frame.install !== true || mb === null)
+        return void this.closeView(view, 'refused', true, this.whyDown(), mb ?? undefined)
       const failed = await this.installFor(view)
       if (view.closed) return void this.release()
       if (failed) return void this.closeView(view, 'refused', true, failed.reason, failed.mb)
+      answerInTime()
     }
-    // a browser that is up and wedged answers each command only at its own limit, and there are several
-    view.answer = this.d.clock.setTimeout(() => {
-      this.d.log.warn('the browser did not answer in time; view refused', { view_id: viewId })
-      this.closeView(view, 'refused', true)
-    }, BROWSER_ANSWER_MS)
     try {
       await this.connect()
       if (view.closed) return void this.release()
@@ -517,16 +526,53 @@ export class BrowserService {
     })
   }
 
-  /** Closes the browser for a while to free memory. False, and nothing closed, while a view of it is open. */
-  async rest(): Promise<boolean> {
-    if (this.views.size > 0 || !this.d.rest) return false
-    this.release()
-    return this.d.rest()
+  /** A request racing a rest waits for Chrome to finish saving the profile before restarting it. */
+  private async ready(): Promise<boolean> {
+    if (this.closing) await this.closing
+    if (this.stopped) return false
+    this.rested = false
+    this.d.wake?.()
+    return this.d.chrome.notInstalled ? false : this.chromeUp()
   }
 
-  /** Work goes on (the owner wrote): a browser closed for a while is started again. */
+  /** The browser is to be up without a request. */
+  start(): void {
+    void this.ready()
+  }
+
+  /** A tool call or login import keeps Chrome up until the caller releases it, even without a viewer.
+   * `thread`: whose tool call it is (empty: Main's); none for the panel and the login import. */
+  async acquire(thread?: string): Promise<(() => void) | null> {
+    this.users++
+    if (thread !== undefined) this.d.usedBy?.(thread)
+    let held = true
+    const release = () => {
+      if (!held) return
+      held = false
+      this.users--
+      this.d.idle?.()
+    }
+    if (await this.ready().catch(() => false)) return release
+    release()
+    return null
+  }
+
+  async rest(): Promise<boolean> {
+    if (this.stopped || this.views.size || this.upWaiters.length || this.users || this.closing || !this.d.rest)
+      return false
+    this.release()
+    this.closing = this.d.rest().catch(() => false)
+    try {
+      this.rested = await this.closing
+      return this.rested
+    } finally {
+      this.closing = null
+    }
+  }
+
+  /** An update was put off. Do not start a browser that was never used. */
   wake(): void {
-    if (!this.stopped) this.d.wake?.()
+    if (this.rested) void this.ready()
   }
 
   /** The bridge is stopping: every view ends, each page is told while it still can be, and no new one opens. */
@@ -538,14 +584,29 @@ export class BrowserService {
 
   async dispose(): Promise<void> {
     this.stopAll()
+    if (this.closing) await this.closing
     await this.d.dispose?.()
   }
 
   /** A connection of its own to the browser, for one job (the caller closes it): the cookie import. */
-  openConnection(): Promise<Cdp> {
-    const url = this.d.chrome.wsUrl
-    if (!url || !this.d.chrome.reachable) return Promise.reject(new Error('The panel browser is not running.'))
-    return this.d.connect(url)
+  async openConnection(): Promise<Cdp> {
+    const done = await this.acquire()
+    if (!done) throw new Error('The panel browser is not running.')
+    try {
+      const url = this.d.chrome.wsUrl
+      if (!url || !this.d.chrome.reachable) throw new Error('The panel browser is not running.')
+      const cdp = await this.d.connect(url)
+      return {
+        ...cdp,
+        close: () => {
+          cdp.close()
+          done()
+        },
+      }
+    } catch (e) {
+      done()
+      throw e
+    }
   }
 
   // ---- the browser connection --------------------------------------------------------------------------------------
@@ -1074,6 +1135,7 @@ export class BrowserService {
     if (tell) this.sendClosed(v.viewId, why, reason, installableMb)
     this.leave(v)
     this.release()
+    if (!this.views.size) this.d.idle?.()
   }
 }
 

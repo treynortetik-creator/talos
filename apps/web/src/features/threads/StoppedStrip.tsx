@@ -60,7 +60,7 @@ export function offerStopped(
   const nothing = nothingStopped(answer)
   const text = nothing
     ? ANNOUNCE.nothingStopped
-    : answerIsOut(messages, Date.now())
+    : answerIsOut(messages, Date.now()) || answer.startsWith('Background tasks still running')
       ? stoppedAfterAnswer(answer)
       : undefined
   useStopped.setState({

@@ -9,7 +9,10 @@ import sys
 import tempfile
 import unittest
 
-HOOK = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "hooks", "channel-debt.py")
+KIT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HOOK = os.path.join(KIT, "hooks", "channel-debt.py")
+with open(os.path.join(KIT, "templates", "dot-claude", "settings.json"), encoding="utf-8") as fh:
+    CLEAR = ["sh", "-c", json.load(fh)["hooks"]["PostToolUse"][0]["hooks"][0]["command"]]      # as Claude Code runs it after a call
 REPLY = "mcp__talos-app__reply"
 
 
@@ -19,11 +22,12 @@ class Threads(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.box, True)
         for d in ("home", "agent"):
             os.mkdir(os.path.join(self.box, d))
+        os.symlink(os.path.join(KIT, "hooks"), os.path.join(self.box, "agent", "hooks"))
 
     def hook(self, role, **data):
         b = self.box
-        env = {"PATH": os.environ["PATH"], "HOME": b + "/home", "XDG_STATE_HOME": b + "/state", "CLAUDE_PROJECT_DIR": b + "/agent", "PYTHONDONTWRITEBYTECODE": "1"}
-        p = subprocess.run([sys.executable, HOOK, role], input=json.dumps(dict(data, session_id="s1")), text=True, capture_output=True, env=env, cwd=b + "/agent", timeout=30)
+        env = {"PATH": os.environ["PATH"], "HOME": b + "/home", "XDG_STATE_HOME": b + "/state", "CLAUDE_PROJECT_DIR": b + "/agent", "PYTHONDONTWRITEBYTECODE": "1", "TALOS_PYTHON": sys.executable}
+        p = subprocess.run(CLEAR if role == "clear" else [sys.executable, HOOK, role], input=json.dumps(dict(data, session_id="s1")), text=True, capture_output=True, env=env, cwd=b + "/agent", timeout=30)
         self.assertEqual(p.returncode, 0, p.stderr)
         return p.stdout
 
@@ -46,6 +50,14 @@ class Threads(unittest.TestCase):
         self.tool(thread_id="main", text="yes")
         self.assertIn("garden", self.hook("check"))
         self.tool("mcp__talos-app__no_answer", thread_id="garden")
+        self.assertEqual(self.hook("check"), "")
+
+    def test_only_a_command_that_runs_talos_sh_pays(self):
+        self.message("garden")
+        self.tool("Bash", command="ls -la")
+        self.tool("Bash", command="grep -n post notify/talos.sh")
+        self.assertIn("garden", self.hook("check"))
+        self.tool("Bash", command='cd x && bash notify/talos.sh "done \u00e9"')
         self.assertEqual(self.hook("check"), "")
 
 

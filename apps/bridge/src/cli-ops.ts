@@ -11,11 +11,11 @@
 // `system`; a share link binds only to a device pinned in devices.json; a device is revoked at the relay only after the owner's
 // command has marked it revoked here.
 import {
-  type AttachmentRefT,
   ConnId,
   DeviceId,
   type Frame,
   MAX_FRAME_BYTES,
+  type MessageAttachmentT,
   newUlid,
   PeerName,
   parseFrame,
@@ -28,7 +28,7 @@ import { jobPostNote } from './clock-meta.ts'
 import type { DeviceStore } from './devices.ts'
 import { workerReplyProblem } from './hub/worker-fence.ts'
 import type { PublicKeyInfo } from './keys.ts'
-import { MediaError } from './media.ts'
+import { MediaError, type UploadOptions } from './media.ts'
 import { RemovalOwedError } from './owed-removals.ts'
 import { type RelayHttp, RelayHttpError } from './relay-http.ts'
 import { isDoneSentence } from './slack-bots.ts'
@@ -71,7 +71,7 @@ export type CliResult =
 
 /** What the ops need from the live bridge. */
 export type CliOpDeps = {
-  http: Omit<RelayCalls, 'revokeDevice'> & Pick<RelayHttp, 'getPeerLink'>
+  http: Omit<RelayCalls, 'revokeDevice' | 'createLinkInbox'> & Pick<RelayHttp, 'getPeerLink'>
   devices: Pick<DeviceStore, 'list'>
   /** The bridge's own key, public half; undefined when the bridge has none. */
   keyInfo(): PublicKeyInfo | undefined
@@ -100,10 +100,7 @@ export type CliOpDeps = {
   /** A reply's thread problem (unknown or archived), in the words the reply tool uses; undefined when fine. */
   threadProblem(thread: string): string | undefined
   /** Reads a local file and uploads it as the bridge does for its own agent (a command-line `codex` attaching what Codex made). */
-  uploadFile(
-    path: string,
-    o: { role?: 'attachment' | 'voice_reply'; name?: string; mime?: string; kind?: AttachmentRefT['kind'] },
-  ): Promise<AttachmentRefT>
+  uploadFile(path: string, o: UploadOptions): Promise<MessageAttachmentT>
   /** Sends a durable frame the way the bridge sends its own (socket and outbox, or HTTP). */
   sendDurable(frame: Frame): Promise<{ state: 'acked' | 'queued'; seq?: number }>
   /** Closes the bridge's own browser for a while (browser/view.ts); absent = this bridge runs none. */
@@ -177,8 +174,16 @@ export const CLI_OPS: Record<string, Op> = {
     revoked: await d.http.revokeShareToken(a.id),
   })),
   peer_create: op(
-    z.strictObject({ name: PeerName, daily_cap: z.number().int().min(1).max(1_000_000).optional() }),
-    (d, a) => d.http.createPeer({ name: a.name, ...(a.daily_cap ? { daily_cap: a.daily_cap } : {}) }),
+    z.strictObject({
+      name: PeerName,
+      daily_cap: z.number().int().min(1).max(1_000_000).optional(),
+      for_link: z.literal(true).optional(),
+    }),
+    async (d, a) => {
+      const made = await d.http.createPeer({ name: a.name, ...(a.daily_cap ? { daily_cap: a.daily_cap } : {}) })
+      // The link-code exception must never give the caller a manual credential.
+      return a.for_link ? { conn_id: made.conn_id } : made
+    },
     { peers: true },
   ),
   peer_list: op(none, (d) => d.http.listPeers()),
@@ -239,6 +244,7 @@ export const CLI_OPS: Record<string, Op> = {
       name: Str(200).optional(),
       mime: Str(100).optional(),
       kind: z.enum(['image', 'audio', 'voice_note', 'video', 'file', 'html']).optional(),
+      thumbnail: z.boolean().optional(),
     }),
     async (d, a) => {
       const { path, ...o } = a

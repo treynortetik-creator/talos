@@ -5,6 +5,19 @@ import UserNotifications
 final class PushCoreTests: XCTestCase {
     private func info(_ navigate: Any?) -> [AnyHashable: Any] { ["talos": ["navigate": navigate as Any]] }
 
+    func testFixedPhraseNeverFollowsTheRemainingMac() {
+        let both = PushCore.Pairings(keyIds: ["a", "b"]), left = PushCore.Pairings(keyIds: ["a"], removedOne: true)
+        var tap = info("/t/general")
+        XCTAssertNil(PushCore.source(userInfo: tap, paired: left))
+        XCTAssertEqual(PushCore.source(userInfo: tap, paired: .init(keyIds: ["a"])), "a") // one Mac, an older server
+        XCTAssertNil(PushCore.pathAfterChoice(tap))
+        XCTAssertEqual(PushCore.pathAfterChoice(info("/open/r_AbCdEfGhIjKlMnOp")), "/open/r_AbCdEfGhIjKlMnOp")
+        tap["talos_route"] = PushCore.routeMark(forKeyId: "b")
+        XCTAssertEqual(PushCore.source(userInfo: tap, paired: both), "b")
+        XCTAssertFalse(PushCore.allowsApprovalHandoff(userInfo: tap, paired: both))
+        XCTAssertNil(PushCore.source(userInfo: tap, paired: left))
+    }
+
     func testForgedOrMalformedPathsOpenNothing() {
         let bad: [Any?] = [
             "//evil.example", "https://evil.example/x", "javascript:alert(1)", "talos://x", "evil", "", "\\\\x",

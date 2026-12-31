@@ -8,6 +8,7 @@
 // `schedules.snapshot` / `schedule.detail` through `onResponse()`.
 import { RateLimiter } from '../auth/limits.ts'
 import type { Clock, Logger } from '../services.ts'
+import { ReplyOpen } from './reply-open.ts'
 import { ThreadLists } from './thread-lists.ts'
 
 /** A request_id is answerable for 30 s. */
@@ -44,6 +45,8 @@ type Pending = {
 export class EphemeralRouter {
   /** The Mac's last list for each SDK thread, for an app that connects later (thread-lists.ts). Held here because both app and bridge sides already share this router. */
   readonly threadLists: ThreadLists
+  /** The conversations open on a screen, as the Mac was told (reply-open.ts). Here for the same reason. */
+  readonly replyOpen: ReplyOpen
   private routes = new Map<string, Route>()
   private reqs = new Map<string, Pending>()
   /** frame id -> request_id, so an `error{ref}` from the bridge reaches the asker and is never stored. */
@@ -55,6 +58,7 @@ export class EphemeralRouter {
   constructor(private h: EphemeralHost) {
     this.limits = new RateLimiter(h.clock)
     this.threadLists = new ThreadLists(h.clock)
+    this.replyOpen = new ReplyOpen(h)
   }
 
   /** `limit` names a per-socket bucket in auth/limits.ts (null = none); `ttlMs`, how long its answer may take. */

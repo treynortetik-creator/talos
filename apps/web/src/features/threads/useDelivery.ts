@@ -1,7 +1,7 @@
 import type { AttachmentRefT } from '@talos-app/protocol'
 import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isNativeShell } from '../../lib/native.ts'
-import { AUTO_REHYDRATE_MAX_BYTES, type GateState } from './media.ts'
+import type { GateState } from './media.ts'
 import {
   DeliveryError,
   type DeliveryMode,
@@ -21,23 +21,23 @@ const EXPIRED = 'This file has expired; ask your agent to send it again.'
 // What ends it lives here with it, not in a mounted hook: the shell's answer, or the download budget running out. Leaving the
 // thread before the shell answers must not leave the flag set, or every later Share does nothing until the app restarts.
 let nativePending = false
-let nativeTimer: ReturnType<typeof setTimeout> | null = null
-let listeningForDone = false
-const nativeListeners = new Set<() => void>()
-const settleNative = () => {
-  nativePending = false
-  if (nativeTimer) clearTimeout(nativeTimer)
-  nativeTimer = null
-  for (const l of [...nativeListeners]) l()
-}
-function startNativeShare(budgetMs: number) {
-  if (!listeningForDone) {
-    window.addEventListener(SHARE_MEDIA_DONE_EVENT, settleNative)
-    listeningForDone = true
+function startNativeShare(att: AttachmentRefT, done: (note: DeliveryNote) => void) {
+  const finish = (note: DeliveryNote) => {
+    window.removeEventListener(SHARE_MEDIA_DONE_EVENT, settle)
+    clearTimeout(timer)
+    nativePending = false
+    done(note)
   }
+  const settle = (event: Event) =>
+    finish(
+      (event as CustomEvent).detail === 'unverified'
+        ? { kind: 'error', text: 'Reconnect to your Mac and try again.' }
+        : null,
+    )
   nativePending = true
-  if (nativeTimer) clearTimeout(nativeTimer)
-  nativeTimer = setTimeout(settleNative, budgetMs) // an older shell never answers
+  window.addEventListener(SHARE_MEDIA_DONE_EVENT, settle)
+  const timer = setTimeout(() => finish(null), prepareTimeoutFor(att.size) + 10_000) // an older shell never answers
+  if (!nativeShareMedia(att)) finish({ kind: 'error', text: "Couldn't open the share sheet. Update the app." })
 }
 
 export type DeliveryNote = { kind: 'info' | 'error'; text: string; manual?: boolean } | null
@@ -47,11 +47,10 @@ export type DeliveryNote = { kind: 'info' | 'error'; text: string; manual?: bool
  * attachment, a file chip becomes it. `onClick` is meant for an `<a href download>`: the plain download is the anchor's own
  * default, taken only in 'link' mode; the other modes cancel it and do their own thing.
  *
- * Phone browsers allow navigator.share() only while the tap's user activation is fresh, so the File is prepared before the
- * tap (when the file is ready and in view, up to 5 MB; or on pointer-down) and the click calls share with nothing awaited
- * first. A bigger file that is not ready at the tap is prepared then, and the owner taps again.
+ * Start preparing on pointer-down. Safari needs the File synchronously inside the click. If it is still on the way,
+ * the owner taps again once it arrives.
  */
-export function useDelivery(att: AttachmentRefT, gateState: GateState, inView = true) {
+export function useDelivery(att: AttachmentRefT, gateState: GateState) {
   const mode: DeliveryMode = useMemo(() => deliveryMode(), [])
   const [file, setFile] = useState<File | null>(null)
   const [preparing, setPreparing] = useState(false)
@@ -60,7 +59,6 @@ export function useDelivery(att: AttachmentRefT, gateState: GateState, inView = 
   const ac = useRef<AbortController | null>(null)
   const ready = gateState === 'ready'
   const fileRef = useRef<File | null>(null)
-  fileRef.current = file
 
   const prepare = useCallback(async () => {
     if (ac.current || fileRef.current) return
@@ -70,6 +68,7 @@ export function useDelivery(att: AttachmentRefT, gateState: GateState, inView = 
     try {
       const f = await fetchAttachmentFile(att, { signal: mine.signal })
       if (mine.signal.aborted) return
+      fileRef.current = f // a click can arrive before React commits the ready state
       setFile(f)
     } catch (e) {
       if (mine.signal.aborted) return
@@ -91,16 +90,12 @@ export function useDelivery(att: AttachmentRefT, gateState: GateState, inView = 
 
   // The file goes away with the gate (a retry, a re-probe) and with the component.
   useEffect(() => {
-    if (!ready) setFile(null)
-  }, [ready])
-  // The shell answers with a window event; if it never does (an older shell), the busy state ends after the download budget.
-  useEffect(() => {
-    const clear = () => setNativeBusy(false)
-    nativeListeners.add(clear)
-    return () => {
-      nativeListeners.delete(clear)
+    if (!ready) {
+      ac.current?.abort()
+      fileRef.current = null
+      setFile(null)
     }
-  }, [])
+  }, [ready])
   useEffect(
     () => () => {
       ac.current?.abort()
@@ -108,9 +103,6 @@ export function useDelivery(att: AttachmentRefT, gateState: GateState, inView = 
     },
     [],
   )
-  useEffect(() => {
-    if (mode === 'share' && ready && inView && !file && (att.size ?? 0) <= AUTO_REHYDRATE_MAX_BYTES) void prepare()
-  }, [mode, ready, inView, file, att.size, prepare])
 
   // A "tap again" note turns into "ready" the moment the file is there.
   useEffect(() => {
@@ -120,6 +112,11 @@ export function useDelivery(att: AttachmentRefT, gateState: GateState, inView = 
   const onPointerDown = useCallback(() => {
     if (mode === 'share' && ready) void prepare()
   }, [mode, ready, prepare])
+
+  // A swipe may start on Share. Cancel the download unless an earlier tap is already waiting for it.
+  const onPointerCancel = () => {
+    if (note?.kind !== 'info') ac.current?.abort()
+  }
 
   const onClick = useCallback(
     (e: MouseEvent) => {
@@ -132,12 +129,11 @@ export function useDelivery(att: AttachmentRefT, gateState: GateState, inView = 
       setNote(null)
       if (mode === 'native') {
         if (nativePending) return
-        if (!nativeShareMedia(att)) {
-          setNote({ kind: 'error', text: "Couldn't open the share sheet. Update the app." })
-          return
-        }
-        startNativeShare(prepareTimeoutFor(att.size) + 10_000)
         setNativeBusy(true)
+        startNativeShare(att, (note) => {
+          setNativeBusy(false)
+          if (note) setNote(note)
+        })
         return
       }
       const f = fileRef.current
@@ -165,5 +161,6 @@ export function useDelivery(att: AttachmentRefT, gateState: GateState, inView = 
     note,
     onClick,
     onPointerDown,
+    onPointerCancel,
   }
 }

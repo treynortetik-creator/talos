@@ -17,7 +17,8 @@ const isNo = (e: unknown) => e instanceof HttpError && (e.status === 404 || e.st
 
 /**
  * `/open/<ref>`: where an iPhone notification for a named thread lands. Apple only ever saw the opaque reference; the
- * signed-in app asks the relay what it means, then goes there. A reference the relay does not know goes to the start page.
+ * signed-in app asks the relay what it means, then goes there. Another Mac will not know the reference:
+ * show its thread list without opening its default chat.
  * A relay that could not be asked says nothing about the reference (no signal, a restart), and the notification is already
  * used up: the screen stays and asks again.
  */
@@ -72,7 +73,7 @@ function OpenRef({ pushRef }: { pushRef: string }) {
       const mine = new AbortController()
       current = mine
       timer = setTimeout(failed, ASK_WAIT_MS)
-      let to = '/'
+      let to = '/threads'
       try {
         const path = `/api/push/ref/${encodeURIComponent(pushRef)}`
         const res = await http.request('GET', path, undefined, { signal: mine.signal })

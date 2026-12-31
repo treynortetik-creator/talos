@@ -1,6 +1,6 @@
 // R0754 review F1: a bare line on hub.sock gets the same rules inside the bridge that the CLI applies to an agent. The hub cannot
 // tell the owner's terminal from an agent, so the rules apply to both (decided by Pantheon).
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { newId } from '@talos-app/protocol'
@@ -14,6 +14,7 @@ import { OwedRemovals } from '../src/owed-removals.ts'
 import { RelayHttpError } from '../src/relay-http.ts'
 import { type Harness, sleep, startHarness, systemNotices, waitFor } from './helpers.ts'
 
+setDefaultTimeout(t(12_000))
 let h: Harness | undefined
 afterEach(async () => {
   await h?.stop()
@@ -229,7 +230,7 @@ const latestDevice = (x: Harness, id: string, at = Date.now() - 60_000) =>
   x.bridge.ctx.store.kvSet('last_owner_device', JSON.stringify({ device_id: id, at }))
 
 describe('R4: the lock and the outside-text and latest-device rules hold on the socket as in the CLI', () => {
-  test('outside text since the owner last spoke refuses create, rotate, link and revoke (not delete, not list), as the CLI does', async () => {
+  test('outside text since the owner last spoke blocks manual credentials and revoke, but only warns for a link code', async () => {
     h = await startHarness()
     const first = Object.keys(h.pinned)[0] as string
     addDevice(h.home, 'd_bbbbbbbbbbbbbbbbbbbb')
@@ -239,7 +240,6 @@ describe('R4: the lock and the outside-text and latest-device rules hold on the 
     const asks: [string, Record<string, unknown>, string][] = [
       ['peer_create', { name: 'alice' }, 'peer create'],
       ['peer_rotate', { name: 'alice' }, 'peer rotate'],
-      ['peer_link_mint', { name: 'alice' }, 'peer link'],
       ['devices_revoke', { id: first }, 'devices revoke'],
     ]
     for (const [op, args, name] of asks) {
@@ -249,6 +249,13 @@ describe('R4: the lock and the outside-text and latest-device rules hold on the 
     }
     expect(peerCalls(h)).toEqual([])
     expect(revokeCalls(h)).toEqual([])
+    h.relay.peers.publicOrigin = 'https://a.example.com'
+    const inbox = await callBridge(sock(h.home), 'peer_create', { name: 'work', for_link: true })
+    expect(Object.keys(inbox as object)).toEqual(['conn_id'])
+    expect(await callBridge(sock(h.home), 'peer_link_mint', { name: 'work' })).toHaveProperty('code')
+    const notices = () => systemNotices(h as Harness).filter((n) => n.includes('asked for a link code'))
+    await waitFor(() => notices().length > 0)
+    expect(notices()).toHaveLength(1)
     // delete and list are not held back by it
     for (const [op, args] of [
       ['peer_delete', { name: 'alice' }],

@@ -6,13 +6,13 @@
 // The count and the deadline are one sidecar entry (`repairs`, schedules-meta.json: it outlives a restart). The deadline is looked at on
 // the schedules runner tick, not on a timer of its own.
 import { homedir } from 'node:os'
-import { safeLine } from '@talos-app/protocol'
+import { type ScheduleSnapshotT, safeLine } from '@talos-app/protocol'
 import { postSystemNotice } from '../context.ts'
 import { jobFailedNotification } from '../notify.ts'
 import { redact } from '../redact.ts'
 import type { ScheduleService } from './service.ts'
 import { FAILURE_WORDS, fail, type ToolOut, yes } from './service-shared.ts'
-import type { Repair } from './sidecar.ts'
+import type { Repair, Sidecar, Stop } from './sidecar.ts'
 
 /** How long Main has to get the job running again before the owner is told. */
 export const REPAIR_WAIT_MS = 2 * 3600_000
@@ -53,6 +53,21 @@ async function logEndOf(this: ScheduleService, id: string, runId: string | undef
   }
   const clean = redact(text, { userHome: homedir(), appHome: this.ctx.paths.home })
   return clean.length > LOG_END_CHARS ? clean.slice(clean.length - LOG_END_CHARS) : clean
+}
+
+export function stopsOf(snap: ScheduleSnapshotT | null, id: string): Stop[] {
+  const job = snap?.schedules.find((s) => s.id === id)
+  return [
+    ...(snap?.health.paused_all ? ['all' as const] : []),
+    ...(job?.paused ? ['paused' as const] : []),
+    ...(job?.enabled ? [] : ['off' as const]),
+  ]
+}
+
+/** The owner's stop that came after the failure: it holds for the repair too. One that was there before their own Run now does not. */
+export function stoppedSince(sidecar: Sidecar, snap: ScheduleSnapshotT, id: string): Stop | undefined {
+  const before = sidecar.waitingRepairOf(id)?.[1].stopped ?? []
+  return stopsOf(snap, id).find((s) => !before.includes(s))
 }
 
 export type JobFailure = {
@@ -97,6 +112,13 @@ export async function jobFailed(this: ScheduleService, a: JobFailure): Promise<'
     return alert()
   }
   const now = this.now()
+  // Only the owner's Run now starts a job that is paused or off; for a run the clock started, any stop came after it. And only what was
+  // so when they pressed it: a pause while that run was going is a later stop.
+  const trigger =
+    (a.runId && this.sidecar.note(a.runId)?.trigger) ||
+    this.lastGood?.schedules.find((s) => s.id === a.id)?.last_run?.trigger
+  const before = trigger === 'run_now' ? (this.sidecar.all.run_now[a.id]?.stopped ?? []) : []
+  const stopped = stopsOf(this.lastGood, a.id).filter((s) => before.includes(s))
   const entry: Repair = {
     job: a.id,
     name: a.name,
@@ -106,6 +128,7 @@ export async function jobFailed(this: ScheduleService, a: JobFailure): Promise<'
     woke_at: now,
     deadline_at: now + REPAIR_WAIT_MS,
     state: 'waiting',
+    ...(stopped.length ? { stopped } : {}),
   }
   // the count is written before anything is sent; a write that is refused (not the live writer, a full disk) means the owner is told
   if (!this.sidecar.setRepair(key, entry)) {
@@ -161,6 +184,10 @@ export async function checkRepairs(this: ScheduleService): Promise<number> {
       this.sidecar.setRepair(key, { ...r, state: 'repaired' })
       continue
     }
+    // a stop the owner has lifted since is over: the same one again is a new one
+    const still = r.stopped?.filter((s) => stopsOf(this.lastGood, r.job).includes(s))
+    if (this.lastGood && still && still.length !== r.stopped?.length)
+      this.sidecar.setRepair(key, { ...r, stopped: still })
     if (now < r.deadline_at) continue
     // marked first: a write that is refused is tried again on the next tick, and the owner is never told twice
     if (!this.sidecar.setRepair(key, { ...r, state: 'alerted' })) continue
@@ -189,8 +216,14 @@ export function repairedSince(this: ScheduleService, r: Repair): boolean {
   return last?.status === 'ok' && Date.parse(last.ended_at ?? last.started_at ?? '') >= r.woke_at
 }
 
+/** An offer of Main's rerun is good only for the repair it was made for: not once that one is closed, nor after a good run came first. */
+export function repairStands(this: ScheduleService, job: string, offeredAt: number): boolean {
+  const r = this.sidecar.waitingRepairOf(job)?.[1]
+  return r?.rerun_at !== undefined && r.rerun_at <= offeredAt && !this.repairedSince(r)
+}
+
 /**
- * Main's tool: run the job again, after it has fixed the cause. Same rules as the owner's Run now.
+ * Main's tool: run the job again, after it has fixed the cause. Same rules as the owner's Run now, and never once the owner has paused the job or turned it off since it failed.
  * One step on the schedule queue, like every other schedule tool: the claim (rerun_at) and the start happen together, so no runner
  * tick or failure lands between them, and a start that throws gives the rerun back instead of spending it unrun.
  */
@@ -220,6 +253,11 @@ export function toolRerun(this: ScheduleService, jobId: string): Promise<ToolOut
           ? `${job.name} was already rerun for this repair: it was tried, error: ${open[1].rerun_error}. It may still have started, so it counts as used. If it fails, or no good run follows within two hours, the owner is told.`
           : `${job.name} was already rerun for this repair. If it failed again the owner has been told; if it is still running, wait for it.`,
       )
+    const stop = stoppedSince(this.sidecar, snap, jobId)
+    if (stop)
+      return fail(
+        `${stop === 'all' ? 'The owner paused all scheduled jobs' : `${job.name} is ${stop}`}, so it was not started. Don't turn it back on yourself. Your one rerun for this repair is still unused.`,
+      )
     // written before it starts: a crash between the two must not give Main a second rerun
     if (!this.sidecar.setRepair(open[0], { ...open[1], rerun_at: this.now() }))
       return fail('The rerun could not be recorded, so it was not started. Try again in a moment.')
@@ -231,9 +269,12 @@ export function toolRerun(this: ScheduleService, jobId: string): Promise<ToolOut
       this.sidecar.setRepair(open[0], rest)
     }
     const progress = { started: false }
+    // the failed run's own day: a run without it would count as today's and use up the regular run still to come. A job with several
+    // times needs none (a run now never takes one of its times).
+    const ds = job.when.type !== 'times' && open[1].ds.length === 10 ? open[1].ds : undefined
     let r: Awaited<ReturnType<ScheduleService['startRunNow']>>
     try {
-      r = await this.startRunNow(job, d, { where: 'default', again: true, progress })
+      r = await this.startRunNow(job, d, { where: 'default', again: true, ds, repair: true, progress })
     } catch (e) {
       const msg = (e as Error).message
       this.log('repair rerun start broke', { job: jobId, started: progress.started, error: msg })

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
-import { loadDraft, useComposerStore } from '../../src/features/composer/composerStore.ts'
+import { loadDraft, resetComposer, useComposerStore } from '../../src/features/composer/composerStore.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
@@ -19,7 +19,7 @@ const ui = (t: string, client: ReturnType<typeof setup>, storage: Storage) => (
 const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
 const flush = () => act(async () => {})
 beforeEach(() => {
-  reset()
+  resetComposer()
   sessionStorage.setItem(TAB_KEY, 'tab-a')
 })
 afterEach(() => {

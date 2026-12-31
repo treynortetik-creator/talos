@@ -3,12 +3,14 @@
 import {
   needsYouStep,
   supervisorFresh,
+  THREAD_TERMINAL_UNAVAILABLE,
   threadSessionMode,
   type WorkerEntryT,
   type WorkersReadT,
 } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { say } from '../owner-words.ts'
+import { missingTerminal } from '../router/reach.ts'
 import { ownerPlace } from '../router/status-line.ts'
 import { cleanHandoffText } from '../worker/handoff.ts'
 import type { MainRestartLedger } from '../worker/main-restarts.ts'
@@ -111,6 +113,8 @@ export function threadStatus(ctx: BridgeContext, id: string, file: WorkersReadT 
   const name = ctx.config.thread(id)?.name ?? id
   if (threadSessionMode(ctx.config.config, id) !== 'dedicated')
     return { thread_id: id, name, state: null, summary: 'answered by Main, no session of its own' }
+  if (supervisorFresh(file, ctx.clock.now()) && missingTerminal(ctx, file, id))
+    return { thread_id: id, name, state: null, summary: THREAD_TERMINAL_UNAVAILABLE }
   if (file?.unavailable.includes(id))
     return {
       thread_id: id,
@@ -156,7 +160,7 @@ export function threadStatus(ctx: BridgeContext, id: string, file: WorkersReadT 
   }
 }
 
-// The Mac app writes workers.json only while it can run thread sessions, so no file, or an old one, does not say the app is closed.
+// No file, or an old one, does not say the app is closed.
 const NOT_KEEPING = () =>
   `${TALOS_THERE()} isn’t running thread sessions now. Either it isn’t open, or it is open and can’t run them there; this can’t tell which.`
 
@@ -169,6 +173,12 @@ export function supervisorStatus(ctx: BridgeContext, file: WorkersReadT | null) 
       note: `${NOT_KEEPING()} No workers.json it wrote could be read, so nothing can be woken.`,
     }
   const fresh = supervisorFresh(file, now)
+  if (fresh && file.supervisor.workers_supported && file.supervisor.sdk_only)
+    return {
+      running: true,
+      heartbeat_at: file.supervisor.heartbeat_at,
+      note: `${THREAD_TERMINAL_UNAVAILABLE}, so thread agents only run in the background.`,
+    }
   if (fresh && file.supervisor.workers_supported) return { running: true, heartbeat_at: file.supervisor.heartbeat_at }
   return {
     running: false,

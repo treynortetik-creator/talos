@@ -2,6 +2,8 @@
 // itself: a bridge in any other folder (a test, a sandbox) must not take the owner's port or profile, so it runs one only when
 // TALOS_APP_BROWSER_CHROME names a binary, and then in a profile of its own folder, on a free port Chrome picks.
 // `TALOS_APP_BROWSER_CHROME=off` turns it off, and closes the browser an earlier bridge left running.
+import { lstatSync } from 'node:fs'
+import { totalmem } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { realClock } from '../clock.ts'
@@ -9,12 +11,14 @@ import { type BridgeEnv, defaultHome } from '../config.ts'
 import type { BridgeContext } from '../context.ts'
 import { agentDirFromEnv } from '../last-good.ts'
 import { createLogger } from '../log.ts'
+import { ownerIsAsked, sessionAsks } from '../memory-rest.ts'
+import { allQuiet, sessionWorks } from '../session-activity.ts'
 import { connectCdp } from './cdp.ts'
 import { BROWSER_PORT, ChromeKeeper } from './chrome.ts'
 import { findChromeForTesting } from './find-chrome.ts'
 import { ChromeImportCards, type ChromeImportSeams } from './import-cards.ts'
 import { BrowserInstaller, installTarget } from './install.ts'
-import { addBrowserTool } from './tool.ts'
+import { addBrowserTool, connectedByHand } from './tool.ts'
 import { type BrowserDeps, BrowserService } from './view.ts'
 
 /** What the wiring needs of the keeper (a test hands in its own). */
@@ -22,12 +26,14 @@ export type ChromeLike = BrowserDeps['chrome'] & {
   start(): void
   stop(): Promise<void>
   /** Ends the browser politely and stops keeping it, until `start`. */
-  close?(): Promise<void>
+  close?(restoreTabs: boolean): Promise<void>
   onChange(fn: () => void): void
 }
 
-/** How long a browser closed to free memory stays closed: the wait before an update and the update itself. */
-export const BROWSER_REST_MS = 30 * 60_000
+/** From the last viewer or tool leaving until Chrome rests. Only another request starts it again. */
+export const BROWSER_REST_MS = 15 * 60_000
+/** The same on a Mac with more than 16 GB, where the memory is not missed. */
+export const BROWSER_REST_ROOMY_MS = 2 * 60 * 60_000
 
 export type BrowserWiringOptions = {
   /** Test seam: the browser's keeper (a real Chrome in production). */
@@ -38,6 +44,8 @@ export type BrowserWiringOptions = {
   chromeImport?: ChromeImportSeams
   /** Test seam: runs when the browser is up, in place of entering the agent's browser tools. */
   whenUp?: () => void
+  /** Test seam: this computer's memory. */
+  memoryBytes?: number
 }
 
 /** Where Chrome is, which profile and which DevTools port it gets, or null when this bridge runs no browser. */
@@ -92,6 +100,9 @@ export function createBrowserService(
   let keeper = o?.keeper
   let installer = o?.installer
   let whenUp = o?.whenUp
+  let leftover = false
+  // a tool the owner connected by hand needs the browser up at all times: it can't ask for it
+  let always = false
   if (!keeper) {
     const make = ({ browsersDir: _, ...at }: NonNullable<ReturnType<typeof browserPlace>>) =>
       new ChromeKeeper({ clock: ctx.clock, log: ctx.log, ...at })
@@ -102,31 +113,54 @@ export function createBrowserService(
     }
     keeper = make(place)
     // only the browser on the fixed port: the tools connect there and nowhere else
-    if (place.port === BROWSER_PORT)
+    if (place.port === BROWSER_PORT) {
+      // SingletonLock is a link to a host and pid, so following the link would miss it.
+      try {
+        leftover = lstatSync(join(place.profileDir, 'SingletonLock')).isSymbolicLink()
+      } catch {}
+      const at = { home: env.home, userHome: env.userHome, env: process.env, agentDir: agentDirFromEnv(process.env) }
+      try {
+        always = connectedByHand(at)
+      } catch {
+        always = true
+      }
       whenUp ??= () => {
         const bridgeDir = fileURLToPath(new URL('../..', import.meta.url))
-        const at = { home: env.home, userHome: env.userHome, env: process.env, bridgeDir }
         try {
-          const did = addBrowserTool({ ...at, agentDir: agentDirFromEnv(process.env) })
+          const did = addBrowserTool({ ...at, bridgeDir })
           if (did !== 'skipped') ctx.log.info('browser tools', { result: did })
         } catch {
           ctx.log.warn('the browser tools could not be added')
         }
       }
+      // The agent must have the tools before the first call, even if nobody opens the panel.
+      if (place.binary()) whenUp()
+    }
     const target = installTarget(process.platform, process.arch)
     if (place.browsersDir && target)
       installer = new BrowserInstaller({ clock: ctx.clock, log: ctx.log, cacheDir: place.browsersDir, target })
   }
   const chrome = keeper
-  let resting: unknown = null
-  const wake = (): boolean => {
-    if (resting === null) return false
-    ctx.clock.clearTimeout(resting)
-    resting = null
-    chrome.start()
-    return true
+  let started = false
+  let stopped = false
+  let idleTimer: unknown = null
+  const restMs = (o?.memoryBytes ?? totalmem()) > 16 * 2 ** 30 ? BROWSER_REST_ROOMY_MS : BROWSER_REST_MS
+  // The sessions that used the browser since it last rested (null: Main). Undefined: an earlier bridge ran it, so it may be any.
+  let users: Set<string | null> | undefined = leftover ? undefined : new Set()
+  /** One of them still works, or a card of its conversation waits: a page left half filled in must be there afterwards. */
+  const inUse = () =>
+    users ? [...users].some((u) => sessionWorks(ctx, u) || sessionAsks(ctx, u)) : ownerIsAsked(ctx) || !allQuiet(ctx)
+  const idle = () => {
+    ctx.clock.clearTimeout(idleTimer)
+    if (stopped || always || (!started && !leftover) || service.viewCount()) return
+    idleTimer = ctx.clock.setTimeout(() => {
+      void service.rest().then((closed) => {
+        if (!closed) idle()
+      })
+    }, restMs)
+    ;(idleTimer as { unref?: () => void } | null)?.unref?.()
   }
-  const service = new BrowserService({
+  const service: BrowserService = new BrowserService({
     clock: ctx.clock,
     log: ctx.log,
     send: (frame) => ctx.transport.sendEphemeral(frame),
@@ -135,19 +169,28 @@ export function createBrowserService(
     connect: (url) => connectCdp(url, { clock: ctx.clock }),
     deviceOk: (id) => ctx.devices.pinnedKey(id) !== undefined,
     rest: async () => {
-      if (!chrome.close) return false
-      if (resting !== null) ctx.clock.clearTimeout(resting)
-      resting = ctx.clock.setTimeout(wake, BROWSER_REST_MS)
-      ;(resting as { unref?: () => void } | null)?.unref?.()
-      await chrome.close()
+      if (!chrome.close || (!started && !leftover) || inUse()) return false
+      started = false
+      leftover = false
+      users = new Set()
+      ctx.clock.clearTimeout(idleTimer)
+      await chrome.close(true)
       return true
     },
-    wake,
-    dispose: () => {
-      if (resting !== null) ctx.clock.clearTimeout(resting)
-      resting = null
+    idle,
+    usedBy: (thread) => void users?.add(thread || null),
+    wake: () => {
+      if (!started) {
+        started = true
+        chrome.start()
+      }
+      idle()
+    },
+    dispose: async () => {
+      stopped = true
+      ctx.clock.clearTimeout(idleTimer)
       ctx.chromeImport?.closeAll()
-      return chrome.stop()
+      await chrome.stop()
     },
   })
   ctx.chromeImport = new ChromeImportCards(ctx, o?.chromeImport)
@@ -155,6 +198,7 @@ export function createBrowserService(
     service.chromeChanged()
     if (chrome.reachable) whenUp?.()
   })
-  chrome.start()
+  if (always) service.start()
+  else if (leftover) idle()
   return service
 }

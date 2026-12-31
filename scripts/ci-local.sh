@@ -581,13 +581,25 @@ keep_prev_log() { # keep_prev_log <log>
   mv "$1" "$dest"
 }
 SETUP_LOG="$LOGS/$SHORT-setup.log" SETUP_FAILED=""
+BUILD_JOBS="check fast quick mobile bridge-shard-1 bridge-shard-2 vitest"
 setup_run() {
   keep_prev_log "$SETUP_LOG"
   : > "$SETUP_LOG"; for _j in "${WANT[@]}"; do rm -f "$LOGS/$SHORT-$_j.notrun"; done # a job of this run that ends before run_job shows no earlier lines
-  wants check quick mobile bridge-shard-1 bridge-shard-2 vitest desktop || return 0
+  wants $BUILD_JOBS desktop || return 0
   # the commit's own install (desktop needs only it: its bridge CLI runs from src) and build scripts: code under test, so never the token this shell posts statuses with
-  run "$SETUP_LOG" env -u GH_TOKEN -u GITHUB_TOKEN pnpm install --frozen-lockfile || { SETUP_FAILED="pnpm install"; return 1; }; wants check quick mobile bridge-shard-1 bridge-shard-2 vitest || return 0
-  run "$SETUP_LOG" env -u GH_TOKEN -u GITHUB_TOKEN pnpm build || SETUP_FAILED="pnpm build"
+  run "$SETUP_LOG" env -u GH_TOKEN -u GITHUB_TOKEN pnpm install --frozen-lockfile || SETUP_FAILED="pnpm install"
+}
+setup_build() {
+  local j
+  [ -z "$SETUP_FAILED" ] || return 0
+  wants $BUILD_JOBS || return 0
+  for j in $BUILD_JOBS; do
+    if wants "$j" && ! fp_reused "$j"; then
+      run "$SETUP_LOG" env -u GH_TOKEN -u GITHUB_TOKEN pnpm build || SETUP_FAILED="pnpm build"
+      return
+    fi
+  done
+  echo "ci-local: no build needed, the full pass covers every job that uses it" >> "$SETUP_LOG"
 }
 setup_ok() { # a job's first step: a failed install or build fails every job that needed it, with the reason in its log
   [ -n "$SETUP_FAILED" ] || return 0; local l="$1"; shift # the rest: what the job could not run, for its NOT RUN lines
@@ -624,8 +636,7 @@ cd "$WT"
 ci_bun_version() { bun --version 2>/dev/null | tr -d ' \r\n' | grep . || echo none; }
 RUN_BUN="$(ci_bun_version)" # for timings.tsv: the bun this run started with
 echo "ci-local: $SHORT ${PR:+(PR $PR) }slot $CI_SLOT/$CI_SLOTS, jobs: $JOBS"
-ci_time_factor; setup_run # the factor first: the run's jobs read it
-T_SETUP=$(date +%s)
+ci_time_factor; setup_run # the record checks the installed tools
 
 RESULTS="$RUN_DIR/results"
 mkdir -p "$RESULTS"
@@ -659,16 +670,18 @@ if [ -n "${CI_REMOTE_PARTS:-}" ] && wants check; then
     echo "ci-local: check runs as a part here (${CI_STATUS_PREFIX}/): it has no parts of its own; CI_REMOTE_PARTS ignored"
   elif [ "$STATUS" = 1 ] && [ -n "${CI_ATTEMPT_URL:-}" ]; then
     for _p in $CI_REMOTE_PARTS; do printf '%s %s\n' "${_p%%:*}" "${_p#*:}"; done > "$RESULTS/parts-wanted"
-    parts_poll
   else
     echo "ci-local: CI_REMOTE_PARTS given, but this run cannot read their statuses; check runs every part here"
   fi
 fi
-fp_plan # (record.sh) what an earlier full pass answers, decided before any job runs
+[ -n "$SETUP_FAILED" ] || fp_plan # (record.sh) after install and the parts plan, before building for the jobs left
+setup_build
+T_SETUP=$(date +%s)
+[ ! -f "$RESULTS/parts-wanted" ] || parts_poll
 noted() { printf '%s' "$2" | cut -c1-140; } # noted <job> <text>: the status text cut to 140 characters
 run_job() { # run_job <job>: one job start to finish; leaves "<exit code> <seconds> <why it skipped>" in $RESULTS/<job>
   local j="$1" log="$LOGS/$SHORT-$j.log" start rc=1 why=""
-  if [ -s "$RESULTS/$j.fullpass" ]; then
+  if fp_reused "$j"; then
     fp_skipped "$j" "$log"
     echo 0 > "$RESULTS/$j.waited"
     echo "0 0 " > "$RESULTS/$j.part" && mv -f "$RESULTS/$j.part" "$RESULTS/$j"
@@ -737,10 +750,10 @@ report() { # report <job> <exit code> <seconds> <why it skipped>
   steps=$((secs > waited ? secs - waited : 0))
   took="${secs}s"
   [ "$waited" = 0 ] || took="${secs}s: ${steps}s of its own steps, ${waited}s waiting for another job"
-  [ -n "$why" ] || [ -s "$RESULTS/$j.fullpass" ] || JOB_TIMES="${JOB_TIMES:+$JOB_TIMES,}$j=$secs/$steps"
+  [ -n "$why" ] || fp_reused "$j" || JOB_TIMES="${JOB_TIMES:+$JOB_TIMES,}$j=$secs/$steps"
   # A job that "passed" while the Mac slept gets a warning: see ci_slept_since. CI_SLEEP_GUARD=1 makes it a failure instead.
   # Skips don't depend on the Mac being awake.
-  if [ "$rc" = 0 ] && [ -z "$why" ] && [ ! -s "$RESULTS/$j.fullpass" ] && ci_slept_since "$T_SLOT"; then
+  if [ "$rc" = 0 ] && [ -z "$why" ] && ! fp_reused "$j" && ci_slept_since "$T_SLOT"; then
     woke="the Mac slept during this run (last wake $(ci_wake_epoch 2>/dev/null || echo unknown), run began $T_SLOT)"
     case "${CI_SLEEP_GUARD:-0}" in
       1 | on | yes | true) echo "$woke; a pass cannot be trusted. Re-run." >> "$log"; rc=1 slept=1 ;;
@@ -824,9 +837,9 @@ report() { # report <job> <exit code> <seconds> <why it skipped>
     esac
   else
     if [ -s "$RESULTS/$j.warn" ]; then warned=", with warnings (see its log)"; sed 's/^/  ! /' "$RESULTS/$j.warn"; fi; reuse_report "$j" # a step the gate answered is said, never a plain pass
-    [ -s "$RESULTS/$j.fullpass" ] || fp_record "$j" "$secs" "$log"
+    fp_reused "$j" || fp_record "$j" "$secs" "$log"
     if [ "$answered" = 1 ]; then echo "  ✓ $j ($took): answered first elsewhere in this attempt; nothing posted"
-    elif [ -s "$RESULTS/$j.fullpass" ]; then echo "  ✓ $j: $(fp_words "$j")"; post "$j" success "$(noted "$j" "$(fp_words "$j")")"
+    elif fp_reused "$j"; then echo "  ✓ $j: $(fp_words "$j")"; post "$j" success "$(noted "$j" "$(fp_words "$j")")"
     else echo "  ✓ $j ($took)"; post "$j" success "$(noted "$j" "passed on $WHERE$([ "$j${CI_RELEASE:-}" = check1 ] && echo " (release)") in ${secs}s$REUSE_SAYS$parts$retried$warned")"; fi
   fi
   if [ "$n" -gt 0 ]; then

@@ -282,6 +282,7 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
     tv.font = .systemFont(ofSize: 14)
     tv.isAutomaticQuoteSubstitutionEnabled = false
     tv.isAutomaticDashSubstitutionEnabled = false
+    tv.isAutomaticTextReplacementEnabled = false
     tv.allowsUndo = true
     tv.delegate = self
     tv.textContainerInset = NSSize(width: 6, height: 6)

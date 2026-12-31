@@ -8,6 +8,14 @@ import { fetchAttachmentFile, safeFileName } from './shareAttachment.ts'
 
 type Source = Pick<AttachmentRefT, 'media_id' | 'name' | 'mime'> & { size?: number; text?: string }
 
+const macName = (att: Source) => safeFileName(att.name, att.mime).replaceAll(':', '-')
+
+/** The Mac's isolated script turns a drag of the name into a file promise. Leave other browsers' links alone. */
+export function fileDrag(att: Source) {
+  if (!shellFeatures().includes('drag-file')) return
+  return { draggable: true, 'data-talos-drag': att.media_id, 'data-name': macName(att) }
+}
+
 async function picture(att: Source) {
   const file = await fetchAttachmentFile(att)
   if (file.type === 'image/png') return file
@@ -68,7 +76,7 @@ export function CopyFile({ att, menu, showName }: { att: Source; menu?: boolean;
       type="button"
       data-talos-protected=""
       data-talos-copy={mac ? att.media_id : undefined}
-      data-name={mac ? safeFileName(att.name, att.mime).replaceAll(':', '-') : undefined}
+      data-name={mac ? macName(att) : undefined}
       data-no-capture={att.text !== undefined ? '' : undefined}
       data-text={mac ? att.text : undefined}
       disabled={label === 'Copying…'}

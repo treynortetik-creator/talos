@@ -41,7 +41,7 @@ import { offerReason, ownersMessage } from '../worker/busy-line.ts'
 import { CARD_TAP_LIMIT_MS, type OfferRow, type RouteRow, type WorkerStore } from '../worker/store.ts'
 import { deafStatus } from './deaf.ts'
 import { sayOnce } from './handover-retry.ts'
-import type { Decision } from './reach.ts'
+import { type Decision, missingTerminal } from './reach.ts'
 import { failureReason } from './reasons.ts'
 import { messageStartsAgain, startWhy } from './start-why.ts'
 import * as W from './thread-offer-words.ts'
@@ -74,13 +74,15 @@ export function failedWhy(
   thread: string,
   code?: ErrorCodeT,
 ): W.OfferReason {
-  const e = r.workers.read()?.threads[thread]
+  const file = r.workers.read()
+  if (supervisorFresh(file, r.ctx.clock.now()) && missingTerminal(r.ctx, file, thread)) return 'no_tmux'
+  const e = file?.threads[thread]
   const folder = goneFolder(e)
   if (e && folder !== null && !folderIsBack(r.ctx, thread, e)) return W.folderReason(folder)
   if (folder === null && e?.state === 'failed' && e.error?.code === 'start_failed')
     return W.startReason(startWhy(e.error.detail, messageStartsAgain(e)))
   // a screen the supervisor flagged as one Talos does not type into names Restart, as it does for a message that waited out its claim time
-  return offerReason(r.workers.read(), thread, W.codeReason(code ?? (e ? failureReason(e) : 'worker_unavailable')))
+  return offerReason(file, thread, W.codeReason(code ?? (e ? failureReason(e) : 'worker_unavailable')))
 }
 
 /** A card of this offer (the `config` kind, told apart by its payload, like the session-error card). */

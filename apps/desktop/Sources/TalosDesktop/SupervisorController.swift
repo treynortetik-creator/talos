@@ -52,8 +52,7 @@ final class SupervisorController: ObservableObject {
   /// The tmux socket the agent's host runs on (nil without tmux): `talos` in the app. The one name the owner's reset looks at, signals and
   /// ends; a test that builds a controller names its own `talos-test-*` socket (`init(socket:)`), so it can never reach the owner's server.
   let tmuxSocket: String?
-  /// Option C (docs/OPTION-C.md): thread sessions. Runs only with the tmux host; starts nothing until the owner
-  /// switches a thread to "Own session" and main's bridge writes a wake file for it.
+  /// Thread sessions. Without tmux the manager still publishes the heartbeat for the helper's SDK threads.
   /// Replaced only when the Talos home changes with no thread session running (`followTalosHome`).
   private(set) var workers: WorkerManager?
   /// The Talos home `workers` was built for.
@@ -149,8 +148,7 @@ final class SupervisorController: ObservableObject {
     var tmuxFallbackLine: String?
     if let c = located.check, !c.works, TmuxHealth.isBundled(located.tried ?? "", dir: BundledTools.dir) {
       tmuxFallbackLine = TmuxFallback.apply(
-        c, configPath: Self.configPath, bridgeConfigPath: Self.talosHome(cfg: cfg, env: env) + "/config.json",
-        ownServerRuns: c.timedOut && TmuxServerCheck.runs(socket: socket))
+        c, configPath: Self.configPath, bridgeConfigPath: Self.talosHome(cfg: cfg, env: env) + "/config.json")
       TmuxFallback.audit(c, to: Self.auditPath)
     }
     let tmuxConf = Bundle.main.path(forResource: "tmux", ofType: "conf")
@@ -190,6 +188,7 @@ final class SupervisorController: ObservableObject {
     supervisor = sup
     TalosAppCLI.launchedAgentDir = { sup.status.launchedAgentDir }  // where Main really runs: no program for a secret may live there
     workers = Self.makeWorkers(cfg: cfg, env: env, probe: probe, mainPid: { sup.status.childPid ?? 0 }, current: { sup.currentConfig() },
+      tmux: located.path ?? (located.check?.timedOut == true ? located.tried : nil) ?? "", conf: tmuxConf ?? "",  // slow is not broken
       mainNarrowed: { sup.status.mainNarrowed }, runningArgs: { sup.status.runningArgs }, savedIsConfirmed: { sup.savedLaunchIsConfirmed($0, claude: $1) })
     status = supervisor.status
     // Before setup the file doesn't exist and the supervisor would start from the defaults: hand it the held values.
@@ -368,7 +367,7 @@ final class SupervisorController: ObservableObject {
           self.workers = made
           self.workersHome = wanted
           if self.notice.hasPrefix(TalosHomeChange.restartPrefix) { self.notice = "" }
-          if self.configured { made?.startTicking() }
+          if self.configured { made.startTicking() }
         }
       }
     }
@@ -382,19 +381,14 @@ final class SupervisorController: ObservableObject {
     TalosHomeChange.home(configEnv: cfg.env, processEnv: env, userHome: NSHomeDirectory())
   }
 
-  /// The worker manager for Option C, or nil without tmux (workers live only in `tmux -L talos`, OPTION-C decision 1). Not for `host: direct`
-  /// alone: that is about Main's terminal, and without a manager nobody writes `workers.json`, so the bridge says Talos isn't running (#1627).
+  /// Main's host choice doesn't affect thread sessions. An empty `tmux` or `conf`: no terminal here, only the helper's SDK threads run.
   /// Nothing here reads the login shell: this runs in `init`, on the main thread. A thread session's environment is built at each
   /// start by `WorkerLaunchEnv` (the login shell read in the background, `desktop.json` `env` as it is now on top), as Main's is.
-  /// `tmux` and `conf` are for tests; the app finds its own.
   static func makeWorkers(
     cfg: DesktopConfig, env: [String: String], probe: SystemProbe, mainPid: @escaping @Sendable () -> Int32,
-    current: (@Sendable () -> DesktopConfig)? = nil, tmux: String? = nil, conf: String? = nil, auditPath: String? = nil,
+    current: (@Sendable () -> DesktopConfig)? = nil, tmux: String, conf: String, auditPath: String? = nil,
     mainNarrowed: (@Sendable () -> String?)? = nil, runningArgs: (@Sendable () -> [String]?)? = nil, savedIsConfirmed: (@Sendable (DesktopConfig, String) -> Bool)? = nil
-  ) -> WorkerManager? {
-    guard let tmux = tmux ?? findTmux(env: env),
-      let conf = conf ?? Bundle.main.path(forResource: "tmux", ofType: "conf")
-    else { return nil }
+  ) -> WorkerManager {
     let talosHome = Self.talosHome(cfg: cfg, env: env)
     let now = current ?? { cfg }
     let auditPath = auditPath ?? Self.auditPath
@@ -456,8 +450,6 @@ final class SupervisorController: ObservableObject {
   /// What the probe said about each tmux path in this launch (guarded by `findTmuxLock`).
   nonisolated(unsafe) private static var probed: [String: TmuxHealth.Check] = [:]
 
-  static func findTmux(env: [String: String]) -> String? { locateTmux(env: env).path }
-
   /// The tmux the app uses, and how it was judged. `tried` is the one that was found and asked, `path` is it when it answered. The copy
   /// inside the app is asked once per app version (`TmuxHealth`); one the owner installed is asked every time.
   static func locateTmux(env: [String: String]) -> (path: String?, tried: String?, check: TmuxHealth.Check?) {
@@ -468,7 +460,7 @@ final class SupervisorController: ObservableObject {
     else {
       return (nil, nil, nil)
     }
-    // once per launch per tmux: makeWorkers asks again, and a probe is a process start (or two)
+    // once per launch per tmux
     if let known = findTmuxLock.withLock({ probed[t] }) { return (known.works ? t : nil, t, known) }
     let c = TmuxHealth.check(
       t, bundledDir: BundledTools.dir, appVersion: appVersion, cachePath: AutoSetup.appFolder(home: NSHomeDirectory()) + "/tmux-probe.json")

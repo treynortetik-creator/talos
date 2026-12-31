@@ -8,6 +8,7 @@ import {
   BridgeNotRunningError,
   type DurableResult,
   FrameTooLargeError,
+  isDiskFull,
   LiveTransport,
   MainNotAnsweringError,
   OutboxEnqueueError,
@@ -43,6 +44,8 @@ function neverDelivered(e: unknown): boolean {
  * `also` writes what belongs with the message (an app view's row), in that same transaction on the live bridge. The caller
  * undoes it when a frame that was queued is refused later; one that was never queued leaves nothing of it behind.
  *
+ * `queuedAfterMs`: see `Transport.sendDurable`.
+ *
  * Throws what the send threw. The history row is then gone when it is certain nothing will ever deliver the message; it stays
  * when the frame is in the outbox (still on its way) or may have reached the relay (a timeout, a dropped connection).
  */
@@ -50,6 +53,7 @@ export async function sendRecorded(
   ctx: Pick<BridgeContext, 'store' | 'transport' | 'log'>,
   frame: ReturnType<typeof replyFrame>,
   also?: () => void,
+  queuedAfterMs?: number,
 ): Promise<DurableResult> {
   const { message } = frame
   let recorded = false
@@ -58,14 +62,23 @@ export async function sendRecorded(
     also?.()
     recorded = true
   }
-  if (!(ctx.transport instanceof LiveTransport)) record()
+  /** A full disk must not keep a message from the owner: it goes out without its history row. */
+  const recordIfRoom = () => {
+    try {
+      record()
+    } catch (e) {
+      if (also || !isDiskFull(e)) throw e
+      ctx.log.warn('message not kept in the history', { id: message.id, error: (e as Error).message })
+    }
+  }
+  if (!(ctx.transport instanceof LiveTransport)) recordIfRoom()
   try {
-    const r = await ctx.transport.sendDurable(frame, record)
-    if (!recorded) record()
+    const r = await ctx.transport.sendDurable(frame, record, queuedAfterMs, !also)
+    if (!recorded) recordIfRoom()
     return r
   } catch (e) {
     if (!neverDelivered(e) || ctx.store.outboxGet(frame.id)) {
-      if (!recorded) record()
+      if (!recorded) recordIfRoom() // the send's own error is the one to report
     } else {
       try {
         ctx.store.deleteMessage(message.id)

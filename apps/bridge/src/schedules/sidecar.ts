@@ -18,6 +18,8 @@ export type Offer = {
   window_ends: string | null
   trigger: 'clock' | 'run_now'
   again: boolean
+  /** A repair of the failed run of `ds`: claimed for that day, not the one Chronos picks for a Run now, and not once the owner has stopped the job since it failed. */
+  repair?: true
   /** What the notification carried; the claim re-reads the approved text and refuses on a mismatch (review R4). */
   content_hash?: string
   /** The bridge instance that sent it; a restart offers it again (the old session is gone). */
@@ -87,6 +89,9 @@ export function withMainMark(n: Pick<RunNote, 'ran_in_main_for' | 'summary'>): s
   return n.summary ? `${mark} ${n.summary}`.slice(0, 280) : mark
 }
 
+/** What keeps a job from running by itself: all jobs are paused, this one is, or it is off. */
+export type Stop = 'all' | 'paused' | 'off'
+
 /**
  * The day's one repair of a failed job (service-repair.ts). The key is `repair|<job>|<owner's local date>`: its existence is the count,
  * so a restart cannot give a second one. `deadline_at` is when the owner is told if no good run has followed the wake.
@@ -104,6 +109,8 @@ export type Repair = {
   state: 'waiting' | 'repaired' | 'alerted'
   /** When Main's one rerun was started (schedule_rerun): a second call for the same repair is refused. */
   rerun_at?: number
+  /** What already kept the job from running by itself when the owner pressed the Run now that failed: only a stop that came later refuses the rerun. */
+  stopped?: Stop[]
   /** Why that rerun may not have run: its start broke after the job may already have been offered or started. Main is told. */
   rerun_error?: string
 }
@@ -120,6 +127,8 @@ export type SidecarData = {
   ingested: Record<string, number>
   /** The day's one repair of a failed job, with its deadline. key -> entry. A sidecar an older bridge wrote has none. */
   repairs: Record<string, Repair>
+  /** The last Run now of a job: what kept the job from running by itself when it was pressed. A pause during that run came later. job id -> entry */
+  run_now: Record<string, { at: number; stopped: Stop[] }>
 }
 
 const empty = (): SidecarData => ({
@@ -131,6 +140,7 @@ const empty = (): SidecarData => ({
   notified: {},
   ingested: {},
   repairs: {},
+  run_now: {},
 })
 
 export class Sidecar {
@@ -415,6 +425,10 @@ export class Sidecar {
     })
   }
 
+  setRunNow(job: string, stopped: Stop[], now: number): boolean {
+    return this.put(this.data.run_now, job, { at: now, stopped })
+  }
+
   /** The job's repair that is still waiting, whatever day it began on: at most one is open at a time. */
   waitingRepairOf(job: string): [string, Repair] | undefined {
     return Object.entries(this.data.repairs).find(([, r]) => r.job === job && r.state === 'waiting')
@@ -448,9 +462,9 @@ export class Sidecar {
   prune(now: number): boolean {
     const cut = now - SIDECAR_RETENTION_MS
     let changed = false
-    const drop = <T>(m: Record<string, T>, old: (v: T) => boolean) => {
+    const drop = <T>(m: Record<string, T>, old: (v: T, key: string) => boolean) => {
       for (const [k, v] of Object.entries(m)) {
-        if (old(v)) {
+        if (old(v, k)) {
           delete m[k]
           changed = true
         }
@@ -459,8 +473,9 @@ export class Sidecar {
     drop(this.data.offers, (o) => o.at < cut)
     drop(this.data.inflight, (f) => f.claimed_at < cut)
     drop(this.data.runs, (r) => r.at < cut)
-    drop(this.data.notified, (at) => at < cut)
+    drop(this.data.notified, (at, key) => at < cut && key !== 'scheduler-stuck' && !key.startsWith('once-miss|'))
     drop(this.data.ingested, (at) => at < cut)
+    drop(this.data.run_now, (r) => r.at < cut)
     // a waiting repair is never dropped: its deadline is still to come (and is two hours, far inside the retention)
     drop(this.data.repairs, (r) => r.woke_at < cut && r.state !== 'waiting')
     const runs = Object.entries(this.data.runs)

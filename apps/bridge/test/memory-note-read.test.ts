@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { BridgeContext } from '../src/context.ts'
+import { refreshIndex } from '../src/memory/reflex.ts'
 import { memoryNoteReadTool } from '../src/tools/memory-note-read.ts'
 import { pointersFor } from '../src/tools/read-inbound.ts'
 import { memoryIndexFixture } from './memory-index-fixture.ts'
@@ -21,6 +22,7 @@ function notes() {
     config: { config, refresh() {} },
     worker: { thread: 'trip' },
   } as unknown as BridgeContext
+  refreshIndex(ctx)
   const pointers = (trust = 'owner', kind = 'text', lane = 'trip') =>
     pointersFor(ctx, { content: 'Ask Ada Quillen about it', meta: { trust, kind } }, lane)
   const read = async (path: string) => (await memoryNoteReadTool.handler(ctx, { root: 'n', path })).content[0]?.text

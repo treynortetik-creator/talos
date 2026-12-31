@@ -1,45 +1,39 @@
 import { expect, test } from 'bun:test'
-import type { WorkersReadT } from '@talos-app/protocol'
+import { readWorkersFile, type WorkersReadT } from '@talos-app/protocol'
 import type { BridgeContext } from '../src/context.ts'
 import { HubLiveNotes, reachThread } from '../src/router/reach.ts'
+import { supervisorStatus } from '../src/tools/session-status.ts'
 
 const NOW = Date.parse('2026-12-20T12:05:00.000Z')
+const threads = ['sdk', 'cli'].map((runtime) => ({ id: runtime, session: 'dedicated', runtime }))
 const ctx = {
   clock: { now: () => NOW },
   log: { info: () => {}, warn: () => {} },
-  config: { config: {}, thread: () => undefined, sdkDefault: false },
+  config: {
+    config: { dedicated: { enabled: true }, threads },
+    thread: (id: string) => threads.find((t) => t.id === id),
+  },
 } as unknown as BridgeContext
 
-function file(): WorkersReadT {
-  return {
-    v: 1,
-    supervisor: {
-      pid: 1,
-      heartbeat_at: new Date(NOW - 1_000).toISOString(),
-      workers_supported: true,
-      reads_control: true,
-    },
-    threads: {
-      talos: {
-        state: 'stopping',
-        session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
-        tmux: 't-talos',
-        pane_pid: 4242,
-        cwd: '/home/alex/w',
-        restarts: [],
-        error: null,
-        runtime: 'sdk',
-      },
-    },
-    unavailable: [],
-  } as unknown as WorkersReadT
+function file(entries: object, sdk_only = false) {
+  const supervisor = { pid: 1, heartbeat_at: new Date(NOW).toISOString(), workers_supported: true, sdk_only }
+  return readWorkersFile(JSON.stringify({ v: 1, supervisor, threads: entries }))!
 }
 
-const reach = (f: WorkersReadT | null, hears: boolean) =>
-  reachThread({ ctx, file: f, hears, governor: () => ({ state: 'ok' }), notes: new HubLiveNotes() }, 'talos')
+const reach = (f: WorkersReadT, id: string, hears = false) =>
+  reachThread({ ctx, file: f, hears, governor: () => ({ state: 'ok' }), notes: new HubLiveNotes() }, id)
 
 test.each(['idle', 'cap'])('a message while an sdk thread goes to sleep (%s) starts it again', (stopped_why) => {
-  const f = file()
-  Object.assign(f.threads.talos as object, { stopped_why })
-  expect(reach(f, true)).toEqual({ to: 'worker', thread: 'talos', cold: true })
+  const sdk = { state: 'stopping', stopped_why, runtime: 'sdk', tmux: 't-sdk', pane_pid: 4242, cwd: '/work' }
+  expect(reach(file({ sdk }), 'sdk', true)).toEqual({ to: 'worker', thread: 'sdk', cold: true })
+})
+
+test('a Mac without a terminal can start a background thread, but never a pane or a stale session', () => {
+  const f = file({}, true)
+  expect(supervisorStatus(ctx, f)).toMatchObject({ running: true, note: expect.stringContaining('terminal') })
+  expect(reach(f, 'sdk')).toEqual({ to: 'worker', thread: 'sdk', cold: true })
+  expect(reach(f, 'cli')).toMatchObject({ to: 'fallback', why: 'no_tmux' })
+  f.supervisor.heartbeat_at = new Date(0).toISOString()
+  expect(reach(f, 'sdk')).toMatchObject({ to: 'fallback', why: 'supervisor_stale' })
+  expect(supervisorStatus(ctx, f).note).toContain('or it is open')
 })

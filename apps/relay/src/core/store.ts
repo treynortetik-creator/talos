@@ -62,7 +62,7 @@ export type OutboxRow = {
   /** Set when the stored frame would not open: the resend queries skip the row (migration 0024). */
   quarantined_at: number | null
 }
-export type PushDevice = { deviceId: string; token: string; env: ApnsEnvT }
+export type PushDevice = { deviceId: string; token: string; env: ApnsEnvT; mark?: string }
 export type NativeGrantRow = { deviceId: string; encPub: string; actPub: string; grantJson: string; exp: number }
 export type PushSub = { endpoint: string; keys: { p256dh: string; auth: string } }
 
@@ -751,7 +751,7 @@ export class Store {
   // ---- native push devices (APNs) ---------------------------------------------------------------------------------
 
   /** Registers (or replaces) the device's APNs token. A device has one token; a token belongs to one device. */
-  putPushDevice(d: { deviceId: string; token: string; env: ApnsEnvT }): void {
+  putPushDevice(d: PushDevice): void {
     const hash = createHash('sha256').update(d.token).digest('hex')
     this.db.transaction(() => {
       this.db.prepare('delete from core_push_devices where device_id = ? or token_hash = ?').run(d.deviceId, hash)
@@ -763,7 +763,7 @@ export class Store {
           hash,
           d.deviceId,
           d.env,
-          sealJson(this.crypto, { token: d.token }, `core_push_devices:${hash}`),
+          sealJson(this.crypto, { token: d.token, ...(d.mark ? { mark: d.mark } : {}) }, `core_push_devices:${hash}`),
           this.clock.now(),
         )
     })()
@@ -856,11 +856,12 @@ export class Store {
     const out: PushDevice[] = []
     for (const r of rows) {
       try {
-        out.push({
-          deviceId: r.device_id,
-          env: r.env,
-          token: openJson<{ token: string }>(this.crypto, r.sealed, `core_push_devices:${r.token_hash}`).token,
-        })
+        const { token, mark } = openJson<{ token: string; mark?: string }>(
+          this.crypto,
+          r.sealed,
+          `core_push_devices:${r.token_hash}`,
+        )
+        out.push({ deviceId: r.device_id, env: r.env, token, ...(mark ? { mark } : {}) })
       } catch (e) {
         if (!onUnreadable) throw e
         onUnreadable(r.device_id)

@@ -18,7 +18,7 @@ import { handoffSince } from '../worker/handoff.ts'
 import type { ClosedAdapter } from './closed-adapter.ts'
 import { withTalosAppPath } from './doctor-command.ts'
 import { proposerKey } from './kv-prune.ts'
-import { resolveWhen, whenNote, whenOf } from './once-when.ts'
+import { namesMoment, resolveWhen, whenNote, whenOf } from './once-when.ts'
 import type { ScheduleService } from './service.ts'
 import {
   fail,
@@ -113,7 +113,7 @@ export function toolPropose(
       origin,
       clientRef: null,
       reason: built.reason,
-      ...(newTime ? { zone } : {}),
+      ...(newTime ? { zone, keepsMoment: namesMoment(args.when) } : {}),
       ...(scope ? { sessionName: threadRef(this.ctx, scope.thread).name } : {}),
       ...(built.supersedes ? { supersedes: built.supersedes } : {}),
     })

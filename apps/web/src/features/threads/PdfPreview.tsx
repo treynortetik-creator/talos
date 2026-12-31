@@ -1,6 +1,6 @@
 import { MediaId } from '@talos-app/protocol'
-import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
-import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
+import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
+import { type KeyboardEvent, useContext, useEffect, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import { isNativeShell } from '../../lib/native.ts'
 import { IconBack, IconChevron, IconMinus, IconPlus } from '../../ui/icons.tsx'
@@ -17,8 +17,15 @@ import { iconControl, usePdfFind } from './usePdfFind.tsx'
 import './pdfText.css'
 import { FilePasswordPrompt } from './FilePasswordPrompt.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
-import { AUTO_REHYDRATE_MAX_BYTES, fetchTimeoutFor, mediaUrl, pdfViewerUrl, useMediaGate } from './media.ts'
-import { useInView } from './ShareButton.tsx'
+import {
+  AUTO_REHYDRATE_MAX_BYTES,
+  fetchTimeoutFor,
+  mediaUrl,
+  NearContext,
+  pdfViewerUrl,
+  useMediaGate,
+} from './media.ts'
+import type { openPdf } from './pdfDocument.ts'
 
 const control = 'min-h-11 rounded-pill px-3 text-sm text-text hover:bg-surface-2 disabled:opacity-50'
 const status = 'block p-3 text-sm text-text-2'
@@ -30,6 +37,7 @@ function PdfPage({
   zoom,
   full,
   fill,
+  onShape,
   timeoutMs,
   query,
   active,
@@ -40,6 +48,7 @@ function PdfPage({
   zoom: number
   full: boolean
   fill: boolean
+  onShape: (ratio: number) => void
   timeoutMs: number
   query: string
   active: number
@@ -82,12 +91,15 @@ function PdfPage({
       if (disposed) return
       release = () => next.cleanup?.()
       const { width, height } = next.getViewport({ scale: 1 })
-      const viewport = next.getViewport({ scale: Math.min(1200 / width, 1600 / height) })
+      // Chat fits in 28 by 20 rem. Keep two pixels per CSS pixel there and full detail in the reader.
+      const scale = full || fill ? Math.min(1200 / width, 1600 / height) : Math.min(896 / width, 640 / height)
+      const viewport = next.getViewport({ scale })
       target.width = Math.ceil(viewport.width)
       target.height = Math.ceil(viewport.height)
       task = next.render({ canvas: target, viewport, annotationMode: reader.AnnotationMode.DISABLE })
       await task.promise
       if (disposed) return
+      if (!full && !fill) onShape(width / height)
       setState('ready')
       // Text is optional. A scan or a damaged text layer still has a readable page.
       if (full && words.current) {
@@ -104,8 +116,9 @@ function PdfPage({
     return () => {
       clearTimeout(timer)
       cancel()
+      target.width = target.height = 0
     }
-  }, [pdf, page, timeoutMs, full])
+  }, [pdf, page, timeoutMs, full, fill, onShape])
 
   return (
     <>
@@ -151,7 +164,10 @@ export function PdfPreview({
   const standalone = id === undefined
   // The iPhone shell hands new windows to Safari, which has a separate sign-in.
   const linkTarget = isNativeShell() ? '_self' : '_blank'
-  const [visibleRef, visible] = useInView('0px')
+  const { near } = useContext(NearContext)
+  const visibleRef = useRef<HTMLElement>(null)
+  const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined')
+  const [shape, setShape] = useState<number>()
   const [requested, setRequested] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [page, setPage] = useState(1)
@@ -160,8 +176,23 @@ export function PdfPreview({
   const [locked, setLocked] = useState<{ wrong: boolean; unlock: (password: string) => void }>()
   const opener = useRef<HTMLButtonElement>(null)
   const pages = useRef<HTMLDivElement>(null)
-  const load = standalone || requested || (visible && size <= AUTO_REHYDRATE_MAX_BYTES)
+  const load = standalone || expanded || (near && (requested || (visible && size <= AUTO_REHYDRATE_MAX_BYTES)))
   const timeoutMs = fetchTimeoutFor(size)
+
+  // Start only on screen. Keep the document through short scrolls, then keep just its place in the chat.
+  useEffect(() => {
+    if (!near && !expanded) {
+      setRequested(false)
+      setVisible(typeof IntersectionObserver === 'undefined')
+      return
+    }
+    if (!visibleRef.current || visible || expanded || typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver((rows) => {
+      if (rows.at(-1)?.isIntersecting) setVisible(true)
+    })
+    io.observe(visibleRef.current)
+    return () => io.disconnect()
+  }, [near, visible, expanded])
 
   useEffect(() => {
     if (standalone && document.activeElement === document.body) pages.current?.focus()
@@ -170,7 +201,7 @@ export function PdfPreview({
   useEffect(() => {
     if (!load) return
     let disposed = false
-    let task: PDFDocumentLoadingTask | undefined
+    let task: ReturnType<typeof openPdf> | undefined
     const dispose = () => {
       disposed = true
       const loading = task
@@ -205,13 +236,14 @@ export function PdfPreview({
         if (!disposed) setPdf(document)
       })
       .catch(() => {
-        if (!disposed) setPdf('failed')
+        if (!disposed) giveUp()
       })
       .finally(() => clearTimeout(timer))
 
     return () => {
       clearTimeout(timer)
       dispose()
+      setPdf(undefined)
       setLocked(undefined)
     }
   }, [load, timeoutMs, url])
@@ -230,6 +262,7 @@ export function PdfPreview({
         zoom={zoom}
         full={full}
         fill={fill}
+        onShape={setShape}
         timeoutMs={timeoutMs}
         query={full ? find.query : ''}
         active={find.page === page ? find.active : -1}
@@ -341,6 +374,7 @@ export function PdfPreview({
           type="button"
           aria-label={`Expand ${name}`}
           className="block min-h-11 w-full cursor-zoom-in"
+          style={shape ? { aspectRatio: shape, maxHeight: '20rem' } : undefined}
           onClick={() => {
             setRequested(true)
             setExpanded(true)
@@ -412,7 +446,7 @@ function PdfViewerPage({ id }: { id: string }) {
     url,
     bytes,
     name = 'PDF',
-  } = useMediaGate({ media_id: id, size: known }, mediaUrl(id), undefined, false)
+  } = useMediaGate({ media_id: id, size: known }, mediaUrl(id))
   useEffect(() => {
     if (bytes) setLearned(bytes)
   }, [bytes])

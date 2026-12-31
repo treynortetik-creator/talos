@@ -88,6 +88,12 @@ describe('overview', () => {
     })
   })
 
+  it.each([true, undefined])('archiving frees a place only on a Mac that says so (%s)', (says) => {
+    const c = seed()
+    page(c, 'trip', 'settings')
+    act(() => c.emit('workers.status', { status: { threads: [], active_threads: says } } as never))
+    expect(screen.getByTestId('archive-only-note').textContent?.includes('and frees its place')).toBe(says === true)
+  })
   describe('Save sends only what the owner changed', () => {
     it('a name changed elsewhere meanwhile is not overwritten by a color change', async () => {
       const c = seed()

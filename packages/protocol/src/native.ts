@@ -4,7 +4,7 @@
 // the shell validates what it receives from the page. Shells cannot do passkeys in a web view; they sign in with the
 // one-time setup code (`POST /api/auth/enroll/session`).
 //
-//   web -> native   mac_settings_get · mac_settings_set · mac_settings_open · ready · notify · badge · open_external · haptic · threads · pair_status · companion_state · companion_reply · terminal_view · terminal_resume · terminal_leave · modal_view · controls_view · pick_folder · dropped_folder · shell_pane · shell_pane_close · run_witness · capture_ack · new_pair_code
+//   web -> native   mac_settings_get · mac_settings_set · mac_settings_open · ready · notify · badge · open_external · haptic · threads · pair_status · companion_state · companion_reply · terminal_view · terminal_resume · terminal_leave · modal_view · controls_view · pick_folder · dropped_folder · shell_pane · shell_pane_close · run_witness · capture_ack · new_pair_code · phone_question
 //   native -> web   mac_settings · mac_settings_result · mac_agent_now · navigate · compose · enroll_code · companion_reply_request · notify_permission · terminal_sessions · terminal_resume_result · terminal_select · run_result · folder_picked · folder_dropped · capture_drop
 import { z } from 'zod'
 import { normalizeEnrollCode } from './enroll.ts'
@@ -212,6 +212,9 @@ export const SHELL_FEATURE_NEW_PAIR_CODE = 'new-pair-code'
  */
 export const NativeNewPairCode = msg('new_pair_code', {})
 
+/** The person's answer to the chat's question about the phone (`asks_about_phone` in `mac_agent_now`): the Mac app opens its phone page, or not. */
+export const NativePhoneQuestion = msg('phone_question', { connect: z.boolean() })
+
 // ---- the folder picker (Mac app): the Mac's own open panel for a thread's folder ----
 /** The feature the Mac app lists in its user agent (`TalosFeatures/pick-folder`) when it can answer `pick_folder`. */
 export const SHELL_FEATURE_PICK_FOLDER = 'pick-folder'
@@ -288,6 +291,8 @@ export const WEB_FEATURE_MAC_SETTINGS = 'mac-settings/1'
 export const WEB_FEATURE_NETWORK_ASK = 'network-ask/1'
 /** The page can show the Mac's server offer and ask for its Join sheet. */
 export const WEB_FEATURE_ANOTHER_SERVER = 'another-server/1'
+/** The page can ask about the phone after setup, and answers `phone_question`. */
+export const WEB_FEATURE_PHONE_QUESTION = 'phone-question/1'
 /** The text sizes of the web's own control (apps/web/src/lib/theme.ts `TextSize`). */
 export const MAC_SETTINGS_TEXT_SIZES = ['default', 'large', 'larger', 'largest'] as const
 
@@ -397,6 +402,7 @@ export const WEB_TO_NATIVE = {
   run_witness: NativeRunWitness,
   capture_ack: NativeCaptureAck,
   new_pair_code: NativeNewPairCode,
+  phone_question: NativePhoneQuestion,
 } as const
 export const WebToNative = z.discriminatedUnion('type', [
   NativeMacSettingsGet,
@@ -423,6 +429,7 @@ export const WebToNative = z.discriminatedUnion('type', [
   NativeRunWitness,
   NativeCaptureAck,
   NativeNewPairCode,
+  NativePhoneQuestion,
 ])
 export type WebToNativeT = z.infer<typeof WebToNative>
 
@@ -716,12 +723,14 @@ export const MAC_AGENT_NOW_ROOM = { min: 60, max: 200 } as const
  * calls it disconnected or offers a restart that would be refused; and how high its part wants to be, absent until it was drawn once. Sent after `ready` and whenever it changes. It starts nothing: Start
  * stands in the part the Mac app draws.
  * `network`: the agent of this Mac is off the server because of the company's network: why, and the request for its IT team.
+ * `asks_about_phone`: setup said nothing of the phone, and the person hasn't been asked yet.
  */
 export const NativeMacAgentNow = msg('mac_agent_now', {
   stopped: z.boolean(),
   height: z.number().int().min(MAC_AGENT_NOW_ROOM.min).max(MAC_AGENT_NOW_ROOM.max).optional(),
   network: z.strictObject({ reason: z.string().min(1).max(200), ask: z.string().min(1).max(500) }).optional(),
   offers_another_server: z.boolean().optional(),
+  asks_about_phone: z.boolean().optional(),
 })
 
 export const NATIVE_TO_WEB = {

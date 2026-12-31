@@ -113,7 +113,8 @@ it('flag:PUBLIC_PAGE_LINKS a frozen page is shared until it ends', async ({ onTe
     return [r.status, await r.text()]
   }
   const unknown = await missing(`/s/${'a'.repeat(43)}`)
-  expect(unknown).toEqual([404, expect.stringMatching(/name="viewport".*<p>This page isn't shared anymore\.<\/p>$/)])
+  expect(unknown).toEqual([404, expect.stringContaining('name="viewport"')])
+  expect(unknown[1]).toMatch(/page (isn['’]t shared anymore|is no longer shared)/i)
   const ends = db.prepare('update core_page_links set expires_at = ? where page_id = ?')
   ends.run(Date.now() - 1, id) // past its end, before any sweep
   expect(await missing(link.url)).toEqual(unknown)

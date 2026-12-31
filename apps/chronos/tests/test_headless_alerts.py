@@ -66,7 +66,8 @@ class Stalls(unittest.TestCase):
 
     def test_the_tick_waits_out_the_hold_and_the_job_runs_again_after_the_reset(self):
         self.setup_job()
-        self.limited()
+        open(self.fail_flag, "w").close()
+        self.tick(FAKE_MODE="limited")
         hold = self.p("limited-alpha")
         self.assertTrue(self.e.wait_for(lambda: os.path.exists(hold), 30))
         starts = lambda: open(self.e.fake_log).read().count("TASK-BODY-alpha")
@@ -74,6 +75,7 @@ class Stalls(unittest.TestCase):
         self.tick("T09:20", FAKE_MODE="ok")
         self.e.idle()
         self.assertEqual(starts(), 1, "the job started again before the reset")
+        self.assertEqual([n["outcome"] for n in snap(self.e)["unsent"]], ["retry"])
         with open(hold, "w") as fh:                 # the reset has passed
             fh.write(str(int(time.time()) - 5))
         self.tick("T09:25", FAKE_MODE="ok")
@@ -83,6 +85,7 @@ class Stalls(unittest.TestCase):
         self.setup_job(days="weekdays", once=D + "T09:00", catchup_min=30)
         self.limited()
         self.assertTrue(self.e.wait_for(lambda: any(n.startswith("alpha|") for n in self.notes()), 30))
+        self.assertNotIn("unsent", snap(self.e))
         enabled = [j for j in json.load(open(self.e.cfg["jobs_file"])) if j["id"] == "alpha"][0]["enabled"]
         self.assertTrue(enabled, "the one-time job switched itself off without having run")
 

@@ -156,7 +156,8 @@ it('compresses phone history and visible reply previews in order', async () => {
   const thread_id = 'general'
   const page = bridge.send({ type: 'history.page', request_id, thread_id, messages: [message], has_more: false })
   const partial = { type: 'reply.partial', thread_id, key: 'toolu_01', state: 'writing' }
-  const small = bridge.send({ ...partial, text: 'w' })
+  const small = bridge.send({ ...partial, text: 'w', pieces: true })
+  bridge.send({ ...partial, text: 'x', onto: small.id }) // this app does not add pieces: it never gets one
   const large = bridge.send({ ...partial, text })
   const gone = bridge.send({ ...partial, state: 'gone', text: '' })
   await app.expectFrame('reply.partial', (f) => f.state === 'gone')
@@ -164,6 +165,10 @@ it('compresses phone history and visible reply previews in order', async () => {
   expect(app.rec.frames.slice(-4).map((f) => f.raw)).toEqual([page, small, large, gone])
   expect(socket.bytesRead - before).toBeLessThan(text.length)
   expect(hidden.rec.of('reply.partial')).toEqual([gone])
+  await bridge.expectFrame('reply.open', undefined, { direction: 'in' })
+  for (const _ of ['opens it', 'asks for the whole text'])
+    app.send({ type: 'visibility', state: 'visible', open: ['general'] })
+  await bridge.expectFrame('reply.open', undefined, { direction: 'in', since: bridge.rec.length })
   bridge.reply('general', 'done')
   await without.expectFrame('reply', (f) => f.message.text === 'done')
   expect(without.rec.of('reply.partial')).toEqual([])

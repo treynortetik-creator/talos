@@ -200,36 +200,7 @@ describe('draft typed before load', () => {
 describe('early draft save fails', () => {
   afterEach(cleanup)
 
-  it('puts the typed words back when the save after leaving fails', async () => {
-    const inner = createMemoryStorage()
-    const gate = Promise.withResolvers<void>()
-    const storage: Storage = {
-      ...inner,
-      get: async (s, k) => {
-        await gate.promise
-        return inner.get(s, k)
-      },
-      put: async () => {
-        throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
-      },
-    }
-    useComposerStore.setState({ sendFailure: {} })
-    const { unmount } = render(
-      <StorageProvider storage={storage}>
-        <ClientProvider client={setup({})}>
-          <Composer threadId="general" placeholder="Message" />
-        </ClientProvider>
-      </StorageProvider>,
-    )
-    const box = screen.getByLabelText('Message') as HTMLTextAreaElement
-    fireEvent.change(box, { target: { value: 'typed before the read' } })
-    unmount()
-    await act(async () => gate.resolve())
-
-    expect(useComposerStore.getState().sendFailure.general?.texts).toEqual(['typed before the read'])
-  })
-
-  it('puts nothing back when a sign-out wipes the composer while the failing save is pending', async () => {
+  it.each([false, true])('gives the words back when the save after leaving fails (signed out: %s)', async (out) => {
     const inner = createMemoryStorage()
     const readGate = Promise.withResolvers<void>()
     const writeGate = Promise.withResolvers<void>()
@@ -252,12 +223,13 @@ describe('early draft save fails', () => {
         </ClientProvider>
       </StorageProvider>,
     )
-    fireEvent.change(screen.getByLabelText('Message') as HTMLTextAreaElement, { target: { value: 'old owner words' } })
+    const box = screen.getByLabelText('Message') as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: 'typed before the read' } })
     unmount()
     await act(async () => readGate.resolve()) // the save starts: its write is pending
-    resetComposer() // a sign-out wipes the composer meanwhile
+    if (out) resetComposer() // a sign-out wipes the composer meanwhile: nothing is put back
     await act(async () => writeGate.resolve())
 
-    expect(useComposerStore.getState().sendFailure.general).toBeUndefined()
+    expect(useComposerStore.getState().sendFailure.general?.texts).toEqual(out ? undefined : ['typed before the read'])
   })
 })

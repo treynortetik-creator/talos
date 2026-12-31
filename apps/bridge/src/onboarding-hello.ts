@@ -12,6 +12,7 @@
 import { lstatSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  HELLO_CHOICES,
   newId,
   PHONE_NEEDS_SERVER,
   PHONE_SERVER_BUTTON,
@@ -23,6 +24,7 @@ import {
   START_OWN_AGENT,
   START_PROJECT,
   START_QUESTION,
+  START_TASKS,
 } from '@talos-app/protocol'
 import { agentNeverSetUp } from './agent-setup-state.ts'
 import { type BridgeContext, defaultThreadRef } from './context.ts'
@@ -41,8 +43,6 @@ const MAX_AHEAD_MS = 60_000
 
 export type PhoneState = 'connected' | 'not_connected'
 
-export const HELLO_CHOICES = ['Write a message', 'Plan my day', 'Make a checklist']
-
 /** What someone who closed the question reads. `name` is the agent's name in this computer's own settings. */
 export const greeting = (name: string): string =>
   `Hi, I'm ${name}, your agent on ${say({ mac: 'this Mac', linux: 'this computer' })}. Let's do one small thing now. What would help?`
@@ -59,18 +59,19 @@ export function onboardingText(
   const later = hasServer
     ? 'I can also get to know you better. Any time, in Settings.'
     : 'I can also get to know you better. Any time, just ask me.'
+  const tasks = START_TASKS.map((c) => `"${c}"`).join(', ')
   const lines = [
-    `This note is from Talos's setup, not from the owner. Setup just finished, and Talos has asked them in this chat: "${START_QUESTION}" Don't greet them, and post nothing now. Wait for their answer:`,
+    `This note is from Talos's setup, not from the owner. Setup just finished, and Talos has asked them in this chat: "${START_QUESTION}" Post nothing now. Wait for their answer:`,
+    `- One of ${tasks}: do it with them now, without a greeting:`,
+    '  1. Ask one short question that fits, with `choices` on `reply`. For a message: "What is it for?" with "Thank someone", "Ask for help", "Move a meeting". Ask one more only if you can\'t do it without.',
+    '  2. Put the finished thing in the chat, with the choices "Shorter", "Warmer", "Good" for a message, and "Shorter", "Change something", "Good" for a plan or a list. Under a message, also say "Nothing was sent." Use only what they told you: no files, accounts or apps, nothing that asks for a permission.',
+    `  3. When they are happy with it, say one line: "${later}" That is the setup offer. Make no other today, and start the interview only if they ask.`,
     `- "${START_OWN_AGENT}": run the talos-interview skill now, in this chat.${skillFile ? ` Its file is ${skillFile}: if the skill isn't in your list, read that file and follow it.` : ''} Never search the disk for it.`,
-    `- "${START_BOTH}": the same, and after the interview comes their project, as the skill says.`,
+    `- "${START_BOTH}": the same, and then their project, as the skill says.`,
     hasServer
       ? `- "${START_PROJECT}": the app opens the screen for it. Post nothing here; if you read that answer, \`no_answer\`.`
       : `- "${START_PROJECT}": ask "What is it?" and work on it here, in this chat. There is no other screen for it.`,
-    `- "${START_LATER}": they closed the question. Reply with exactly this text: "${greeting(name)}" and these \`choices\`: ${HELLO_CHOICES.map((c) => `"${c}"`).join(', ')}.`,
-    'When they press one of those three buttons:',
-    '1. Ask one short question that fits, with `choices` on `reply`. For a message: "What is it for?" with "Thank someone", "Ask for help", "Move a meeting". Ask one more only if you can\'t do it without.',
-    '2. Then do it: put the finished thing in the chat, with the choices "Shorter", "Warmer", "Good" for a message, and "Shorter", "Change something", "Good" for a plan or a list. Under a message, also say "Nothing was sent." Write it yourself, from what they told you: no files, accounts or apps, nothing that asks for a permission.',
-    `3. When they are happy with it, say one line: "${later}" That line is the setup offer. Make no other today, and start the setup interview only if they ask for it.`,
+    `- "${START_LATER}": they closed the question. Reply with exactly this text: "${greeting(name)}" and these \`choices\`: ${tasks}.`,
     'If they write something else, help with that instead. Use plain words and keep it short.',
   ]
   if (ownerHost() === 'mac')

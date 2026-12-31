@@ -103,6 +103,8 @@ export type AppConn = {
   helloSeq: number
   /** The relay's run `helloSeq` was counted in, as the app says it (went-back.ts). */
   helloRun?: string | undefined
+  /** True before 0.1.36 (the first to read more than 40 threads), false for a known newer reader, unknown for an unversioned build. */
+  legacyThreads?: boolean
   /** The hello listed WIDE_FEATURES_FEATURE: this app reads up to FEATURES_MAX features, so it gets the bridge's whole list. */
   wideFeatures: boolean
   /** The hello listed QUIET_LINES_FEATURE: this app is sent a `quiet.lines` frame (ephemeral; an older app never sees one). */
@@ -119,6 +121,10 @@ export type AppConn = {
   secretCard: boolean
   /** The hello listed REPLY_PARTIAL_FEATURE: this app is sent `reply.partial` while it is on screen (ephemeral; an older app never sees one). */
   replyPartial: boolean
+  /** The hello listed REPLY_PIECES_FEATURE: this app also takes a `reply.partial` that holds only what was added. */
+  replyPieces: boolean
+  /** The conversations this app says it has open (`visibility.open`); an older app says none. */
+  open: readonly string[]
   /** The hello listed CATCHUP_SNAPSHOT_FEATURE: a long absence is answered with one `catchup.snapshot`, not every missed frame. */
   catchupSnapshot: boolean
   /** Reads messages with more than ten files. */

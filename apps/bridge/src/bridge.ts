@@ -66,7 +66,7 @@ import { NewCertificates } from './new-certificates.ts'
 import { type Notification, systemNotification } from './notify.ts'
 import { nyxHook } from './nyx-signin.ts'
 import { AgentSignIn } from './other-agents/signin.ts'
-import { tellAgentOfDrop } from './outbox-drop.ts'
+import { diskFullFrame, tellAgentOfDrop } from './outbox-drop.ts'
 import { clientAfterRemovals, httpAfterRemovals } from './owed-removals.ts'
 import { ownServerUrl } from './own-server-files.ts'
 import { withPaneRun } from './pane-run.ts'
@@ -89,7 +89,7 @@ import { ScheduleService } from './schedules/service.ts'
 import { threadTraceService } from './sdk-thread/trace-service.ts'
 import { createSearchService, type SearchServiceHandle } from './search/install.ts'
 import { SessionControls } from './session/controls.ts'
-import { tickOptionC } from './session/option-c-tick.ts'
+import { type OptionCTickParts, tellMainState, tickOptionC } from './session/option-c-tick.ts'
 import { allQuiet, mainSession } from './session-activity.ts'
 import { SideChatDrops } from './side-chat-drop.ts'
 import { loudCreate, loudStart } from './start-failure.ts'
@@ -232,10 +232,12 @@ export class Bridge {
       if (!this.keyRef) throw new Error(`no bridge key at ${p.bridgeKey}; run: talos-app init --relay-url <url>`)
       return this.keyRef
     }
+    let client: RelayClient | undefined
     const http = httpAfterRemovals(env.relayUrl ?? '', getKey, opts.fetchFn, this.log, () => [this.ctx, client])
     const macWorkers = new WorkersReader(p.home)
     // what the Mac's supervisor says it can do, while its heartbeat is fresh (workers.json)
     const config = new ConfigFile(p.configJson, {
+      countsArchived: () => client?.countsArchivedThreads ?? false,
       log: this.log,
       ...supervisorFlagOpts((key) => {
         const f = macWorkers.read()
@@ -248,7 +250,6 @@ export class Bridge {
       live && !worker ? openHistoryOrKeepAside(p.historyDb, this.log, this.clock.now()).store : openHistory(p.historyDb)
     const devices = new DeviceStore(p.devicesJson)
     let transport: LiveTransport | HttpTransport | WorkerTransport | BridgeTransport
-    let client: RelayClient | undefined
     let hubClient: HubClient | undefined
     if (worker) {
       hubClient = new HubClient({
@@ -267,7 +268,15 @@ export class Bridge {
         },
         send: (f: Record<string, unknown>) => client?.send(f) ?? false,
       }
-      transport = new LiveTransport(wire, store, http, this.clock, this.log, (row) => tellAgentOfDrop(this.ctx, row))
+      transport = new LiveTransport(
+        wire,
+        store,
+        http,
+        this.clock,
+        this.log,
+        (row) => tellAgentOfDrop(this.ctx, row),
+        () => diskFullFrame(this.ctx),
+      )
     } else {
       transport = opts.keyless ? new BridgeTransport(p.hubSock, proofOpts(env)) : new HttpTransport(http, store)
     }
@@ -502,6 +511,7 @@ export class Bridge {
           onFrame: (raw, frame) => {
             if (frame.type === 'ack') (this.ctx.transport as LiveTransport).onAck(frame.ref, frame.seq)
             else if (frame.type === 'replay.request') this.ctx.session.resendLists(frame.ids)
+            else if (frame.type === 'reply.open') this.ctx.session.noteOpen(frame.threads, frame.whole)
             else this.inbound?.onFrame(raw, frame)
           },
           onBadFrame: (raw, message) => this.inbound?.onBadFrame(raw, message),
@@ -741,7 +751,13 @@ export class Bridge {
     if (this.superseded) this.rejoin()
     const placed = this.historyRelay?.onReady(ready.server_seq) // first: before this connection's numbers reach the history
     if (placed) this.inbound?.readsAfter(placed)
-    ctx.store.kvSet('last_connect_at', new Date(this.clock.now()).toISOString())
+    try {
+      ctx.store.kvSet('last_connect_at', new Date(this.clock.now()).toISOString())
+    } catch (e) {
+      // a full disk: what waits still goes out; the once-only work below is left to the next `ready`
+      ;(ctx.transport as LiveTransport).flushOutbox()
+      throw e
+    }
     this.statusWriter?.poke()
     ctx.config.reloadIfChanged()
     this.relayFeatureNames = ready?.features ?? []
@@ -919,6 +935,8 @@ export class Bridge {
     if (this.stopped) return
     this.pruneWhenDue()
     try {
+      // A row the relay never acked stays queued; on a link that stayed up nothing else would send it again. First: on a full disk a step below throws.
+      if (this.client?.connected) (this.ctx.transport as LiveTransport).flushOutbox({ idleOnly: true })
       this.ctx.config.reloadIfChanged()
       this.sideChats ??= new SideChatDrops(this.ctx, (m, x) => this.log.warn(m, x))
       this.sideChats.look(!!this.client?.connected) // a change it writes is sent just below
@@ -940,8 +958,6 @@ export class Bridge {
       void this.newCertificates
         ?.look()
         .catch((e) => this.log.warn('certificates not read', { error: (e as Error).message }))
-      // A row the relay never acked stays queued; on a link that stayed up nothing else would send it again.
-      if (this.client?.connected) (this.ctx.transport as LiveTransport).flushOutbox({ idleOnly: true })
       if (this.client?.connected) this.reportUnanswered()
       await this.checkKeyFile()
       this.statusWriter?.poke() // permission_relay, queue depth
@@ -965,7 +981,11 @@ export class Bridge {
 
   /** Option C (docs/OPTION-C.md): workers.status for the app and the governor. */
   optionCTick() {
-    tickOptionC({
+    tickOptionC(this.optionCParts())
+  }
+
+  private optionCParts(): OptionCTickParts {
+    return {
       ctx: this.ctx,
       router: this.router,
       relayFeatureNames: this.relayFeatureNames,
@@ -973,7 +993,17 @@ export class Bridge {
       rememberUsageKey: (key) => {
         this.usageSentKey = key
       },
-    })
+    }
+  }
+
+  /** The supervisor says that Main's turn began or ended (server.ts): the app hears it now. */
+  mainChanged() {
+    if (this.stopped || this.closed || this.superseded || !this.live || !this.router) return
+    try {
+      tellMainState(this.optionCParts())
+    } catch (e) {
+      this.log.warn('main state not sent', { error: (e as Error).message }) // the next poll sends it
+    }
   }
 
   /** Worker mode: connect to main's hub (server.ts calls this once MCP is initialized). */

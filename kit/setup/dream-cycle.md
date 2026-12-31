@@ -114,7 +114,9 @@ as UTF-8 and run the undo again, or add `--leave-refused` to undo the rest witho
 
 ## How a night runs
 
-One `claude -p` session, no sub-agents, small on purpose: at most **12 changed notes in shards of at most 4**. Scripts collect, check the quotes and
+The scheduler gathers the notes first. If there's nothing to review, it saves the summary and stops, without Claude. If it can't gather the notes, it tries once more, then reports that the check failed. A job whose instructions you changed goes to Claude every night, which gathers the notes itself.
+
+When there is work, one `claude -p` session reviews at most **12 changed notes in shards of at most 4**. Scripts collect, check the quotes and
 apply; the session only proposes and then judges. The steps are in the job's `prompt.md`; each night leaves its files in `memory/dream/<date>/`.
 
 ## What is enforced and what is only instructed
@@ -147,8 +149,8 @@ The filter is a net, not a wall: a private fact that names nobody in your list s
 
 The new instructions add 86 words at night and 29 in the morning. A night can also read up to 72 words of new hints and 200 words of related excerpts, plus file names and labels. A night with only hints can now run the existing checks.
 
-One headless session a night. The shards are small (12 notes at most, about 5-6k characters each) so the estimate is
-roughly 50-150k tokens a run, hard-capped by `budget.py` at 300k estimated, and a night with nothing changed costs a few thousand.
+The shards are small (12 notes at most, about 5-6k characters each) so the estimate is
+roughly 50-150k tokens a session, hard-capped by `budget.py` at 300k estimated.
 Counts toward your normal Claude Code usage like any job. The default model is Sonnet; set `"model": "opus"` for the job in the
 Chronos UI for a stronger judge at a higher price.
 

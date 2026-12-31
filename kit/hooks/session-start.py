@@ -223,7 +223,7 @@ MAX_STATE_CHARS = 3000
 MIN_LOG_CHARS = 40                     # less of a log than this is not worth showing
 HOOK_CAP = 9500   # ONE output cap in UTF-16 units (_talos_common.fit_blocks); Claude Code swaps a hook output over 10,000 characters for a file path
 # blocks are (rank, text) or (rank, text, shorten), see fit_blocks. Rank 0 is kept first:
-#   reply owed, state, carry, handoff, state warning, nudges, log, wiki upkeep
+#   reply owed, state, carry or recent corrections, handoff, state warning, nudges, log, wiki upkeep
 LOOK_BACK_DAYS = 3                     # if today's log is missing, walk back
 
 # --- wiki maintenance -------------------------------------------------------
@@ -735,6 +735,41 @@ def compaction_carry_note():
         return None
 
 
+CORRECTIONS_MAX, CORRECTION_CHARS = 3, 240
+
+
+def corrections_note(shown):
+    """At a start that is no compaction (that one has its carry): the newest corrections of the last days, read by the carry's own reader
+    (hooks/compaction-guard.py, its off switch too), at most three short ones. One that `shown` (state and handoff) already says is left out."""
+    try:
+        path = os.path.join(CODE_ROOT, "hooks", "compaction-guard.py")
+        if not _own_code(path):
+            return None
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("compaction_guard", path)
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        if os.path.realpath(guard.C.ROOT) != os.path.realpath(PROJECT_DIR) or guard.C.killed(guard.KILL_NAME):
+            return None
+        plain = lambda t: " %s " % " ".join(re.findall(r"[^\W_]+", t.casefold()))  # noqa: E731
+        shown, out = plain(shown), []
+        for line in guard.corrections():
+            if not line.startswith("- "):
+                continue                      # the reader's own "(n older corrections not carried)"
+            head, _, rest = line.partition(" | what happened: ")
+            rule = rest.rpartition(" | rule: ")[2] if " | rule: " in rest else ""
+            text = head + " | rule: " + rule if rule else line
+            parts = re.split(r" \| (?:rule: )?", re.sub(r"^- \W*[\d-]{10}(?:[ T]\d\d:\d\d)?|\((?:correction|best_practice)\)", "", text))
+            if any(len(plain(x).split()) > 2 and plain(x) in shown for x in parts):
+                continue
+            out.append(text if len(text) <= CORRECTION_CHARS else text[:CORRECTION_CHARS].rstrip() + "...")
+            if len(out) == CORRECTIONS_MAX:
+                break
+        return "--- RECENT CORRECTIONS (.learnings/LEARNINGS.md, still in force) ---\n" + as_data("\n".join(out)) if out else None
+    except Exception:
+        return None
+
+
 def as_data(text):
     """File text must not be able to CLOSE the trust-boundary wrapper (a forged `=== end continuity ===` once did): `===` is rewritten."""
     return re.sub(r"(?:=[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]*){3,}", lambda m: "\u200b".join(re.findall(r"=[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]*", m.group(0))), text)
@@ -763,6 +798,9 @@ def collect_blocks(source="", session_id=""):
         state = read_state(STATE_FILE, MAX_STATE_CHARS)
         if state:
             blocks.append((1, f"--- LIVE STATE (memory/STATE.md) ---\n{as_data(state)}"))
+        if source != "compact" and not HEADLESS:
+            fresh = corrections_note(state + "\n" + handoff)
+            if fresh: blocks.append((2, fresh))
         big = state_size_warning()
         if big: blocks.append((4, big))
 

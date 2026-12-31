@@ -56,6 +56,7 @@ describe('enter key', () => {
     ['computer with Shift held', false, false, NEWLINE, 0, 'some words\n'],
   ] as const)('Enter on a %s', async (_, coarse, fine, keys, calls, value) => {
     const { box, send } = await setup(coarse, fine)
+    expect(box.getAttribute('enterkeyhint')).toBe(coarse && !fine ? 'enter' : 'send')
     await userEvent.keyboard(keys)
     expect(send).toHaveBeenCalledTimes(calls)
     expect(box.value).toBe(value)

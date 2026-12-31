@@ -20,9 +20,15 @@
 // icon and the relay's pushes use; owner call O21).
 import type { WorkersStatusT } from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
-import { appleThreadKey, clearNativeDelivered, nativePushAvailable, retryNativeViewing } from '../../lib/nativePush.ts'
+import {
+  appleThreadKey,
+  clearNativeDelivered,
+  nativeNotificationsOn,
+  retryNativeViewing,
+} from '../../lib/nativePush.ts'
 import { useSession } from '../auth/session.ts'
 import { badgeSource } from '../native/badge.ts'
+import { choiceGeneration } from './nativeChoice.ts'
 
 type Notif = { tag?: string; data?: { kind?: string } | null; close: () => void }
 const FIXED_THREADS = ['general', 'inbox']
@@ -65,9 +71,10 @@ export function startReadSync(
   scope: unknown = globalThis,
   now: () => number = Date.now,
   keyFor: typeof appleThreadKey = appleThreadKey,
-  retryViewing: (scope: unknown) => void = retryNativeViewing,
+  retryViewing: typeof retryNativeViewing = retryNativeViewing,
 ): () => void {
-  const live = () => useSession.getState().status === 'authed'
+  let stopped = false
+  const live = () => !stopped && useSession.getState().status === 'authed'
   let prevUnread = client.store.getState().unread
   let prevCards = client.store.getState().cards
   let pending = new Set(prevCards.filter((c) => c.state === 'pending').map((c) => c.id))
@@ -92,7 +99,7 @@ export function startReadSync(
     kind !== 'card' || (current && !isWaiting(tag.slice(7)))
 
   const clear = (threads: string[], cards: string[], nativeOnly = false) => {
-    if (!live() || (threads.length === 0 && cards.length === 0)) return
+    if (!live() || (!nativeOnly && threads.length === 0 && cards.length === 0)) return
     const cardTags = cards.map((id) => `card:${id}`)
     const threadTags = threads.map((t) => `thread:${t}`)
     if (!nativeOnly)
@@ -100,16 +107,24 @@ export function startReadSync(
         (tag, kind) => cardTags.includes(tag) || (threadTags.includes(tag) && staleThread(tag, kind)),
         scope,
       )
-    if (!nativePushAvailable(scope)) return
-    // the iPhone's copies are keyed by what Apple saw; a thread whose key cannot be learned is skipped, not guessed
-    // `ready` reaches the store before the frame listeners, so the waits are read after the lookups, not before
-    void Promise.all(threads.map(async (t) => ({ t, key: await keyFor(t) }))).then((found) => {
-      // The lookup is async: a reply may have arrived (or the session ended) meanwhile. Clear only what is still read.
-      if (!live()) return
-      const unreadNow = client.store.getState().unread
-      const keys = found.filter((f) => !isWaiting(f.t) && (unreadNow[f.t] ?? 0) === 0).map((f) => f.key)
-      const tags = [...keys.filter((k): k is string => k !== null).map((k) => `thread:${k}`), ...cardTags]
-      clearNativeDelivered(tags, scope)
+    const generation = choiceGeneration()
+    const same = () => live() && generation === choiceGeneration()
+    void nativeNotificationsOn(scope).then(async (on) => {
+      if (!same()) return
+      if (on && nativeOnly) retryViewing(scope, client)
+      // Turned off, only what needs no lookup is cleared: a notification from before may still be there.
+      const ask = on ? threads : threads.filter((t) => FIXED_THREADS.includes(t))
+      // Leave room for the chat on a cold start. Tell the phone once, even if we looked up many threads.
+      const keys: (string | null)[] = []
+      for (let i = 0; i < ask.length; i += 4) {
+        const batch = await Promise.all(ask.slice(i, i + 4).map((t) => keyFor(t, client)))
+        if (!same()) return
+        keys.push(...batch)
+      }
+      // A reply or a wait can arrive during the lookups. Only clear threads that are still read.
+      const unread = client.store.getState().unread
+      const tags = ask.flatMap((t, i) => (keys[i] && !isWaiting(t) && !unread[t] ? [`thread:${keys[i]}`] : []))
+      clearNativeDelivered([...tags, ...cardTags], scope)
     })
   }
 
@@ -126,7 +141,6 @@ export function startReadSync(
     // The iPhone's tray cannot be listed, so ask for every thread that is read (the keys are cached after the first answer).
     const ids = new Set([...FIXED_THREADS, ...s.threads.map((t) => t.id), ...Object.keys(s.unread)])
     clear([...ids].filter((t) => unread(t) === 0).slice(0, 50), [], true)
-    retryViewing(scope)
   }
 
   const sync = () => {
@@ -196,6 +210,7 @@ export function startReadSync(
   const offSession = useSession.subscribe(sync)
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
   return () => {
+    stopped = true
     source.stop()
     offReady?.()
     offWorkers?.()

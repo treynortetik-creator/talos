@@ -135,7 +135,7 @@ export async function workerScheduleTool(
   const scope: WorkerScope = { thread: d.thread }
   switch (tool) {
     case 'schedules_list':
-      return d.schedules.toolList(typeof args.id === 'string' ? args.id : undefined, scope)
+      return d.schedules.toolList(typeof args.id === 'string' ? args.id : undefined, scope, args.full === true)
     case 'schedule_propose': {
       const a = scopedProposeArgs(args, scope)
       return a.ok ? d.schedules.toolPropose(a.args, scope) : fail(a.error)

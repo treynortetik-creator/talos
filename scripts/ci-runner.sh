@@ -196,6 +196,17 @@ ci_split_checks() {
 # Lemnos folds it in (remote_parts); shadow runs it there as well, only recorded (ci-part/*), and Lemnos runs it too.
 # ci_known_tools <list>: the tools a machine may say it has (only tmux; test-parallel.ts's macos is the plan's own word), comma-joined, from a list split on commas and spaces
 ci_known_tools() { printf '%s\n' "$1" | tr ', ' '\n\n' | grep -x tmux | sort -u | paste -sd, -; }
+# The workflow gives only the run step CI_PASS_NUMBER. At plan time read the dispatch as data, for placement alone.
+# Nothing here grants a pass: fp_plan still checks the number and each job on the machine that runs check.
+ci_release_pass_requested() {
+  [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ "${GITHUB_REF:-}" = refs/heads/main ] && [ -f "${GITHUB_EVENT_PATH:-}" ] || return 1
+  perl -MJSON::PP -0777 -e '
+    my $i = decode_json(<STDIN>)->{inputs};
+    my $release = $i->{release} // "";
+    exit (($release eq "true" || (JSON::PP::is_bool($release) && $release)) &&
+          ($i->{full_pass} // "") =~ /\A[0-9a-f]{64}\z/ ? 0 : 1)
+  ' < "$GITHUB_EVENT_PATH" 2>/dev/null
+}
 ci_plan() {
   local marker sha parts="" delphi="" cyclops="" shard_tools="" check=1 t1 t2
   ci_guard || return 1
@@ -209,6 +220,12 @@ ci_plan() {
         { echo "ci-runner: plan: '$INPUT_REF' is no commit of this repository" >&2; return 1; }
       [ -z "${INPUT_JOBS:-}" ] || case ",$INPUT_JOBS," in *,check,*) ;; *) check=0 ;; esac ;;
   esac
+  # Keep check whole, even if the number proves wrong and the whole job has to run. Independent shadow runs stay on.
+  if [ "$check" = 1 ] && ci_release_pass_requested; then
+    echo "plan: keeping check here for the requested full pass" >&2
+    [ "${CI_DELPHI:-}" != on ] || CI_DELPHI=off
+    [ "${CI_CYCLOPS:-}" != on ] || CI_CYCLOPS=off
+  fi
   # a part is never handed to a machine whose runner is not online now (scripts/ci-runner/online.sh); a switch for one that is not is off
   if [ -r "$HERE/ci-runner/online.sh" ]; then . "$HERE/ci-runner/gh-account.sh" && . "$HERE/ci-runner/online.sh" && ci_plan_online; fi
   if [ "$check" = 1 ]; then

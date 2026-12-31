@@ -15,19 +15,37 @@ export const BROWSER_TOOL_MARK = 'browser-tool-added'
 /** A server that already drives a browser: our DevTools port, or a Playwright server's usual one. */
 const BROWSER_SERVER = /(?::|--port(?:=|","))(?:9333|8931)(?!\d)/
 
-export function addBrowserTool(o: {
+type Places = {
   /** The Talos folder. */
   home: string
   agentDir: string | undefined
   userHome: string
   env: Record<string, string | undefined>
-  /** The bridge clone: its node_modules hold the package. */
-  bridgeDir: string
-}): 'added' | 'skipped' | 'failed' {
+}
+
+const claudeServers = (o: Places) => {
+  const claudeDir = mainClaudeDir(o.env as Record<string, string>, o.userHome)
+  return mcpEntries(o.agentDir ?? o.userHome, claudeJsonHome(o.env, o.userHome, claudeDir), claudeDir)
+}
+
+/** Does a tool connected by hand use this browser? It cannot ask for it (tool-wake.ts), so the browser has to be up for it at all times. */
+export function connectedByHand(o: Places): boolean {
+  const all = [...[...claudeServers(o).values()].map((e) => e.def as unknown), ...addedMcpServers(o.home)]
+  return all.some((s) => {
+    const said = JSON.stringify(s)
+    return said.includes(`:${BROWSER_PORT}`) && !said.includes('/browser/tool-server.ts')
+  })
+}
+
+export function addBrowserTool(
+  o: Places & {
+    /** The bridge clone: its node_modules hold the package. */
+    bridgeDir: string
+  },
+): 'added' | 'skipped' | 'failed' {
   const mark = join(o.home, BROWSER_TOOL_MARK)
   if (existsSync(mark)) return 'skipped'
-  const claudeDir = mainClaudeDir(o.env as Record<string, string>, o.userHome)
-  const claude = mcpEntries(o.agentDir ?? o.userHome, claudeJsonHome(o.env, o.userHome, claudeDir), claudeDir)
+  const claude = claudeServers(o)
   const theirs = [...claude.values()].map((e) => e.def as unknown)
   if (
     claude.has(BROWSER_TOOL) ||

@@ -75,6 +75,7 @@ const AT_REST_MS = 150
 
 export function Timeline({
   threadId,
+  covered = false,
   highlightCard,
   onOpenItem,
   scrollRef,
@@ -87,6 +88,8 @@ export function Timeline({
   bare = false,
 }: {
   threadId: string
+  /** Full-screen search keeps the conversation mounted behind it. */
+  covered?: boolean
   highlightCard?: string | undefined
   onOpenItem: (i: InboxItemT) => void
   scrollRef: React.RefObject<HTMLDivElement | null>
@@ -298,6 +301,7 @@ export function Timeline({
   const stuck = stuckSince(useWorkersStatus(), threadId)
   // biome-ignore lint/correctness/useExhaustiveDependencies: `away` ends when a held view reaches the end, and then it is read
   useEffect(() => {
+    if (covered) return
     const mark = () => {
       if (document.hidden) return
       // The idle scene hides this thread: what arrives behind it is not read until it is uncovered and painted (see below)
@@ -320,7 +324,20 @@ export function Timeline({
       document.removeEventListener('visibilitychange', mark)
       offUncovered()
     }
-  }, [client, threadId, lastSeq, inboxSeq, hasMore, messages.length, paging, catchingUp, away, waitsSince, stuck])
+  }, [
+    client,
+    threadId,
+    covered,
+    lastSeq,
+    inboxSeq,
+    hasMore,
+    messages.length,
+    paging,
+    catchingUp,
+    away,
+    waitsSince,
+    stuck,
+  ])
 
   // Older messages come in above, or the load button goes after the last page: a reader stays on what is in view.
   // That is looked up just before the change is drawn, not when the page is asked for: they scroll on meanwhile, and

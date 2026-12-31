@@ -21,6 +21,7 @@ import {
   threadSessionMode,
 } from '@talos-app/protocol'
 import { inspectRuleFile, ruleFileNotice, ruleKillSwitchPath } from '../action-rule-asks.ts'
+import { onBrowserUse } from '../browser/tool-wake.ts'
 import {
   closeReplaced,
   noteSupersededTold,
@@ -50,7 +51,14 @@ import { stepJobsOf } from '../step-jobs/service.ts'
 import { askSecret } from '../tools/request-secret.ts'
 import { setInstructionsAs } from '../tools/thread-setup.ts'
 import { runCreateThread } from '../tools/threads.ts'
-import { ACK_WAIT_MS, type DurableResult, frameBytes, OutboxEnqueueError, RelayRejectedError } from '../transport.ts'
+import {
+  ACK_WAIT_MS,
+  type DurableResult,
+  frameBytes,
+  OutboxEnqueueError,
+  REPLY_QUEUED_AFTER_MS,
+  RelayRejectedError,
+} from '../transport.ts'
 import { workerStatusSent } from '../worker/busy-line.ts'
 import { readNonce, WorkersReader, writeReady } from '../worker/files.ts'
 import { plainPath, projectCheckMissing, readProjectCheck } from '../worker/project-settings.ts'
@@ -72,7 +80,7 @@ import { dropPage, FILE_TOOLS, PROOF_REFUSED, runFileTool } from './worker-files
 export const HUB_OUT_TYPES = new Set(['reply', 'card.create', 'card.update', 'status', 'receipt'])
 const DURABLE = new Set(['reply', 'card.create', 'card.update'])
 const HELLO_WAIT_MS = 5_000
-/** How long a thread session waits for the relay's word on its reply or card. Longer than the socket's own wait, shorter than OUT_TIMEOUT_MS. */
+/** How long a thread session waits for the relay's word on its card (a reply: REPLY_QUEUED_AFTER_MS). Longer than the socket's own wait, shorter than OUT_TIMEOUT_MS. */
 export const QUEUED_ANSWER_MS = ACK_WAIT_MS + 1000
 /** How long an SDK allow waits for the runner's `perm_ack` before the card reads "no longer waiting". */
 const SDK_ACK_MS = 10_000
@@ -261,6 +269,7 @@ export class HubServer {
       )
     if (kind === 'cli') return this.onCli(c, raw) // a `talos-app` command asks for one named operation (cli-ops.ts)
     if (kind === 'nyx_header') return this.onNyxHeader(c, raw)
+    if (kind === 'browser_use') return onBrowserUse(this.ctx, c, raw) // a browser tool call: Chrome stays up until it closes
     const m = HubWorkerLine.safeParse(raw)
     if (!m.success) return c.thread ? undefined : this.refuse(c, 'bad_frame', 'not a hub line')
     const msg = m.data
@@ -1004,7 +1013,10 @@ export class HubServer {
     const closes = out.type === 'card.update' && out.state === 'superseded' ? out.card_id : undefined
     if (closes !== undefined && supersededTold(ctx, closes)) return { ok: true, state: 'sent' } // the app has heard it from here
     try {
-      const sent = out.type === 'card.create' ? sendCard(ctx, out, replaces) : ctx.transport.sendDurable(out)
+      const sent =
+        out.type === 'card.create'
+          ? sendCard(ctx, out, replaces)
+          : ctx.transport.sendDurable(out, undefined, out.type === 'reply' ? REPLY_QUEUED_AFTER_MS : undefined)
       if (closes !== undefined && ctx.store.outboxGet(out.id)) noteSupersededTold(ctx, closes)
       const r = await this.sentOrQueued(out, sent)
       if (out.type === 'card.create' && replaces !== undefined) closeReplaced(ctx, out.card.id, replaces)

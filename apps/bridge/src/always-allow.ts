@@ -91,10 +91,13 @@ const countText = (held: Map<AlwaysKind, number>): string =>
     })
     .join(' and ')
 
+/** Done as soon as the line is in the outbox (without one: when it is sent), so a slow relay holds up nothing it stands for. */
 const post = (ctx: BridgeContext, thread: string, text: string) =>
-  postSystemNotice(ctx, text, { thread: threadRef(ctx, thread), silent: true }).catch((e) =>
-    ctx.log.warn('always-allow notice not posted', { error: (e as Error).message }),
-  )
+  new Promise<void>((done) => {
+    postSystemNotice(ctx, text, { thread: threadRef(ctx, thread), silent: true, onQueued: done })
+      .catch((e) => ctx.log.warn('always-allow notice not posted', { error: (e as Error).message }))
+      .then(done)
+  })
 
 /** Posts the passes held back in a window as one line, when the window ends. */
 async function endWindow(ctx: BridgeContext, thread: string): Promise<void> {

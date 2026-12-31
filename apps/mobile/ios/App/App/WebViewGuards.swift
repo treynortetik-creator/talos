@@ -44,6 +44,12 @@ final class ReconnectNoticeView: UIView {
     func stop() { spinner.stopAnimating() }
 }
 
+/// Only the relay page that could have called after a pass gets an error while the Mac is unverified.
+private func canAnswerRefusal(_ guardian: BridgeGuard, main: Bool, origin: Origin?, page: URL?, state: RelayTrustState) -> Bool {
+    guard case .unverified = state, main, origin == guardian.relay, let page else { return false }
+    return guardian.isRelayURL(page) && !BridgeGuard.isMediaPath(page)
+}
+
 /// Receives `talosShareMedia {path, name, mime}` from the page. Same gate as plugin calls (top frame, relay origin, a page outside
 /// /media/), then the path must be exactly `/media/<id>`; the URL is built from the active relay origin, never from the page.
 final class ShareMediaMessageHandler: NSObject, WKScriptMessageHandler {
@@ -63,12 +69,17 @@ final class ShareMediaMessageHandler: NSObject, WKScriptMessageHandler {
         let o = frame.securityOrigin
         let origin = o.host.isEmpty ? nil : Origin(scheme: o.protocol, host: o.host, port: o.port)
         let page = message.webView?.url ?? frame.request.url
-        guard guardian.allowsPluginCall(isMainFrame: frame.isMainFrame, frameOrigin: origin, pageURL: page, trust: trust.state),
-              let body = message.body as? [String: Any],
+        guard let body = message.body as? [String: Any],
               let path = body["path"] as? String,
-              let url = guardian.shareMediaURL(path: path)
-        else {
+              let url = guardian.shareMediaURL(path: path) else { return }
+        let state = trust.state
+        guard guardian.allowsPluginCall(isMainFrame: frame.isMainFrame, frameOrigin: origin, pageURL: page, trust: state) else {
             CAPLog.print("Talos bridge guard: dropped a share request")
+            if canAnswerRefusal(guardian, main: frame.isMainFrame, origin: origin, page: page, state: state) {
+                message.webView?.callAsyncJavaScript(
+                    "window.dispatchEvent(new CustomEvent('talos:share-media-done', { detail: 'unverified' }))",
+                    arguments: [:], in: frame, in: .page, completionHandler: nil)
+            }
             return
         }
         share(url, BridgeGuard.shareFileName(body["name"] as? String ?? ""))
@@ -155,7 +166,8 @@ final class GuardedMessageHandler: NSObject, WKScriptMessageHandler {
         let origin = o.host.isEmpty ? nil : Origin(scheme: o.protocol, host: o.host, port: o.port)
         // The top frame's URL decides the path; frameInfo.request is the fallback.
         let page = message.webView?.url ?? frame.request.url
-        guard guardian.allowsPluginCall(isMainFrame: frame.isMainFrame, frameOrigin: origin, pageURL: page, trust: trust.state) else {
+        let state = trust.state
+        guard guardian.allowsPluginCall(isMainFrame: frame.isMainFrame, frameOrigin: origin, pageURL: page, trust: state) else {
             if held.count < Self.mostHeld,
                guardian.waitsForMacCheck(body: message.body, isMainFrame: frame.isMainFrame, frameOrigin: origin, pageURL: page, trust: trust.state) {
                 held.append(message)
@@ -169,6 +181,11 @@ final class GuardedMessageHandler: NSObject, WKScriptMessageHandler {
             dropped += 1
             let who = origin.map { "\($0.scheme)://\($0.host)" } ?? "unknown origin"
             CAPLog.print("Talos bridge guard: dropped call #\(dropped) from \(who)")
+            if let call = message.body as? [String: Any], call["pluginId"] as? String == "TalosPicker",
+               let method = call["methodName"] as? String, ["pickPhotos", "takePhoto", "pickFiles"].contains(method),
+               canAnswerRefusal(guardian, main: frame.isMainFrame, origin: origin, page: page, state: state) {
+                refuse(message, reason: "Reconnect to your Mac and try again.")
+            }
             return
         }
         inner.userContentController(userContentController, didReceive: message)
@@ -195,12 +212,12 @@ final class GuardedMessageHandler: NSObject, WKScriptMessageHandler {
 
     /// Answers a refused call with an error, so a page that waits for it goes on. The id is the page's own text: it travels as a value,
     /// never as script. A call that waits for nothing ("-1") gets no answer.
-    private func refuse(_ message: WKScriptMessage) {
+    private func refuse(_ message: WKScriptMessage, reason: String = "Not available here.") {
         guard message.frameInfo.isMainFrame, let id = (message.body as? [String: Any])?["callbackId"] as? String,
               id != "-1", id.utf8.count <= 32 else { return }
         message.webView?.callAsyncJavaScript(
-            "window.Capacitor?.fromNative?.({ callbackId: id, success: false, save: false, error: { message: 'Not available here.' } })",
-            arguments: ["id": id], in: nil, in: .page, completionHandler: nil)
+            "window.Capacitor?.fromNative?.({ callbackId: id, success: false, save: false, error: { message: reason } })",
+            arguments: ["id": id, "reason": reason], in: message.frameInfo, in: .page, completionHandler: nil)
     }
 }
 

@@ -71,14 +71,18 @@ export interface SchedulerAdapter {
     id: string,
     reportRunId: string | null,
   ): Promise<{ detail: ScheduleDetailT; report: string | null; triggers?: unknown[] } | null>
-  /** Dry run: strip nothing (caller already stripped Talos fields), normalize, validate, preview, expected etag. Never writes. */
-  validate(change: ChronosChangeT): Promise<ValidateResult>
+  /**
+   * Dry run: strip nothing (caller already stripped Talos fields), normalize, validate, preview, expected etag. Never writes.
+   * `onceZone`: the zone a one-time `at` is meant in, so that the job stays at that moment when the computer changes zone. The answer does not
+   * name it: `apply` needs the same one for the same etag. Left out, the time is the local one wherever the computer is.
+   */
+  validate(change: ChronosChangeT, onceZone?: string): Promise<ValidateResult>
   /**
    * One writer under the scheduler's lock: re-validates, refuses if normalized != change, base_etag (or the adopt's
    * content_hash) moved, or the write would not produce `expectedEtag` (validate's answer, bound in the card; null for
    * delete). Returns the new etag.
    */
-  apply(change: ChronosChangeT, expectedEtag: string | null): Promise<ApplyResult>
+  apply(change: ChronosChangeT, expectedEtag: string | null, onceZone?: string): Promise<ApplyResult>
   setPaused(scope: { id: string } | 'all', paused: boolean): Promise<void>
   disable(id: string): Promise<{ etag: string }>
   /**
@@ -95,7 +99,8 @@ export interface SchedulerAdapter {
     triggers_count?: number
   } | null>
   /** Jobs a live session may take now (no grace). Also refreshes the session heartbeat (S7.4). */
-  dueForSession(): Promise<DueForSession[]>
+  /** `current`: the asking bridge instance. Its own open run of another day holds a job back for as long as it takes, another bridge's only until it is stale. */
+  dueForSession(current?: string): Promise<DueForSession[]>
   /**
    * `ds: null` (Run now only) lets the scheduler pick the job's own date (`date_key`), so no date maths happens in TS.
    * A manual claim ignores the job's pause (Run now is the owner's explicit act) but not a hold.
@@ -125,7 +130,8 @@ export interface SchedulerAdapter {
   ): Promise<Array<{ id: string; ds: string; runId: string; bridgeInstance: string }>>
   startHeadless(
     id: string,
-    a: { again: boolean },
+    /** `ds`: the day a repair runs again (a date); left out, Chronos picks the day itself. */
+    a: { again: boolean; ds?: string | undefined },
   ): Promise<
     | { ok: true; runId: string; ds: string }
     | {

@@ -1,9 +1,11 @@
 // An outbox row the bridge gave up on: the relay refused it for good, it is too large to send, or (never a reply or a
 // card) it waited out the retention window. Nothing else will ever say so, so this does: the agent is told, in the thread
 // the frame was for, which reply or card it was; and for a reply or a card the owner gets a line in that thread too.
+import { newId } from '@talos-app/protocol'
 import { agentReads, type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from './context.ts'
-import { cardUpdateFrame } from './frames-out.ts'
+import { cardUpdateFrame, replyFrame } from './frames-out.ts'
 import { systemNotification } from './notify.ts'
+import { say } from './owner-words.ts'
 import type { DropReason } from './transport.ts'
 
 type Dropped = {
@@ -149,4 +151,23 @@ export function tellAgentOfDrop(ctx: BridgeContext, row: Dropped) {
     void postSystemNotice(ctx, `${what.owner.replace(/\.?$/, '.')} ${ownerWhy(row)}`, { thread }).catch((e) =>
       ctx.log.warn('outbox drop not shown to the owner', { id: row.id, error: (e as Error).message }),
     )
+}
+
+/** The line for a full disk, in the main chat. Not in the Mac's own history: that cannot be written then either. */
+export function diskFullFrame(ctx: BridgeContext) {
+  const now = ctx.clock.now()
+  return replyFrame(now, {
+    id: newId('m'),
+    thread_id: defaultThreadRef(ctx).id,
+    author: 'system',
+    kind: 'text',
+    text: say({
+      mac: "Your Mac's disk is full. Free up some space, then try again.",
+      linux: "Your computer's disk is full. Free up some space, then try again.",
+    }),
+    format: 'plain',
+    attachments: [],
+    via: 'app',
+    created_at: new Date(now).toISOString(),
+  })
 }

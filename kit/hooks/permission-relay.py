@@ -931,12 +931,20 @@ def folder_settings_problem():
     return folder_check()[0]
 
 
-def turn_end():
+def turn_end(tasks):
     """A thread's turn in a terminal ends: if the bridge says a message waits, the session goes on and reads it. The bridge says so once for a message."""
     thread, nonce = os.environ.get("TALOS_APP_WORKER_THREAD"), os.environ.get("TALOS_APP_WORKER_NONCE")
     if not thread or not nonce or os.environ.get("TALOS_APP_PERM_HOOK_SOURCE") != "worker" or os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") == "0":
         return
     req = {"t": "turn_end", "id": "e_" + uuid.uuid4().hex[:24], "thread_id": thread, "nonce": nonce, "pid": claude_pid()}
+    # The Mac sees the pane's child processes, but a helper can run entirely inside the session.
+    # Report only how many are still working. Missing list (older client) is not an empty list.
+    if isinstance(tasks, list):
+        req["background_agents"] = min(1000, sum(
+            1 for task in tasks if isinstance(task, dict) and task.get("ambient") is not True
+            and task.get("type") not in ("shell", "monitor", "local_bash")
+            and task.get("status") not in ("completed", "failed", "killed", "stopped", "cancelled")
+        ))
     if ask_bridge(req, time.monotonic() + min(STOP_WAIT_S, wait_seconds()), os.getppid(), _NoWatch(None)) == "waiting":
         sys.stdout.write(json.dumps({"decision": "block", "reason": "Talos: new message in this thread. Call read_inbound."}) + "\n")
         sys.stdout.flush()
@@ -947,7 +955,7 @@ def main():
         raw = sys.stdin.read() or "{}"
         call = json.loads(raw)
         if isinstance(call, dict) and call.get("hook_event_name") == "Stop":
-            return turn_end()
+            return turn_end(call.get("background_tasks"))
         if not isinstance(call, dict) or not isinstance(call.get("tool_name"), str) or not call["tool_name"]:
             return
         call["_raw"] = raw           # the text as Claude Code wrote it: the PreToolUse lookup keys on its raw tool_input (_talos_common.pre_key)

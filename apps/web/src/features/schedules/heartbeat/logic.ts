@@ -118,6 +118,7 @@ export function outcomeOfRun(run: Pick<ScheduleLastRunT, 'status' | 'summary'> |
   if (sum === 'Check failed') return { key: 'failed', word: sum, tone: 'danger' }
   if (sum === 'Some items could not be read' || /^Couldn't check .+/.test(sum))
     return { key: 'partial', word: sum, tone: 'warn' }
+  if (/^\d+ updates? recorded, nothing sent$/.test(sum)) return { key: 'recorded', word: sum, tone: 'ok' }
   const fyi = COUNT.exec(sum)
   if (fyi) return { key: 'fyi', word: `${plural(Number(fyi[1]), 'update', 'updates')} posted`, tone: 'ok' }
   const woke = WOKE.exec(sum)

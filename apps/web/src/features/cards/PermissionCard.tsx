@@ -54,6 +54,7 @@ import { faceWords, saysItself, talosToolWordsOf } from '@talos-app/protocol/tal
 import { Fragment, type ReactNode, type Ref, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { dropTaps } from '../../lib/ghostTap.ts'
+import { macSpellCheck } from '../../lib/native/macSpellCheck.ts'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { cn } from '../../ui/cn.ts'
 import { IconAlert, IconChevron } from '../../ui/icons.tsx'
@@ -630,6 +631,7 @@ function DenyNote({
   return (
     <div className="mt-2" data-testid="deny-note">
       <Textarea
+        spellCheck={macSpellCheck()}
         aria-label={`Note for ${other ?? 'Claude'}`}
         placeholder={`Tell ${other ?? 'Claude'} what to do instead (optional)`}
         className="min-h-16 text-sm"

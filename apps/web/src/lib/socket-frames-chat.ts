@@ -86,7 +86,12 @@ export function onReplyPartial(ctx: FrameContext, frame: FrameOf<'reply.partial'
     return
   }
   if (frame.state === 'gone') live.drop(frame.thread_id, frame.key)
-  else live.set(frame.thread_id, frame.key, frame.text, Date.now())
+  else {
+    // only what was added: to the text it was added to, or not at all (a piece was lost, a catch-up page dropped the row): the whole one is asked for
+    const was = frame.onto ? ownValue(live.byThread, frame.thread_id) : undefined
+    if (frame.onto && (was?.id !== frame.onto || was.key !== frame.key)) ctx.askWhole(frame.thread_id)
+    else live.set(frame.thread_id, frame.key, (was?.text ?? '') + frame.text, Date.now(), frame.id)
+  }
 }
 
 export function onReceipt(ctx: FrameContext, frame: FrameOf<'receipt'>): void {

@@ -83,7 +83,13 @@ LOG_PRIOR=""; [ -e "$LOG" ] && { LOG_PRIOR="$CH_LOGS/.$(basename "$LOG").prior";
 POLL="${CHRONOS_POLL_S:-10}"   # watchdog poll interval (tests shorten it)
 export CHRONOS_JOB="$id" CHRONOS_LOG="$LOG" CHRONOS_REPORT="$REPORT"
 
-notify() { CHRONOS_EVENT="$1" ch_step "${CH_STEP_DEADLINE_S:-60}" notify "$DIR/chronos-notify" "$2" >/dev/null 2>&1 || true; }     # a notify command is a network call: bounded, from outside
+notify() { CHRONOS_EVENT="$1" ch_step "${CH_STEP_DEADLINE_S:-60}" notify "$DIR/chronos-notify" "$2" >/dev/null 2>&1; }
+# The bridge reads only the run id. Hand off only after the bounded send failed (including no command),
+# so a snapshot taken while the command is still running cannot send a second copy.
+notify_or_queue() {
+  CHRONOS_NOTIFY_STRICT=1 notify "$@" && return 0
+  [ -z "$RUN_ID" ] || touch "$CH_STATE/unsent-$RUN_ID"
+}
 # A clock run's claim goes through `chronos release`: when the owner moved the one-shot to a later time today meanwhile, it also clears this
 # run's markers. From that moment another run may hold a claim of the same name, so nothing here touches it again (CLAIM_ENDED). The plain
 # removal (the sibling owner file before the directory) is only for an event run and a step that could not run.
@@ -193,7 +199,7 @@ fi
 MODE="$(chx field "$id" notify)"
 # per-job settings: CH_JOB_MODEL and, for events, CH_EV_ALLOWED / CH_EV_TOOLS / CH_EV_DENY / CH_EV_MCP.
 # A job that cannot be read is a failure; nothing falls back to a wider tool list.
-CH_JOB_MODEL=""; CH_RESTRICTED=0; CH_RSETTINGS=""
+CH_JOB_MODEL=""; CH_RESTRICTED=0; CH_RSETTINGS=""; CH_LOCAL=""
 if [ "$KIND" != command ]; then
   JOBENV="$(chx jobenv "$id")" || { [ $? -eq 137 ] && stall_early "job settings"; fail_early "cannot read the job's settings"; }
   eval "$JOBENV"
@@ -234,10 +240,42 @@ fi
 RAW="$CH_LOGS/.$(basename "$LOG").raw"; ERRF="$CH_LOGS/.$(basename "$LOG").err"; T0=$(date +%s)
 cd "$CH_WORKSPACE" || exit 1
 echo "$(date '+%F %T') START $id${EVENT:+ event $ETYPE $EHASH} log=$LOG"
+# What a script can do without Claude (chronoslib.LOCAL_JOBS): the State Sweep whole, and the overnight check's collecting. A night with
+# nothing collected, or whose collecting failed twice, ends with a script too; a night with work goes to Claude, told what is collected.
+kit_py() { CLAUDE_PROJECT_DIR="$CH_WORKSPACE" /bin/bash "$CH_WORKSPACE/scripts/talos-py.sh" "$CH_WORKSPACE/scripts/$1"; }
+LOCAL=""
+[ -n "$RESTRICTED" ] && [ "$CH_LOCAL" = sweep ] && LOCAL=sweep
+if [ -n "$RESTRICTED" ] && [ "$CH_LOCAL" = dream ]; then
+  write_status running
+  dream_collect() { local i; for i in 1 2; do CHRONOS_DREAM_PREFLIGHT=1 kit_py dream/collect.py && return 0; done; return 1; }
+  if counts="$(ch_step --group "$CH_TIMEOUT_S" collect dream_collect 2>"$ERRF" </dev/null)"; then
+    counts="${counts##*$'\n'}"
+    # (a collect.py that does not know this question answers in words: then Claude does the whole night, as before)
+    if [[ "$counts" =~ ^COLLECTED\ [0-9]{4}-[0-9]{2}-[0-9]{2}\ notes=[0-9]+\ shards=([0-9]+)$ ]]; then
+      if [ "${BASH_REMATCH[1]}" = 0 ]; then LOCAL=empty; else PROMPT="$counts"$'\n'"$PROMPT"; fi
+    fi
+  else
+    LOCAL=failed
+  fi
+  CH_TIMEOUT_S=$((CH_TIMEOUT_S - $(date +%s) + T0)); [ "$CH_TIMEOUT_S" -ge 60 ] || CH_TIMEOUT_S=60
+fi
+run_local() {
+  local out
+  case "$LOCAL" in
+    sweep) out="$(kit_py state-sweep.py)" || return 1
+      case "${out%%$'\n'*}" in *"nothing to do") out="${out%%$'\n'*}" ;; esac
+      printf '%s\n' "$out" ;;
+    empty) kit_py dream/digest.py ;;
+    *) CHRONOS_DREAM_FAILED=1 kit_py dream/digest.py; return 1 ;;
+  esac
+}
+[ -z "$LOCAL" ] || { KIND=command; RESTRICTED=""; }     # from here on it is judged, logged and counted like a command: no Claude, no tokens
 # set -m: the child leads its own process group, so a timeout can signal the whole group (every descendant, re-parented or not), not just
 # the children that are still listed under it.
 set -m
-if [ "$KIND" = command ]; then
+if [ -n "$LOCAL" ]; then
+  run_local > "$RAW" 2>> "$ERRF" < /dev/null &
+elif [ "$KIND" = command ]; then
   /bin/bash -c "$CMD" > "$RAW" 2> "$ERRF" < /dev/null &
 else
   "$CH_CLAUDE" "${args[@]}" "$PROMPT" > "$RAW" 2> "$ERRF" < /dev/null &
@@ -292,37 +330,40 @@ record() {  # $1 = schedule|event. Builds $LOG from the stream and logs usage; a
   return $recrc
 }
 
+# A plain clock run is judged by its marker. Restricted and event runs are judged by the recorded result.
+if [ -z "$stalled$EVENT$RESTRICTED" ] && [ ! -f "$RAN" ] && { [ -z "$CH_REQUIRE_MARKER" ] || [ "$KIND" = command ]; } && [ "$rc" -eq 0 ] && [ -z "$timed_out" ]; then
+  touch "$RAN"
+fi
+OKREC="$(record "$([ -n "$EVENT" ] && echo event || echo schedule)")" || OKREC=""
+case "$OKREC" in
+  usage_limited*)
+    # the plan's limit, not a launch problem: no block, no `stalled-` marker, no held claim. The row (`record`) wrote the job's hold (`limited-<id>`
+    # in the state folder: the tick leaves the job alone until the reset, Run now and an update are not affected), and the claim just goes.
+    # What the owner is told is only what is true of this kind of run (`retry_verdict`).
+    set -- $OKREC; hold="${2:-0}"; verdict="${3:-manual}"
+    case "$verdict" in
+      retry) said="It will run again by itself after the limit resets (in about $((hold / 60)) minutes)." ;;
+      late) said="Its catch-up window ends before the limit resets, so it will not run by itself today. Open Chronos and press Run now after the reset." ;;
+      late_once) said="This is a one-time job and its time window ends before the limit resets, so it will not run by itself. It is still switched on: press Run now after the reset." ;;
+      event) said="An event run is not repeated." ;;
+      *) said="Press Run now after the limit resets." ;;
+    esac
+    # the run's own status file keeps `launch_stalled`, the one status every reader knows; its row says why
+    write_status launch_stalled
+    rm -f "$RAW" "$ERRF"
+    echo "$(date '+%F %T') USAGE-LIMITED $id rc=$rc (the plan's usage limit was reached; headless runs are NOT blocked; $verdict, rests ${hold}s)"
+    [ "$MODE" = "never" ] || notify_or_queue job_failed "Chronos: $id did not run: the plan's usage limit was reached. Other jobs are not paused. $said Log: $LOG"
+    if [ "$hold" -le 0 ] 2>/dev/null && [ -z "$EVENT" ]; then
+      # the hold file could not be written (the disk): without it the next tick would start the job again at once, so the claim keeps it for an hour
+      echo "$(date '+%F %T') NEEDS-YOU USAGE-HOLD-NOT-WRITTEN $id: the claim holds the job for an hour instead; check that the disk can be written ($CH_STATE)" | tee -a "$LOG"
+      hold_claim_for 3600
+    else
+      release_claim
+    fi
+    exit 0 ;;
+esac
+
 if [ -n "$stalled" ]; then
-  # a launch stall: the row says launch_stalled, the day is `stalled-` (never `failed-`, so it is terminal for the tick), headless is blocked
-  # until Retry, and the claim is released. record, stall and the notice all run under the external deadline.
-  REC="$(record "$([ -n "$EVENT" ] && echo event || echo schedule)")" || REC=""
-  case "$REC" in
-    usage_limited*)
-      # the plan's limit, not a launch problem: no block, no `stalled-` marker, no held claim. The row (`record`) wrote the job's hold (`limited-<id>`
-      # in the state folder: the tick leaves the job alone until the reset, Run now and an update are not affected), and the claim just goes.
-      # What the owner is told is only what is true of this kind of run (`retry_verdict`).
-      set -- $REC; hold="${2:-0}"; verdict="${3:-manual}"
-      case "$verdict" in
-        retry) said="It will run again by itself after the limit resets (in about $((hold / 60)) minutes)." ;;
-        late) said="Its catch-up window ends before the limit resets, so it will not run by itself today. Open Chronos and press Run now after the reset." ;;
-        late_once) said="This is a one-time job and its time window ends before the limit resets, so it will not run by itself. It is still switched on: press Run now after the reset." ;;
-        event) said="An event run is not repeated." ;;
-        *) said="Press Run now after the limit resets." ;;
-      esac
-      # the run's own status file keeps `launch_stalled`, the one status every reader knows; its row says why
-      write_status launch_stalled
-      rm -f "$RAW" "$ERRF"
-      echo "$(date '+%F %T') USAGE-LIMITED $id rc=$rc (the plan's usage limit was reached; headless runs are NOT blocked; $verdict, rests ${hold}s)"
-      [ "$MODE" = "never" ] || notify job_failed "Chronos: $id did not run: the plan's usage limit was reached. Other jobs are not paused. $said Log: $LOG"
-      if [ "$hold" -le 0 ] 2>/dev/null && [ -z "$EVENT" ]; then
-        # the hold file could not be written (the disk): without it the next tick would start the job again at once, so the claim keeps it for an hour
-        echo "$(date '+%F %T') NEEDS-YOU USAGE-HOLD-NOT-WRITTEN $id: the claim holds the job for an hour instead; check that the disk can be written ($CH_STATE)" | tee -a "$LOG"
-        hold_claim_for 3600
-      else
-        release_claim
-      fi
-      exit 0 ;;
-  esac
   # If headless.blocked cannot be made (block_headless), fail loudly: the notice says background runs are NOT paused and the run exits
   # non-zero. The `stalled-` marker (tried on every path, so a Retry never re-runs this day) stops the next tick; when it could not be
   # written either, the claim does (end_stalled_claim).
@@ -349,14 +390,13 @@ signin_note() { [ "${OKREC:-}" = not_signed_in ] && printf ' The Claude sign-in 
 if [ -n "$EVENT" ]; then
   # event run: success = a clean exit inside the watchdog with no error result. Chronos writes the done-marker and the
   # report from the final message; the job itself writes no markers (an event run must not suppress the clock run).
-  OKREC="$(record event)" || OKREC=""
   rm -f "$RAW" "$ERRF"
   if [ "$rc" -eq 0 ] && [ -z "$timed_out" ] && [ "$OKREC" = "ok" ]; then
     echo "$(date '+%F %T') OK $id event $EHASH rc=$rc"
     touch "$RAN"; cp "$LOG" "$REPORT" 2>/dev/null
     if [ "$MODE" = "always" ]; then
       body=""; [ -f "$REPORT" ] && body="$(head -c 700 "$REPORT")"
-      notify job_ok "Chronos: $id handled a $ETYPE event.${body:+ }$body"
+      notify_or_queue job_ok "Chronos: $id handled a $ETYPE event.${body:+ }$body"
     fi
   else
     echo "$(date '+%F %T') FAIL $id event $EHASH rc=$rc timed_out=${timed_out:-0}"
@@ -372,16 +412,14 @@ fi
 if [ -n "$RESTRICTED" ]; then
   # restricted run: the job has no way to write a marker or a report. Success = a clean exit inside the watchdog with no
   # error result (require_marker cannot apply: nothing but Chronos may write the marker). Chronos writes the report.
-  OKREC="$(record schedule)" || OKREC=""
   # (OKREC must be exactly "ok": a record step that crashed prints nothing, and "nothing" is not success)
   if [ ! -f "$RAN" ] && [ "$rc" -eq 0 ] && [ -z "$timed_out" ] && [ "$OKREC" = "ok" ]; then touch "$RAN"; cp "$LOG" "$REPORT" 2>/dev/null; fi
-else
-  if [ ! -f "$RAN" ] && { [ -z "$CH_REQUIRE_MARKER" ] || [ "$KIND" = command ]; } && [ "$rc" -eq 0 ] && [ -z "$timed_out" ]; then touch "$RAN"; fi
-  OKREC="$(record schedule)" || OKREC=""
 fi
+# a script that ran in Claude's place: its whole output is the report, also when it says what failed
+[ -n "$LOCAL" ] && [ -s "$RAW" ] && cp "$RAW" "$REPORT" 2>/dev/null
 rm -f "$RAW" "$ERRF"
 # a command writes no report of its own: the tail of its output is the report (notices and notify=always show it)
-if [ "$KIND" = command ] && [ -f "$RAN" ]; then tail -n 40 "$LOG" > "$REPORT" 2>/dev/null || true; fi
+if [ -z "$LOCAL" ] && [ "$KIND" = command ] && [ -f "$RAN" ]; then tail -n 40 "$LOG" > "$REPORT" 2>/dev/null || true; fi
 
 if [ -f "$RAN" ]; then
   echo "$(date '+%F %T') OK $id rc=$rc"
@@ -389,7 +427,7 @@ if [ -f "$RAN" ]; then
   chx disable-once "$id" "$D" 2>&1 || true     # one-shot jobs switch themselves off
   if [ "$MODE" = "always" ]; then
     body=""; [ -f "$REPORT" ] && body="$(head -c 700 "$REPORT")"
-    notify job_ok "Chronos: $id finished.${body:+ }$body"
+    notify_or_queue job_ok "Chronos: $id finished.${body:+ }$body"
   fi
 else
   touch "$FAILED"

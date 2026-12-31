@@ -39,15 +39,18 @@ export const schedulesList: ToolRecord = {
   ...WORKER_NO_THREAD,
   // read when asked, so the computer in force says it (Fable)
   get description() {
-    return `List the scheduled jobs on ${say({ mac: 'this Mac', linux: 'this computer' })} as a plain-text table (id, name, when, next run, today, last result, runner, permissions, state), then any scheduler health issues. Pass \`id\` for one job in full: its prompt, standing rules and last 10 runs. Main: \`schedule_run_now\` runs one. Read-only. In a thread session: only that thread's jobs.`
+    return `List the scheduled jobs on ${say({ mac: 'this Mac', linux: 'this computer' })} as a plain-text table (id, name, when, next run, today, last result, runner, permissions, state), then any scheduler health issues. Pass \`id\` for one job's settings, state and last 10 runs, with \`full\` its prompt and standing rules too (read them before you change them). Main: \`schedule_run_now\` runs one. Read-only. In a thread session: only that thread's jobs.`
   },
   inputSchema: {
     type: 'object',
-    properties: { id: { type: 'string', description: 'One job id, for its full prompt and recent runs.' } },
+    properties: {
+      id: { type: 'string', description: 'One job id.' },
+      full: { type: 'boolean', description: 'With `id`: also its whole prompt and standing rules.' },
+    },
   },
   async handler(ctx, args) {
     if (ctx.worker) return viaMain(ctx, 'schedules_list', args)
-    const r = await service(ctx).toolList(str(args.id))
+    const r = await service(ctx).toolList(str(args.id), undefined, args.full === true)
     return r.ok ? ok(r.text) : fail(r.text)
   },
 }

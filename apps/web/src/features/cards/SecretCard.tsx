@@ -6,7 +6,7 @@ import { useId, useRef, useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconLock } from '../../ui/icons.tsx'
-import { awaitingConfirmation, expiredReasonLine, isAltered, isExpiredNow, WAITING_FOR_MAC } from './logic.ts'
+import { awaitingConfirmation, expiredReasonLine, isAltered, isExpiredNow } from './logic.ts'
 import { SecretField } from './SecretField.tsx'
 import { usePutBack } from './usePutBack.ts'
 import { formatClock, revealHidden, useRelayNow } from './util.ts'
@@ -43,11 +43,9 @@ export function SecretCard({ card, highlighted }: { card: CardT; highlighted?: b
   const [where, setWhere] = useState(false)
   const [declining, setDeclining] = useState(false)
   const [sent, setSent] = useState(false)
-  const [declined, setDeclined] = useState(false)
   const [error, setError] = useState<string | null>(null)
   usePutBack(card.id, () => {
-    if (!declined) return
-    setDeclined(false)
+    if (!declining) return
     setDeclining(false)
     setError("That didn't get through. Press it again.")
   })
@@ -102,7 +100,8 @@ export function SecretCard({ card, highlighted }: { card: CardT; highlighted?: b
       </p>,
     )
   }
-  if (declined || (card.state === 'resolved' && card.resolution?.action === 'kill'))
+  // Only No thanks can be queued. Save goes directly to the Mac and always carries its resolution.
+  if (awaitingConfirmation(card) || (card.state === 'resolved' && card.resolution?.action === 'kill'))
     return shell(
       <p data-testid="secret-ended" role="status" className="mt-2 text-sm text-text-2">
         {SECRET_WORDING.declined}
@@ -111,16 +110,21 @@ export function SecretCard({ card, highlighted }: { card: CardT; highlighted?: b
   if (card.state === 'resolved' || sent)
     return shell(
       <p role="status" className="mt-2 text-sm text-text-2">
-        {!sent && awaitingConfirmation(card) ? WAITING_FOR_MAC : 'Saving…'}
+        Saving…
       </p>,
     )
   const replaces = payload.replaces ? dayWords(payload.replaces) : ''
   const decline = async () => {
+    const pending = client.store.getState().cards.find((c) => c.id === card.id && c.payload_hash === card.payload_hash)
     setDeclining(true)
     setError(null)
     try {
       await client.resolveCard(card.id, { action: 'kill', payloadHash: card.payload_hash })
-      setDeclined(true) // taken, even if the Mac is away and the card has not changed yet: Save can no longer be sent
+      // Older relays acknowledge the tap without broadcasting the queued decision. Mirror it until
+      // the Mac answers or the relay puts it back. Never overwrite an update that beat the ack.
+      client.store.setState((s) => ({
+        cards: s.cards.map((c) => (c === pending && c.state === 'pending' ? { ...c, state: 'resolved' } : c)),
+      }))
     } catch (e) {
       setError(e instanceof Error && e.message ? e.message : "That didn't go through.")
       setDeclining(false)

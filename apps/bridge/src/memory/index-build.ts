@@ -11,7 +11,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { judgeNote, READ_LIMIT } from './note-privacy.ts'
 import type { Steps } from './pieces.ts'
-import { norm } from './reflex-fold.ts'
+import { kitFolder } from './project-note.ts'
+import { norm, uncased } from './reflex-fold.ts'
 import { type MemoryScope, readCapped } from './scope.ts'
 
 export const INDEX_FORMAT = 4
@@ -57,7 +58,7 @@ export function titleAndDescription(fields: Map<string, string>, path: string): 
   return { t: asStr(fields.get('title')) ?? slug.replace(/-/g, ' '), d: asStr(fields.get('description')) ?? '' }
 }
 /** The aliases a note names: `aliases: [a, b]`, `aliases: a, b`, or `- item` lines under the key. */
-function aliasesOf(fields: Map<string, string>, block: string[]): string[] {
+export function aliasesOf(fields: Map<string, string>, block: string[]): string[] {
   const parts: string[] = []
   const flat = fields.get('aliases')
   if (flat) {
@@ -118,6 +119,7 @@ type Row = { p: string; t: string; d: string; ty: string; e: number; pe: number 
 export type BuiltIndex = {
   version: 1
   format: number
+  unicode_names: true
   source: 'bridge'
   roots_sig: string
   roots: string[]
@@ -245,9 +247,8 @@ export function* buildIndex(scope: MemoryScope, opts: BuildOpts): Steps<BuiltInd
       if (!name.endsWith('.md') || name.startsWith('.') || NEVER_NOTES.has(name)) continue
       if (segs.length === 1 && (name.startsWith('_') || name === 'CLAUDE.md')) continue
       if (segs.slice(0, -1).some((s) => s.startsWith('.') || s.toLowerCase() === 'personal')) continue
-      if (segs[0] === 'examples' && segs.length > 1) continue
       const p = !base || base === '.' ? f.path : `${base}/${f.path}`
-      if (seen.has(p)) continue
+      if (seen.has(p) || kitFolder(p)) continue
       const o = scope.open(root.id, f.path)
       if (!o) continue
       let raw: Buffer
@@ -321,8 +322,8 @@ export function* buildIndex(scope: MemoryScope, opts: BuildOpts): Steps<BuiltInd
   const prune = (table: Map<string, number[]>, minlen = 3) => {
     for (const k of [...table.keys()]) {
       const toks = k.split(' ')
-      if (!k || k.length < minlen || ignore.has(k)) table.delete(k)
-      else if (toks.length === 1 && (NEVER_SINGLE.has(k) || /^\d+$/.test(k))) table.delete(k)
+      if (!k || [...k].length < (table === tit && uncased(k) ? 2 : minlen) || ignore.has(k)) table.delete(k)
+      else if (toks.length === 1 && (NEVER_SINGLE.has(k) || /^\p{N}+$/u.test(k))) table.delete(k)
       else if (toks.every((t) => CONNECTORS.has(t))) table.delete(k)
     }
   }
@@ -380,6 +381,7 @@ export function* buildIndex(scope: MemoryScope, opts: BuildOpts): Steps<BuiltInd
   return {
     version: 1,
     format: INDEX_FORMAT,
+    unicode_names: true,
     source: 'bridge',
     roots_sig: opts.rootsSig,
     // the root folders (relative to the agent folder) the notes came from: the kit hook points only at a note under one of them

@@ -2,6 +2,17 @@
 
 ## Since 0.5.1 (in Talos, no version of its own)
 
+- **The State Sweep, and an overnight check with nothing to review, run without Claude.** Chronos runs the kit's own script and keeps its output as
+  the report (`LOCAL_JOBS` in `lib/chronoslib.py`). Only for the job as shipped: one whose words changed goes to Claude as before.
+- **A one-shot can stay at its moment when the Mac changes zone.** `when` of a one-shot takes a `zone`, stored as `once_zone`; `version` lists the
+  feature `once_zone`. A job without it is read as before. The run key stays the date in `once`; the day it is due, missed or stalled on is the
+  day its moment falls on here.
+- **A changed time does not run at once.** A daily 17:00 job moved to 09:00 at 10:00 started immediately while the preview said tomorrow. The job
+  now keeps `rescheduled`, and a time that had passed by then reads `not_due`.
+- **A background run that died with the Mac no longer reads `running` for good.** When its window is over the tick writes it down as
+  `session_ended` and gives the claim back.
+- **`start` takes a `ds`:** the day of a failed run that is repaired, so today's own run is not used up. Today's run waits for it. A session run that is older than
+  `stale_claim_min` holds it back only for the bridge that started it (`due --for session --bridge-instance`).
 - **The Control Room waits for its port when another program holds it.** It ended with an error and launchd started it again every 10 seconds, for
   as long as the port was taken; `ui.err` grew by 7 MB a day. Now it writes one line, tries again every 10 seconds and opens once the port is
   free. Started by hand in a terminal, a taken port is still an error.

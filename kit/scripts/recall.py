@@ -25,6 +25,7 @@ When the semantic arm is not available the output SAYS WHY on its first line, an
     semantic: NOT HERE YET    a new agent: lexical only until Talos has set it up by itself (nothing to do)
     semantic: NOT INSTALLED   no venv: lexical only (enable: bash scripts/memory/setup.sh)
     semantic: NO INDEX        the venv exists, the index does not (run mem_index.py)
+    semantic: live; 2 notes new or changed since the last index; the changed parts are found by words only
     semantic: INDEX STALE     searched, but notes newer than the index are not in it
     semantic: UNAVAILABLE     the subprocess failed or timed out: lexical only
 
@@ -54,7 +55,7 @@ of the text output are a WARNING (and --json gets a `degraded` object with the r
 results still print. Not installed / no index is the opt-in state, not a failure.
 
 The index is as old as its last run, so a stored chunk is printed only while its note still says it. A hit whose note was deleted,
-emptied or moved somewhere that is not searched is dropped; for a note that was changed, a line of the note as it is now is shown.
+emptied or moved somewhere that is not searched is dropped, and so is a chunk whose words are gone from its note: it is neither shown nor ranked.
 
 Dream-cycle preimage copies (memory/dream/<date>/preimage/) are never indexed and never returned.
 
@@ -92,6 +93,8 @@ from recall_rg import RG_TIMEOUT, _RG_CACHE, find_rg, once_a_day  # noqa: E402,F
 ROOT = corpus.ROOT
 INDEX_DB = os.path.join(ROOT, ".index", "memory.db")
 INDEX_STAMP = os.path.join(ROOT, ".index", ".last-index-ok")    # touched by mem_index.py only on a clean finish
+REFRESH_ASKED = os.path.join(ROOT, ".index", ".refresh-asked")  # touched when a search started the indexer (refresh_index)
+REFRESH_EVERY_S = 120
 MEM_SEARCH = os.path.join(HERE, "memory", "mem_search.py")
 RRF_K = 60
 RERANK_TOP = 15            # files fed to the reranker; ranks 16+ keep their order
@@ -141,6 +144,9 @@ def corpus_files():
 
 
 _TEXT = {}
+_QUALITY = {}  # query -> {path: best keyword match: 1 part of a word, 2 singular/plural, 3 whole word, 4 the title or name, 5 name.md}
+KIND_WEIGHT = (0.0, 0.3, 0.9, 1.0)     # what one query word counts by how it was found: a part never beats the word itself
+_STATUS = {}
 
 
 def text_of(path):
@@ -195,32 +201,40 @@ def _rg_candidates(ws):
 
 
 def lexical_rank(query):
-    """Files ranked by how many distinct query terms they contain, plus a bonus for a term in the name or title."""
+    """Rank exact names and whole words ahead of variants and fragments. A filename can match on its own."""
     ws = terms(query)
+    quality = _QUALITY[query] = {}
     if not ws:
         return []
     files = corpus_files()
+    key = recall_rank.name_key(recall_rank.fold(query))
+    needles = ws + [v for w in ws for v in recall_rank.variants(w)]
     try:
-        cand = _rg_candidates(ws)
-        files = [f for f in files if f in cand]
+        cand = _rg_candidates(needles)
     except Exception as e:  # noqa: BLE001  any rg trouble: read every note, as before
         _note_rg_fallback("%s: %s" % (type(e).__name__, e))
+        cand = None
     score, held = defaultdict(float), defaultdict(set)
     for f in files:
-        low = recall_rank.fold(text_of(f))
-        if not low:
+        base = recall_rank.fold(os.path.basename(f))
+        name = os.path.splitext(base)[0]  # without .md, or "md" is in every name
+        exact = key and key == recall_rank.name_key(base)
+        if cand is not None and f not in cand and not exact and not any(w in name for w in needles):
             continue
-        name = recall_rank.fold(os.path.splitext(os.path.basename(f))[0])       # without .md, or "md" is in every name
-        title = ""
-        m = re.search(r"^title:\s*(.+)$", low, re.M)
-        if m:
-            title = m.group(1)
+        low = recall_rank.fold(text_of(f))
+        if not low and not exact:
+            continue
+        title = recall_rank.title_of(low)
+        if exact or (key and key == recall_rank.name_key(title)):
+            quality[f] = 5 if exact and query.lower().endswith(".md") else 4
+            score[f] += KIND_WEIGHT[3]
         for w in ws:
-            if recall_rank.holds(w, low):
-                score[f] += 1.0
+            top = max(recall_rank.match(w, name)[0], recall_rank.match(w, title)[0])
+            kind = max(top, recall_rank.match(w, low)[0])
+            if kind:
+                quality[f] = max(quality.get(f, 0), kind)
+                score[f] += KIND_WEIGHT[kind] + 1.5 * KIND_WEIGHT[top]
                 held[w].add(f)
-                if recall_rank.holds(w, name) or recall_rank.holds(w, title):
-                    score[f] += 1.5
     recall_rank.SHARE[query] = recall_rank.keyword_shares(ws, held, len(corpus_files()))
     return sorted(score, key=lambda f: (-score[f], f))
 
@@ -247,6 +261,46 @@ def index_age_hours():
     """Hours since the last CLEAN index run. The stamp, not the db file: a run with nothing to do writes nothing."""
     p = INDEX_STAMP if os.path.exists(INDEX_STAMP) else INDEX_DB
     return (time.time() - os.path.getmtime(p)) / 3600.0
+
+
+def not_indexed():
+    """The notes the index does not hold as they are now (new or changed: the file time differs, mem_index.py's own rule), newest first.
+    [] when that cannot be told."""
+    try:
+        con = sqlite3.connect(INDEX_DB, timeout=5)
+        try:
+            had = dict(con.execute("SELECT path, mtime FROM files"))
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for f in corpus_files():
+        try:
+            mt = os.path.getmtime(f)
+        except OSError:
+            continue
+        rel = os.path.relpath(f, ROOT).replace(os.sep, "/")
+        if had.get(rel) != mt and text_of(f).strip():
+            out.append((-mt, rel))
+    return [rel for _, rel in sorted(out)]
+
+
+def refresh_index():
+    """Start the indexer for the notes not_indexed() named, detached and low-priority, at most once in REFRESH_EVERY_S. It has its own lock
+    and embeds only what is new. Silent, and a scheduled run leaves it to the daily job, as hooks/session-start.py does."""
+    if os.environ.get("CHRONOS_RUN") == "1" or os.environ.get("TALOS_UNATTENDED") == "1":
+        return
+    try:
+        if os.path.exists(REFRESH_ASKED) and 0 <= time.time() - os.path.getmtime(REFRESH_ASKED) < REFRESH_EVERY_S:
+            return
+        flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        os.close(os.open(REFRESH_ASKED, flags | os.O_TRUNC, 0o644))
+        with os.fdopen(os.open(os.path.join(ROOT, ".index", "index.log"), flags | os.O_APPEND, 0o644), "a") as log:
+            subprocess.Popen([venv_python(), os.path.join(HERE, "memory", "mem_index.py"), "--quiet"], stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=log, cwd=ROOT, start_new_session=True, preexec_fn=lambda: os.nice(10))
+    except Exception:  # noqa: BLE001  the search has its answer already
+        pass
 
 
 def semantic_status():
@@ -287,8 +341,8 @@ def _semantic_call(queries, k):
 
 def semantic_rank(hits):
     """Unique source files in rank order from chunk hits, plus per file the best chunk the note still holds. A hit whose file is
-    gone, blank or no longer searchable is dropped. A file with no such chunk left keeps its best score, with the heading and text
-    empty: the stored words are old and are never passed on."""
+    gone, blank or no longer searchable is dropped, and so is one whose words the note no longer holds: what was taken out of a note
+    must not decide its rank. The keyword arm reads the note as it is now, and the next index run brings it back here."""
     order, chunks = [], {}
     searchable = set(corpus_files())
     for h in hits:
@@ -296,15 +350,12 @@ def semantic_rank(hits):
         full = os.path.join(ROOT, p) if p else ""
         if full not in searchable or not text_of(full).strip():
             continue
-        if full not in chunks:
-            order.append(full)
-        elif chunks[full]["text"]:
+        if full in chunks:
             continue
         raw, heading = h.get("snippet") or "", h.get("heading") or ""
         if corpus.chunk_is_current(text_of(full), heading, raw, cut=len(raw) >= corpus.SNIPPET_CHARS):
+            order.append(full)
             chunks[full] = {"heading": heading, "score": h.get("score"), "text": raw.strip()}
-        elif full not in chunks:
-            chunks[full] = {"heading": "", "score": h.get("score"), "text": ""}
     return order, chunks
 
 
@@ -319,15 +370,39 @@ def rrf(lists, scale=None):
     return score, methods
 
 
-def snippet(path, query, n=140):
-    ws = terms(query)
+# An explicit correction on the same or following line belongs to that passage, never to the rest of the note.
+_CORRECTION = re.compile(r"(?i)(?:^|(?<=[.!?—–(\[]))[-*> ]*(?:\d{4}-\d\d-\d\d[ :—–-]+)?"
+                         r"(?:correction|corrected)\b(?=[* :—–(,-])")
+
+
+def passage(path, query, chunk="", n=140):
+    ws, best, previous = terms(query), (0, False, ""), 0
+    indexed = {line.strip() for line in chunk.splitlines()}
+    tail = chunk.splitlines()[-1].strip() if len(chunk) >= corpus.SNIPPET_CHARS else ""
     for line in text_of(path).splitlines():
         s = line.strip()
-        if re.match(r"^(title|type|tags|created|updated|source|status|stale_after|---)", s):
+        if not s:
             continue
-        if len(s) > 15 and any(recall_rank.holds(w, recall_rank.fold(s)) for w in ws):
-            return s[:n]
-    return ""
+        if re.match(r"^(?:title|type|tags|created|verified|updated|source|status|stale_after):|^---", s):
+            previous = 0
+            continue
+        low = recall_rank.fold(s)
+        rank, pos = max((recall_rank.match(w, low) for w in ws), default=(0, -1), key=lambda hit: hit[0])
+        anchor = s in indexed or (len(tail) >= 12 and s.startswith(tail))
+        fix = _CORRECTION.search(s) if "correct" in low else None
+        if fix:
+            rank = max(rank, int(anchor), previous if not s[:fix.start()].strip("([ ") else 0)
+            if rank and rank >= best[0]:
+                best = rank, True, s[fix.start():].lstrip()[:n]
+        elif rank > best[0] and not s.startswith("#"):
+            start = max(0, pos - 35) if pos >= n else 0
+            best = rank, False, s[start:start+n]
+        previous = max(rank, int(anchor))
+    return best[2], best[1]
+
+
+def snippet(path, query, n=140):
+    return passage(path, query, n=n)[0]
 
 
 def first_line(path, n=140):
@@ -424,9 +499,30 @@ def superseded_info(path):
     return info
 
 
+def status_of(path):
+    if path not in _STATUS:
+        _STATUS[path] = recall_rank.status(text_of(path))
+    return _STATUS[path]
+
+
 def _sink_superseded(files):
     """Current notes first, superseded after; the order inside each group is kept."""
     return [f for f in files if not superseded_info(f)] + [f for f in files if superseded_info(f)]
+
+
+def _settle(query, files):
+    """The last word on the order. An archived note goes below every current note that holds the query's words as well as it does,
+    and no further: when only the archive knows, it stays where it was. A note asked for by its exact name comes first."""
+    quality, share, out = _QUALITY.get(query, {}), recall_rank.SHARE.get(query, {}), list(files)
+    old = set(f for f in files if superseded_info(f) or status_of(f).get("archived"))
+    for a in reversed([f for f in files if status_of(f).get("archived") and share.get(f)]):
+        last = max((i for i, f in enumerate(out) if f not in old and share.get(f, 0) >= share[a]
+                    and quality.get(f, 0) >= min(quality.get(a, 0), 3)), default=-1)
+        if last > out.index(a):
+            out.remove(a)
+            out.insert(last, a)
+    named = [f for f in out if quality.get(f, 0) >= (5 if f in old else 4)]
+    return named + [f for f in out if f not in named]
 
 
 def _mark(info):
@@ -597,25 +693,31 @@ def search_one(query, k, expand, sem_hits, sem_err, sem_state, rerank=False, lex
         if RERANK_INFO.get(query, {}).get("applied"):
             n = RERANK_INFO[query]["n"]     # the head the reranker really re-sorted; the tail keeps its order
             fused = _sink_superseded(fused[:n]) + fused[n:]
+    fused = _settle(query, fused)
     results = []
     for f in fused[:k]:
         ch = chunks.get(f)
         real = os.path.relpath(f, ROOT)
-        row = {"file": defuse_inline(real), "_real": real, "via": sorted(methods[f]), "snippet": defuse(snippet(f, query)),
+        excerpt, corrected = passage(f, query, ch["text"] if ch else "")
+        if not excerpt and _QUALITY.get(query, {}).get(f, 0) >= 4:
+            excerpt = first_line(f)
+        row = {"file": defuse_inline(real), "_real": real, "via": sorted(methods[f]), "snippet": defuse(excerpt),
                "links": links_of(f) if expand else None}
         sup = superseded_info(f)
         if sup:
             row.update(superseded=True, superseded_by=defuse_inline(sup["by"]))
         d, basis = recall_rank.event_time(f, text_of(f))
         row.update(event_date=d.isoformat() if d else None, date_basis=basis, origin=recall_rank.origin(real.replace(os.sep, "/")))
+        row.update(status_of(f))
+        if corrected:
+            row["corrected"] = True
         if row["file"] != real:
             row["file_altered"] = True       # the printed name is cleaned: it may no longer be a real file name
         if expand:
             row["link_menu"] = link_menu(f)
-        if ch and not ch["text"] and not row["snippet"]:     # the indexed text is gone from the note: show what is there now
-            row["snippet"] = defuse(first_line(f))
         if ch:
-            row.update(heading=defuse_inline(ch["heading"]), chunk=defuse(ch["text"])[:400], chunk_score=ch["score"], line=line_of(f, ch["text"]))
+            shown = excerpt if corrected and ch["text"] else ch["text"]
+            row.update(heading=defuse_inline(ch["heading"]), chunk=defuse(shown)[:400], chunk_score=ch["score"], line=line_of(f, shown))
         results.append(row)
     return results
 
@@ -722,7 +824,7 @@ def merge_degraded(per_query):
 
 
 def run_queries(queries, k, expand, force=None):
-    """-> (results per query, semantic state, status text, extra) where extra = {"decisions", "degraded"}.
+    """-> (results per query, semantic state, status text, extra) where extra = {"decisions", "degraded", "behind": not_indexed()}.
     The keyword arm runs in a thread while the semantic subprocess answers; the thread opens nothing the other side uses."""
     lex_by_q, lex_err = {}, []
 
@@ -736,7 +838,7 @@ def run_queries(queries, k, expand, force=None):
     th = threading.Thread(target=_lex, daemon=True)
     th.start()
     state, status_text = semantic_status()
-    sem_by_q, sem_err = {}, None
+    sem_by_q, sem_err, behind = {}, None, []
     if state in ("live", "stale"):
         sem_by_q, sem_err = _semantic_call(queries, k)
         if sem_err is not None:
@@ -744,6 +846,10 @@ def run_queries(queries, k, expand, force=None):
     th.join()
     if lex_err:
         raise lex_err[0]
+    if state in ("live", "stale"):      # after the thread: both read the notes
+        behind = not_indexed()
+        if behind:
+            status_text += "; %d note%s new or changed since the last index; the changed parts are found by words only" % (len(behind), "" if len(behind) == 1 else "s")
     gate = rerank_gate() if any(force is None and is_question_shaped(q) for q in queries) else (False, "")
     decisions, degraded, off_notes = {}, {}, []
     out = {}
@@ -756,7 +862,7 @@ def run_queries(queries, k, expand, force=None):
         degraded[q] = degraded_info(state, sem_err, dec, RERANK_INFO.get(q, {}) if dec["on"] else {})
     if off_notes:
         note_rerank_off(off_notes[0])
-    return out, state, status_text, {"decisions": decisions, "degraded": degraded}
+    return out, state, status_text, {"decisions": decisions, "degraded": degraded, "behind": behind}
 
 
 def main(argv):
@@ -809,6 +915,9 @@ def main(argv):
                 pass
     finally:
         recall_lock.release(lock)
+    behind = [defuse_inline(f) for f in extra["behind"]]
+    if behind:
+        refresh_index()
 
     if batch or as_json:
         cov = {q: coverage(q, results[q]) for q in queries}
@@ -817,6 +926,8 @@ def main(argv):
         payload = {"semantic": state, "semantic_status": status_text, "today": recall_rank.today().isoformat(), "coverage": cov}
         if rerank:
             payload["rerank"] = {q: RERANK_INFO.get(q, {"applied": False}) if decisions[q]["on"] else {"applied": False} for q in queries}
+        if behind:
+            payload["not_indexed_yet"] = behind[:5]
         if deg:
             payload["degraded"] = deg
         zero = [q for q in queries if not results[q]]
@@ -854,6 +965,8 @@ def main(argv):
             print("      links:")
             for line in format_menu(r["link_menu"]):
                 print("        %s" % line)
+    if behind:
+        print("\nNot fully in the search by meaning yet, newest first: %s. Open one that could hold the answer." % ", ".join(behind[:5]))
     cov = coverage(q, res)
     note_gap(q, cov, res, state == "live")
     if (not res) or cov.get("confidence") in ("none", "low"):

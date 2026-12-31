@@ -168,9 +168,11 @@ export const useBridgeRewind = (): BridgeCan => useBridgeCan('rewind')
 export const useBridgeFolderDrop = (): BridgeCan => useBridgeCan('folder_drop')
 /** The same for warming a sleeping thread (useWarmThread.ts). */
 export const useBridgeWarm = (): BridgeCan => useBridgeCan('warm')
+/** The same for leaving archived threads out of the thread limit (threads/manage/threadLimit.ts). */
+export const useBridgeActiveThreads = (): BridgeCan => useBridgeCan('active_threads')
 
 type BridgeCan = 'on' | 'old' | 'waiting'
-function useBridgeCan(what: 'rewind' | 'folder_drop' | 'warm'): BridgeCan {
+function useBridgeCan(what: 'rewind' | 'folder_drop' | 'warm' | 'active_threads'): BridgeCan {
   const { status, statusHello } = useStore(useThreadSessionsController().store)
   const online = useTalos((s) => s.presence.bridge_online)
   const featuresAt = useTalos((s) => s.presence.features_at)

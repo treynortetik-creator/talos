@@ -82,7 +82,7 @@ export const BODY = {
 /** Signed out: no card, one plain line (the supervisor's own sign-in path does the rest). */
 export const AUTH_LINE = () =>
   say({
-    mac: 'Claude is signed out for this thread. Sign in to Claude on your Mac, then send your message again.',
+    mac: 'Your agent can’t access Claude. Sign in to Claude on your Mac, then send your message again.',
     linux: 'Claude is signed out for this thread. Sign in to Claude on your computer, then send your message again.',
     windows: 'Claude is signed out for this thread. Sign in to Claude on your PC, then send your message again.',
   })

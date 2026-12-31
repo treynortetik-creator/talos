@@ -20,6 +20,7 @@ import {
   replaySize,
 } from './catchup-snapshot.ts'
 import type { AppConn, HubDeps, Ref } from './hub.ts'
+import { shortThreadList } from './hub-ready.ts'
 import { CATCHUP_PAGE } from './hub-types.ts'
 import type { StoredFrame } from './store.ts'
 import { mkFrame } from './util.ts'
@@ -256,7 +257,8 @@ export const historyFrames = {
             client_msg_id: row.id,
             message: legacyMessage(row),
           })
-      } else frames.push(f)
+      } else if (a.legacyThreads !== false && f.type === 'config.sync') frames.push(shortThreadList(f) as StoredFrame)
+      else frames.push(f)
       room -= size
     }
     if (frames.length === 0) return

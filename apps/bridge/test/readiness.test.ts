@@ -3,7 +3,9 @@ import { accountReport, type ProbeQuery, probeAccount } from '../src/readiness-a
 
 describe('local Claude initialization', () => {
   test('distinguishes signed out, unknown and non-subscription authentication', () => {
-    expect(accountReport(undefined).signedIn).toBeNull()
+    expect(accountReport(undefined)).toMatchObject({ signedIn: null, problemCode: 'no account report' })
+    const free = accountReport({ apiProvider: 'firstParty', tokenSource: 'claude.ai', subscriptionType: 'Claude Free' })
+    expect(free).toMatchObject({ signedIn: true, problemCode: 'not a paid plan' })
     expect(accountReport({ tokenSource: 'none', apiKeySource: 'none' }).signedIn).toBe(false)
     expect(accountReport({ tokenSource: 'none', apiKeySource: 'apiKeyHelper' })).toMatchObject({
       signedIn: true,

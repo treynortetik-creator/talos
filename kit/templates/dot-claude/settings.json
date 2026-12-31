@@ -153,7 +153,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/hooks/channel-debt.py\"; [ -f \"$f\" ] || exit 0; py=\"${TALOS_PYTHON:-}\"; [ -f \"$py\" ] && [ -x \"$py\" ] || py=\"$(command -v python3)\"; if [ -n \"$py\" ] && [ \"$py\" -ef \"${TALOS_TEST_SHIM_PYTHON:-/usr/bin/python3}\" ]; then { [ \"$(uname)\" != Darwin ] || { command -v xcode-select >/dev/null 2>&1 && xcode-select -p >/dev/null 2>&1; }; } || py=; fi; [ -n \"$py\" ] || exit 0; \"$py\" \"$f\" clear"
+            "command": "f=\"$CLAUDE_PROJECT_DIR/hooks/channel-debt.py\"; [ -f \"$f\" ] || exit 0; in=\"$(LC_ALL=C grep -a -e 'talos\\.sh' -e 'mcp__')\" || exit 0; py=\"${TALOS_PYTHON:-}\"; [ -f \"$py\" ] && [ -x \"$py\" ] || py=\"$(command -v python3)\"; if [ -n \"$py\" ] && [ \"$py\" -ef \"${TALOS_TEST_SHIM_PYTHON:-/usr/bin/python3}\" ]; then { [ \"$(uname)\" != Darwin ] || { command -v xcode-select >/dev/null 2>&1 && xcode-select -p >/dev/null 2>&1; }; } || py=; fi; [ -n \"$py\" ] || exit 0; printf '%s\\n' \"$in\" | \"$py\" \"$f\" clear"
           }
         ]
       },

@@ -6,7 +6,15 @@
 // A saved chat is a file anything on this Mac could have written, so its words count for nothing: every row carries `imported`,
 // which keeps it out of every "the owner said so" check (history-store.ts) and labels it when the agent reads it (tools/threads.ts).
 import { closeSync, constants, fstatSync, readSync } from 'node:fs'
-import { MAX_THREADS, type MessageT, newId, type ThreadT, threadNameTaken } from '@talos-app/protocol'
+import {
+  countedThreads,
+  MAX_THREADS,
+  MAX_THREADS_STORED,
+  type MessageT,
+  newId,
+  type ThreadT,
+  threadNameTaken,
+} from '@talos-app/protocol'
 import type { ConfigFile } from '../config-file.ts'
 import type { HistoryStore } from '../history-store.ts'
 import { openResolvedNoFollow } from '../safe-open.ts'
@@ -171,8 +179,11 @@ export function addChats(
     known.add(threadIdOf(id)) // two ids that make one thread id: the first has it
     return [chat]
   })
-  // archived threads are counted too: the stricter of the two ways the limit is counted
-  if (now.threads.length + wanted.length > MAX_THREADS) return { ...out, full: true }
+  if (
+    countedThreads(now.threads, config.countsArchived()) + wanted.length > MAX_THREADS ||
+    now.threads.length + wanted.length > MAX_THREADS_STORED
+  )
+    return { ...out, full: true }
 
   const threads: ThreadT[] = []
   const copiedAt = new Date(places.now).toISOString()

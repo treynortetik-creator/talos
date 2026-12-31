@@ -176,6 +176,7 @@ type Shell = {
   startedAt: number
   endedAt?: number
   parentId?: string
+  turnId?: string
 }
 
 /**
@@ -280,7 +281,14 @@ export class AgentTracker {
   }
 
   /** A background `Bash` or a `Monitor` returned its task id (main loop or a subagent's). */
-  shellStarted(id: unknown, kind: 'shell' | 'monitor', title: string, now: number, parentId?: unknown): void {
+  shellStarted(
+    id: unknown,
+    kind: 'shell' | 'monitor',
+    title: string,
+    now: number,
+    parentId?: unknown,
+    turnId?: string,
+  ): void {
     const sid = idOf(id)
     if (!sid) return
     const p = idOf(parentId)
@@ -291,8 +299,14 @@ export class AgentTracker {
       status: 'running',
       startedAt: now,
       ...(p ? { parentId: p } : {}),
+      ...(parentId === undefined && turnId ? { turnId } : {}),
     })
     this.bound(now)
+  }
+
+  /** Only commands the main turn itself started. A snapshot alone cannot say which turn owns a task. */
+  startedIn(turnId: string): string[] {
+    return [...this.shells.values()].filter((s) => s.turnId === turnId && isLive(s.status)).map((s) => s.id)
   }
 
   /** A task notification ended a shell or monitor (or a subagent: its end is recorded for `ended_at`). */

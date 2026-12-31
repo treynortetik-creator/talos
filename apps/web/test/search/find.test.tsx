@@ -1,11 +1,9 @@
-import { type MessageT, SearchHit } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { Message, type MessageT, newId, SearchHit } from '@talos-app/protocol'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type ActionCtx, runAction } from '../../src/features/palette/actions.ts'
 import { ThreadScreen } from '../../src/features/threads/ThreadScreen.tsx'
-import { ClientProvider } from '../../src/lib/client.ts'
-import { setup } from '../cards/helpers.tsx'
+import { renderWith, setup } from '../cards/helpers.tsx'
 
 describe('find in conversation', () => {
   const msg = (seq: number, text: string, over: Partial<MessageT> = {}): MessageT => ({
@@ -72,15 +70,7 @@ describe('find in conversation', () => {
     const loadHistory = vi.fn<typeof c.loadHistory>(async () => ({ hasMore: false }))
     c.loadHistory = loadHistory
     c.store.setState((s) => ({ ...s, messages: { ...s.messages, general: rows }, readySeq: 1, connection: 'online' }))
-    render(
-      <ClientProvider client={c}>
-        <MemoryRouter initialEntries={['/t/general']}>
-          <Routes>
-            <Route path="/t/:thread" element={<ThreadScreen />} />
-          </Routes>
-        </MemoryRouter>
-      </ClientProvider>,
-    )
+    renderWith(<ThreadScreen />, c, '/t/general', '/t/:thread')
     return { c, search, loadHistory }
   }
 
@@ -138,7 +128,7 @@ describe('phone search', () => {
     localStorage.clear()
     Element.prototype.scrollIntoView = vi.fn()
     vi.stubGlobal('matchMedia', (q: string) => ({
-      matches: q.includes('max-width'),
+      matches: q.includes('max-width') || q.includes('reduced-motion'),
       media: q,
       addEventListener() {},
       removeEventListener() {},
@@ -149,24 +139,21 @@ describe('phone search', () => {
     vi.unstubAllGlobals()
   })
 
-  function open() {
+  it('keeps Search out of bug reports and replies unread until the chat is uncovered', async () => {
     const client = setup()
-    render(
-      <ClientProvider client={client}>
-        <MemoryRouter initialEntries={['/t/general']}>
-          <Routes>
-            <Route path="/t/:thread" element={<ThreadScreen />} />
-          </Routes>
-        </MemoryRouter>
-      </ClientProvider>,
-    )
+    renderWith(<ThreadScreen />, client, '/t/general', '/t/:thread')
     fireEvent.click(screen.getByRole('button', { name: 'Search this thread' }))
-  }
-
-  describe('opening and closing', () => {
-    it('keeps the whole panel out of a bug report picture', () => {
-      open()
-      expect(screen.getByTestId('thread-search').hasAttribute('data-no-capture')).toBe(true)
-    })
+    const panel = screen.getByTestId('thread-search')
+    expect(panel.hasAttribute('data-no-capture')).toBe(true)
+    const mark = vi.spyOn(client, 'markThreadRead')
+    const rows = client.store.getState().messages.general ?? []
+    const reply = Message.parse({ ...rows[0], id: newId('m'), seq: 2 })
+    act(() => client.store.setState({ messages: { general: [...rows, reply] }, unread: { general: 1 } }))
+    fireEvent(document, new Event('visibilitychange'))
+    expect(mark).not.toHaveBeenCalled()
+    fireEvent.touchStart(panel, { touches: [{ clientX: 30, clientY: 50 }] })
+    fireEvent.touchMove(panel, { touches: [{ clientX: 55, clientY: 50 }] })
+    fireEvent.touchEnd(panel, { changedTouches: [{ clientX: 200, clientY: 50 }] })
+    await waitFor(() => expect(mark).toHaveBeenCalledWith('general', 2))
   })
 })

@@ -27,7 +27,11 @@ export function readSdkDefault(config: unknown, desktop?: string): boolean {
 export function effectiveRuntime(config: unknown, thread: Thread, sdkDefault = readSdkDefault(config)): Runtime {
   if (otherAgent(thread) !== undefined) return 'sdk' // a pane is Claude's
   if (thread.runtime === 'sdk' || thread.runtime === 'cli') return thread.runtime
-  if ((thread.session_opts as { fleet_lead?: unknown } | null)?.fleet_lead === true) return 'cli'
+  if (
+    (thread.session_opts as { fleet_lead?: unknown } | null)?.fleet_lead === true &&
+    (config as { sdk_fleet_leads?: unknown } | null)?.sdk_fleet_leads !== true
+  )
+    return 'cli'
   return sdkDefault ? 'sdk' : 'cli'
 }
 

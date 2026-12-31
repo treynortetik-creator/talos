@@ -61,6 +61,7 @@ public enum OsSandbox {
     "dialog-proofs-used.json", "main-dialog-proofs-used.json", "wake-written.json", "wake-state.json", "tabs-wanted.json",
     "hook-card.json",
     "settings.json", "mcp.json", "project-check.json", "live.json", "system-prompt.md", "session-handoff",
+    "roots.json",  // workers/_folders/: what earlier starts knew of the threads' folders (FolderRecord)
   ]
   /// The cache folders a sandboxed session uses instead of the shared ones, which are outside the sandbox's writable area (CACHE_ENV).
   public static let cacheEnv: [(String, String)] = [

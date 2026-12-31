@@ -1,49 +1,56 @@
 // What the owner is told, and how: the notice text and the phone line.
 import { describe, expect, it } from 'bun:test'
-import { mkdirSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fakeClock } from '@talos-app/testkit'
 import { SIGN_IN_HERE_LINE } from '../../src/local-lines.ts'
 import { superviseHost } from '../../src/supervisor/host-platform.ts'
-import {
-  cleanAgentName,
-  type Notice,
-  noticeFor,
-  ownerTeller,
-  phoneThread,
-  viewCommand,
-} from '../../src/supervisor/notices.ts'
+import { cleanAgentName, noticeFor, ownerTeller, phoneThread, viewCommand } from '../../src/supervisor/notices.ts'
+import { tempHome } from '../helpers.ts'
 
 const VIEW = viewCommand('talos', '/h/tmux.conf', 'agent')
-const must = (n: Notice | null) => {
-  if (!n) throw new Error('no notice')
-  return n
-}
 
 describe('the notices', () => {
   it('a stop that needs the owner tells the phone too; the owner’s own stop tells nobody', () => {
+    const home = tempHome()
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ default_thread: 'general', agent: { name: 'A\nB' } }))
+    const clock = fakeClock(new Date(2026, 0, 1, 14, 5).toISOString())
+    const stop = { kind: 'stopped', reason: 'user' } as const
+    expect(noticeFor(stop, null, '', VIEW)).toBeNull()
     const real = superviseHost.platform
-    superviseHost.platform = 'linux' // a Mac has the app's own words
-    const loop = noticeFor({ kind: 'stopped', reason: 'crash_loop' }, 'Ada', '14:05', VIEW)
-    superviseHost.platform = real
-    expect(loop).toMatchObject({ notice: 'crash_loop', phone: "Ada's session stopped restarting at 14:05" })
-    const clean = noticeFor({ kind: 'stopped', reason: 'clean_exit_loop' }, null, '14:05', VIEW)
-    expect(clean?.phone).toBe('Your agent keeps exiting cleanly, so Talos stopped it at 14:05')
-    expect(noticeFor({ kind: 'stopped', reason: 'user' }, 'Ada', '14:05', VIEW)).toBeNull()
-    expect(noticeFor({ kind: 'stopped', reason: 'resume_missing' }, 'Ada', '14:05', VIEW)?.phone).toBe(
-      "Ada's last conversation can't be resumed, so Talos stopped it and changed nothing. Start a new conversation on the computer it runs on (14:05)",
-    )
+    try {
+      const crash = { kind: 'stopped', reason: 'crash_loop' } as const
+      expect(noticeFor(crash, null, '', VIEW)?.notice).toBe('crash_loop')
+      for (const platform of ['linux', 'darwin']) {
+        superviseHost.platform = platform
+        const sent: unknown[] = []
+        const tell = ownerTeller({
+          home,
+          view: VIEW,
+          clock,
+          audit: () => {},
+          postFrame: async (f) => sent.push(f.message),
+        })
+        tell(stop)
+        expect(sent).toEqual([])
+        tell(crash)
+        const words = platform === 'darwin' ? /stopped.*Mac.*start/i : /A B.*stopped restart.*14:05/i
+        expect(sent).toMatchObject([{ author: 'system', thread_id: 'general', text: expect.stringMatching(words) }])
+      }
+    } finally {
+      superviseHost.platform = real
+    }
+    const missing = noticeFor({ kind: 'stopped', reason: 'resume_missing' }, 'A', '14:05', VIEW)
+    expect(missing?.notice).toBe('resume_failed')
+    expect(missing?.phone).toMatch(/A.*can.t be resumed.*stopped.*14:05/)
+    expect(missing?.phone).toMatch(/changed nothing.*new conversation.*computer/i)
   })
   it('the bridge reason (log text) never goes into a banner, and a name is cleaned', () => {
-    const bridge = must(
-      noticeFor(
-        { kind: 'needs_you', needs: { kind: 'bridge_not_live', reason: '<a href="x">click</a>' } },
-        'Ada',
-        '',
-        VIEW,
-      ),
-    )
-    expect(bridge.body).toBe(
-      'Ada is running but cannot reach your Talos app. To see why, run this on the computer Talos runs on:\ntalos-app supervise status',
-    )
+    const needs = { kind: 'bridge_not_live', reason: '<a href="x">click</a>' } as const
+    const bridge = noticeFor({ kind: 'needs_you', needs }, 'A\nB', '', VIEW)
+    expect(bridge?.notice).toBe('needs_you')
+    expect(bridge?.body).toMatch(/A B.*cannot reach.*\ntalos-app supervise status/)
+    expect(bridge?.body).not.toMatch(/href|click|<a/)
     expect(cleanAgentName('A\nB\u0007C')).toBe('A B C')
     expect(cleanAgentName('x'.repeat(60))).toHaveLength(40)
     expect(cleanAgentName(null)).toBe('Your agent')
@@ -53,8 +60,7 @@ describe('the notices', () => {
 it('with no server, a signed-out Claude is told once in the chat on this Mac, without a command', async () => {
   const { paths } = await import('../../src/config.ts')
   const { openHistory } = await import('../../src/history-store.ts')
-  const home = (await import('../helpers.ts')).tempHome()
-  mkdirSync(home, { recursive: true })
+  const home = tempHome()
   const relay = process.env.TALOS_APP_RELAY_URL
   delete process.env.TALOS_APP_RELAY_URL
   try {

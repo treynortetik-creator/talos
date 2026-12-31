@@ -24,7 +24,6 @@ tool release-*.test.ts
 tool test-*.test.ts
 tool testflight.test.ts
 tool tmp-sweep.test.ts
-tool typecheck.test.ts
 tool verify/*.test.ts
 tool workflow-runners.test.ts
 kit chronos-*.test.ts

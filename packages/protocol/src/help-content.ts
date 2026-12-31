@@ -300,7 +300,7 @@ export const HELP_SECTIONS: Section[] = [
     blocks: [
       {
         kind: 'p',
-        text: `You need no invite and no server to start: without them you have the whole app on this Mac. The long guide, for people who run everything themselves, is ${SETUP_GUIDE} in the Talos folder.`,
+        text: `You need no invite and no server to start: without them you chat and run jobs on this Mac. Your phone, and sharing from other devices, need one more step (the last one below). The long guide, for people who run everything themselves, is ${SETUP_GUIDE} in the Talos folder.`,
       },
       {
         kind: 'steps',
@@ -308,7 +308,7 @@ export const HELP_SECTIONS: Section[] = [
           'On a Mac that is not set up yet, Talos opens [[Set up Talos…]] by itself (it is also under the Talos icon in the Mac menu bar until setup is done). It gets itself ready, you sign in to Claude, and you choose whether to connect your phone. Then your agent starts and says hello. Nothing else is needed here.',
           'To use a folder you already have, choose [[Use a folder I already have…]] in ((Settings → This Mac → Setup)). Type or browse to the folder, then press Create (a new Talos agent in a new or empty folder), Adopt (a Claude Code folder you already use: a card shows what would change, and only its tool settings, plus the hooks of any tool apps you have, change) or Choose (a Talos agent folder you already have). To use your own start-up command instead, open ((Settings → This Mac → Setup → Import my start command)), paste the whole command and press Import.',
           'Connect this Mac: [[Connect this Mac…]] in the Window menu, under the Talos icon when it says this Mac isn’t connected, or in ((Settings → This Mac → Accounts)). Talos shows four words in a small Sign this Mac in window: press The words match when they are the same as the Talos window (They don\u2019t match if they differ). The button does all of it for you.',
-          'Allow the macOS permissions in ((Settings → This Mac → Permissions)).',
+          'You can leave the macOS permissions as they are. When a task needs one, allow it in ((Settings → This Mac → Permissions)).',
           'Start Talos: ((Menu bar → Start Talos)). The first start of an agent folder shows a confirmation in a Talos popup that you answer yourself.',
           CONNECT_PHONE,
         ],
@@ -341,7 +341,7 @@ export const HELP_SECTIONS: Section[] = [
             q: 'The app says my Mac is offline',
             steps: [
               'Look at the Talos icon in the Mac menu bar. A head with a slash through it means your agent, Talos on your Mac or the Talos server is down. Choose [[Start Talos]] there if your agent is off.',
-              'Phone messages wait until your Mac wakes. In ((Settings → This Mac → General)), set [[Keep my Mac awake]] to [[Always while plugged in]] to keep it ready. Closing the lid can still put it to sleep.',
+              'Phone messages wait on the server until your Mac wakes, normally for up to 7 days. If one says that it did not reach your agent, send it again. In ((Settings → This Mac → General)), set [[Keep my Mac awake]] to [[Always while plugged in]] to keep it ready. Closing the lid can still put it to sleep.',
               'In ((Settings → This Mac → Setup)), press Show next to [[Problem report]]: it opens the log file in Finder.',
               '((Settings → Help & updates → Connection details)) on your phone shows what the server can see, even while the Mac is off.',
             ],
@@ -635,11 +635,11 @@ export const HELP_SECTIONS: Section[] = [
       },
       {
         kind: 'p',
-        text: 'Your agent’s folder, notes, messages and schedules stay on your Mac. Tick [[Also show my agent’s folder, messages and schedules]] before Talos quits if you want to delete them too. If you open Talos again, Talos asks once whether to turn your schedules on again. Later you can do it in Schedules, with [[Turn on]].',
+        text: 'Your agent’s folder, notes, messages and schedules stay on your Mac. Tick [[Also show my agent’s folder, messages and schedules]] before Talos quits if you want to delete them too. The schedules folder also holds jobs you made in Chronos without Talos: keep it if you have any. If you open Talos again, Talos asks once whether to turn your schedules on again. Later you can do it in Schedules, with [[Turn on]].',
       },
       {
         kind: 'p',
-        text: 'If you have your own Talos server, delete it where it runs, for example the project in Railway. More is under “Uninstalling” in docs/SETUP.md.',
+        text: 'If you rent a Talos server, it keeps running and costing money. If you no longer need it, delete it where it runs, for example the project in Railway, and cancel your plan there. More is under “Uninstalling” in docs/SETUP.md.',
       },
     ],
   },

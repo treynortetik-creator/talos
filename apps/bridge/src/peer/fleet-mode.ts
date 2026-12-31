@@ -5,7 +5,7 @@
 // The local ceiling comes from Main's launch policy. fleet-session.ts reads the active query independently.
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { FLEET_MODES, FleetMode, type FleetModeT } from '@talos-app/protocol'
+import { type AgentConfigT, FLEET_MODES, FleetMode, type FleetModeT } from '@talos-app/protocol'
 import { mainClaudeDir } from '../claude-dir.ts'
 import type { BridgeContext } from '../context.ts'
 import { guardsFile, mainLaunchPath } from '../guards/main-launch.ts'
@@ -74,9 +74,18 @@ export function ownFleetMode(
   ctx: Pick<BridgeContext, 'paths' | 'env' | 'config'>,
   io: { managedDir?: string } = {},
 ): FleetModeT | undefined {
+  return configuredFleetMode(ctx.paths.home, ctx.env.userHome, () => ctx.config.config, io.managedDir)
+}
+
+export function configuredFleetMode(
+  home: string,
+  userHome: string,
+  config: () => AgentConfigT,
+  managedDir = managedSettingsDir(),
+): FleetModeT | undefined {
   let raw: unknown
   try {
-    raw = JSON.parse(readFileSync(join(ctx.paths.home, 'supervisor.json'), 'utf8'))
+    raw = JSON.parse(readFileSync(join(home, 'supervisor.json'), 'utf8'))
   } catch {
     return undefined
   }
@@ -84,17 +93,14 @@ export function ownFleetMode(
   const o = raw as Record<string, unknown>
   const given = o.args === undefined ? ['--dangerously-load-development-channels', 'server:talos-app'] : o.args
   if (!isStrings(given) || typeof o.agent_dir !== 'string') return undefined
-  const userHome = ctx.env.userHome
   const agentDir =
     o.agent_dir === '~' ? userHome : o.agent_dir.startsWith('~/') ? join(userHome, o.agent_dir.slice(2)) : o.agent_dir
   const chosen =
-    o.args === undefined && isMacAppHome(ctx.paths.home, userHome)
-      ? macMainArgs(userHome, agentDir, ctx.config.config, given)
-      : given
+    o.args === undefined && isMacAppHome(home, userHome) ? macMainArgs(userHome, agentDir, config(), given) : given
   if (!chosen) return undefined
-  const args = launchArgs(chosen, ctx.paths.home)
-  const inputs = { agentDir, talosHome: ctx.paths.home, claudeDir: mainClaudeDir({}, userHome) }
-  const managed = managedSettings(io.managedDir ?? managedSettingsDir(), agentDir)
+  const args = launchArgs(chosen, home)
+  const inputs = { agentDir, talosHome: home, claudeDir: mainClaudeDir({}, userHome) }
+  const managed = managedSettings(managedDir, agentDir)
   const own = mainSettings(args, agentDir)
   const settings = mainMode(inputs, own, managed.modes, settingSources(args))
   const mode = modeOf(args, settings)

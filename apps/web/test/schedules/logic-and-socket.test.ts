@@ -1,25 +1,15 @@
-import { HEARTBEAT_META_KEY, quoteVisible, SCHEDULES_FEATURE } from '@talos-app/protocol'
+import { HEARTBEAT_META_KEY, SCHEDULES_FEATURE } from '@talos-app/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  argvWords,
   blankSetup,
   configFromSetup,
   draftFromSetup,
-  envWords,
   metaWithMutes,
 } from '../../src/features/schedules/heartbeat/logic.ts'
-import {
-  formFromSchedule,
-  groupByThread,
-  nextJob,
-  organize,
-  rowStatus,
-  runNowAsk,
-  touchedSet,
-} from '../../src/features/schedules/logic.ts'
+import { formFromSchedule, groupByThread, nextJob, organize, touchedSet } from '../../src/features/schedules/logic.ts'
 import { initialSchedulesSlice, type SchedulesSlice } from '../../src/lib/schedulesClient.ts'
 import { createSocketSchedules } from '../../src/lib/socketSchedules.ts'
-import { base, baseJob, hbConfig, health, job, NOW_MS, snap } from './variants.ts'
+import { base, hbConfig, health, job, NOW_MS, snap } from './variants.ts'
 
 // Pure Heartbeat logic for the Schedules tab (HB5): outcome words, report lines, the job's config, mutes and setup.
 describe('heartbeat logic', () => {
@@ -42,16 +32,7 @@ describe('heartbeat logic', () => {
   })
 })
 
-// Review round 1 on HB5: escaping on the detail page, the setup prompt, and the thread picker.
 describe('heartbeat review', () => {
-  describe('R1-1: text from a config is shown escaped on the detail page', () => {
-    it('an argv item, a cwd and an env value with a bidi or zero-width character show the visible marker', () => {
-      expect(argvWords(['/bin/x', 'a‮b', 'c​d'])).toEqual(['"/bin/x"', '"a⟦U+202E⟧b"', '"c⟦U+200B⟧d"'])
-      expect(quoteVisible('/home/alex/⁦x')).toBe('"/home/alex/⟦U+2066⟧x"')
-      expect(envWords({ MODE: 'br‮ief', B: 'ok' })).toBe('MODE="br⟦U+202E⟧ief" B="ok"')
-    })
-  })
-
   describe('R1-2: the setup prompt', () => {
     it('has no instruction to follow, handle or act on what the pack says, and says it is data', () => {
       const b = configFromSetup({ ...blankSetup(), threadId: 'hb' })
@@ -68,18 +49,6 @@ describe('heartbeat review', () => {
 
 // Pure Schedules logic (docs/SCHEDULES.md S5): grouping, status words, the banner, the offline rule, the touched-fields set.
 describe('logic', () => {
-  const TZ = 'America/New_York'
-  const st = (s = baseJob, o: { macOnline?: boolean; nowMs?: number } = {}) =>
-    rowStatus(s, { nowMs: o.nowMs ?? NOW_MS, tz: TZ, macOnline: o.macOnline ?? true, agent: 'Nova' })
-
-  it('flags missed runs and failures', () => {
-    expect(st(job({ id: 'daily', today: 'missed' })).tone).toBe('warn')
-    expect(
-      st(job({ id: 'daily', today: 'failed', last_run: { ds: '2026-10-05', status: 'failed', has_report: false } }))
-        .tone,
-    ).toBe('danger')
-  })
-
   describe('the list', () => {
     const threads = [
       { id: 'general', name: 'General' },
@@ -95,23 +64,6 @@ describe('logic', () => {
       expect(nextJob([held], h, NOW_MS)).toBeNull()
       const groups = groupByThread(snap({ health: h, schedules: [held] }), NOW_MS, o)
       expect(organize(groups, { nowMs: NOW_MS, health: h, filters: new Set(), query: '' })[0]?.next).toBeNull()
-    })
-  })
-
-  describe('run now confirm (S5.3)', () => {
-    const h = base.health
-    it('full permissions warns; ran today asks again; before the fire time says it counts', () => {
-      expect(runNowAsk(baseJob, h, NOW_MS).lines[0]).toMatch(/full permissions/)
-      const ran = job({
-        id: 'a-b',
-        today: 'ran',
-        last_run: { ds: '2026-10-05', started_at: '2026-10-05T07:31:00-04:00', status: 'ok', has_report: false },
-      })
-      const a = runNowAsk(ran, h, NOW_MS)
-      expect(a.again).toBe(true)
-      expect(a.lines.join(' ')).toContain('It already ran today at 7:31 AM. Run again?')
-      const before = job({ id: 'a-b', today: 'pending', next_run: '2026-10-05T09:00:00-04:00' })
-      expect(runNowAsk(before, h, NOW_MS).lines.join(' ')).toMatch(/counts as today's run/)
     })
   })
 

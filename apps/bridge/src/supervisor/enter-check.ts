@@ -68,11 +68,12 @@ export function checkEnter(
   }
   const last = classes.latest ?? classes.later
   const afterwards = isPrompt(classes.later) || (classes.latest !== undefined && isPrompt(classes.latest))
+  // A prompt seen only briefly still deserves a warning even if our line remains in the box.
   const why =
-    last === 'box_ours'
-      ? ('line_still_in_box' as const)
-      : !isPrompt(classes.pre) && (isPrompt(classes.after) || (afterwards && classes.after !== 'box_empty'))
-        ? ('prompt_appeared' as const)
+    !isPrompt(classes.pre) && (isPrompt(classes.after) || (afterwards && classes.after !== 'box_empty'))
+      ? ('prompt_appeared' as const)
+      : last === 'box_ours'
+        ? ('line_still_in_box' as const)
         : null
   return { flagged: why !== null, why, classes }
 }

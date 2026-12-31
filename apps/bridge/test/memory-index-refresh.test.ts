@@ -19,7 +19,7 @@ const base = { 'notes/people/ada-quill.md': note('Ada Quill') }
 describe('the refresh follows the set of files, not the newest time (R1-3, P2)', () => {
   test('a folder that becomes private (.talos-private) leaves the index at the next refresh', () => {
     const s = setup({ ...base, 'notes/work/sam-ortega.md': note('Sam Ortega') })
-    found(s, 'Ada Quill')
+    refreshIndex(s.ctx)
     expect(listed(s)).toContain('notes/work/sam-ortega.md')
     writeFileSync(join(s.agent, 'notes/work/.talos-private'), '')
     refreshIndex(s.ctx)
@@ -30,7 +30,7 @@ describe('the refresh follows the set of files, not the newest time (R1-3, P2)',
 describe('Memory off removes the index the bridge built (P4)', () => {
   test('a lookup with Memory off removes it too, and a kit-built index is never removed', () => {
     const s = setup(base)
-    found(s, 'Ada Quill')
+    refreshIndex(s.ctx)
     s.cfg.memory_browser = false
     expect(found(s, 'Ada Quill')).toEqual([])
     expect(existsSync(s.file)).toBe(false)
@@ -47,7 +47,7 @@ describe('the kit hook goes quiet when Memory is off (R2-2)', () => {
   const off = (s: ReturnType<typeof setup>) => join(dirname(s.file), 'memory-reflex.off')
   test("a marker somebody else wrote (the owner's own off switch) is never removed", () => {
     const s = setup(base)
-    found(s, 'Ada Quill')
+    refreshIndex(s.ctx)
     writeFileSync(off(s), 'off\n')
     refreshIndex(s.ctx)
     expect(existsSync(off(s))).toBe(true)

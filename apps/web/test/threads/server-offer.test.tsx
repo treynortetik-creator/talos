@@ -1,6 +1,8 @@
 import { act, fireEvent, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { attachShell } from '../../src/features/native/attach.ts'
+import { takeMacAgentNow } from '../../src/features/settings/thismac/agentNow.ts'
+import { PhoneCard } from '../../src/features/start/PhoneCard.tsx'
 import { Banners } from '../../src/features/threads/Banners.tsx'
 import { installShell, type Shell } from '../../src/lib/native/shell.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
@@ -30,4 +32,31 @@ it('the Mac offers Join while unreachable and clears the offer on the next updat
   act(() => void shell.bridge.receive(now))
   expect(screen.queryByText('Use another server…')).toBeNull()
   detach()
+})
+
+it('the question about the phone waits for the end of the setup interview', () => {
+  const client = setup()
+  takeMacAgentNow(false, undefined, undefined, false, true)
+  renderWith(<PhoneCard threadId="general" />, client)
+  const all: unknown[] = []
+  const after = (author: string, text: string, choices?: string[]) => {
+    all.push({ id: `m${all.length}`, thread_id: 'general', author, kind: 'text', text, choices })
+    act(() => client.store.setState({ messages: { general: [...all] } } as never))
+    return screen.queryByTestId('phone-card') !== null
+  }
+  const early = [
+    after('agent', 'Shall I remind you?', ['Yes', 'Stop here']),
+    after('owner', 'Yes'),
+    after('agent', 'Shall this Mac stay awake?', ['Yes, keep it awake', 'No, let it sleep']),
+    after('owner', 'No, let it sleep'),
+    after('agent', 'How should I talk to you?', ['Short and direct', 'Stop here']),
+    after('owner', 'Stop here'),
+    after('agent', 'This is what I know now:', ['Looks right', 'Change something']),
+    after('owner', 'Change something'),
+    after('agent', 'What should I change?', ['You']),
+    after('agent', 'This is what I know now:', ['Looks right', 'Change something']),
+    after('owner', 'Looks right'),
+  ]
+  expect(early).not.toContain(true)
+  expect(after('agent', 'Good.')).toBe(true)
 })

@@ -156,6 +156,7 @@ export function sourceRequest(
 export const SUMMARY: Record<HeartbeatResultT['outcome'], (n: number, r: HeartbeatResultT) => string> = {
   silent: () => 'Nothing new',
   fyi: (n) => `${n} ${n === 1 ? 'update' : 'updates'} posted`,
+  recorded: (n) => `${n} ${n === 1 ? 'update' : 'updates'} recorded, nothing sent`,
   woke: (n) => `Checked in, ${n} ${n === 1 ? 'item' : 'items'}`,
   capped: () => 'Wake limit reached',
   quiet: () => 'Quiet hours',

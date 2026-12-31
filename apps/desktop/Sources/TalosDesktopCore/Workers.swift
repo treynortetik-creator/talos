@@ -12,6 +12,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
     public var pid: Int32
     public var heartbeat_at: String
     public var workers_supported: Bool
+    public var sdk_only = false
     /// This build can launch sub-threads. The bridge refuses a new `parent_id` until it reads true. Absent, or anything but a boolean, reads false.
     public var subthreads_supported: Bool
     /// This build also starts a dedicated sub-thread in an existing folder outside its parent's. Written only when true; absent reads false.
@@ -38,7 +39,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
     public var main_dialog: DialogOffer?
     enum CodingKeys: String, CodingKey {
       case pid, heartbeat_at, workers_supported, subthreads_supported, subthreads_own_folder, subthreads_shared_folder, subthreads_folderless_parent
-      case nyx_agents, app_features, projects, takes_switching_messages
+      case nyx_agents, app_features, projects, sdk_only, takes_switching_messages
       case main_pane_pid, main_dialog
     }
     public init(
@@ -66,6 +67,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       pid = try c.decode(Int32.self, forKey: .pid)
       heartbeat_at = try c.decode(String.self, forKey: .heartbeat_at)
       workers_supported = try c.decodeIfPresent(Bool.self, forKey: .workers_supported) ?? false
+      sdk_only = (try? c.decode(Bool.self, forKey: .sdk_only)) == true
       subthreads_supported = ((try? c.decodeIfPresent(Bool.self, forKey: .subthreads_supported)) ?? nil) ?? false
       subthreads_own_folder = ((try? c.decodeIfPresent(Bool.self, forKey: .subthreads_own_folder)) ?? nil) ?? false
       subthreads_shared_folder = ((try? c.decodeIfPresent(Bool.self, forKey: .subthreads_shared_folder)) ?? nil) ?? false
@@ -83,6 +85,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       try c.encode(pid, forKey: .pid)
       try c.encode(heartbeat_at, forKey: .heartbeat_at)
       try c.encode(workers_supported, forKey: .workers_supported)
+      if sdk_only { try c.encode(true, forKey: .sdk_only) }
       if subthreads_supported { try c.encode(true, forKey: .subthreads_supported) }
       if subthreads_own_folder { try c.encode(true, forKey: .subthreads_own_folder) }
       if subthreads_shared_folder { try c.encode(true, forKey: .subthreads_shared_folder) }
@@ -256,6 +259,8 @@ public struct WorkersFile: Codable, Equatable, Sendable {
     /// The pointer's Enter went and may have answered a prompt (`EnterDetection`): held, never entered again, until its deadline. Written
     /// only while set, so a relaunched app keeps holding it (the Linux supervisor's `enter_uncertain`).
     public var enter_uncertain: Bool?
+    /// Still hold the Enter, but no prompt was seen. Kept across a relaunch so it stays quiet.
+    public var enter_line_pending: Bool?
     /// The worker's last real activity (ISO time): a pointer, a change on the screen above the input box, an attached client's key. Written
     /// while the worker has a pane, so a relaunched app carries the idle clock on; absent otherwise, and a value that is not a time reads
     /// as absent.
@@ -291,7 +296,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
       case state, session_id, previous_ids, tmux, pane_pid, cwd, model, started_at, last_turn_at, parked_at, restarts, error
-      case pointer_owed_until, enter_owed, enter_uncertain, last_active_at, dialog, launched, turn_session, stopping_since
+      case pointer_owed_until, enter_owed, enter_uncertain, enter_line_pending, last_active_at, dialog, launched, turn_session, stopping_since
       case needs_you, stopped_why, turn_started_at, pointer_hold
     }
 
@@ -334,6 +339,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       enter_owed = try c.decodeIfPresent(Bool.self, forKey: .enter_owed)
       // added late: what this build can't read is not set, never an unreadable entry
       enter_uncertain = ((try? c.decodeIfPresent(Bool.self, forKey: .enter_uncertain)) ?? nil) == true ? true : nil
+      enter_line_pending = (try? c.decode(Bool.self, forKey: .enter_line_pending)) == true ? true : nil
       last_active_at = ((try? c.decodeIfPresent(String.self, forKey: .last_active_at)) ?? nil).flatMap { ISOTime.parse($0) == nil ? nil : $0 }
       // a `dialog` this build can't read is no dialog, never an unreadable file
       dialog = ((try? c.decodeIfPresent(DialogOffer.self, forKey: .dialog)) ?? nil).flatMap { $0.isValid ? $0 : nil }
@@ -366,6 +372,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       try c.encodeIfPresent(pointer_owed_until, forKey: .pointer_owed_until)
       try c.encodeIfPresent(enter_owed, forKey: .enter_owed)
       try c.encodeIfPresent(enter_uncertain, forKey: .enter_uncertain)
+      try c.encodeIfPresent(enter_line_pending, forKey: .enter_line_pending)
       try c.encodeIfPresent(last_active_at, forKey: .last_active_at)
       try c.encodeIfPresent(dialog, forKey: .dialog)
       try c.encodeIfPresent(launched, forKey: .launched)
@@ -652,7 +659,7 @@ public struct DedicatedSettings: Equatable, Sendable {
         cwd = sub?.parentCwd
         sub?.parentCwd = nil
       }
-      let isSdk = SdkDefault.runtimeIsSdk(t, on: sdkDefault)
+      let isSdk = SdkDefault.runtimeIsSdk(t, on: sdkDefault, config: root)
       var made = ThreadSessionSettings(
         threadId: id, cwd: cwd, model: (sub == nil ? raw["model"] as? String : eff.model) ?? "inherit",
         effort: sub == nil ? raw["effort"] as? String : eff.effort, idleParkMin: idle, mcpAllow: eff.mcpAllow, sub: sub,
@@ -689,7 +696,7 @@ public enum WorkerPolicy {
   public struct Live: Equatable, Sendable {
     public var threadId: String
     public var busy: Bool
-    /// Seconds since 1970 of the last pointer, change on the screen above the input box, or key from an attached client.
+    /// Awake time of the last pointer, change on the screen above the input box, or key from an attached client.
     public var lastActive: Double
     /// Background work runs under it (a Bash tool command still going, or a table that could not be read): never the cap's choice
     /// (`victims`).
@@ -708,6 +715,24 @@ public enum WorkerPolicy {
     live.filter { !$0.busy && !$0.background }.sorted { ($0.lastActive, $0.threadId) < ($1.lastActive, $1.threadId) }
   }
 
+  /// As in sdk-thread/cap-room.ts, keep recently used sessions open for ten minutes while memory
+  /// permits. A lower explicit limit stays strict. A busy slot never makes room for another turn.
+  public static func liveLimit(_ live: [Live], maxLive: Int, awake: Double, memory: UInt64, starting: Bool) -> Int {
+    let keep = min(6, Int(memory / (1 << 30)) * 6 / 32)
+    guard maxLive >= 3, keep > maxLive, live.count >= maxLive else { return maxLive }
+    let quiet = victims(live)
+    let old = quiet.filter { awake - $0.lastActive >= 600 }.count
+    if starting {
+      // Use an older slot first. If there are no usable slots, planStart decides whether to wait.
+      guard old == 0, live.count - quiet.count < maxLive else { return maxLive }
+      return min(keep, live.count + 1)
+    }
+    // Keep the same room on the following ticks, even if the new thread is busy. capExcess
+    // already discounts background work, so only busy and recently used sessions count here.
+    let recent = live.filter(\.busy).count + quiet.count - old
+    return max(maxLive, min(keep, recent))
+  }
+
   /// How many holders are over the limit and may be parked: the count over `maxLive`, not counting the quiet ones whose background
   /// work (or an unreadable process table) forced the overflow, which no park may touch. Those do not take a slot from the rest: a
   /// session started over the limit, or a clean one, is not parked while that work runs; when it ends, the longest idle goes.
@@ -719,8 +744,13 @@ public enum WorkerPolicy {
   /// quiet ones have background work it starts over the limit; when every slot is busy it holds.
   public static func planStart(live: [Live], maxLive: Int) -> StartPlan {
     if live.count < maxLive { return .start }
-    if let victim = victims(live).first { return .parkThenStart(victim.threadId) }
-    return live.contains { !$0.busy } ? .startOverLimit : .hold
+    let free = victims(live)
+    // Parking even every idle session would still leave the limit reached. Spare them.
+    if live.count - free.count >= maxLive {
+      return live.contains { !$0.busy && $0.background } ? .startOverLimit : .hold
+    }
+    guard let victim = free.first else { return .hold }
+    return .parkThenStart(victim.threadId)
   }
 
   /// A crash counts toward the loop cap; 5 in 15 min = `failed: crash_loop` (OPTION-C 2.5).

@@ -4,6 +4,7 @@
 import { AbsolutePath, WORKER_TIMING, type WorkerEntryT, type WorkerThread } from '@talos-app/protocol'
 import { paths } from '../config.ts'
 import type { UsageLimitHit } from '../router/stop-reason-words.ts'
+import type { MainLastReply } from '../supervisor/main-last-reply.ts'
 import { type LaunchDebounce, NO_CHANGE_PENDING, SDK_HOLD_S, type WorkerAsked } from '../worker-lifecycle/index.ts'
 import { helperRuns } from './background-tasks.ts'
 import { createToolAsks, type ToolAskSink, type ToolAsks } from './can-use-tool.ts'
@@ -122,7 +123,15 @@ export type Rec = {
   asks: ToolAsks
   /** Catches the CLI's own answer to the command typed into this session (slash-reply.ts). */
   reply: SlashReply
-  /** The permission mode the child was started in. */
+  /** Pinned to this start. A later status report may change the mode, never whether Bypass is allowed. */
+  permission?: {
+    lead: boolean
+    bypass: boolean
+    check(mode: string): Promise<string | null>
+    changing?: boolean
+    /** Ask me or Auto, once the owner changed it here. The session runs in Claude Code's `default` under both (no-card.ts). */
+    chosen?: 'default' | 'auto'
+  }
   reportedMode?: string
   mode: string | undefined
   /** The session was started because the owner is typing, and nothing has gone into it (warm.ts); and when that last happened. */
@@ -133,6 +142,8 @@ export type Rec = {
   mcpSkip: McpSkip | null
   /** A message steered into the running turn and not yet taken, and the uuids sent to this child (steer.ts). */
   steer: SteerState
+  /** Ends this child's turns at the reply marked as the last, when that is on (supervisor/main-last-reply.ts). */
+  last?: MainLastReply
 }
 
 /** The conversation the entry holds, for a start that may have to give it back (session-launch.ts `prepareSession`); null: it has none. */
@@ -278,7 +289,11 @@ export function recAsks(
       project: () => recs.get(id)?.entry.launched?.project !== undefined && thread(id)?.project?.since !== undefined,
       helperRuns: (agentId) => helperRuns(recs.get(id), agentId),
       noCard: {
-        main: () => mainModeNow(talosHome),
+        main: () => {
+          const main = mainModeNow(talosHome)
+          // only ever narrower than Main
+          return main === 'auto' || main === 'bypassPermissions' ? (recs.get(id)?.permission?.chosen ?? main) : main
+        },
         settings: () => askRuleSettings(settingsFileFor(talosHome, id), recs.get(id)?.entry.cwd ?? '/'),
         closed: () => closedFolders(talosHome, thread(id)?.project?.agentFolder === true),
         inbox: process.env.TALOS_INBOX_ROOT || paths(talosHome).inbox,
@@ -348,6 +363,7 @@ export function askedEntry(entry: WorkerEntryT, asked: WorkerAsked): WorkerEntry
 
 /** The child's group is gone: the entry no longer names a pid. */
 export function forgetChild(rec: Rec): void {
+  delete rec.permission
   rec.child = null
   rec.reaping = null
   rec.entry = { ...rec.entry, pane_pid: 0 }

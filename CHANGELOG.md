@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.1.102
+
+**New Macs**
+
+- **Sooner in your chat:** without an invite, setup goes straight from the Claude sign-in to your chat, and Talos asks about your phone later. **Use Talos on your phone…** is in the Talos menu too.
+- **It helps right away:** the first screen offers to write a message, plan your day or make a checklist. Getting to know your agent takes three questions instead of five.
+- **Get started** says what your agent may do on its own. Tick **Ask me before changes** if you want to be asked first.
+- **Signing in to Claude:** a sign-in that doesn't work says so right away, an account without a paid plan can be switched with **Use another Claude account**, and without internet setup keeps checking by itself.
+- **Connecting a phone:** your Mac says your phone is connected only once it really is.
+
+**Your agent**
+
+- **"Is working" ends sooner** after your main agent's last answer, and that saves a little of your Claude plan.
+- **Long answers** flow onto the screen instead of arriving in jumps, and use much less data.
+- **Your Claude plan lasts a little longer:** your agent takes in less text around each message, and State Sweep and an overnight check with nothing to review no longer use it.
+- **Always allow** no longer asks you again when your connection is slow, and on a weak connection your agent goes on working while its reply is on its way.
+- **It remembers better:** your latest corrections are there again after a restart, notes are found by nickname or exact name, and corrections come first. When the notes hold nothing, your agent also looks in your chat messages, and it can search them between two dates.
+- **Another chat's permissions:** ask your main chat to change how often another chat asks you. **Ask me** works at once; for **Auto** or **Bypass all** you tap Allow first. It lasts until that chat stops or restarts.
+- **Folder rules:** a thread keeps its folder's rules after a restart.
+- **When your Mac's disk is full**, your agent's answers still reach you, and Talos tells you once.
+
+**Schedules**
+
+- **Missed jobs:** Schedules tells you when a job was missed or a usage limit stopped it, and Heartbeat says when it saved an update without sending it.
+- **Paused stays paused**, a repaired job from yesterday no longer uses up today's run, and a changed time starts the next time it comes.
+- **Time zones:** "9 AM Pacific" stays at that moment when you travel with your Mac, and "tomorrow" means the day you meant when you wrote it.
+- **After a crash**, a job no longer shows Running forever.
+
+**Your phone and your Mac**
+
+- **If your phone closes Talos** while you send, your words and files are still there, or the message went out.
+- **Less data:** several pictures load as small previews, older files come back when you tap them, and your agent's browser stops sending pictures while you're away from it.
+- **Search on your phone:** replies stay unread while Search covers the chat, and you can swipe right to close it. Turning your phone keeps your thread list and search words.
+- **Less memory:** Talos's browser opens only when it is needed, and quiet chats go to sleep sooner on Macs with 8 or 16 GB.
+- **Drag a file out of a chat:** in the Mac app, drag a file by its name from a message into Finder.
+- **Archived threads** no longer count toward the 40. Your Mac needs this version too.
+- **Linking another agent:** your agent can make a code even if a message came in from outside. You get a warning instead of a refusal.
+- **Next iPhone app:** a tap on a notification or a Lock Screen row opens the right chat or asks which Mac you mean, one bad photo no longer loses the others, and a share that was cut off arrives only once when you share it again.
+- **Help and the setup guides** are shorter and say what really happens, for example what stays after you remove Talos, and when **Bypass** still asks you.
+- **Smaller repairs:** pasted quotes and dashes stay as they are in Quick Message, **Allow once** still counts when you tap it late, a declined private card stays declined, and a busy Mac no longer changes how your agent runs.
+
 ## 0.1.101
 
 - **Back on your phone:** new messages now usually show up a second or two after your phone has signal, instead of 10 to 20. Your saved chats appear sooner, too.

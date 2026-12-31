@@ -79,7 +79,7 @@ export type SendGate = () => 'seal' | 'template' | 'none' | { pick: 'template'; 
 
 export interface ApnsSender {
   send(
-    device: { token: string; env: ApnsEnvT },
+    device: { token: string; env: ApnsEnvT; mark?: string },
     payload: PushPayloadT,
     opts?: { timeoutMs?: number; secondsLeft?: number; seal?: SealEnvelopeT; openOnly?: boolean; gate?: SendGate },
   ): Promise<ApnsSendResult>
@@ -466,10 +466,11 @@ export function createApnsSender(o: ApnsOptions): ApnsSender | null {
     async send(device, payload, opts) {
       const timeoutMs = opts?.timeoutMs ?? defaultTimeoutMs
       const shape = { openOnly: opts?.openOnly === true }
-      const plain = JSON.stringify(buildApnsBody(payload, shape))
+      const body = { ...buildApnsBody(payload, shape), ...(device.mark ? { talos_route: device.mark } : {}) }
+      const plain = JSON.stringify(body)
       // A sealed push is the same fixed alert plus the seal. If the seal would push it past what Apple accepts, it goes
       // as the plain template (the owner still hears about it; only the text is missing).
-      const sealed = opts?.seal ? JSON.stringify(attachSeal(buildApnsBody(payload, shape), opts.seal)) : null
+      const sealed = opts?.seal ? JSON.stringify(attachSeal(body, opts.seal)) : null
       const bodies = { sealed: sealed && Buffer.byteLength(sealed) <= APNS_MAX_BODY_BYTES ? sealed : null, plain }
       const { tag } = payload.notification
       const collapse = tag ? apnsCollapseId(o.collapseKey, tag) : undefined

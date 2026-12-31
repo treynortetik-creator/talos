@@ -66,6 +66,25 @@ public enum ProtectedInputScript {
       const keyName = (e) => (e.key === 'Spacebar' ? ' ' : e.key);
       const fresh = () => stamp !== null && performance.now() - stamp.at <= FRESH_MS;
       const human = () => (fresh() && stamp.origin === 'human' ? stamp : null);
+      // Let WebKit recognize the drag, then offer the file to Finder instead of the link or selected text.
+      let drag = null;
+      window.addEventListener('mousedown', (e) => {
+        drag = null;
+        const row = e.target.closest?.('[data-talos-drag]');
+        if (row && (!REQUIRE_TRUSTED || e.isTrusted) && human()?.type === 'leftMouseDown') {
+          drag = { row, id: row.dataset.talosDrag, name: row.dataset.name };
+        }
+      }, true);
+      window.addEventListener('mouseup', () => { drag = null; }, true);
+      window.addEventListener('dragstart', (e) => {
+        const file = drag;
+        drag = null;
+        if (!e.target.matches?.('[data-talos-drag]')) return;
+        e.preventDefault();
+        if ((REQUIRE_TRUSTED && !e.isTrusted) || file?.row !== e.target ||
+            file.id !== e.target.dataset.talosDrag || file.name !== e.target.dataset.name) return;
+        window.webkit.messageHandlers.talosCopy.postMessage({ drag: true, id: file.id, name: file.name });
+      }, true);
       const isKeyStamp = (s) => s.type === 'keyDown' || s.type === 'keyUp';
       const allowed = (e) => {
         if (REQUIRE_TRUSTED && !e.isTrusted) return false;

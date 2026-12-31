@@ -6,7 +6,10 @@ import { companyRule } from '../company-rules.ts'
 import { launchOffOf } from '../mcp-off-list.ts'
 import type { AgentDriver } from '../other-agents/agent.ts'
 import { launchAgent } from '../other-agents/launch.ts'
+import { MainLastReply } from '../supervisor/main-last-reply.ts'
+import { stopHookHasWork } from '../supervisor/main-stop-hooks.ts'
 import { askCallbacks, withoutCanUseToolShadowedWarning } from './ask-wire.ts'
+import { holdsBackground } from './background-tasks.ts'
 import { accountSentence, initProblem } from './checks.ts'
 import { withCronWatch } from './cron-hook.ts'
 import type { GroupBounds } from './group.ts'
@@ -178,11 +181,10 @@ export async function launchTry(
   }
   // a company rule that turns off Talos's protection or keeps its server out: nothing starts, and the thread says which rule
   const server = talosServerOf(options, p.options?.readFile)
-  const rule = await (p.companyRule ?? companyRule)({
-    env: options.env ?? {},
-    cwd: plan.cwd,
-    how: { via: 'flag', server },
-  })
+  const { HOME, CLAUDE_CONFIG_DIR } = options.env ?? {}
+  const rules = { env: { HOME, CLAUDE_CONFIG_DIR }, cwd: plan.cwd, how: { via: 'flag' as const, server } }
+  const check = p.companyRule ?? companyRule
+  const rule = await check({ ...rules, env: options.env ?? {} })
   if (rec.gen !== gen || rec.state !== 'starting' || h.detached()) return { result: 'unavailable' }
   if (rule !== null) {
     p.audit('sdk_company_rule_refused', { thread: rec.id })
@@ -198,6 +200,15 @@ export async function launchTry(
   const input = claudeInput(p.homePaths.home, options, () => rec.q, rec.id, server?.env?.TALOS_AGENT_DIR)
   rec.input = input
   rec.steer = noSteer()
+  rec.last = new MainLastReply(() => p.audit('sdk_ended_at_last_reply', { thread: rec.id }))
+  rec.last.watch(options, p.endsAtLastReply?.() === true, () => {
+    if (rec.gen !== gen || rec.state !== 'running' || rec.ending || rec.hasCrons || rec.asks.ownPending() > 0)
+      return false
+    // a message that is owed, being asked for, on its way in or still in the inbox; undefined and null: it cannot be told
+    if (rec.owed || rec.asking || rec.steer.pending !== null || p.messageWaits?.(rec.id) !== false) return false
+    const given = typeof options.settings === 'string' ? options.settings : undefined
+    return !stopHookHasWork({ agentDir: plan.cwd, env: options.env ?? {}, given, tasks: holdsBackground(rec) })
+  })
   rec.exitedTold = false
   const {
     names,
@@ -221,6 +232,11 @@ export async function launchTry(
   } catch (e) {
     await h.failStart(rec, (e as Error).message, 'launch_threw')
     return { result: 'failed' }
+  }
+  rec.permission = {
+    lead: !!thread.fleetLead,
+    bypass: options.allowDangerouslySkipPermissions === true,
+    check: (mode) => check({ ...rules, mode }),
   }
   rec.q = q
   launchOffOf(q, p.homePaths.home) // what this session starts denied, pinned now (mcp-off-list.ts)

@@ -57,11 +57,7 @@ function shell(
     ...o.extra,
   }
   const scope = {
-    Capacitor: {
-      isNativePlatform: () => true,
-      getPlatform: () => 'ios',
-      Plugins: { TalosPush: plugin },
-    },
+    Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: { TalosPush: plugin } },
   }
   return { scope, calls, listeners }
 }
@@ -76,7 +72,7 @@ function relay(o: { registered?: boolean; post?: (b: Record<string, unknown>) =>
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined
     reqs.push({ method, path, ...(body ? { body } : {}) })
     if (path === '/api/push/apns' && method === 'GET') {
-      return Response.json({ configured: true, registered })
+      return Response.json({ configured: true, registered, accepts_mark: true })
     }
     if (path === '/api/push/apns' && method === 'POST') {
       if (o.post) return o.post(body ?? {})
@@ -156,7 +152,8 @@ describe('plugin wrapper', () => {
 
 describe('turning it on', () => {
   it('a tap asks iOS (with the prompt), signs the token with the device key and posts exactly the signed frame', async () => {
-    const s = shell()
+    const mark = 'm'.repeat(22)
+    const s = shell({ register: async () => ({ token: TOKEN, env: 'sandbox', mark }) })
     const r = relay()
     const key = await createDeviceKey()
     const client = {
@@ -173,7 +170,7 @@ describe('turning it on', () => {
     expect(s.calls).toEqual([{ method: 'register', args: { prompt: true } }])
     const post = r.reqs.find((q) => q.method === 'POST')
     expect(post?.path).toBe('/api/push/apns')
-    expect(post?.body).toMatchObject({ v: 1, type: 'push.apns', op: 'register', token: TOKEN, env: 'sandbox' })
+    expect(post?.body).toMatchObject({ v: 1, type: 'push.apns', op: 'register', token: TOKEN, env: 'sandbox', mark })
     // the signature is the device's, over the raw body (a real verification, not a shape check)
     expect(await verifyOwnerFrame(post?.body ?? {}, key.publicJwk)).toBe(true)
     expect(post?.body).not.toHaveProperty('relay')

@@ -8,6 +8,7 @@
 //    returns the refusals it knows at once and the rest arrive through `report`, exactly once per control_id.
 //  - Fail closed: an unknown action, a malformed control, a command off the allowlist, a shadowed name, a capability the
 //    mod did not report each get a result. Nothing is ever built into a shell string; `$.command.run` takes name + args.
+import type { AgentTracker } from './agents.ts'
 import type { Capability } from './capabilities.ts'
 import type { EngineLike } from './engine.ts'
 import type { EventQueue, SessionFlags } from './events.ts'
@@ -116,6 +117,7 @@ export class ControlRunner {
     private readonly caps: ReadonlySet<Capability>,
     /** Late results (the link's `reportResult`). */
     private readonly report: (r: ControlResult) => void,
+    private readonly tracker?: AgentTracker,
   ) {}
 
   // ---- entry points --------------------------------------------------------------------------------------------
@@ -288,13 +290,27 @@ export class ControlRunner {
     this.flags.modAbortTurnId = turnId
     try {
       await this.engine.turn.abort({ turnId })
-      return ok(c.id, 'Stopped.')
     } catch (e) {
       if (this.flags.modAbortTurnId === turnId) this.flags.modAbortTurnId = undefined
       const reason = reasonOf(e)
       if (reason.includes(STOPPED_AT_MAC_REASON)) return this.refused(c.id, e, 'stopped_at_mac', '')
       return fail(c.id, 'turn_mismatch', 'That turn already ended. Nothing was stopped.')
     }
+    // Abort leaves background commands alive. Only a successful abort can stop this turn's own
+    // commands, never older work or a helper's. A missing or slow TaskStop must not hold up Stop.
+    const tracker = this.tracker
+    const ids = tracker?.startedIn(turnId)
+    if (!tracker || !ids?.length) return ok(c.id, 'Stopped.')
+    const stops = ids.map(async (agentId) => {
+      const task: Ctl = { id: c.id, action: 'agent_stop', agentId }
+      if (this.preflight(task)) return
+      const r = await this.engine.tasks?.stop(agentId)
+      // the tool's own error: the command had already ended, so it is not "still running". A denied call stopped nothing.
+      if (r && typeof r.deny !== 'string')
+        tracker.taskEnded(agentId, r.isError ? 'completed' : 'killed', await this.engine.clock.now())
+    })
+    await Promise.race([Promise.allSettled(stops), new Promise<void>((done) => this.engine.clock.after(5000, done))])
+    return ok(c.id, tracker.startedIn(turnId).length ? 'Background tasks still running.' : 'Stopped.')
   }
 
   /**

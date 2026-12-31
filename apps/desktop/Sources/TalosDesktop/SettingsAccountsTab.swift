@@ -37,7 +37,7 @@ extension SettingsView {
           .accessibilityIdentifier("disconnect-this-mac")
         }
         // not in the shared list: the page's Account & devices sends people to this button
-        if let phone = SignInAction.phoneNeedsServer ? PhoneServerCopy.button : StatusMenuModel.connectPhoneTitle(setupDone: model.configured) {
+        if let phone = SignInAction.phoneTitle(model: model) {
           SettingsDivider()
           SettingsRow(title: "Your phone") {
             Button(phone) { SignInAction.startPhone(model: model) }

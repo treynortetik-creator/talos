@@ -209,6 +209,8 @@ export interface SdkThreadPort extends SdkHostPort {
   /** The session id (and a message left owed) handed over between the runtimes (worker-lifecycle/switch.ts): taken at a start, given when a thread goes back to the pane engine. */
   /** Starts a resting session's turn with the message itself (first-turn.ts). None: always with the pointer line. */
   first?: FirstTurnPort
+  /** May a turn end at the reply marked as its last (supervisor/main-last-reply.ts)? Asked at each start. None: never. */
+  endsAtLastReply?: () => boolean
   handoff?: {
     peek(threadId: string): Handoff | null
     take(threadId: string): Handoff | null

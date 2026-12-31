@@ -5,12 +5,12 @@ import { Composer } from '../../src/features/composer/Composer.tsx'
 import { type Chip, resetComposer, useComposerStore } from '../../src/features/composer/composerStore.ts'
 import { DropZone } from '../../src/features/composer/DropZone.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
+import type { NativePicker } from '../../src/lib/native.ts'
 import { MAX_MESSAGE_CHARS } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
 
-// what one test leaves in the composer never reaches the next
 beforeEach(resetComposer)
 
 const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
@@ -46,7 +46,6 @@ const ref = (name: string, id = name): AttachmentRefT =>
 
 describe('attachment limit', () => {
   const MAX = MAX_MESSAGE_ATTACHMENTS
-  beforeEach(() => useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {} }))
   afterEach(cleanup)
 
   const files = (n: number, type = 'text/plain') =>
@@ -86,7 +85,6 @@ describe('attachment limit', () => {
 })
 
 describe('big paste and chips', () => {
-  beforeEach(() => useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {} }))
   afterEach(cleanup)
 
   const paste = (n: number) => fireEvent.change(box(), { target: { value: 'x'.repeat(n) } })
@@ -159,57 +157,41 @@ describe('native pick waits', () => {
     vi.restoreAllMocks()
   })
 
-  type Answer = { files: { name: string; mime: string; base64: string }[] }
-  const file = (name = 'IMG_1.jpg') => ({ name, mime: 'image/jpeg', base64: btoa('x') })
-  const photo: Answer = { files: [file()] }
-  async function mount() {
+  type Answer = Awaited<ReturnType<NativePicker['pickPhotos']>>
+  const photo: Answer = { files: [{ name: 'IMG_1.jpg', mime: 'image/jpeg', base64: btoa('x') }] }
+  async function mountPicker() {
     const picker = Promise.withResolvers<Answer>()
+    const pickPhotos = vi.fn<NativePicker['pickPhotos']>(() => picker.promise)
     g.Capacitor = {
       isNativePlatform: () => true,
       getPlatform: () => 'ios',
-      Plugins: {
-        TalosPicker: {
-          pickPhotos: () => picker.promise,
-          takePhoto: () => picker.promise,
-          pickFiles: () => picker.promise,
-        },
-      },
+      Plugins: { TalosPicker: { pickPhotos, takePhoto: () => picker.promise, pickFiles: () => picker.promise } },
     }
     const client = setup({})
     const send = vi.spyOn(client, 'sendMessage')
     const upload = vi.spyOn(client, 'uploadMedia')
-    const storage = createMemoryStorage()
-    render(
-      <StorageProvider storage={storage}>
-        <ClientProvider client={client}>
-          <Composer threadId="general" />
-        </ClientProvider>
-      </StorageProvider>,
-    )
+    mount('general', client)
     await act(async () => {})
-    return { picker, send, upload }
+    return { picker, pickPhotos, send, upload }
   }
-  const openMenu = () => {
+  const choosePhotos = async () => {
     const plus = screen.getByRole('button', { name: 'Attach' })
     fireEvent.pointerDown(plus, { button: 0, ctrlKey: false })
     fireEvent.click(plus)
-  }
-  const choose = async (which: string) => {
-    openMenu()
-    fireEvent.click(screen.getByTestId(`attach-${which}`))
+    fireEvent.click(screen.getByTestId('attach-photos'))
     await act(async () => {})
   }
-  const type = (value: string) => fireEvent.change(box(), { target: { value } })
   const tapSend = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await act(async () => {})
   }
   const waiting = () => screen.queryByTestId('picking')?.textContent ?? null
-  const chipNames = (thread: string) => (useComposerStore.getState().chips[thread] ?? []).map((c) => c.name)
   it('a caption waits for its photo and sends with it', async () => {
-    const { picker, send } = await mount()
-    await choose('photos')
-    type('What does this sign say?')
+    const { picker, pickPhotos, send } = await mountPicker()
+    pickPhotos.mockResolvedValueOnce({ files: [], failed: [1], next: 'second' })
+    await choosePhotos()
+    expect(pickPhotos.mock.calls).toEqual([[{ limit: MAX_MESSAGE_ATTACHMENTS }], [{ next: 'second' }]])
+    fireEvent.change(box(), { target: { value: 'What does this sign say?' } })
     await tapSend()
     fireEvent.keyDown(box(), { key: 'Enter' }) // a hardware keyboard
     await act(async () => {})
@@ -217,17 +199,23 @@ describe('native pick waits', () => {
     expect(box().value).toBe('What does this sign say?')
     await act(async () => picker.resolve(photo))
     await waitFor(() => expect(screen.getByTestId('chip').dataset.state).toBe('ready'))
+    expect(screen.getByText("Couldn't add 1 photo.")).toBeTruthy()
+    pickPhotos.mockRejectedValueOnce(new Error('Reconnect to your Mac and try again.'))
+    await choosePhotos()
+    expect(pickPhotos).toHaveBeenLastCalledWith({ limit: MAX_MESSAGE_ATTACHMENTS - 1 })
+    expect(waiting()).toBeNull()
+    expect(screen.getByText('Reconnect to your Mac and try again.')).toBeTruthy()
     await tapSend()
     expect(send.mock.calls.map(([m]) => [m.text, m.attachments?.length])).toEqual([['What does this sign say?', 1]])
   })
 
   it('a sign-out ends the wait: the photo is not attached for whoever signs in next, no upload starts', async () => {
-    const { picker, upload } = await mount()
-    await choose('photos')
+    const { picker, upload } = await mountPicker()
+    await choosePhotos()
     act(() => resetComposer())
     expect(waiting()).toBeNull()
     await act(async () => picker.resolve(photo))
     expect(upload).not.toHaveBeenCalled()
-    expect(chipNames('general')).toEqual([])
+    expect(useComposerStore.getState().chips.general ?? []).toEqual([])
   })
 })

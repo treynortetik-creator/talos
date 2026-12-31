@@ -88,6 +88,21 @@ class SessionRun(Base):
             self.assertEqual(self.offered(e, DAY + "T07:51"), [], status)
 
 
+class Zone(Base):
+    def test_the_same_clock_time_in_another_zone_is_another_moment(self):
+        # 09:00 in London is 04:00 here in New York; the owner moves it to 09:00 here while that run is going
+        at = DAY + "T09:00"
+        e = self.env(once=at, time="09:00", once_zone="Europe/London")
+        self.assertTrue(self.claim(e, R[0], DAY + "T04:01")["ok"])
+        self.move(e, at, DAY + "T04:02")
+        self.finish(e, R[0], DAY + "T04:05")
+        self.assertTrue(sched(e, "remind", now=DAY + "T04:06")["enabled"])
+        self.assertEqual(self.offered(e, DAY + "T09:00"), [(DAY, "09:00")])
+        self.assertTrue(self.claim(e, R[1], DAY + "T09:01")["ok"])
+        self.finish(e, R[1], DAY + "T09:05")
+        self.assertFalse(sched(e, "remind", now=DAY + "T09:06")["enabled"])
+
+
 class Undo(Base):
     """A time that did run stays run, whatever the owner moves the job to in between."""
 

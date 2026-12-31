@@ -54,6 +54,8 @@ export function overFrameLimit(frame: string): boolean {
  */
 export const SEND_PROBE_FRESH_MS = 3_000 // a pong this fresh proves the link; any older one is checked when the owner sends
 export const WAKE_PROBE_MS = 10_000
+/** A reply being written has a gap: its whole text is asked for at most this often. */
+export const ASK_WHOLE_MS = 1_000
 /** More than this still leaving over HTTPS is a big send, not only the probe's ping and a few small frames. */
 export const BIG_SEND_BYTES = 16 * 1024
 /**

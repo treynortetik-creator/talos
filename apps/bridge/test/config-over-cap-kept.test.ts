@@ -1,43 +1,34 @@
-import { afterEach, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { expect, test } from 'bun:test'
+import { readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { MAX_THREADS } from '@talos-app/protocol'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { ConfigFile } from '../src/config-file.ts'
+import { tempHome } from './helpers.ts'
 
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
-
-/** A running bridge's config file, then an edit by the owner that leaves `total` threads in it. */
-function edited(total: number) {
-  const dir = mkdtempSync(join(tmpdir(), 'overcap-'))
-  dirs.push(dir)
-  const path = join(dir, 'config.json')
+test('an old window holds the total limit until it leaves, even across a refresh', () => {
+  let old = true
+  const path = join(tempHome(), 'config.json')
   writeFileSync(path, JSON.stringify(loadExampleConfig('default')))
-  const config = new ConfigFile(path)
-  config.load()
-  const raw = JSON.parse(readFileSync(path, 'utf8'))
-  for (let i = raw.threads.length; i < total; i++)
-    raw.threads.push({
-      id: `mine_${i}`,
-      name: `Mine ${i}`,
-      kind: 'agent',
-      order: i,
-      notify: 'all',
-      archived: true,
-      created_at: '2026-10-28T00:00:00.000Z',
-    })
-  const text = JSON.stringify({ ...raw, rev: raw.rev + 1 })
+  const file = new ConfigFile(path, { countsArchived: () => old })
+  const base = file.load()
+  const threads = [...base.threads]
+  for (let i = threads.length; i <= MAX_THREADS; i++)
+    threads.push({ ...threads[0]!, id: `old_${i}`, name: `Old ${i}`, kind: 'agent', archived: true })
+  const text = JSON.stringify({ ...base, threads, rev: base.rev + 1 })
   writeFileSync(path, text)
-  return { config, path, text }
-}
-
-test('so does a write by a tool, also when a read-only refresh saw the file first', () => {
-  const x = edited(MAX_THREADS + 1)
-  x.config.refresh()
-  expect(() => x.config.update((c) => ({ ...c, agent: { name: 'Atlas' } }))).toThrow(`at most ${MAX_THREADS}`)
-  expect(readFileSync(x.path, 'utf8')).toBe(x.text)
+  utimesSync(path, new Date(), new Date(Date.now() + 5000))
+  file.refresh()
+  expect(() => file.update((c) => c)).toThrow(`at most ${MAX_THREADS}`)
+  expect(readFileSync(path, 'utf8')).toBe(text)
+  old = false
+  const next = { ...threads[0]!, id: 'new_chat', name: 'New chat', kind: 'agent' as const }
+  expect(file.applyPatch(base.rev + 1, { threads: [...threads, next] }).ok).toBe(true)
+  expect(file.config.threads).toHaveLength(MAX_THREADS + 2)
+  const restored = threads.map((t) => ({ ...t, archived: false }))
+  expect(() => file.update((c) => ({ ...c, threads: [...restored, next] }))).toThrow('active threads')
+  writeFileSync(path, JSON.stringify({ ...file.config, threads: restored }))
+  utimesSync(path, new Date(), new Date(Date.now() + 10000))
+  expect(file.reloadIfChanged()).toBe(false)
+  expect(file.config.threads).toHaveLength(MAX_THREADS + 2)
 })

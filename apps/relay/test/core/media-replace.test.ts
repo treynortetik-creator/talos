@@ -12,12 +12,7 @@ import { bridgeFetch } from './helpers.ts'
 
 vi.setConfig({ testTimeout: t(30_000) })
 
-const spy = vi.hoisted(() => ({
-  renameFails: false,
-  fsyncFails: false,
-  mediaDisk: '',
-  chunk: vi.fn(),
-}))
+const spy = vi.hoisted(() => ({ renameFails: false, fsyncFails: false, mediaDisk: '', chunk: vi.fn() }))
 vi.mock('node:fs', async (orig) => {
   const a = await orig<typeof import('node:fs')>()
   return {
@@ -65,7 +60,7 @@ const getMedia = (r: TestRelay, id: string) => fetch(`${r.httpBase}/media/${id}`
 const sweep = (r: TestRelay, log?: never) =>
   new FileMediaStore(r.dir, r.runtime.store, r.relay.services.crypto, r.relay.services.clock, log)
 
-it('HEAD checks one open file across replacement and rejects damaged bytes like GET and Range', async () => {
+it('HEAD checks the open file across replacement, seeks reuse it, and any damage turns every read into a 410', async () => {
   relay = await startTestRelay()
   const { media } = relay.runtime
   const id = newMediaId()
@@ -73,20 +68,25 @@ it('HEAD checks one open file across replacement and rejects damaged bytes like 
   const { ref } = save(Buffer.alloc(512 * 1024))
   const url = `${relay.httpBase}/media/${id}`
   const head = () => fetch(url, { method: 'HEAD', headers: { ...SESSION, Connection: 'close' } })
-  spy.chunk.mockImplementationOnce(() => save(text('replacement')))
+  const movie = '0000ftypisom replacement'
+  spy.chunk.mockImplementationOnce(() => save(text(movie)))
   const res = await head()
   expect(res.headers.get('etag')).toBe(`"${ref.sha256}"`)
   expect(res.headers.get('content-length')).toBe(String(ref.size))
   expect(spy.chunk.mock.calls.length).toBeGreaterThan(1)
-  expect(await (await getMedia(relay, id)).text()).toBe('replacement')
-
+  expect(await (await getMedia(relay, id)).text()).toBe(movie)
+  const seek = (Range: string) => fetch(url, { headers: { ...SESSION, Range } })
+  spy.chunk.mockClear()
+  expect(await (await seek('bytes=4-7')).text()).toBe('ftyp')
+  expect(await (await seek('bytes=-3')).text()).toBe('ent')
+  expect(spy.chunk).toHaveBeenCalledTimes(1)
   const path = join(mediaDir(relay), files(relay)[0] as string)
   const blob = readFileSync(path)
   blob[12] = (blob[12] as number) ^ 1
   writeFileSync(path, blob)
   expect((await head()).status).toBe(410)
   expect((await getMedia(relay, id)).status).toBe(410)
-  expect((await fetch(url, { headers: { ...SESSION, Range: 'bytes=0-1' } })).status).toBe(410)
+  expect((await seek('bytes=0-1')).status).toBe(410)
 })
 
 describe('a failed replacement keeps the old bytes and the old row', () => {

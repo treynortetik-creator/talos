@@ -4,10 +4,10 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { REPLY_PARTIAL_FEATURE } from '@talos-app/protocol'
+import { REPLY_PARTIAL_FEATURE, REPLY_PIECES_FEATURE } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { LiveReply, liveReplyPath, ThreadLiveReplies, threadLiveReplyOwners } from '../src/sdk-thread/live-reply.ts'
-import { LiveReplyFeed } from '../src/session/live-reply-feed.ts'
+import { LiveReplyFeed, WHOLE_EVERY_MS } from '../src/session/live-reply-feed.ts'
 import { tempHome } from './helpers.ts'
 
 const THREADS: Array<{ id: string; name: string; kind: string; archived?: boolean }> = [
@@ -70,6 +70,27 @@ test('empty text leaves the first word unthrottled and the last reply visible un
   emit(2, { type: 'content_block_stop' })
   w.feed.tick()
   expect(w.frames().at(-1)?.state).toBe('gone')
+})
+
+test('only what was added goes out, and the whole text after 5 s and when a screen asks for it', () => {
+  const w = world()
+  w.feed.setRelayFeatures([REPLY_PARTIAL_FEATURE, REPLY_PIECES_FEATURE])
+  w.feed.setOpen(['general'], false)
+  const started_at = w.now()
+  const say = (text: string, wait: number) => {
+    w.advance(wait)
+    w.write({ text, started_at })
+    w.feed.tick()
+    return w.frames().at(-1)
+  }
+  const first = say('One', 0)
+  expect(say('One two', 200)).toMatchObject({ text: ' two', onto: first?.id })
+  expect(say('One two three', WHOLE_EVERY_MS)).toMatchObject({ text: 'One two three' })
+  expect(say('One two three four', 200)?.text).toBe(' four')
+  w.advance(200)
+  w.feed.setOpen(['general'], false)
+  expect(w.frames().at(-1)).toMatchObject({ text: 'One two three four' })
+  expect(w.frames().at(-1)?.onto).toBeUndefined()
 })
 
 describe('threads with their own session', () => {

@@ -48,7 +48,7 @@ import type { ChatCtx } from './hub-chat.ts'
 import type { ConfigCtx } from './hub-config.ts'
 import { countsUnread, errName, HubTimers, resendPass, runHooks, someoneAtScreen, threadOf } from './hub-helpers.ts'
 import { type HistoryCtx, historyFrames } from './hub-history.ts'
-import { type ReadyCtx, readyFrames } from './hub-ready.ts'
+import { type ReadyCtx, readyFrames, shortThreadList } from './hub-ready.ts'
 import { StatusTimers } from './hub-status.ts'
 import {
   type AppConn,
@@ -300,6 +300,7 @@ export class Hub implements Bus {
       sendApp: (a, frame) => this.sendApp(a, frame),
       appError: (a, code, message, ref) => this.appError(a, code, message, ref),
       refreshPairing: (a) => this.refreshPairing(a),
+      checkThreadLimit: () => this.checkThreadLimit(),
       ready: (forApp, readerFeatures, pingMs) => this.ready(forApp, readerFeatures, pingMs),
       sendCatchup: (a, since) => this.sendCatchup(a, since),
       onAppFrameBuiltin: (a, frame, raw) => appFrames.onAppFrameBuiltin.call(this.appFramesCtx, a, frame, raw),
@@ -307,6 +308,7 @@ export class Hub implements Bus {
     }
     this.appFramesCtx = {
       d,
+      apps: this.apps,
       chatCtx: this.chatCtx,
       cardsCtx: this.cardsCtx,
       configCtx: this.configCtx,
@@ -567,6 +569,10 @@ export class Hub implements Bus {
       const replayedOnPairing = tools && a.limited
       if (!this.refreshPairing(a) || replayedOnPairing) continue
       if (a.limited ? !PAIRING_OUT.has(type) : type === 'thread.sleep' && !a.threadSleep) continue
+      if (a.legacyThreads !== false && type === 'config.sync') {
+        this.sendApp(a, frame)
+        continue
+      }
       if (!a.messageFiles && legacy !== text) {
         a.conn.send(textFor(a, legacy))
         continue
@@ -577,6 +583,8 @@ export class Hub implements Bus {
   }
 
   private sendApp(a: AppConn, frame: Record<string, unknown>): void {
+    if (a.legacyThreads !== false && (frame.type === 'ready' || frame.type === 'config.sync'))
+      frame = shortThreadList(frame)
     const full = a.wideFeatures ? this.bridgeFeatures.widen(this.complete(frame)) : this.complete(frame)
     if (a.limited && !PAIRING_OUT.has(String(full.type))) return
     a.conn.send(textFor(a, JSON.stringify(full)), PACKED.has(String(full.type)))
@@ -598,6 +606,7 @@ export class Hub implements Bus {
       if (!a.limited && !sessionPinned(a.session)) a.limited = true
       else this.refreshPairing(a)
     }
+    this.checkThreadLimit()
   }
 
   /** The Mac pinned this socket's device since the last frame: hand over the real `ready` and what it missed. */
@@ -680,6 +689,17 @@ export class Hub implements Bus {
 
   // ---- presence ---------------------------------------------------------------------------------------------------
 
+  private legacyThreads = false
+
+  /** Only paired, live sockets count. Tell the Mac at the transition, before the next owner patch. */
+  private checkThreadLimit(): void {
+    const old = [...this.apps.values()].some((a) => a.authed && !a.limited && a.legacyThreads)
+    if (old === this.legacyThreads) return
+    this.legacyThreads = old
+    this.sendBridge(mkFrame(this.d.clock, 'ping', { nonce: newUlid().slice(-8), legacy_threads: old }))
+    this.broadcastPresence()
+  }
+
   presence(): PresenceT {
     // A redeploy stops the hub before it writes the close time, so the stored time can be days old for a bridge that only waits out
     // its reconnect backoff. Never report it gone for longer than this process has been up (as HealthWatch.downSince clamps), or the app says "asleep, last seen 3 d ago" on a healthy Mac.
@@ -688,6 +708,7 @@ export class Hub implements Bus {
     const newMac = newMacStamp(this.d.store.db)
     return {
       bridge_online: this.bridgeOnline(),
+      legacy_threads: this.legacyThreads,
       last_seen: last ? new Date(last).toISOString() : null,
       queue_depth: this.d.store.outboxDepth(),
       ...this.bridgeFeatures.presence(),

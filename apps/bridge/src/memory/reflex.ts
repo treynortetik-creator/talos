@@ -16,7 +16,8 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
-import { type MemoryIndexInfoT, projectOf } from '@talos-app/protocol'
+import { IsoTs, type MemoryIndexInfoT, projectOf } from '@talos-app/protocol'
+import { realClock } from '../clock.ts'
 import type { BridgeContext } from '../context.ts'
 import { MAIN_LANE, threadOfLane } from '../session-lane.ts'
 import { loadMemoryConfig, memoryJsonMtime } from './config.ts'
@@ -30,7 +31,7 @@ import {
 } from './index-build.ts'
 import { atOnce, inPieces, type Steps } from './pieces.ts'
 import { openShareable } from './project-note.ts'
-import { norm } from './reflex-fold.ts'
+import { norm, uncased } from './reflex-fold.ts'
 import { looseMatches } from './reflex-names.ts'
 import { defuseNote } from './reflex-sanitize.ts'
 import { asText, MemoryScope } from './scope.ts'
@@ -57,7 +58,7 @@ there where which while until once again still`.split(/\s+/),
 // python's \s and \S are the unicode white space of str.isspace(); JavaScript's differ at U+001C-U+001F, U+0085 and U+FEFF
 const WS = String.raw`\t\n\v\f\r \x1c-\x1f\x85\xa0  -     　`
 const NS = `[^${WS}]`
-const TOK = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu
+const TOK = /[\p{L}\p{N}\p{M}]+(?:['’][\p{L}\p{N}\p{M}]+)*/gu
 const SEP_OK = /^(?:[ \t]+|-)\n?$/ // python's `$` also matches before a final newline
 /**
  * A run of more than LONG_RUN characters with no space in it is blanked first. It holds no name a person would type, and the
@@ -164,7 +165,7 @@ function resolve(toks: Tok[], g: Gazetteer): Array<{ idx: number; arm: number; l
   const ruleOkMulti = (nt: GazNote, n: number, sl: Tok[]) => {
     if (nt.pe) return true // a person's full name: any case
     if (nt.e && n >= 3) return true
-    return sl.every((t) => isCapWord(t) || CONNECTORS.has(t.k))
+    return sl.every((t) => isCapWord(t) || uncased(t.raw) || CONNECTORS.has(t.k))
   }
   const N = toks.length
   let i = 0
@@ -201,7 +202,7 @@ function resolve(toks: Tok[], g: Gazetteer): Array<{ idx: number; arm: number; l
     const t = toks[i] as Tok
     const k = t.k
     const st = caseState(t.raw)
-    if (k && !ignore.has(k) && (k.length >= 3 || alias.has(k))) {
+    if (k && !ignore.has(k) && (k.length >= 3 || alias.has(k) || uncased(k))) {
       const viaAlias = alias.get(k)
       if (viaAlias) {
         // an explicit alias: any case, trusted. Except a first name that sits inside a longer capitalised name ('Sam' in 'Sam Rivera'):
@@ -218,7 +219,7 @@ function resolve(toks: Tok[], g: Gazetteer): Array<{ idx: number; arm: number; l
             (i + 1 < toks.length && t.join && neighbour(i + 1)))
         if (!insideLongerName && hits.length < 2) ranked.push({ idx: hits[0] as number, arm: 0, len: 1, pos: t.s })
       } else {
-        let okCase = st === 'title' || (st === 'caps' && caps.has(k))
+        let okCase = st === 'title' || (st === 'caps' && caps.has(k)) || uncased(k)
         const tit = (title.get(k) ?? []).filter((h) => note(h).e)
         const first = tit[0]
         // "quasarfin", "acmecorp": coined names
@@ -339,7 +340,8 @@ function parseGazetteer(raw: unknown): Gazetteer | null {
     meta: {
       source: typeof o.source === 'string' ? o.source : undefined,
       sig: typeof o.roots_sig === 'string' ? o.roots_sig : undefined,
-      nsig: typeof o.notes_sig === 'string' ? o.notes_sig : undefined,
+      // Rebuild a pre-Unicode index on the next refresh even if no file has changed.
+      nsig: o.unicode_names && typeof o.notes_sig === 'string' ? o.notes_sig : undefined,
     },
   }
 }
@@ -373,19 +375,23 @@ export type NotePointer = {
   path: string
   title: string
   description: string
-  /** `updated YYYY-MM-DD` (frontmatter `updated:`), else `created YYYY-MM-DD`, else `undated`. */
+  /** Last verification or edit, flagged when the note is past its stale_after date. */
   date: string
   excerpt: string
 }
 
-const DATE_RE = /^(updated|created):[ \t]*["']?(\d{4}-\d{2}-\d{2})/gm
+const DATE_RE = /^(verified|stale_after|updated|created):[ \t]*["']?(\d{4}-\d{2}-\d{2})/gm
 /** The date a note says about itself, from the first 3,000 characters: the hook's `note_date`. */
 export function noteDate(raw: string): string {
   const { front } = splitFrontmatter(raw.slice(0, 3000)) // a BOM, CRLF and spaces after the fence: the hook's note_date reads the same
   if (front) {
     const found = new Map<string, string>()
-    for (const m of front.matchAll(DATE_RE)) found.set(m[1] as string, m[2] as string)
-    for (const k of ['updated', 'created']) if (found.has(k)) return `${k} ${found.get(k)}`
+    for (const [, k, v] of front.matchAll(DATE_RE))
+      if (k && v && IsoTs.safeParse(`${v}T00:00:00Z`).success) found.set(k, v)
+    const until = found.get('stale_after')
+    const stale = until && realClock.now() >= Date.parse(`${until}T24:00:00`) ? 'stale, ' : ''
+    for (const k of ['verified', 'updated', 'created']) if (found.has(k)) return `${stale}${k} ${found.get(k)}`
+    return `${stale}undated`
   }
   return 'undated'
 }
@@ -445,11 +451,12 @@ export function pointerFields(note: { t: string; d: string }): { title: string; 
 export type ReflexDeps = {
   gaz: Gazetteer
   scope: MemoryScope
-  /** `root/path` of every note already pointed at in this process; the ones chosen are added. */
-  seen: Set<string>
+  /** Every note already pointed at (`root/path`, or its agent-folder path) and when it was last changed then, in whole ms; 0 = not known.
+   * The ones chosen are added. */
+  seen: Map<string, number>
 }
 
-/** Up to three pointers for the notes the words name that the scope says are readable and that were not pointed at before. */
+/** Up to three pointers for the notes the words name that the scope says are readable and that were not pointed at since their last change. */
 export function notesFor(text: string, deps: ReflexDeps): NotePointer[] {
   try {
     return pointersFor(text, deps)
@@ -460,7 +467,7 @@ export function notesFor(text: string, deps: ReflexDeps): NotePointer[] {
 
 function pointersFor(text: string, deps: ReflexDeps): NotePointer[] {
   const out: NotePointer[] = []
-  const paths = new Set<string>()
+  const paths = new Map<string, number>()
   for (const idx of matchNames(text, deps.gaz)) {
     if (out.length >= MAX_POINTERS) break
     const note = deps.gaz.notes[idx] as GazNote
@@ -468,13 +475,20 @@ function pointersFor(text: string, deps: ReflexDeps): NotePointer[] {
     if (defuseNote(note.p) !== note.p || note.p.includes('===')) continue
     const at = rootOf(deps.scope, note.p)
     // a note is "seen" under its root-and-path key (this side) or its agent-folder path (the kit hook, which shares the thread list)
-    if (!at || deps.seen.has(`${at.root}/${at.rel}`) || deps.seen.has(note.p) || paths.has(note.p)) continue
+    if (!at || paths.has(note.p)) continue
+    const shown = [deps.seen.get(`${at.root}/${at.rel}`), deps.seen.get(note.p)]
+    if (shown.includes(0)) continue
     // THE gate (issue 2057): the note is read now, through the scope (roots, folder marks, deny list), and judged by the kit's privacy
     // rule on what is in it today (project-note.ts). The index only says where to look; a stale or planted one gets no pointer past here.
     // The title and description come from this same read, so words the owner corrected or removed since the index was built are never shown.
     const got = openShareable(deps.scope, at.root, at.rel)
     if (!got) continue
     const { opened: o, head: whole, facts } = got
+    const changed = Math.floor(o.mtimeMs)
+    if (shown.includes(changed)) {
+      o.close()
+      continue
+    }
     let body: string | null = null
     let date = 'undated'
     let now = { t: '', d: '' }
@@ -490,13 +504,15 @@ function pointersFor(text: string, deps: ReflexDeps): NotePointer[] {
       o.close()
     }
     if (body === null) continue
-    paths.add(note.p)
+    paths.set(note.p, changed)
     const { title, description } = pointerFields(now)
     out.push({ root: at.root, path: at.rel, title, description, date, excerpt: defuseNote(excerptOf(body)) })
   }
   // marked only once every pointer was made: a read that throws part way gives none, and none are spent
-  for (const p of out) deps.seen.add(`${p.root}/${p.path}`)
-  for (const p of paths) deps.seen.add(p)
+  for (const [i, [p, changed]] of [...paths].entries()) {
+    const o = out[i] as NotePointer
+    deps.seen.set(`${o.root}/${o.path}`, changed).set(p, changed)
+  }
   return out
 }
 
@@ -565,12 +581,12 @@ export function memoryScope(
 export const SENT_TTL_MS = 6 * 3600_000
 const THREAD_ID = /^[a-z][a-z0-9_]{0,31}$/
 
-type Sent = { set: Set<string>; ts: number; file: string; wrote: boolean }
+type Sent = { notes: Map<string, number>; ts: number; file: string; wrote: boolean }
 const pointed = new WeakMap<BridgeContext, Map<string, Sent>>()
 
 /**
  * The list of notes already pointed at in one session. It lives in the state folder, `reflex-sessions/thread-<lane>.json`
- * ({sent, ts}), the same folder and shape the hook's `reset` mode works in: the hook deletes the file after a compaction or a
+ * ({sent, at, ts}; `at`: when each was last changed), the same folder and shape the hook's `reset` mode works in: the hook deletes the file after a compaction or a
  * clear, and the next lookup finds none and starts again. Where that hook is not registered for the thread, the list expires 6
  * hours after its last write instead. A file that cannot be written leaves the list in memory only, which is the old behaviour.
  */
@@ -580,17 +596,19 @@ function sentFor(ctx: BridgeContext, stateDir: string, lane: string): Sent {
   pointed.set(ctx, byLane)
   const mem = byLane.get(lane)
   const now = ctx.clock.now()
-  let cur: Sent = mem && mem.file === file ? mem : { set: new Set(), ts: now, file, wrote: false }
+  let cur: Sent = mem && mem.file === file ? mem : { notes: new Map(), ts: now, file, wrote: false }
   try {
     if (lstatSync(file).isSymbolicLink()) throw new Error('a link is not a sent list')
-    const d = JSON.parse(readFileSync(file, 'utf8')) as { sent?: unknown; ts?: unknown }
+    const d = JSON.parse(readFileSync(file, 'utf8')) as { sent?: unknown; at?: Record<string, unknown>; ts?: unknown }
     const sent = Array.isArray(d.sent) ? d.sent.filter((x): x is string => typeof x === 'string') : []
-    cur = { set: new Set(sent), ts: typeof d.ts === 'number' ? d.ts : 0, file, wrote: true }
+    // a list from an older version has no `at`: its notes stay shown
+    const at = (p: string) => (typeof d.at?.[p] === 'number' ? d.at[p] : 0)
+    cur = { notes: new Map(sent.map((p) => [p, at(p)])), ts: typeof d.ts === 'number' ? d.ts : 0, file, wrote: true }
   } catch {
     // no file: nothing was sent yet, or a reset deleted it after we wrote one
-    if (cur.wrote) cur = { set: new Set(), ts: now, file, wrote: false }
+    if (cur.wrote) cur = { notes: new Map(), ts: now, file, wrote: false }
   }
-  if (now - cur.ts > SENT_TTL_MS) cur = { set: new Set(), ts: now, file, wrote: cur.wrote }
+  if (now - cur.ts > SENT_TTL_MS) cur = { notes: new Map(), ts: now, file, wrote: cur.wrote }
   byLane.set(lane, cur)
   return cur
 }
@@ -623,7 +641,7 @@ function flagCorrection(text: string, gaz: Gazetteer, scope: MemoryScope, sent: 
     existsSync(join(dirname(sent.file), '..', 'gap-log.off'))
   )
     return
-  const paths = notesFor(text, { gaz, scope, seen: new Set() }).flatMap(({ root, path }) => {
+  const paths = notesFor(text, { gaz, scope, seen: new Map() }).flatMap(({ root, path }) => {
     const dir = scope.root(root)?.dir
     if (!dir) return []
     const name = relative(scope.agentReal, join(dir, path))
@@ -675,8 +693,8 @@ function rootsCoverKitWiki(s: { scope: MemoryScope; agentDir: string }): boolean
 }
 
 /**
- * The index lookups read, kept in line with the memory roots set in Talos. mode 'lookup' (a message): builds only when there is no usable index
- * at all, and never walks the notes otherwise. mode 'refresh' (bridge start, then a timer): rebuilds when the roots changed, when the SET of files
+ * The index lookups read, kept in line with the memory roots set in Talos. mode 'lookup' (a message, `buildSoon`): builds only when there is no usable index
+ * at all and no build is under way, and never walks the notes otherwise. mode 'refresh' (bridge start, then a timer): rebuilds when the roots changed, when the SET of files
  * the scope shows changed (a copy with an old time, a rename, a delete, a folder that became private), or when the kit (which knows only its own
  * wiki/ folder) wrote the file. A kit file with notes is kept only when no root covers the kit's wiki/ and the roots give nothing. A file of a newer
  * format than this reads is never overwritten (the build is kept in memory). The pointer check is the gate, not this. Never throws.
@@ -695,7 +713,8 @@ function* ensureIndex(
     if (mode === 'lookup' && gaz) return gaz
     const sig = sigOf(s.scope, s.agentDir)
     const last = checks.get(path)
-    if (mode === 'lookup' && !runs.has(path) && last && last.sig === sig && now - last.at < INDEX_RECHECK_MS) return gaz // tried a moment ago
+    if (mode === 'lookup' && (runs.has(path) || (last && last.sig === sig && now - last.at < INDEX_RECHECK_MS)))
+      return gaz // tried a moment ago
     checks.set(path, { at: now, sig })
     runs.set(path, run)
     const m = gaz?.meta
@@ -840,6 +859,14 @@ function* refreshSteps(ctx: BridgeContext): Steps<MemoryIndexInfoT | undefined> 
   }
 }
 
+const usableIndex = (path: string): Gazetteer | null => loadGazetteer(path) ?? inMemory.get(path) ?? null
+
+/** No usable index for a message: starts one build, in pieces and from every picked folder, so messages go on in between. */
+function buildSoon(ctx: BridgeContext, path: string): void {
+  const s = scopeFor(ctx, null)
+  if (s) inPieces(ensureIndex(ctx, s, path, 'lookup'), () => ctx.closing === true).catch(() => {})
+}
+
 /** Forgets what this process knows about index builds (tests). */
 export function forgetIndexState(): void {
   checks.clear()
@@ -849,7 +876,7 @@ export function forgetIndexState(): void {
 }
 
 /**
- * The pointers for one owner message, read by the session `lane` (session-lane.ts), or none: any off switch, a missing or stale gazetteer, no readable note, or any error at
+ * The pointers for one owner message, read by the session `lane` (session-lane.ts), or none: any off switch, a missing gazetteer (its build starts here, and later messages get pointers), a stale one, no readable note, or any error at
  * all gives []. Never throws and never logs the text.
  */
 export function lookupNotes(ctx: BridgeContext, text: string, lane = MAIN_LANE): NotePointer[] {
@@ -875,14 +902,19 @@ export function lookupNotes(ctx: BridgeContext, text: string, lane = MAIN_LANE):
     const path = gazetteerPath(s.agentDir, process.env)
     if (existsSync(join(dirname(path), KILL_NAME))) syncOffMarker(ctx)
     if (existsSync(join(dirname(path), KILL_NAME))) return []
-    const gaz = atOnce(ensureIndex(ctx, s, path, 'lookup'))
+    let gaz = usableIndex(path)
+    if (!gaz) {
+      buildSoon(ctx, path)
+      gaz = usableIndex(path) // a few notes are done within the first piece
+    }
     // the path is named from this agent folder (gazetteerPath), so the file is this folder's own
     if (!gaz) return []
     const sent = sentFor(ctx, dirname(path), thread !== null && THREAD_ID.test(thread) ? lane : MAIN_LANE)
-    const out = notesFor(text, { gaz, scope: s.scope, seen: sent.set })
+    const out = notesFor(text, { gaz, scope: s.scope, seen: sent.notes })
     if (out.length) {
       sent.ts = ctx.clock.now()
-      if (saveList(sent.file, { sent: [...sent.set].sort(), ts: sent.ts })) sent.wrote = true
+      if (saveList(sent.file, { sent: [...sent.notes.keys()].sort(), at: Object.fromEntries(sent.notes), ts: sent.ts }))
+        sent.wrote = true
     }
     flagCorrection(text, gaz, s.scope, sent, ctx.clock.now())
     return out

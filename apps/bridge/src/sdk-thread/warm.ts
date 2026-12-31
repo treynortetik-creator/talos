@@ -1,7 +1,7 @@
 // Warming: the owner began to type into a sleeping thread, so its session is resumed before the message is there (`thread.warm`).
 // Nothing is put into the session's input, so Claude is asked for nothing. Until something does go in, the owner sees nothing of it:
 // the file keeps the thread's entry as it was (parked), no line is posted, and a start that does not come up is simply dropped.
-import type { WorkerEntryT, WorkerThread } from '@talos-app/protocol'
+import { DEFAULT_MAX_LIVE, type WorkerEntryT, type WorkerThread } from '@talos-app/protocol'
 import type { LaunchTold } from '../worker-lifecycle/index.ts'
 import { sayLaunchNotices } from './launch-notices.ts'
 import { mcpDroppedLine } from './mcp-stall.ts'
@@ -33,6 +33,8 @@ export function mayWarm(rec: Rec, thread: WorkerThread, all: Iterable<Rec>, p: S
   if (rec.holdSince !== null || rec.switchingUntil !== null) return false
   if (rec.warmedAt !== null && p.clock.now() - rec.warmedAt < WARM_AGAIN_MS) return false
   const recs = [...all]
+  const keep = p.keepLive?.() ?? DEFAULT_MAX_LIVE
+  if (keep < DEFAULT_MAX_LIVE && slots(recs, p) > keep) return false // one more, for the few minutes it waits
   const max = p.maxLive?.() ?? null
   if (recs.filter((r) => r.warm).length >= WARM_MAX || (max !== null && slots(recs, p) >= max)) return false
   if (p.paneHolds?.(rec.id) || p.messageWaits?.(rec.id) || p.handoff?.peek(rec.id)) return false

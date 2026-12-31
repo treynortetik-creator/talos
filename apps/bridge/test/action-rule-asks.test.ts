@@ -18,6 +18,8 @@ import {
   SHIPPED_ASK_RULES,
 } from '../src/action-rule-asks.ts'
 import { pgidOf } from '../src/hub/server.ts'
+import { readWake } from '../src/worker/files.ts'
+import { withTrip, writeTrip } from './dedicated-trip.ts'
 import { certTap, eventually, type Harness, startHarness, waitFor } from './helpers.ts'
 
 // the waits of one test (a card, the owner's tap, the hook's reply) add up past bun's 5 s default
@@ -38,47 +40,15 @@ afterEach(async () => {
   afterRealHook = undefined
 })
 
-const thread = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
-  id,
-  name,
-  kind: 'fixed',
-  order: 5,
-  notify: 'all',
-  archived: false,
-  created_at: '2026-10-28T00:00:00.000Z',
-  ...extra,
-})
-
 async function start(extra: Record<string, unknown> = {}) {
   h = await startHarness({
     relay: { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE, 'always-allow/1'] },
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-      ...c,
-      threads: [...c.threads, thread('trip', 'Trip', { session: 'dedicated' })],
-      dedicated: { enabled: true },
-      ...extra,
-    })) as never,
+    config: (c) => ({ ...withTrip(c), ...extra }),
   })
   writeFileSync(join(h.home, 'bridge.pid'), JSON.stringify({ pid: process.pid, started_at: '', instance: 'test' }), {
     mode: 0o600,
   })
-  writeFileSync(
-    join(h.home, 'workers.json'),
-    JSON.stringify({
-      v: 1,
-      supervisor: { pid: 1, heartbeat_at: new Date().toISOString(), workers_supported: true },
-      threads: {
-        trip: {
-          state: 'live',
-          session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
-          tmux: 't-trip',
-          pane_pid: pgidOf(process.pid),
-          cwd: h.home,
-          error: null,
-        },
-      },
-    }),
-  )
+  writeTrip(h.home, { pane_pid: pgidOf(process.pid) })
   mkdirSync(join(h.home, 'workers', 'trip'), { recursive: true })
   writeFileSync(join(h.home, 'workers', 'trip', 'nonce'), NONCE)
   writeFileSync(
@@ -284,6 +254,23 @@ describe('who asked', () => {
     expect((await ask.result)?.decision).toBe('allow')
     expect(await take(x)).toBe('none') // main
     expect(await take(x, proof)).toBe('allow')
+    expect(readWake(x.home, 'trip')).toBeUndefined()
+    const ids: string[] = []
+    for (const state of ['live', 'parked']) {
+      const late = rawCall(x.home, askLine({ ...proof, wait_ms: 0 }))
+      const next = await nextCard(x, ids.length + 1)
+      expect((await late.result)?.reason).toBe('waiting')
+      writeTrip(x.home, { state, pane_pid: pgidOf(process.pid) })
+      x.bridge.router?.workers.refresh()
+      await x.app.resolveCard(next, 'primary', next.payload_hash)
+      ids.push(`n_${next.id.slice(2)}`)
+      await eventually(() => expect(readWake(x.home, 'trip')?.message_ids).toEqual(ids))
+      expect(await take(x)).toBe('none')
+      expect(await take(x, proof)).toBe('allow')
+    }
+    ids.push((await x.app.sendMessage('trip', 'Hello')).client_msg_id as string)
+    await eventually(() => expect(readWake(x.home, 'trip')?.message_ids).toEqual(ids))
+    expect(x.notes.some((n) => ids.includes(n.meta.message_id ?? ''))).toBe(false)
   })
 
   test('a thread request with a wrong nonce, or a nonce from "main", gets no card and takes nothing', async () => {

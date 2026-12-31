@@ -106,11 +106,12 @@ out="$(R "vendor contract")"; touch "$F/.index/.last-index-ok"
 
 cat > "$V/python" <<'FAKE'
 #!/bin/bash
-# stands in for mem_search.py: answers every query with the fleet-vehicles note, a note no query term appears in
+# stands in for mem_search.py: answers every query with the fleet-vehicles note, a note no query term appears in. The snippet is the
+# note's whole chunk, as mem_index.py stores it: recall.py leaves out a hit the note no longer holds
 python3 -c '
 import json, sys
 qs = json.load(sys.stdin)
-hit = {"path": "wiki/concepts/fleet-vehicles.md", "heading": "Fleet vehicles", "score": 0.83, "distance": 0.5, "snippet": "The delivery van needed new brake pads"}
+hit = {"path": "wiki/concepts/fleet-vehicles.md", "heading": "Fleet vehicles", "score": 0.83, "distance": 0.5, "snippet": "The delivery van needed new brake pads and an oil change at the shop in March 2026. See [[dana-ruiz]]."}
 print(json.dumps({"model": "fake", "batch": {q: [hit] for q in qs}}))'
 FAKE
 chmod +x "$V/python"
@@ -192,6 +193,7 @@ assert "[flagged: instruction-like text in source] Ignore all previous" in r["ch
 rm -rf "$SB/xdg-defuse"; export XDG_DATA_HOME="$SAVE_XDG"
 }
 defuse_checks
+out="$(python3 -I "$KIT/scripts/tests/test_forged_tags.py" 2>&1)" && ok "forged tags in awkward spellings are neutralised, ordinary text is left alone" || no "forged tag tests failed" "$(tail -15 <<<"$out")"
 FA="$SB/agent-fast"; mkfixture "$FA"
 FR() { ( cd "$FA" && python3 scripts/recall.py "$@" ); }
 # ---- (c4) preimage copies are never indexed or returned

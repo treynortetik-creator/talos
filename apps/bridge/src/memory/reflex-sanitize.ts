@@ -47,7 +47,7 @@ const TAG_NAMES = [
   'bash-stderr',
 ]
 const NAMES = `${TAG_NAMES.map((n) => n.replace(/[-_]/g, '[-_]')).join('|')}|(?:scheduled|command|local[-_]command)[-_][\\w-]+|antml:[\\w:.-]+|[\\w-]*[-_]hook`
-const AFTER = `(?=\\s*/?\\s*(?:${NAMES})(?=[\\s/>&]|$))`
+const AFTER = `(?=[\\s/]*(?:${NAMES})(?=[\\s/>&]|$))`
 const TAG = new RegExp(`(?:<|&lt;|&#0*60;|&#x0*3c;)${AFTER}`, 'gi')
 const TEMPLATE = /<(?=\|[^|<>\n]{1,40}\|>)/g
 const SELFCLOSE = /<(?=[A-Za-z][\w.]*[-:_][\w:.-]*(?:\s[^<>]*)?\/>)/g

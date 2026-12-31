@@ -142,6 +142,15 @@ HEADING_RE = re.compile(r"^#{1,6}\s")
 TIMELINE_SEP_RE = re.compile(r"^\s*<!--\s*TIMELINE:APPEND-ONLY\s*-->\s*$")   # the wiki's evidence-log separator
 
 
+UPDATED_RE = re.compile(r"""^updated:[ \t]*["']?\d{4}-\d\d-\d\d(?:[T ][\d:.+Z-]+)?["']?[ \t]*(?:\n|\Z)""", re.M)
+
+
+def without_updated(heading, stored):
+    """`stored` without the frontmatter's `updated:` date (the frontmatter comes before any heading). Every edit moves that date, and it
+    shares a chunk with the title and description: it says nothing about whether those still hold, and the stored one is never printed."""
+    return stored if heading else UPDATED_RE.sub("", stored or "")
+
+
 def _sections(text):
     """[(heading, lines)] as mem_index.chunk_markdown splits a note: a chunk never crosses one of these."""
     out = [("", [])]
@@ -158,14 +167,15 @@ def _sections(text):
 def chunk_is_current(text, heading, stored, cut=False):
     """True when the note's text NOW still holds `stored` as whole lines under `heading`. `cut`: `stored` is only the start of the
     chunk, so its last line may go on. Whole lines, because "we will sign" inside "we will sign only if" is not what the note says.
-    A chunk cut out of one very long line (mem_index splits those every MAX_CHARS) must be that same piece."""
-    stored = (stored or "").strip()
+    A chunk cut out of one very long line (mem_index splits those every MAX_CHARS) must be that same piece. The `updated:` date is
+    left out on both sides (without_updated)."""
+    stored = (without_updated(heading, stored) or "").strip()
     if not stored:
         return False
     for head, lines in _sections(text):
         if head != (heading or ""):
             continue
-        body = "\n".join(lines)
+        body = without_updated(heading, "\n".join(lines))
         at = body.find(stored)
         while at >= 0:
             end = at + len(stored)

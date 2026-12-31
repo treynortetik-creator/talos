@@ -49,9 +49,12 @@ export function toolsFor(env: {
   scheduler: string
   workerThread?: string | undefined
   apps?: boolean | undefined
-  fewerRequests?: { last: boolean } | undefined
+  fewerRequests?: { last: boolean; threads?: boolean } | undefined
 }): Tool[] {
-  if (env.workerThread) return env.scheduler === 'off' ? WORKER_WITHOUT_SCHEDULER : WORKER_TOOLS
+  if (env.workerThread) {
+    const own = env.scheduler === 'off' ? WORKER_WITHOUT_SCHEDULER : WORKER_TOOLS
+    return env.fewerRequests?.threads ? own.map((t) => (t.name === 'reply' ? replyWithLast : t)) : own
+  }
   const base = env.scheduler === 'off' ? WITHOUT_SCHEDULER : ALL_TOOLS
   if (env.mainSdk)
     return [

@@ -20,7 +20,7 @@ extension WorkerManager {
     if r.copyHold.due { return WorkerNotice.copyModeKind }
     if r.deaf.watch.needsYou { return WorkerNotice.refusedKind }
     if let since = r.unseenHold.since, awake() - since >= options.draftNoticeAfter { return WorkerNotice.unseenKind }
-    if r.pendingPointer, r.owed.enterUncertain { return WorkerNotice.enterUncertainKind }
+    if r.pendingPointer, r.owed.enterIssue == .promptAppeared { return WorkerNotice.enterUncertainKind }
     return nil
   }
 

@@ -91,13 +91,15 @@ struct MainPromptRelayTests {
     #expect(r.wait(15) { r.sup.tickNow(); return r.phonePosts.count == 1 }, "posts \(r.phonePosts) audit \(r.audit)")
     #expect(r.phonePosts.first?.hasPrefix("post general ") == true)
     for _ in 0..<8 {
-      usleep(150_000)
+      r.clock.advance(0.15)
       r.sup.tickNow()
     }
+    #expect(r.backgroundWork.wait(timeout: .now() + 10 * waitScale) == .success)
     #expect(r.phonePosts.count == 1, "\(r.phonePosts)")
     // the owner answers it: the notice is over, and the next prompt would be a new one
     r.humanEnter()
     #expect(r.wait(10) { r.sup.tickNow(); return r.audit.contains("prompt_cleared") }, "audit \(r.audit)")
+    #expect(r.backgroundWork.wait(timeout: .now() + 10 * waitScale) == .success)
     #expect(r.phonePosts.count == 1)
   }
 }

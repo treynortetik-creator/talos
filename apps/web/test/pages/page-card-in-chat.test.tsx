@@ -55,7 +55,7 @@ describe('page card', () => {
       expect(document.querySelector('iframe')).toBeNull()
     })
 
-    it('keeps both inline and expanded pages in opaque sandbox frames', async () => {
+    it('expands and closes the same opaque sandbox frame', async () => {
       relay(() => Response.json(info()))
       show()
       const expand = await screen.findByRole('button', { name: HTML_FRAME_TEXT.expandLabel('Trip budget (final)') })
@@ -64,9 +64,10 @@ describe('page card', () => {
       expect(inline?.getAttribute('sandbox')).toBe('allow-scripts')
       fireEvent.click(expand)
       const dialog = screen.getByRole('dialog', { name: 'Trip budget (final)' })
-      const frame = dialog.querySelector('iframe') as HTMLIFrameElement
-      expect(frame.getAttribute('src')).toBe(`/p/${ID}/frame`)
-      expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+      expect(dialog.querySelector('iframe')).toBe(inline)
+      expect(inline?.getAttribute('sandbox')).toBe('allow-scripts')
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+      expect(document.querySelector('iframe')).toBe(inline)
     })
   })
 })

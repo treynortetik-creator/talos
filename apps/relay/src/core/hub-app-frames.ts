@@ -25,6 +25,7 @@ import { mkFrame } from './util.ts'
 /** What the app-frame switch uses of Hub, and nothing else. Hub builds it in its constructor. */
 export type AppFramesCtx = {
   d: HubDeps
+  apps: ReadonlyMap<string, AppConn>
   chatCtx: ChatCtx
   cardsCtx: CardsCtx
   configCtx: ConfigCtx
@@ -54,10 +55,16 @@ export const appFrames = {
     switch (frame.type) {
       case 'ping':
         return this.sendApp(a, mkFrame(this.d.clock, 'pong', { nonce: frame.nonce }))
-      case 'visibility':
+      case 'visibility': {
+        // the list it already told: a piece did not fit its text, so it asks for the whole one. The app says this by itself: nobody is active
+        if (a.visible && frame.state === 'visible' && frame.open?.join() === a.open.join())
+          return this.ephemeral.replyOpen.tell(this.apps, !a.limited)
+        const back = !a.visible && frame.state === 'visible'
         a.visible = frame.state === 'visible'
         a.activeAt = this.d.clock.now()
-        return
+        if (frame.open) a.open = frame.open
+        return this.ephemeral.replyOpen.tell(this.apps, back && !a.limited)
+      }
       case 'message':
         return chatFrames.onOwnerMessage.call(this.chatCtx, a, frame, raw)
       case 'card.resolve':

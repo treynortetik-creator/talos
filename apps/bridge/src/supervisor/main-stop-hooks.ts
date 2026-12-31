@@ -4,7 +4,7 @@
 //   hands-free.py     something to do while hands-free is on, or a record of its last turn is left
 //   mod-fallback.py   something to do while a background task runs; with none left, `writeNoTasks` writes the empty list it would have written
 //   any other         the person's own, or another add-on's, which nobody here can stand in for
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, readdirSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { smallText, writeFileAtomic } from '../fsutil.ts'
 import { gazetteerPath } from '../memory/reflex.ts'
@@ -49,6 +49,8 @@ export function stopHookHasWork(o: {
   const inline = o.given?.trimStart().startsWith('{')
   if (o.given && !inline) files.push(o.given)
   try {
+    for (const dir of MANAGED_SETTINGS.map((path) => join(dirname(path), 'managed-settings.d')))
+      if (existsSync(dir)) files.push(...readdirSync(dir).map((name) => join(dir, name)))
     if (handsFree(o.agentDir, o.env) || (inline && foreign(o.given ?? null))) return true
     return files.some(
       (path) => path !== null && existsSync(path) && foreign(smallText(path, SDK_SETTINGS_MAX_BYTES) ?? '?'),

@@ -111,8 +111,10 @@ final class OnboardingCoordinator: ObservableObject {
     var startTalos: (_ needsServer: Bool) async -> String? = { _ in nil }
     /// Stops a start that is under way. false: the stop was not taken.
     var stopTalos: () async -> Bool = { true }
-    /// How long "Starting…" stands before a start that nobody pressed really begins.
+    /// How long the first of these lines stands before a start that nobody pressed really begins.
     var startHold: TimeInterval = 3
+    /// How long one part of the start may take before the screen says that it runs long.
+    var longAfter: (OnboardingFlow.StartStage) -> TimeInterval = { $0 == .window ? 15 : 30 }
     /// Read after a start fails: the helper refused it because Claude is signed out (#1432), so setup shows its own sign-in step.
     var startNeedsSignIn: () -> Bool = { false }
     /// "Fix it and start": the helper's install asked again (it replaces an older kit's helper); returns when it is taken in.
@@ -154,6 +156,8 @@ final class OnboardingCoordinator: ObservableObject {
     var config: () -> DesktopConfig = { .defaults }
     /// Asks the bridge for the agent's first hello (kept pending until the bridge takes it): `true` when the phone was connected.
     var requestHello: (Bool) -> Void = { _ in }
+    /// Setup ended without a word about the phone: the chat asks, once.
+    var askAboutPhone: () -> Void = {}
     /// Whether the agent's folder and `desktop.json` are there (a resumed setup falls back when they are not).
     var configured: () -> Bool = { false }
     /// Where an earlier run of this setup was, and keeping where this one is (`SetupResume`).
@@ -226,6 +230,7 @@ final class OnboardingCoordinator: ObservableObject {
   private var frontTask: Task<Void, Never>?
   private var holdTask: Task<Void, Never>?
   private var startTask: Task<Void, Never>?
+  private var longTask: Task<Void, Never>?
   private var readinessTask: Task<Void, Never>?
   private var installTask: Task<Void, Never>?
   private var claudeTask: Task<Void, Never>?
@@ -537,7 +542,7 @@ final class OnboardingCoordinator: ObservableObject {
   /// Back from the join screen: not while the command runs (a join that is half done is not left behind a button).
   func joinBack() {
     guard flow.step == .join, !join.screen.busy else { return }
-    if flow.needsInviteChoice, case .joined = join.screen.phase { return }
+    if flow.needsInviteChoice || flow.choseLocalSetup, case .joined = join.screen.phase { return }
     send(.back)
     join.reset()
   }
@@ -925,6 +930,11 @@ final class OnboardingCoordinator: ObservableObject {
           if self.installTask == nil {
             if facts != nil { lastAnswer = self.deps.now() }
             self.send(.readinessFacts(facts))
+            if self.flow.accountUnproven {
+              let online = await self.deps.isOnline()
+              guard !Task.isCancelled, !self.ended else { return }
+              self.send(.accountUnchecked(online: online))
+            }
             self.startByItself()
             // a command that never answers: say so plainly after a while, and stop asking until the owner presses Try again
             if facts == nil, self.deps.now().timeIntervalSince(lastAnswer) >= self.deps.readFailLimit {
@@ -933,11 +943,11 @@ final class OnboardingCoordinator: ObservableObject {
             }
           }
         }
-        if self.flow.claude.allowsStart, self.installTask == nil, !self.flow.signInDoubt { return }
+        if self.flow.claude.allowsStart, self.installTask == nil, !self.flow.accountUnproven { return }
         // quick while Claude is being checked or installed; slow while it waits on the owner (a sign-in done in another window is noticed)
-        let busy = self.flow.claude == .checking || self.flow.claude == .installing
-        // slower still for a sign-in in doubt: each look asks Claude's server
-        let wait = busy ? poll : self.deps.settledPoll * (self.flow.signInDoubt || self.flow.signInAgain ? 3 : 1)
+        let busy = self.flow.claude == .checking || self.flow.claude == .installing || (self.flow.checksAccount && !self.flow.accountOffline)
+        // slower still for a sign-in Claude did not confirm: each look asks Claude's server
+        let wait = busy ? poll : self.deps.settledPoll * (self.flow.offersSignInAgain || self.flow.signInAgain ? 3 : 1)
         try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
       }
     }
@@ -1043,9 +1053,10 @@ final class OnboardingCoordinator: ObservableObject {
       // signing in again: `ready --json` says "signed in" all along, so there the login's own end decides. Also while Talos's code still loads:
       // there is no `ready --json` yet, and it checks this sign-in as soon as it is there
       if deps.isSdkRuntime(), !flow.signInAgain, !flow.loading {
-        // the login's own screen decides nothing here: `ready --json` does (pollSignIn). Only a login that never ran, or was cancelled, is told now.
+        // whether it worked, `ready --json` says (pollSignIn). A login that did not is told now: no answer can still come.
         switch o {
         case .couldNotRun, .noClaude: send(.signInEnded(success: false, message: OnboardingCopy.signInCouldNot))
+        case .loginEndedNotSignedIn, .timedOut: if flow.signIn == .waiting { endSignIn(success: false, message: OnboardingCopy.signInNotYet) }
         case .cancelled: if flow.signIn == .waiting { send(.signInEnded(success: false, message: nil)) }
         default: if signInPollTask == nil { pollSignIn() }
         }
@@ -1075,17 +1086,34 @@ final class OnboardingCoordinator: ObservableObject {
     askPage = nil
     let needsServer = !flow.choseLocalSetup && (flow.joinedDuringSetup || deps.hasRelay())  // "Continue without an invite" means no server, old or not
     let alone = flow.choseLocalSetup
+    waitsFor(alone ? .server : .agent)
     startTask = Task { [weak self] in
       if hold > 0 { try? await Task.sleep(nanoseconds: UInt64(hold * 1_000_000_000)) }
       guard let self, !Task.isCancelled, !self.ended else { return }
       self.startBegan = true
       let own = alone ? await self.deps.startOwnServer() : false
       guard !Task.isCancelled, !self.ended else { return }
+      if alone { self.waitsFor(.agent) }
       let why = await self.deps.startTalos(needsServer)
-      if own, why == nil { await self.deps.ownWindowConnected() }
-      if alone { self.send(.ownServer(own)) }
+      guard !Task.isCancelled, !self.ended else { return }
+      if own, why == nil {
+        self.waitsFor(.window)
+        await self.deps.ownWindowConnected()
+      }
       guard !Task.isCancelled, !self.ended else { return }
       if let why { self.send(self.deps.startNeedsSignIn() ? .agentNeedsSignIn : .agentFailed(why)) } else { self.send(.agentUp(hasServer: needsServer, thisMacPinned: self.deps.thisMacPinned())) }
+    }
+  }
+
+  /// The screen names this part of the start, and says so when it runs long.
+  private func waitsFor(_ stage: OnboardingFlow.StartStage) {
+    longTask?.cancel()
+    send(.startWaits(stage))
+    let limit = deps.longAfter(stage)
+    longTask = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
+      guard let self, !Task.isCancelled, self.flow.startStage == stage else { return }
+      self.send(.startRunsLong)
     }
   }
 
@@ -1140,13 +1168,17 @@ final class OnboardingCoordinator: ObservableObject {
 
   // MARK: 5: the end
 
-  /// Setup is over. Talos already runs (it started before the phone was offered) and, with a server, this Mac's chat window is signed in
+  /// Setup is over. Talos already runs and, with a server, this Mac's chat window is signed in
   /// (its step came first), so the chat window opens now. Without a server the local chat window takes over.
   private func finish() {
     OnboardingMarker.clear(home: deps.home)
     ended = true
+    longTask?.cancel()
     deps.requestHello(flow.phoneConnected)
-    if flow.choseLocalSetup { deps.forgetWindowRelay() }
+    if flow.choseLocalSetup {
+      if !flow.restored { deps.askAboutPhone() }  // an agent from a copy is past its first answer
+      deps.forgetWindowRelay()
+    }
     deps.showTalos()
     deps.closeWindow()
   }

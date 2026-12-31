@@ -39,6 +39,7 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
     private var waiting: [String: Any]?
     /// The pairing the last tap came from. Only that pairing's page gets it (`takesTap`).
     private var tapFrom: String?
+    private var choosing: UUID?
     /// The one-time tokens of Approve taps on high-risk card notifications (ApproveHandoff), in memory only.
     let approvals = ApproveHandoff()
     /// The last tap that went through to a page, and when. The page never says it acted on it, so a page that is replaced
@@ -107,6 +108,7 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
         waiting = nil
         delivered = nil
         tapFrom = nil
+        choosing = nil
         pageLeft()
         approvals.clear()
         unregisterUnlessPaired(besides: nil)
@@ -155,7 +157,7 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
                 if gate == .proceed { return self.handle(response, completionHandler: completionHandler) }
                 var macUnknown = false
                 if let path = PushCore.navigatePath(response.notification.request.content.userInfo) {
-                    // `target` opens the list when it cannot tell the Mac: then there is no tap to hand on, and the owner is always told.
+                    // A choice can only open the card. The owner is told that the approval did not go through.
                     switch self.target(response.notification, self.paired()) {
                     case let .page(from): self.tapped(["action": "open", "navigate": path], from: from)
                     case .unknown: macUnknown = true
@@ -181,9 +183,10 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
             dismissIdentifier: UNNotificationDismissActionIdentifier) != nil,
             PushCore.navigatePath(response.notification.request.content.userInfo) != nil else { return completionHandler() }
         // Before any Approve token is made.
-        guard case let .page(from) = target(response.notification, paired()) else {
+        let approving = PushCore.isApproval(identifier: response.actionIdentifier)
+        guard case let .page(from) = target(response.notification, paired(), approving: approving) else {
             // The list is open and the card still waits: an Approve says that it was not done.
-            guard PushCore.isApproval(identifier: response.actionIdentifier) else { return completionHandler() }
+            guard approving else { return completionHandler() }
             return TalosQuickAct.notify(PushCore.unknownMacNotice, done: completionHandler)
         }
         defer { completionHandler() }
@@ -203,27 +206,40 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
 
     private enum TapTarget { case page(String?), unknown }
 
-    /// The Mac a tap goes to: the one that is open, or the one the notification is marked for, which is opened first. When that cannot be
-    /// told for sure the list of Macs opens instead and the tap goes nowhere, so it never lands on a wrong Mac (every Mac calls its first
-    /// thread General).
-    private func target(_ notification: UNNotification, _ now: PairedMacs) -> TapTarget {
+    /// Open the marked Mac first. An older notification can continue only after an explicit choice, as Open.
+    private func target(_ notification: UNNotification, _ now: PairedMacs, approving: Bool = false) -> TapTarget {
         let info = notification.request.content.userInfo
-        if PushCore.isFrom(page: now.openKeyId, userInfo: info, paired: now.pairings) {
+        let canRoute = !approving || PushCore.allowsApprovalHandoff(userInfo: info, paired: now.pairings)
+        if canRoute, PushCore.isFrom(page: now.openKeyId, userInfo: info, paired: now.pairings) {
             return .page(now.openKeyId)
         }
         // Called on the main thread, like every handler here.
         return MainActor.assumeIsolated {
-            if let pairings = now.pairings,
+            if canRoute, let pairings = now.pairings,
                let keyId = PushCore.source(userInfo: info, paired: pairings), MacSwitcher.openMac(keyId: keyId) {
                 return .page(keyId)
             }
-            MacSwitcher.presentFromRoot()
+            waiting = nil
+            delivered = nil
+            choosing = nil
+            if let path = PushCore.pathAfterChoice(info) {
+                let choice = UUID()
+                choosing = choice
+                MacSwitcher.presentFromRoot { [weak self] mac in
+                    // Recheck the pairing after the sheet closes. A switch resets taps, so queue this one afterwards.
+                    guard let self, self.choosing == choice, MacSwitcher.openMac(keyId: mac.keyId) else { return }
+                    self.tapped(["action": "open", "navigate": path], from: mac.keyId)
+                }
+            } else {
+                MacSwitcher.presentFromRoot()
+            }
             return .unknown
         }
     }
 
     /// A tap on a notification (or one of its buttons): kept until a page of the Mac it came from (`from`) takes it.
     func tapped(_ event: [String: String], from keyId: String? = nil) {
+        choosing = nil
         waiting = event
         tapFrom = keyId
         flush()
@@ -248,7 +264,7 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
 /// talks to the relay and is never told its address: the page signs the token and sends it. Calls run only while the web
 /// view is on the relay origin (`TalosPluginGate`).
 ///   getStatus()            -> { permission: 'granted' | 'denied' | 'prompt', capable: Bool }
-///   register({prompt})     -> { token, env }   rejects: denied | prompt | unavailable | timeout
+///   register({prompt})     -> { token, env, mark? }   rejects: denied | prompt | unavailable | timeout
 ///   setViewing({thread})   thread = the key Apple's pushes carry for it (General/Inbox id, or the relay's opaque ref), or null
 ///   nativeKeys()           -> { enc_pub, act_pub }  makes this relay's notification keys the first time (public halves only ever leave)
 ///   storeGrant({grant})    keeps the device-key-signed grant, only if it names this relay's keys; rejects otherwise
@@ -295,8 +311,10 @@ public class TalosPushPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         TalosPushCenter.shared.flush()
         observers.append(NotificationCenter.default.addObserver(forName: .talosPushToken, object: nil, queue: .main) { [weak self] n in
-            guard let token = n.object as? String else { return }
-            self?.finish { $0.resolve(["token": token, "env": PushCore.environment(provisioningProfile: Self.provisioningProfile)]) }
+            guard let self, let token = n.object as? String else { return }
+            var answer = ["token": token, "env": PushCore.environment(provisioningProfile: Self.provisioningProfile)]
+            if let keyId = TalosPluginGate.keyId(self.bridge) { answer["mark"] = PushCore.routeMark(forKeyId: keyId) }
+            self.finish { $0.resolve(answer) }
         })
         observers.append(NotificationCenter.default.addObserver(forName: .talosPushFailed, object: nil, queue: .main) { [weak self] n in
             let code = (n.object as? String) ?? "failed"

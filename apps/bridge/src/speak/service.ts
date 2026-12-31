@@ -45,9 +45,12 @@ import { SERVE_READY_MS, TtsServer } from './tts-serve.ts'
  * message waiting for one goes ahead of its next piece (so a tap on a second message starts promptly).
  */
 export const SPEAK_MAX_PARALLEL = 2
-/** The text of a reply is out: its tool call stays this long, so the agent hears at once when there is no voice at all. */
+/**
+ * A reply with a `voice_text` stays this long after its text, so the agent hears of a quick failure at once. So does a thread session that
+ * knows of no voice: Main's bridge may have one, and says at once when not.
+ */
 export const VOICE_REFUSAL_WAIT_MS = 250
-/** The same for a one-shot command, whose process ends with the call, and while spoken replies fail: as long as the audio may take. */
+/** The same for a one-shot command, whose process ends with the call: as long as the audio may take. */
 export const VOICE_ONE_SHOT_WAIT_MS = 20_000
 /** Jobs that may wait for a free slot behind the running ones. One more is refused with 'busy' instead of queueing for ever. */
 export const SPEAK_MAX_WAITING = 6

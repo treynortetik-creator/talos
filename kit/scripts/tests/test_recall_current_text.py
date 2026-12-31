@@ -82,7 +82,7 @@ class Recall(Base):
         out = self.everywhere()
         self.assertNotIn("4417", out)
         self.assertIn("9820", out)
-        self.assertIn("semantic", self.row("Dana door code")["via"])
+        self.assertIsNone(self.row("entry number"))      # only the old words were close to it
 
     def test_deleted_note(self):
         self.index((REL, "Dana", OLD))
@@ -160,13 +160,13 @@ class MemSearch(Base):
     def test_only_current_text_is_printed(self):
         self.put(REL, HEAD + "# Dana\n" + NEW + "\n")
         self.put("wiki/personal/moved.md", "# Dana\n" + OLD + "\n")
-        self.put("wiki/kept.md", "# Kept\nThe spare key is with Alex.\n")
+        self.put("wiki/kept.md", "---\ndescription: Fixes the boiler\nupdated: 2026-02-09\n---\n")
         out = self.run_search((REL, "Dana was let go", OLD), ("wiki/gone.md", "Dana", OLD), ("wiki/personal/moved.md", "Dana", OLD),
-                              ("wiki/kept.md", "Kept", "The spare key is with Alex."))
+                              ("wiki/kept.md", "", "---\ndescription: Fixes the boiler\nupdated: 2026-01-02\n---"))
         self.assertNotIn("4417", out)
         self.assertNotIn("let go", out)
         got = {r["path"]: r["snippet"] for r in json.loads(out)["results"]}
-        self.assertEqual(got, {REL: "", "wiki/kept.md": "The spare key is with Alex."})
+        self.assertEqual(got, {REL: "", "wiki/kept.md": "---\ndescription: Fixes the boiler\n---"})
 
 
 if __name__ == "__main__":

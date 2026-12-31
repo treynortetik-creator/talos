@@ -16,6 +16,6 @@ describe('the files kept for an offline start', () => {
       'assets/pdf.js': chunk('/app/src/features/threads/pdfDocument.ts'),
       'assets/engine-2.js': chunk('/app/src/features/look/engine.ts'),
     })
-    expect([...heavy]).toEqual(['assets/engine-2.js'])
+    expect([...heavy]).toEqual(['assets/pdf.js', 'assets/engine-2.js'])
   })
 })

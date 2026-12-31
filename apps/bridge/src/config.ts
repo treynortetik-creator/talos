@@ -79,8 +79,8 @@ export type BridgeEnv = {
   /** `TALOS_APP_BROWSER_CHROME`: the Chrome the browser panel runs, or `off` (browser/wiring.ts). */
   browserChrome?: string | undefined
   /** `TALOS_APP_MAIN_FEWER_REQUESTS`: what saves Main on the SDK a request: `first` (supervisor/main-first-request.ts) unless `off` or
-   * `last`; `last`, a try (supervisor/main-last-reply.ts), only with `last` or `both`. */
-  fewerRequests?: { first: boolean; last: boolean }
+   * `last`; `last` (supervisor/main-last-reply.ts) unless `off` or `first`; `threads`: the same for threads on the SDK, a try, only with `all`. */
+  fewerRequests?: { first: boolean; last: boolean; threads?: boolean }
 }
 
 export function defaultHome(): string {
@@ -218,7 +218,8 @@ export function loadEnv(processEnv: Record<string, string | undefined> = process
     browserChrome: merged.TALOS_APP_BROWSER_CHROME?.trim() || undefined,
     fewerRequests: {
       first: merged.TALOS_APP_MAIN_FEWER_REQUESTS !== 'off' && merged.TALOS_APP_MAIN_FEWER_REQUESTS !== 'last',
-      last: ['last', 'both'].includes(merged.TALOS_APP_MAIN_FEWER_REQUESTS ?? ''),
+      last: !['off', 'first'].includes(merged.TALOS_APP_MAIN_FEWER_REQUESTS ?? ''),
+      threads: merged.TALOS_APP_MAIN_FEWER_REQUESTS === 'all',
     },
   }
 }

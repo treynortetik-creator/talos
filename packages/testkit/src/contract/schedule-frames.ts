@@ -64,7 +64,7 @@ export function defineScheduleFramesContract(name: string, harness: ScheduleFram
       expect(parsed.schedules.map((s) => s.id)).toContain(e.knownScheduleId)
     })
 
-    it('schedule.get: a detail to the same request_id; an unknown id is error{ref, schedule_not_found}', async () => {
+    it('schedule.get returns the requested detail, get and patch distinguish missing jobs from invalid fields', async () => {
       const e = await start()
       const f = await e.sendOwner({
         type: 'schedule.get',
@@ -73,7 +73,8 @@ export function defineScheduleFramesContract(name: string, harness: ScheduleFram
         report_run_id: null,
       })
       const d = await e.expect('schedule.detail', (x) => x.request_id === f.request_id, 5000)
-      expect(ScheduleDetail.parse(d.detail).schedule.id).toBe(e.knownScheduleId)
+      const { schedule } = ScheduleDetail.parse(d.detail)
+      expect(schedule.id).toBe(e.knownScheduleId)
       expect(d.report).toBeNull()
       const g = await e.sendOwner({
         type: 'schedule.get',
@@ -83,6 +84,23 @@ export function defineScheduleFramesContract(name: string, harness: ScheduleFram
       })
       const err = await e.expect('error', (x) => x.ref === g.id, 5000)
       expect(err.code).toBe('schedule_not_found')
+
+      const patch = async (id: string, set: Record<string, string>) => {
+        const p = await e.sendOwner({
+          type: 'schedule.patch',
+          change: { op: 'update', id, base_etag: schedule.etag, set },
+          thread_id: e.threadId,
+        })
+        const error = await e.expect('error', (x) => x.ref === p.id, 5000)
+        expect(parseFrame(error).ok).toBe(true)
+        return error
+      }
+      expect((await patch('no-such-job', { name: 'x' })).code).toBe('schedule_not_found')
+      // An empty set is valid on the wire, but the scheduler requires at least one change.
+      expect(await patch(schedule.id, {})).toMatchObject({
+        code: 'schedule_invalid',
+        fields: [{ path: 'set', message: expect.stringMatching(/\S/) }],
+      })
     })
 
     it('schedule.patch writes nothing and answers with one kind:schedule card whose hash verifies', async () => {
@@ -120,18 +138,6 @@ export function defineScheduleFramesContract(name: string, harness: ScheduleFram
       const l = await e.sendOwner({ type: 'schedules.list', request_id: newUlid() })
       const snap = await e.expect('schedules.snapshot', (s) => s.request_id === l.request_id, 5000)
       expect(ScheduleSnapshot.parse(snap.snapshot).schedules.map((s) => s.id)).not.toContain('contract-new')
-    })
-
-    it('a patch the scheduler refuses is error{ref} with schedule_invalid (and field paths) or schedule_not_found', async () => {
-      const e = await start()
-      const f = await e.sendOwner({
-        type: 'schedule.patch',
-        change: { op: 'update', id: 'no-such-job', base_etag: `sha256:${'0'.repeat(64)}`, set: { name: 'x' } },
-        thread_id: e.threadId,
-      })
-      const err = await e.expect('error', (x) => x.ref === f.id, 5000)
-      expect(['schedule_invalid', 'schedule_not_found']).toContain(err.code)
-      if (err.fields !== undefined) expect(parseFrame(err).ok).toBe(true)
     })
 
     it('schedule.control pause: ack{ref}, then a schedule.status naming the job (ids and hashes only)', async () => {

@@ -27,25 +27,28 @@ MIN_TYPO_LEN = 5
 
 
 def norm(s):
-    s = unicodedata.normalize("NFKD", s)
-    s = "".join(c for c in s if not unicodedata.combining(c))
-    s = s.lower().replace("’", "'")
-    s = re.sub(r"'s\b", "", s)
-    s = re.sub(r"[^a-z0-9]+", " ", s)
+    s = re.sub(r"(?<=[A-Za-z])[\u0300-\u036f]+", "", unicodedata.normalize("NFKD", s))
+    s = unicodedata.normalize("NFC", s).lower().replace("’", "'")
+    s = re.sub(r"'s\b|[\ufe00-\ufe0f\u20e3]", "", s)       # and what makes an emoji of a sign: a mark, but no letter's
+    s = "".join(c if unicodedata.category(c)[0] in "LNM" else " " for c in s)
     return " ".join(s.split())
 
 
+def uncased(s):
+    return s.lower() == s.upper() and any(c.isalpha() for c in s)
+
+
 def edit1(a, b):
-    """True when the edit distance of a and b is exactly 1 (one substitution, insertion or deletion)."""
+    """One substitution, insertion, deletion or adjacent swap."""
     if a == b or abs(len(a) - len(b)) > 1:
         return False
-    if len(a) == len(b):
-        return sum(x != y for x, y in zip(a, b)) == 1
     if len(a) > len(b):
         a, b = b, a
     i = 0
     while i < len(a) and a[i] == b[i]:
         i += 1
+    if len(a) == len(b):
+        return a[i+1:] == b[i+1:] or (a[i:i+2] == b[i:i+2][::-1] and a[i+2:] == b[i+2:])
     return a[i:] == b[i + 1:]
 
 

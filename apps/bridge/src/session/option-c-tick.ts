@@ -40,9 +40,17 @@ export function tickOptionC(p: OptionCTickParts): void {
   )
   ctx.widgets?.tick() // the owner's lists, changed by any session or a scheduled job
   r.followTick() // the Lock Screen box's picture, from the status that tick built
-  // a thread session's newer usage reading changes what main's state says: send it now, not at the mod's next change
-  const main = withSdkMainTurn(ctx.mod.liveState(), sdk)
   mcpServersTick(ctx, sdk?.session_id, now, relayFeatureNames)
+  // a thread session's newer usage reading changes what main's state says: send it now, not at the mod's next change
+  tellMainState(p, sdk)
+}
+
+/** Main's state as it is now, unless that is what was sent last: at each tick, and at once when its turn began or ended (server.ts). */
+export function tellMainState(p: OptionCTickParts, known?: ReturnType<typeof withSdkMainTurn>): void {
+  const { ctx, relayFeatureNames } = p
+  const now = ctx.clock.now()
+  const sdk = known ?? (ctx.env.mainSdk ? sdkMainState(ctx.paths.home, now)?.state : undefined)
+  const main = withSdkMainTurn(ctx.mod.liveState(), sdk)
   if (main && ctx.usage) {
     const out = ctx.usage.forApp(main, now)
     const key = JSON.stringify(sdk ? out : out.rate_limits)

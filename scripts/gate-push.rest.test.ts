@@ -1,6 +1,6 @@
-// Helpers: gate-push-helpers.ts.
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { fakeTool } from './fake-tool'
@@ -15,8 +15,6 @@ const stubBun = (r: ReturnType<typeof setup>) =>
   )
 
 describe('the whole bridge suite a gate passed is written down for CI to reuse (scripts/ci-local/jobs-check.sh, reuse_gate_step)', () => {
-  const results = (r: ReturnType<typeof setup>) => join(r.T, 'cache/gate-results')
-  const recorded = (r: ReturnType<typeof setup>, sha: string) => existsSync(join(results(r), sha, 'bun-all'))
   const BRIDGE = { 'apps/bridge/src/mine.ts': 'export const x = 1\n' } // anything under apps/bridge/ runs the whole bridge suite
 
   it('a later failure invalidates a cached pass for the same commit, and a push whose gate fails moves nothing', () => {
@@ -24,7 +22,7 @@ describe('the whole bridge suite a gate passed is written down for CI to reuse (
     stubBun(r)
     r.change(r.clone, BRIDGE)
     const base = r.ok(r.clone, 'rev-parse', 'origin/main')
-    const sha = r.ok(r.clone, 'rev-parse', 'HEAD')
+    const record = join(r.T, 'cache/gate-results', r.ok(r.clone, 'rev-parse', 'HEAD'), 'bun-all')
     const gate = (e: Record<string, string> = {}) =>
       spawnSync('bash', ['scripts/gate.sh', '--base', base], {
         cwd: r.clone,
@@ -32,10 +30,11 @@ describe('the whole bridge suite a gate passed is written down for CI to reuse (
         encoding: 'utf8',
       })
     expect(gate().status).toBe(0)
-    expect(recorded(r, sha)).toBe(true)
+    const pass = readFileSync(record, 'utf8')
+    const log = readFileSync(/^log=(.+)$/m.exec(pass)?.[1] ?? '')
+    expect(pass).toContain(`log_sha=${createHash('sha256').update(log).digest('hex')}`)
     expect(gate({ BUN_OUT: 'bun: red' }).status).toBe(1)
-    expect(recorded(r, sha)).toBe(false)
-    // and a push whose gate fails moves nothing
+    expect(existsSync(record)).toBe(false)
     const push = r.gatePush({ BUN_OUT: 'bun: red', GATE_CARRY: '0' })
     expect(push.code, push.err).toBe(1)
     expect(push.err).toContain('the gate failed')

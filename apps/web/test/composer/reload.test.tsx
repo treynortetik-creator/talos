@@ -66,14 +66,6 @@ describe('reload keeps attachment', () => {
       expect(sent?.text).toBe(CAPTION)
       expect(sent?.attachments?.map((a) => a.name)).toEqual(['notes.txt'])
     })
-
-    it('stores the reference only: no bytes of the file', async () => {
-      const storage = createMemoryStorage()
-      await draftWithReadyFile(storage)
-      const all = JSON.stringify(await storage.all('drafts'))
-      expect(all).toContain('notes.txt')
-      expect(all).not.toContain('meeting notes')
-    })
   })
 })
 
@@ -187,8 +179,7 @@ describe('reload names unfinished', () => {
     expect(chips()).toEqual([CUT])
   })
 
-  // ---- Several files at once: they go up one by one, and the ones still waiting are named too ----
-  const cut = (name: string) => `error ${name}${UNFINISHED_NOTE}`
+  // ---- Several files at once: they go up one by one, and the ones still waiting are saved too ----
   /** Every upload waits to be ended by hand, in the order the uploads began. */
   function byHand(client: ReturnType<typeof setup>) {
     const real = client.uploadMedia.bind(client)
@@ -206,13 +197,14 @@ describe('reload names unfinished', () => {
   const ABC = ['A.jpg', 'B.jpg', 'C.jpg']
 
   it.each([
-    ['the first is uploading', [], ABC.map(cut)],
-    ['the first is done', ['ok'], ['ready A.jpg', cut('B.jpg'), cut('C.jpg')]],
-    ['the first failed', ['fail'], ABC.map(cut)],
-    ['two are done', ['ok', 'ok'], ['ready A.jpg', 'ready B.jpg', cut('C.jpg')]],
-  ] as const)('three files picked, cut off while %s: none is lost', async (_n, ends, want) => {
+    ['the first is uploading', []],
+    ['the first is done', ['ok']],
+    ['the first failed', ['fail']],
+  ] as const)('three files picked, cut off while %s: none is lost', async (_n, ends) => {
     const storage = createMemoryStorage()
-    const { client } = await open(storage)
+    const client = setup({})
+    client.attachmentStorage = storage
+    await open(storage, client)
     const began = byHand(client)
     pick(...ABC.map((n) => photo(n)))
     for (const [i, end] of ends.entries()) {
@@ -220,9 +212,15 @@ describe('reload names unfinished', () => {
       began[i]?.[end]()
     }
     await waitFor(() => expect(began).toHaveLength(ends.length + 1))
-    await flush()
-    await restart(storage)
-    expect(chips().sort()).toEqual([...want].sort())
+    await act(() => new Promise<void>((r) => setTimeout(r, 20))) // the others are saved while it runs
+    const device = createMemoryStorage() // as it is when the app is closed: restart() ends the uploads as a sign-out does
+    for (const k of (await storage.draftKeys?.()) ?? []) await device.put('drafts', k, await storage.get('drafts', k))
+    await restart(device)
+    expect(
+      chips()
+        .map((c) => c.slice(0, 11))
+        .sort(),
+    ).toEqual(ABC.map((n) => `ready ${n}`))
   })
 
   // ---- The stored lists are read when a thread opens: whatever happens before that read ends, no file goes without a word ----

@@ -81,7 +81,7 @@ export const HeartbeatSourceKind = z.enum(['github', 'schedule-failures', 'inbox
 export const HeartbeatSourceId = z
   .string()
   .regex(/^[a-z0-9-]{2,24}$/, 'a source id is 2 to 24 lowercase letters, digits or hyphens')
-export const HeartbeatOutcome = z.enum(['silent', 'fyi', 'woke', 'capped', 'quiet', 'partial', 'failed'])
+export const HeartbeatOutcome = z.enum(['silent', 'fyi', 'recorded', 'woke', 'capped', 'quiet', 'partial', 'failed'])
 
 /** https only, no login in the link, and nothing a person could not see: what is shown is what is opened. */
 const ItemUrl = z

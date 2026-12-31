@@ -205,11 +205,15 @@ function nativeHandler(scope: unknown): ((m: unknown) => void) | null {
 export function nativeShareMedia(att: Att, scope: unknown = globalThis): boolean {
   const post = nativeHandler(scope)
   if (!post) return false
-  post({ path: mediaUrl(att.media_id), name: safeFileName(att.name, att.mime), mime: att.mime })
-  return true
+  try {
+    post({ path: mediaUrl(att.media_id), name: safeFileName(att.name, att.mime), mime: att.mime })
+    return true
+  } catch {
+    return false
+  }
 }
 
-/** The shell dispatches this window event when its share sheet is up or the fetch failed (an alert was shown). */
+/** The sheet is up, the fetch failed (an alert was shown), or the Mac check refused the share (detail: 'unverified'). */
 export const SHARE_MEDIA_DONE_EVENT = 'talos:share-media-done'
 
 export type DeliveryMode = 'native' | 'share' | 'link'

@@ -528,7 +528,7 @@ step() { # step <name> <command...>: runs it, refuses on failure
 # TZ, the hostile flags) go in as env.<NAME>=<sha256 of the value>, never the value (it may be a secret); the CI side decides which of
 # them may differ.
 GATE_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
-REC_BEFORE="" REC_EXCUSED0=0
+REC_BEFORE="" REC_EXCUSED0=0 REC_BUN_LOG=""
 rec_cache() { printf '%s\n' "${TALOS_CI_CACHE:-${HOME:-}/.cache/talos-ci}"; }
 rec_sha() { perl -MDigest::SHA=sha256_hex -e 'local $/; print sha256_hex(scalar(<STDIN>) // "")'; }
 # "<HEAD sha> <its tree>" when the work tree is exactly that commit: nothing changed, nothing untracked that git does not ignore, no
@@ -545,11 +545,18 @@ rec_excused_bytes() { { [ -n "${GATE_EXCUSE_OUT:-}" ] && wc -c <"$GATE_EXCUSE_OU
 # rec_begin <step>: before the step. What an earlier run of this commit wrote for it goes first: a pass that this run's failure, excuse
 # or untidy tree would leave standing must not.
 rec_begin() {
-  local h
+  local h d
   h="$(git rev-parse -q --verify HEAD 2>/dev/null)" && rm -f "$(rec_cache)/gate-results/$h/$1" "$(rec_cache)/gate-results/$h/$1.tmp"
   carry_drop "$1" # nor one that another commit with this tree wrote
   REC_BEFORE="$(rec_state)" || REC_BEFORE=""
   REC_EXCUSED0="$(rec_excused_bytes)"
+  if [ "$1" = bun-all ] && [ -n "$REC_BEFORE" ]; then
+    # carry_hit compares rec_fields across commits of one tree. Keep the proof with that tree, like carry_drop.
+    d="$(rec_cache)/gate-results/${REC_BEFORE##* }"
+    # logs no record may name any more (a day at most), and those a red run left: only a Mac that runs CI sweeps the folder
+    find "${d%/*}" -mindepth 2 -maxdepth 2 -type f -name 'bun-all.*' -mtime +2 -delete 2>/dev/null
+    REC_BUN_LOG="$(umask 077; mkdir -p "$d" && [ ! -L "${d%/*}" ] && [ ! -L "$d" ] && mktemp "$d/bun-all.XXXXXX")" || REC_BUN_LOG=""
+  fi
 }
 rec_factor() { # the factor as the tests read it: a number of at least 1, else 1 (vitest.config.ts, test-parallel.ts)
   awk -v n="${TALOS_TEST_TIME_FACTOR:-}" 'BEGIN { print (n ~ /^[0-9]+(\.[0-9]+)?$/ && n + 0 >= 1) ? n + 0 : 1 }'
@@ -557,7 +564,7 @@ rec_factor() { # the factor as the tests read it: a number of at least 1, else 1
 rec_ver() { "$@" 2>/dev/null | head -1 | tr -d '\r' | grep . || echo none; }
 # rec_fields <step> <cmd> <sha> <tree>: the lines of a record of that pass, made now
 rec_fields() {
-  local slots v
+  local slots v log sum
   slots="${TALOS_HEAVY_SLOTS:-$(head -1 "$(rec_cache)/heavy-slots" 2>/dev/null)}"
   echo "talos-gate-result v1"
   echo "step=$1"
@@ -578,6 +585,15 @@ rec_fields() {
   echo "tool.swift=$(rec_ver swift --version)"
   echo "tool.tmux=$(rec_ver tmux -V)"
   echo "tool.os=$({ sw_vers -productVersion && sw_vers -buildVersion || uname -sr; } 2>/dev/null | tr '\n' ' ')"
+  if [ "$1" = bun-all ]; then
+    log="$(rec_cache)/gate-results/$4/bun-all.log"
+    [ -f "$log" ] && [ ! -L "$log" ] && [ -s "$log" ] && sum="$(rec_sha < "$log")" || return 1
+    echo "tool.python3=$(rec_ver python3 --version)"
+    echo "result=pass"
+    echo "warned=0"
+    echo "log=$log"
+    echo "log_sha=$sum"
+  fi
   for v in $(compgen -e | LC_ALL=C sort); do
     case "$v" in TALOS_* | BUN_* | NODE_OPTIONS | TZ | CI_HOSTILE | CI_NIGHTLY) printf 'env.%s=%s\n' "$v" "$(printf '%s' "${!v}" | rec_sha)" ;; esac
   done
@@ -598,6 +614,9 @@ rec_end() {
     umask 077
     mkdir -p "$dir" || exit 1
     [ ! -L "$cache/gate-results" ] && [ ! -L "$dir" ] || exit 1
+    if [ "$id" = bun-all ]; then
+      [ -s "$REC_BUN_LOG" ] && mv -f "$REC_BUN_LOG" "$cache/gate-results/$tree/bun-all.log" || exit 1
+    fi
     tmp="$(mktemp "$dir/$id.XXXXXX")" || exit 1 # a new file: never written through a link someone put there
     rec_fields "$id" "$cmd" "$sha" "$tree" >"$tmp" && mv -f "$tmp" "$dir/$id"
   ) && say "recorded $for_: $id at ${sha:0:7} (gate $GATE_ID)" || say "not recorded $for_ ($id): $dir could not be written"
@@ -1022,6 +1041,15 @@ fresh_step() { # fresh_step <list> <name>: these bridge files; a red one (or an 
   red tstep "$2" env CI=true bash -c 'cd apps/bridge && exec bun run scripts/test-parallel.ts --files /dev/stdin <<<"$0"' "$1"
   [ "${#RED[@]}" = "$n" ] && [ "$(rec_excused_bytes)" = "$x" ] || carry_drop bun-all
 }
+# Keep the two parts' output for CI. Always hand red the step's own exit (including a fence alert), even if tee failed.
+bun_logged_step() {
+  if [ ! -f "$REC_BUN_LOG" ]; then tstep "$@"; return; fi
+  local codes
+  tstep "$@" 2>&1 | tee -a "$REC_BUN_LOG" >&2
+  codes=("${PIPESTATUS[@]}")
+  [ "${codes[1]}" = 0 ] || rm -f "$REC_BUN_LOG"
+  return "${codes[0]}"
+}
 schedules_step() {
   local n="${#RED[@]}"
   if [ -n "$CARRIED" ]; then
@@ -1030,7 +1058,7 @@ schedules_step() {
   fi
   [ -d "apps/bridge/$SCHEDULES" ] || return 0
   BUN_SKIP=(--skip "$SCHEDULES")
-  red tstep "tests (the bridge schedules tests, alone)" env CI=true bash -c 'cd apps/bridge && exec bun run scripts/test-parallel.ts --only "$0"' "$SCHEDULES"
+  red bun_logged_step "tests (the bridge schedules tests, alone)" env CI=true bash -c 'cd apps/bridge && exec bun run scripts/test-parallel.ts --only "$0"' "$SCHEDULES"
   [ "${#RED[@]}" = "$n" ] || SCHEDULES_OK=0
 }
 bridge_steps() {
@@ -1039,7 +1067,7 @@ bridge_steps() {
     fresh_step "$CARRIED_REST" "tests (the bridge files that are never carried over)"
     return 0
   fi
-  red tstep "tests (the whole bridge suite)" env CI=true bash -c 'cd apps/bridge && exec bun run scripts/test-parallel.ts "$@"' bun-suite "${BUN_SKIP[@]+"${BUN_SKIP[@]}"}"
+  red bun_logged_step "tests (the whole bridge suite)" env CI=true bash -c 'cd apps/bridge && exec bun run scripts/test-parallel.ts "$@"' bun-suite "${BUN_SKIP[@]+"${BUN_SKIP[@]}"}"
   if [ "${#RED[@]}" = "$n" ] && [ "$SCHEDULES_OK" = 1 ]; then
     rec_end bun-all "$(rec_bun_cmd)"
   fi

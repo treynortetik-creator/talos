@@ -1,6 +1,7 @@
-// Starts a turn of idle Main with the owner's message itself, not with the line that tells it to call `read_inbound`: one request and its
-// wait less (TALOS_APP_MAIN_FEWER_REQUESTS=off switches it off). The bridge still does the read, the same code with the same result, and hands
-// out everything that waits or nothing (main-inbound.ts claimFirst): only the owner's own words and files go in this way.
+// Starts a turn of idle Main, the first after a start too, with the owner's message itself, not with the line that tells it to call
+// `read_inbound`: one request and its wait less (TALOS_APP_MAIN_FEWER_REQUESTS=off switches it off). The bridge still does the read, the same
+// code with the same result, and hands out everything that waits or nothing (main-inbound.ts claimFirst): only the owner's own words and files
+// that no session was handed before go in this way.
 // Never lost, never twice: the rows are marked with the turn's uuid before the message goes in, and the message carries that uuid as its
 // batch id. When it could not go in, they wait again. When a process died in between, the saved conversation says at the next start
 // whether the message arrived (`settle`); when that conversation is gone, the owner is asked, as for any message an earlier session had.
@@ -51,22 +52,17 @@ export class MainFirstRequest {
   private on = false
   /** The bridge is being asked: the message is still owed, and nothing else may be sent for it. */
   asking = false
-  /** What waits when Main starts goes in by the fixed line. */
-  private waited = false
   /** The turn that a message was put into and that has not ended yet. */
   private unproven: string | undefined
   constructor(private readonly h: FirstRequestHost) {}
 
-  begin(on: boolean, waiting: boolean): void {
+  begin(on: boolean): void {
     this.on = on
-    this.waited = waiting
   }
 
   /** Tries it for what waits now. False: not this time, so the caller sends the fixed line as ever. */
   open(): boolean {
-    const waited = this.waited
-    this.waited = false
-    if (!this.on || waited) return false
+    if (!this.on) return false
     this.asking = true
     void this.ask().finally(() => {
       this.asking = false

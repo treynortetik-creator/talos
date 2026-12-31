@@ -23,7 +23,7 @@ const BLANK = /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u2
 export function defaultPreamble(id: string, stateFile = `threads/${id}.state.md`): string {
   return (
     `You are the session for the Talos thread "${id}".\n` +
-    `Keep ${stateFile} current (under 8,000 characters) and read it first after a restart.\n` +
+    `Keep ${stateFile} current (under 8,000 characters). Use the supplied LIVE STATE first. Read the file only if that state is missing, cut short, has changed or lacks detail you need.\n` +
     'No git commands in the agent folder.'
   )
 }

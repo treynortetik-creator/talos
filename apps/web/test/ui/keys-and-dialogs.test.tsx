@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PhoneChrome } from '../../src/features/phone/PhoneChrome.tsx'
 import { usePhonePanel } from '../../src/features/phone/phoneStore.ts'
+import { Sidebar } from '../../src/features/threads/Nav.tsx'
+import { setSidebarCollapsed } from '../../src/features/threads/sidebarPref.ts'
 import { NewThread } from '../../src/features/threads/ThreadSettings.tsx'
 import { keepEscapeInBox, searchBoxKeys } from '../../src/ui/keys.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
@@ -74,7 +75,7 @@ describe('sheet ghost tap', () => {
       usePhonePanel.setState({ open: 'menu', path: '/', thread: null })
       renderWith(
         <>
-          <PhoneChrome />
+          <Sidebar />
           <NewThread sheet={{ name: 'Heartbeat', onCreated: () => {} }} />
         </>,
         setup(),
@@ -91,5 +92,46 @@ describe('sheet ghost tap', () => {
       })
       expect(usePhonePanel.getState().open).toBe('menu')
     })
+  })
+})
+
+describe('turning the phone', () => {
+  afterEach(() => {
+    cleanup()
+    usePhonePanel.setState({ open: null })
+    setSidebarCollapsed(false)
+    vi.restoreAllMocks()
+  })
+
+  it('keeps the list and the search words, and with a folded sidebar the menu and its bell', async () => {
+    let upright = true
+    const turned = new Set<() => void>()
+    window.matchMedia = ((q: string) => ({
+      get matches() {
+        return q.includes('max-width') && upright
+      },
+      addEventListener: (_: string, f: () => void) => turned.add(f),
+      removeEventListener: (_: string, f: () => void) => turned.delete(f),
+    })) as unknown as typeof window.matchMedia
+    const turn = () =>
+      act(() => {
+        upright = !upright
+        for (const f of [...turned]) f()
+      })
+    const box = () => screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search all threads' })
+    usePhonePanel.setState({ open: 'menu', path: '/', thread: null })
+    renderWith(<Sidebar />, setup(), '/', '/')
+    fireEvent.click(within(await screen.findByTestId('phone-menu')).getByTestId('search-threads'))
+    fireEvent.change(box(), { target: { value: 'tickets' } })
+    turn()
+    expect(screen.queryByTestId('phone-menu')).toBeNull()
+    expect(box().value).toBe('tickets')
+    turn()
+    expect(within(screen.getByTestId('phone-menu')).getByRole('searchbox')).toHaveProperty('value', 'tickets')
+    act(() => setSidebarCollapsed(true))
+    turn()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000) // past the guard against a double tap
+    fireEvent.click(within(screen.getByTestId('phone-menu')).getByTestId('menu-bell'))
+    expect(await screen.findByTestId('bell-panel')).toBeTruthy()
   })
 })

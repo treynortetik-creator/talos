@@ -62,6 +62,12 @@ public struct SdkMainStop: Equatable, Sendable {
     return n["kind"] as? String == "dialog" && n["dialog"] as? String == "login"
   }
 
+  /// The start stopped because Claude gave no account report (offline, say): not signed out, and no give-up to fall back from either.
+  public static func accountUnread(_ data: Data?) -> Bool {
+    guard let data, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+    return o["accountUnread"] as? Bool == true
+  }
+
   /// The helper says Main is running but not answering (`needsYou: stuck`, Claude reachable): a real stuck, so the menu bar asks for the owner (#1786).
   /// It republishes every few seconds while it holds, so a stamp older than `stuckFreshS` is a helper that died holding it: not now. A stamp
   /// ahead of the clock by no more than that (the clock was set back a little) counts as fresh too. No banner and no terminal ride on this: it only reads a file.
@@ -78,10 +84,11 @@ public struct SdkMainStop: Equatable, Sendable {
   /// stuck is the app's own supervisor's, already in `own`).
   public static func menuNeedsYou(own: Bool, onSdk: Bool, helperStuck: Bool) -> Bool { own || (onSdk && helperStuck) }
 
-  /// After a sign-in made on this Mac: whether the helper is asked to start Main. Only a Main that stopped at the login question, and never
+  /// After a sign-in made on this Mac: whether the helper is asked to start Main. Only a Main that stopped at the login question or could
+  /// not read the account, and never
   /// over the owner's own Stop (`stopMarker`: the helper's `supervisor-stopped`).
   public static func startsAfterSignIn(status: Data?, stopMarker: Data?) -> Bool {
-    loginPending(status) && !ownerStopMarker(stopMarker)
+    (loginPending(status) || accountUnread(status)) && !ownerStopMarker(stopMarker)
   }
 
   /// The helper's status says the agent's Claude sign-in has to be made again (`claudeSignInNeeded`), which `claude auth status` cannot

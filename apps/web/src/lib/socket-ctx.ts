@@ -169,6 +169,8 @@ export type SocketCtx = {
   seqHold: { open: boolean; held: number }
   /** The ping sent behind the last ask for catch-up (socket-state.ts `awaitCatchup`). null: no catch-up is awaited. */
   catchupNonce: string | null
+  /** The open conversations as the relay was last told on each socket (`hello.open`, `visibility.open`): a candidate's hello is its own. */
+  toldOpen: WeakMap<WebSocket, string>
   key: DeviceKey | null
   ws: WebSocket | null
   ready: boolean
@@ -365,6 +367,7 @@ export type SocketCtx = {
     clientMsgId: string,
     fields: Record<string, unknown>,
     files?: WaitingFiles,
+    draft?: NewSend['draft'],
   ) => Promise<SendResult>
   // socket-connection.ts
   canSend: () => boolean
@@ -395,6 +398,10 @@ export type SocketCtx = {
   onOffline: () => void
   onVisibility: () => void
   onActivity: (e?: Event) => void
+  /** Tells the relay which conversations are open, when that is not what it was told last. */
+  tellOpen: () => void
+  /** A piece of the reply being written in `thread` did not fit what is here: asks for the whole text, when that thread is open. */
+  askWhole: (thread: string) => void
   onFocus: () => void
   /** The Network Information API's `change`: probes when the kind of connection changed (socket-lifecycle.ts). */
   onNetworkChange: () => void
@@ -463,6 +470,7 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     resetGen: 0,
     seqHold: { open: false, held: 0 },
     catchupNonce: null,
+    toldOpen: new WeakMap(),
     key: null,
     ws: null,
     ready: false,

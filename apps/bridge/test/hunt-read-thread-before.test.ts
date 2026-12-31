@@ -57,10 +57,10 @@ test('a project reads what came since it became one; the rest only with `older`,
   const messages = ['01', '03'].map((d) => ({ id: d, author: 'agent', text: `day ${d}`, created_at: `2030-01-${d}` }))
   const thread = { id: 'site', session_opts: { project: true, project_since: '2030-01-02' } }
   const config = { config: { threads: [thread], default_thread: 'general' }, thread: () => thread }
-  const store = { page: () => ({ messages }), kvGet() {} }
+  const store = { page: () => ({ messages }), kvGet() {}, getMessage: () => ({ ...messages[0], thread_id: 'site' }) }
   const rest = { store, seen: { take: () => [] }, worker: { thread: 'site' }, refresh() {} }
   const read = async (more: object) =>
     (await readThread.handler({ config, ...rest } as never, { thread_id: 'site', ...more })).content[0]?.text
-  const seen = [await read({}), await read({ older: true })].map((x) => x?.match(/day 0\d/g)?.join())
-  expect(seen).toEqual(['day 03', 'day 01,day 03'])
+  const calls = [await read({}), await read({ message: '01' }), await read({ older: true })]
+  expect(calls.map((x) => x?.match(/day 0\d/g)?.join())).toEqual(['day 03', undefined, 'day 01,day 03'])
 })

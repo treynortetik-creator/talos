@@ -21,13 +21,13 @@ import type { useSessionController } from '../session/store.ts'
 import type { PhonePick, ReplyTarget } from './composerStore.ts'
 import {
   type Chip,
-  clearDraftAfterSend,
   composerResets,
   endFirst,
   giveBackFirst,
   keepFirst,
   keepSendFailure,
   saveDraft,
+  takeFirst,
   useComposerStore,
 } from './composerStore.ts'
 import { dropKept, holdWords } from './fileWords.ts'
@@ -241,14 +241,14 @@ export function useComposerSend(o: {
     const resetsAtStart = composerResets()
     // A photo that failed to upload is not sent, and must not vanish unseen: it stays, with a line saying so.
     const left = chips.filter((c) => c.state === 'error')
-    const first = (starter || local.length > 0) && keepFirst(storage, threadId, sentText, ready)
+    const slow = starter !== undefined || local.length > 0
+    const first = keepFirst(storage, threadId, sentText, ready, slow)
     setError(null)
     emptyBox()
     setText('')
     setChips(left.map((c) => ({ ...c, told: true as const })))
     if (sentQuotes.length > 0) useComposerStore.getState().clearQuotes(threadId)
     noteNotUploaded()
-    if (!first) void clearDraftAfterSend(storage, threadId)
     unlockChatAudio()
     getPlatform().haptic('light')
     keepFocus()
@@ -275,6 +275,7 @@ export function useComposerSend(o: {
         ...(local.length
           ? { waitingFiles: Object.fromEntries(local.map(({ ref, file }) => [ref.media_id, file])) }
           : {}),
+        ...(starter ? {} : { draft: () => takeFirst(threadId, first) }),
         ...(refs.length > 0 ? { refs } : {}),
         ...(replyTarget ? { replyTo: replyTarget.id } : {}),
       })
@@ -291,7 +292,8 @@ export function useComposerSend(o: {
       }
       // Not before the message is stored to go out: until then the draft is its only copy on this device.
       const sent = await sending
-      if (first) await endFirst(storage, threadId, first)
+      const ended = endFirst(storage, threadId, first)
+      if (slow) await ended
       accepted = true
       for (const c of ready) if (c.local) void storage.del('drafts', fileKey(threadId, c.key)).catch(() => {})
       // The box just empties, which says nothing to a screen reader. A failure shows in the box's own alert instead.
@@ -314,8 +316,8 @@ export function useComposerSend(o: {
             ? e.message
             : "Couldn't send. Your message is still here."
       const here = generation.current === startedIn && to === threadId
-      if (first && to === threadId) giveBackFirst(threadId, first, here)
-      else if (first) void endFirst(storage, threadId, first)
+      if (to === threadId) giveBackFirst(threadId, first, here)
+      else void endFirst(storage, threadId, first)
       if (!here) {
         // The owner left the thread while this was in flight: this box is gone. The words wait in the store for the
         // thread's box to take, with the failure line (see the effect that takes them).

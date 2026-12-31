@@ -4,9 +4,6 @@ import TalosDesktopCore
 @testable import TalosSupervisor
 import TalosTestSupport
 
-/// #1386: the tmux that ships inside the app crashed on start (SIGSEGV in libevent's signal setup), so every agent on the tmux path was
-/// dead. The app asks the bundled tmux `-V` before it trusts it, remembers the answer for this app version, and when it does not answer
-/// moves Main to the SDK by itself and says so in one line. Stub scripts stand in for tmux; nothing here starts a real one.
 @Suite("The bundled tmux is asked before it is trusted", .serialized)
 struct TmuxHealthTests {
   private final class Scratch {
@@ -35,8 +32,6 @@ struct TmuxHealthTests {
       TmuxHealth.check(tmux, bundledDir: helpers, appVersion: version, osVersion: os, cachePath: cache, timeout: timeout)
     }
   }
-
-  private static let works = "echo 'tmux 3.8'"
 
   @Test func aTmuxThatAnswersTheVersionButCrashesOnAnyRealCommandIsNotTrusted() throws {
     // the real bug: the bundled 3.8 prints its version, then dies in event_init on every command that starts it
@@ -75,13 +70,16 @@ struct TmuxHealthTests {
     #expect(try s.configKeys()["sdk_default"] as? Bool == false, "the owner's choice stays")
   }
 
-  @Test func aTimeoutWithOurServerRunningChangesNothing() throws {
+  @Test func aSlowTmuxGetsOneLongerTryAndTimeoutsNeverSwitchMain() throws {
     let s = try Scratch()
-    try s.stub("exec sleep 30")
     try s.writeConfig()
     let before = try Data(contentsOf: URL(fileURLWithPath: s.config))
-    let c = s.check(timeout: 0.4)
-    #expect(TmuxFallback.apply(c, configPath: s.config, ownServerRuns: true) == nil)
-    #expect(try Data(contentsOf: URL(fileURLWithPath: s.config)) == before, "a pane Main may be alive on tmux: no switch")
+    let timeout = TmuxHealth.Check(works: false, fresh: true, timedOut: true)
+    var waits: [Double] = []
+    let slow = TmuxHealth.retryTimeout(5) { waits.append($0); return $0 < 8 ? timeout : .init(works: true, fresh: true) }
+    #expect(slow.works && waits == [5, 10])
+    #expect(TmuxFallback.apply(slow, configPath: s.config) == nil)
+    #expect(TmuxFallback.apply(TmuxHealth.retryTimeout(5) { _ in timeout }, configPath: s.config) == nil)
+    #expect(try Data(contentsOf: URL(fileURLWithPath: s.config)) == before)
   }
 }

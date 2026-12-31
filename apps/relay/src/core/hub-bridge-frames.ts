@@ -160,11 +160,13 @@ export const bridgeFrames = {
       }
       case 'reply.partial': {
         // the reply being written: `writing` is sent now to the visible apps that listed the feature, `gone` to every one that did (a hidden
-        // app may hold an old row); nothing is kept for a later app, counted, pushed or logged
+        // app may hold an old row); nothing is kept for a later app, counted, pushed or logged. A piece (`onto`) goes only to an app that adds it
         const text = JSON.stringify(raw)
         const gone = frame.state === 'gone'
         for (const a of this.apps.values())
-          if (a.authed && !a.limited && a.replyPartial && (gone || a.visible)) a.conn.send(text, true)
+          if (a.authed && !a.limited && a.replyPartial && (gone || a.visible) && (!frame.onto || a.replyPieces))
+            a.conn.send(text, true)
+        if (frame.pieces) this.ephemeral.replyOpen.begin(this.apps)
         return
       }
       case 'session.thread_inventory': {

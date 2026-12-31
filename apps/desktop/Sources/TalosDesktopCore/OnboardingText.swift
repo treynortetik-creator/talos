@@ -38,8 +38,7 @@ public enum OnboardingText {
   public static let brewRefusedRoot = "Talos will not install anything as an administrator. Open Talos as yourself and try again."
   public static let brewFailed = "The install did not finish. Open Terminal and run: brew install tmux"
 
-  /// The first sentence of the "Sign in to Claude again" window (`ClaudeSignInPlan.cardSentence`): Claude is signed out.
-  public static let signInAgainSentence = "Claude is signed out. Sign in below: open the link, then paste the code it gives you."
+  public static let signInAgainSentence = "To sign in, open the link and paste the code here."
   /// The same window while Claude is signed in; the panel below it says "Claude is signed in."
   public static let signInNotNeededSentence = "You only need this if Claude asks you to sign in again."
 

@@ -4,11 +4,11 @@
 import { defineSchedulerAdapterContract } from '@talos-app/testkit'
 import { describe, expect, it } from 'vitest'
 import { ChronosAdapter } from '../src/schedules/chronos-adapter.ts'
-import { ChronosBox, draft } from '../test/schedules/chronos-box.ts'
+import { ChronosBox, draft, freshBox, MON_0700_EDT } from '../test/schedules/chronos-box.ts'
 
 const hasPython = (() => {
   try {
-    return new ChronosBox('2026-10-05T11:00:00Z').cli(['--version']).out.startsWith('chronos')
+    return new ChronosBox(MON_0700_EDT).cli(['--version']).out.startsWith('chronos')
   } catch {
     return false
   }
@@ -19,8 +19,7 @@ if (hasPython && process.env.TALOS_SKIP_REAL_CHRONOS !== '1') {
     'production ChronosAdapter (real Chronos)',
     {
       async start(o) {
-        const box = new ChronosBox(o.now, o.tz)
-        box.configure({ sessionRunner: o.sessionRunner ?? 'talos', approvalRequired: o.approvalRequired ?? true })
+        const box = freshBox(o.now, o)
         let now = o.now
         const adapter = new ChronosAdapter({
           bin: box.bin,
@@ -52,9 +51,8 @@ if (hasPython && process.env.TALOS_SKIP_REAL_CHRONOS !== '1') {
     it.each(['linux', 'windows'] as const)(
       'on %s, validate refuses a background job and a restricted one',
       async (host) => {
-        const box = new ChronosBox('2026-10-05T11:00:00Z')
+        const box = freshBox(MON_0700_EDT, {})
         try {
-          box.configure({ sessionRunner: 'talos', approvalRequired: true })
           const adapter = new ChronosAdapter({ bin: box.bin, timeoutMs: 30_000, ownerHost: host })
           for (const over of [{ runner: 'headless' }, { runner: 'session', permissions: 'restricted' }] as const) {
             const v = await adapter.validate({ op: 'create', draft: draft(over) } as never)

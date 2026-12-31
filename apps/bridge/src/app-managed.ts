@@ -86,8 +86,21 @@ export function readDesktopSettings(path: string, warn?: (message: string, key?:
     ...(raw.keep_awake_on_ac === undefined ? {} : { keepAwake: raw.keep_awake_on_ac === true }),
     autoRestart: field('auto_restart', raw.auto_restart, bool, 'true or false'),
     autoUpdate: field('auto_update', raw.auto_update, bool, 'true or false'),
+    unstickMain: field('unstick_main', raw.unstick_main, bool, 'true or false'),
     ...(typeof raw.update_feed_url === 'string' && raw.update_feed_url.trim() ? { ownUpdateFeed: true } : {}),
     session: id ? { id, previousIds: previousIds.slice(-5), conversationSeen: seen === id } : undefined,
+  }
+}
+
+/** The four switches as they are now, for a settings card; a key the file lacks has the app's own default (DesktopConfig, SdkDefault). */
+export function desktopSwitches(path: string) {
+  const settings = readDesktopSettings(path)
+  if (!settings) return undefined
+  return {
+    auto_update: settings.autoUpdate ?? false,
+    sdk_default: settings.sdkDefault ?? false,
+    unstick_main: settings.unstickMain ?? true,
+    keep_awake_on_ac: settings.keepAwake ?? false,
   }
 }
 

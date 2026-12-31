@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ChronosDraftT } from '@talos-app/protocol'
 import { fakeProgram } from '../../../../packages/testkit/src/fake-program.ts'
+import { addDays, localDate } from '../../../../packages/testkit/src/sched-time.ts'
 import { testTempDir } from '../temp-dirs.ts'
 
 /**
@@ -194,4 +195,39 @@ export class ChronosBox {
   stateDir() {
     return join(this.home, '.chronos', 'state')
   }
+}
+
+/**
+ * A new box with the starting config and jobs a test asked for. The same start (scheduler day, config, jobs) is built through real
+ * Chronos once per process and copied after that: the files are what Chronos wrote, byte for byte.
+ */
+const templates = new Map<string, ChronosBox>()
+export function freshBox(
+  now: string,
+  o: {
+    tz?: string
+    sessionRunner?: 'talos' | 'hook'
+    approvalRequired?: boolean
+    jobs?: ChronosDraftT[]
+    daysAgo?: number
+  },
+): ChronosBox {
+  const settings = { sessionRunner: o.sessionRunner ?? 'talos', approvalRequired: o.approvalRequired ?? true }
+  const { tz = TZ, daysAgo = 0, jobs = [] } = o
+  const day = localDate(Date.parse(now), tz)
+  const key = JSON.stringify([tz, day, settings, jobs, daysAgo])
+  // The new box first: making it is what sweeps the temp folders of the files before this one (testTempDir, when a run shares
+  // one process), the template's among them. Checked after that, a template that went with them is built again; checked
+  // before, it was still there and was gone by the copy (a new file's first box failed with ENOENT).
+  const box = new ChronosBox(now, tz)
+  let template = templates.get(key)
+  if (!template || !existsSync(template.home)) {
+    template = new ChronosBox(now, tz)
+    template.configure(settings)
+    // made at midnight, before their times that day: a time that came before the job was made is not caught up
+    const created = addDays(day, -daysAgo)
+    for (const j of jobs) template.create(j, `${created}T00:00`)
+    templates.set(key, template)
+  }
+  return box.copyHomeFrom(template)
 }

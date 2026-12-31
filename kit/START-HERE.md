@@ -97,7 +97,7 @@ Read BOOTSTRAP.md and set me up.
 ```
 
 It reads the instructions, interviews you, and builds the agent's config and memory as it goes.
-**You just answer questions.** There are five short ones, and you can stop at any of them. Those take a few
+**You just answer questions.** There are three short ones, and you can stop at any of them. Those take a few
 minutes, and the whole setup about 25. You do not have to do it all in one sitting.
 
 Two things that are normal:

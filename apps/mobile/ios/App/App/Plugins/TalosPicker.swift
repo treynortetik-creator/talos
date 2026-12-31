@@ -25,12 +25,30 @@ public class TalosPickerPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewControl
     private var pending: CAPPluginCall?
     /// Bigger than this and the file is refused by name rather than sent through the bridge as base64.
     private static let maxBytes = 64 * 1024 * 1024
+    /// Even when a message can carry 30 files, at most 10 can be pictures (messageFilesFit).
+    private static let maxPhotos = 10
+    private var remaining: (ticket: String, photos: ArraySlice<PHPickerResult>)?
 
     @objc func pickPhotos(_ call: CAPPluginCall) {
+        guard TalosPluginGate.allows(bridge) else { return call.reject("Reconnect to your Mac and try again.") }
+        if let next = call.getString("next") {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, TalosPluginGate.allows(self.bridge) else { return call.reject("Reconnect to your Mac and try again.") }
+                guard self.pending == nil, let batch = self.remaining, batch.ticket == next else {
+                    return call.reject("Pick the remaining photos again.")
+                }
+                self.remaining = nil
+                self.pending = call
+                self.readPhotos(batch.photos)
+            }
+            return
+        }
+        let limit = min(Self.maxPhotos, call.getInt("limit") ?? Self.maxPhotos)
+        guard limit > 0 else { return call.resolve(["files": []]) } // zero means unlimited to Photos
         present(call) {
             var config = PHPickerConfiguration(photoLibrary: .shared())
             config.filter = .images // what the composer's photo input accepted (image/*)
-            config.selectionLimit = 0 // any number
+            config.selectionLimit = limit
             let picker = PHPickerViewController(configuration: config)
             picker.delegate = self
             return picker
@@ -60,10 +78,11 @@ public class TalosPickerPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewControl
     }
 
     private func present(_ call: CAPPluginCall, _ make: @escaping () -> UIViewController) {
-        guard TalosPluginGate.allows(bridge) else { return call.reject("not allowed here") }
+        guard TalosPluginGate.allows(bridge) else { return call.reject("Reconnect to your Mac and try again.") }
         DispatchQueue.main.async { [weak self] in
             guard let self, let host = self.bridge?.viewController else { return call.reject("no view") }
             guard self.pending == nil else { return call.reject("a picker is already open") }
+            self.remaining = nil
             self.pending = call
             host.present(make(), animated: true)
         }
@@ -94,35 +113,57 @@ public class TalosPickerPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewControl
     public func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
         guard !results.isEmpty else { return finish([]) }
-        var files = [[String: String]?](repeating: nil, count: results.count)
-        var failure: String?
-        let group = DispatchGroup()
-        let lock = NSLock()
-        for (i, result) in results.enumerated() {
-            let provider = result.itemProvider
-            group.enter()
-            provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                defer { group.leave() }
-                lock.lock()
-                defer { lock.unlock() }
-                guard let data else { failure = "could not read a photo"; return }
-                guard data.count <= Self.maxBytes else { failure = "a photo is too large to attach"; return }
-                // JPEG, PNG and GIF go as they are; anything else (HEIC) goes as a JPEG so every viewer can show it.
-                let stem = provider.suggestedName ?? "photo-\(i + 1)"
-                let kept: [(UTType, String)] = [(.jpeg, "jpg"), (.png, "png"), (.gif, "gif")]
-                let type = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
-                    .first { t in kept.contains { t.conforms(to: $0.0) } }
-                if let type, let ext = kept.first(where: { type.conforms(to: $0.0) })?.1 {
-                    files[i] = Self.entry(name: "\(stem).\(ext)", mime: type.preferredMIMEType ?? "image/\(ext)", data: data)
-                } else if let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.9) {
-                    files[i] = Self.entry(name: "\(stem).jpg", mime: "image/jpeg", data: jpeg)
-                } else {
-                    failure = "could not read a photo"
+        readPhotos(results.prefix(Self.maxPhotos))
+    }
+
+    /// A page that sent a limit takes one photo at a time. Keep only the providers until it asks for the next one.
+    /// An older page expects a single answer and cannot say that one is missing, so one bad photo still refuses them all.
+    private func readPhotos(_ photos: ArraySlice<PHPickerResult>) {
+        guard let call = pending else { return }
+        Task { @MainActor in
+            let legacy = call.getInt("limit") == nil && call.getString("next") == nil
+            let batch = legacy ? photos : photos.prefix(1)
+            var files: [[String: String]] = []
+            var failed: [Int] = []
+            for i in batch.indices {
+                if let file = await Self.photo(batch[i].itemProvider, number: i + 1) {
+                    files.append(file)
+                } else { failed.append(i + 1) }
+            }
+            if legacy && !failed.isEmpty { return fail("could not read a photo") }
+            var answer: [String: Any] = ["files": files, "failed": failed]
+            if batch.count < photos.count {
+                let ticket = UUID().uuidString
+                remaining = (ticket, photos.dropFirst())
+                answer["next"] = ticket
+                // A page that stopped waiting or signed out will never ask for the rest.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+                    if self?.remaining?.ticket == ticket { self?.remaining = nil }
                 }
             }
+            pending = nil
+            call.resolve(answer)
         }
-        group.notify(queue: .main) { [weak self] in
-            if let failure { self?.fail(failure) } else { self?.finish(files.compactMap { $0 }) }
+    }
+
+    private static func photo(_ provider: NSItemProvider, number: Int) async -> [String: String]? {
+        await withCheckedContinuation { cont in
+            provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { url, _ in
+                guard let url, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                      size > 0, size <= Self.maxBytes, let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+                      data.count <= Self.maxBytes else { return cont.resume(returning: nil) }
+                let stem = provider.suggestedName ?? "photo-\(number)"
+                // Keep JPEG, PNG and GIF. Convert other formats (HEIC) so every viewer can show them.
+                if let type = UTType(filenameExtension: url.pathExtension),
+                   let kept = [UTType.jpeg, .png, .gif].first(where: { type.conforms(to: $0) }),
+                   let ext = kept.preferredFilenameExtension, let mime = kept.preferredMIMEType {
+                    return cont.resume(returning: Self.entry(name: "\(stem).\(ext)", mime: mime, data: data))
+                }
+                guard let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.9), jpeg.count <= Self.maxBytes else {
+                    return cont.resume(returning: nil)
+                }
+                cont.resume(returning: Self.entry(name: "\(stem).jpg", mime: "image/jpeg", data: jpeg))
+            }
         }
     }
 

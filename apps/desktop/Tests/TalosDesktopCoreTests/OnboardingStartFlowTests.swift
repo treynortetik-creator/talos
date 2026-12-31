@@ -22,9 +22,7 @@ struct OnboardingStartFlowTests {
     #expect(f.apply(.agentUp(hasServer: true, thisMacPinned: false)) == [.offerMacConnect])
     #expect(f.step == .thisMac && f.mac == .offer)
     #expect(f.phoneLinkAvailable)
-    // the phone is still not offered
-    #expect(f.apply(.choosePhone).isEmpty)
-    #expect(f.step == .thisMac)
+    #expect(f.apply(.choosePhone).isEmpty && f.step == .thisMac, "the phone is still not offered")
   }
 
   @Test func aSignInRefusalOfTheStartShowsTheClaudeSignInRowNotAFailedStart() {

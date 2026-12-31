@@ -28,7 +28,7 @@ import { Markdown } from '../threads/Markdown.tsx'
 import { seg } from '../threads/MarkdownFileCard.tsx'
 import { MediaStatus } from '../threads/MediaStatus.tsx'
 import { MD_TEXT } from '../threads/markdownViewerText.ts'
-import { mediaUrl, removedAfterDays, useMediaGate, useMediaSrc } from '../threads/media.ts'
+import { AUTO_REHYDRATE_MAX_BYTES, mediaUrl, removedAfterDays, useMediaGate, useMediaSrc } from '../threads/media.ts'
 import { PdfPreview } from '../threads/PdfPreview.tsx'
 import { useLinkableThreads } from '../threads/ThreadMentionText.tsx'
 import { parseDelimited } from '../threads/textFile.ts'
@@ -611,7 +611,8 @@ function Breadcrumbs({ b, path }: { b: FilesBrowser; path: string }) {
 
 /** A PDF, Word, Excel or PowerPoint file from the folder: probed like any attachment (a file the relay dropped comes back from the Mac, or says so with Retry), then `ready` draws it. */
 function GatedFile({ att, ready }: { att: AttachmentRefT; ready: (url: string, att: AttachmentRefT) => ReactNode }) {
-  const { state, relayFull, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
+  const small = att.size <= AUTO_REHYDRATE_MAX_BYTES
+  const { state, relayFull, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id), undefined, small)
   if (state === 'ready') return ready(url, att)
   if (state === 'checking') return <span role="status">Loading {att.name}…</span>
   return (

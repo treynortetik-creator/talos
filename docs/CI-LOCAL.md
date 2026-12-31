@@ -67,9 +67,14 @@ it or raises it, and whoever lands lowers it. A hand-run `--checks-only` only wa
 
 ### Reusing the gate's result
 
-When the gate ran the whole bridge suite on exactly the commit CI tests, on the same Mac, less than a day ago, the CI run does not run it
-again. The job's status and log say `reused the gate's ...`. Every condition is in `reuse_gate_step`
-(`scripts/ci-local/jobs-check.sh`); any doubt runs the step. Off: `CI_REUSE=0`, or `touch ~/.cache/talos-ci/reuse-off`.
+The first push run can use a whole bridge suite passed by the gate on this Mac. That covers schedules, the rest, or either
+local shard, including one taken back from another machine. A remote failure still fails `check`. The job log names each
+step covered. The per-test file marks only the shards covered by the gate as `:gate`.
+
+`reuse_gate_step` checks the commit, tree, user, settings, age and tool versions. The gate keeps both parts' output in
+`~/.cache/talos-ci/gate-results/<tree>/bun-all.log` and its hash in the commit's `bun-all` record. A missing or changed
+log, an older record without that proof, or any uncertainty runs the step. To turn reuse off, set `CI_REUSE=0` or
+create `~/.cache/talos-ci/reuse-off`.
 
 ### The desktop job's kept checkout
 
@@ -95,6 +100,9 @@ under `~/.cache/talos-ci/gate-results/<sha>/`. It then counts for:
 - **the release run**, only when dispatched on main with the number the pass printed (`full_pass`, or `RELEASE_CUT_PASS_NUMBER` for
   `release-cut.sh`): a job with a matching record is not run. Its status reads `passed on ..., not run now: from the full pass at HH:MM`,
   and ends `with warnings (see its log)` when the pass had warnings: such a pass is recorded too.
+  With a well-formed number, the planner keeps required parts of `check` together on the release Mac. A wrong number runs
+  the jobs there. A valid number still requires each job's record and intact log. A verified `check` covers `report-ci/fast`
+  on a release, where fast has only typecheck and lint.
 - **the gate of a push** (`gate.sh --push`, not `--full`), only with the same number, handed in as
   `CI_PASS_NUMBER=<number> scripts/gate.sh --push`; without it, or with another, every suite runs (and the gate says why, if the
   commit has records here). The check record
@@ -121,7 +129,8 @@ The same off switch: `CI_REUSE=0`, or `touch ~/.cache/talos-ci/reuse-off`. A car
 
 ## Inside a run
 
-`pnpm install` and `pnpm build` run once. `check`, `mod` and `image` start together; `desktop` then `mobile` wait for `check`'s quiet group
+CI installs dependencies before checking the records, so it can compare the installed tools. It runs `pnpm build` once if
+any remaining job needs it. `check`, `mod` and `image` start together. `desktop` then `mobile` wait for `check`'s quiet group
 (the contract suite, the bridge's `test/schedules/` files and Chronos's own suite), which runs with nothing else of CI beside it because
 those tests give a real process 3 s to answer. Then the other bridge files, Vitest and the corepack installer tests run side by side. The
 personal-data scan and `pnpm audit` only warn.
@@ -300,8 +309,22 @@ to `CI_DOCKER_CACHE_KEEP` (`20GB`). The Mac jobs never prune: the Mac's Docker i
 
 ## A fast answer: report-ci/fast
 
-A run that tests `check` also posts `report-ci/fast`, about 3 minutes in: typecheck, lint and the unit tests the change can reach. It is
-outside the verdict, and `check` runs all of it again.
+The early report takes typecheck and lint from this run's `check`. A failure of either fails both. If the result is missing,
+fast runs its own checks. The nightly still runs its second compiler pass. Fast also runs the unit tests reached by the
+change since the last green check. With no base, or when a `package.json`, `vite.config.*` or `vitest.config.*` change
+would select every test, it reports typecheck and lint alone. The required suite stays in `check`. Fast has no vote on main.
+
+### Checking the time saved
+
+Look in the workflow output and `~/.cache/talos-ci/logs/<short-sha>-<job>.log`. These estimates overlap.
+
+| Run                                                           | What to look for                                                                                                      | Estimated saving      |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| 1. Main release with a valid pass and a split normally on     | Plan keeps check local. The release check status names the full pass.                                                 | 4–8 min elapsed       |
+| 2. Push changing a package or test config with a green base   | Fast says typecheck and lint only. Check runs Vitest once, locally or as a part.                                      | 90–470 runner seconds |
+| 3. First push after a whole bridge gate with one remote shard | Check names the local `step_bun_shard1` or `step_bun_shard2` as reused. The other shard still reports.                | 40–90 runner seconds  |
+| 7. Run with check and fast                                    | One workspace typecheck and lint in check. Fast cites check. With a verified release pass, both cite the earlier log. | 10–35 runner seconds  |
+| 8. Release with all build users covered                       | Setup shows the frozen install and `no build needed`. A mobile or check job without proof still triggers the build.   | 5–20 s elapsed        |
 
 ## The quick check: `--quick`
 

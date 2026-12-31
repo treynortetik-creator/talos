@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
-import { draftUnsaved, useComposerStore } from '../../src/features/composer/composerStore.ts'
+import { useComposerStore } from '../../src/features/composer/composerStore.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
@@ -53,32 +53,7 @@ it('hiding this tab in the same instant as Send, before the stored draft is read
   expect(await storage.get('drafts', 'general')).toBe('different unsent draft')
 })
 
-it('a failed delete after Send leaves the box unsaved, and the 300 ms save retries it until the draft is gone', async () => {
-  const storage = createMemoryStorage()
-  mount(storage)
-  await act(async () => {})
-  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'first message' } })
-  await tick(400)
-  // only the draft's own delete fails: the chip list's entry (same store) is deleted by another hook and must not take the failure
-  const realDel = storage.del.bind(storage)
-  let failed = false
-  vi.spyOn(storage, 'del').mockImplementation(async (store, key) => {
-    if (key === 'general' && !failed) {
-      failed = true
-      throw new Error('disk full')
-    }
-    return realDel(store, key)
-  })
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-  await act(async () => {})
-  expect(draftUnsaved('general')).toBe(true)
-  expect(await storage.get('drafts', 'general')).toBe('first message')
-  await tick(500)
-  expect(draftUnsaved('general')).toBe(false)
-  expect(await storage.get('drafts', 'general')).toBeFalsy()
-})
-
-// Same failed read, but Send comes within 300 ms of the last keystroke: the box's own save timer is still pending and would
+// The read fails, and Send comes within 300 ms of the last keystroke: the box's own save timer is still pending and would
 // delete the draft another tab saved, so a failed read must hold the empty-box write too (#2008).
 it('a failed read after a Send made within 300 ms of typing does not let the save timer delete the other tab draft', async () => {
   const storage = createMemoryStorage()

@@ -57,12 +57,18 @@ function syncDir(dir: string): void {
   }
 }
 
-/** Writes `data` to a new file and fsyncs it before returning, so a committed row never points at bytes still in the page cache. */
-function writeDurable(path: string, data: Uint8Array): void {
+/** Flush every part before returning, so a committed row never points at bytes still in the page cache. */
+function writeDurable(path: string, parts: Iterable<Uint8Array>): void {
   const fd = openSync(path, 'w')
   try {
-    let off = 0
-    while (off < data.length) off += writeSync(fd, data, off)
+    for (const data of parts) {
+      let off = 0
+      while (off < data.length) {
+        const n = writeSync(fd, data, off, data.length - off)
+        if (!n) throw new Error('short media write')
+        off += n
+      }
+    }
     fsyncSync(fd)
   } finally {
     closeSync(fd)
@@ -164,7 +170,7 @@ export class FileMediaStore implements MediaStore {
     }
     const tmp = `${home}.tmp`
     try {
-      writeDurable(tmp, readFileSync(from))
+      writeDurable(tmp, [readFileSync(from)])
       renameSync(tmp, home)
     } catch (e) {
       rmSync(tmp, { force: true })
@@ -226,7 +232,7 @@ export class FileMediaStore implements MediaStore {
     if (args.appCsp && mime !== 'text/html') throw new Error('an app CSP goes only with an HTML page')
     const sha256 = fileSha256(args.bytes)
     const name = cleanName(args.name)
-    const blob = this.crypto.encrypt(args.bytes, `media:${id}`)
+    const blob = this.crypto.encryptChunks(args.bytes, `media:${id}`)
     const blobName = `${id}.${sha256}.bin`
     const final = join(this.dir, blobName)
     const tmp = `${final}.tmp`
@@ -260,6 +266,7 @@ export class FileMediaStore implements MediaStore {
       if (ours) rmSync(final, { force: true })
       throw e
     }
+    this.clearVideo(id)
     // The row now names the new blob; the old one is only disk space. A failure here is cleaned at the next start.
     if (ours && oldFile !== undefined) {
       try {
@@ -290,20 +297,40 @@ export class FileMediaStore implements MediaStore {
     }).ref
   }
 
+  // One verified video per relay, at most one upload (50 MiB). A seek must still find the same live row and file.
+  private video?: { id: string; stamp: string; bytes: Uint8Array; timer: unknown }
+
+  clearVideo(id?: string): void {
+    if (!this.video || (id !== undefined && this.video.id !== id)) return
+    this.clock.clearTimeout(this.video.timer)
+    this.video = undefined
+  }
+
   read(id: string): { bytes: Uint8Array; row: MediaRow } | null
-  read(id: string, head: boolean): { bytes: Uint8Array | null; row: MediaRow } | null
-  read(id: string, head = false) {
+  read(id: string, head: boolean, range?: boolean): { bytes: Uint8Array | null; row: MediaRow } | null
+  read(id: string, head = false, range = false) {
     const row = this.store.getMediaRow(id)
     if (!row || row.evicted) return null
     try {
       const path = this.blobPath(id, row.blob_name)
       const aad = `media:${id}`
-      if (head) {
-        this.crypto.verifyFile(path, row.size, aad)
-        return { bytes: null, row }
+      if (row.kind === 'video' && (range || (head && this.video?.id === id))) {
+        // A replacement, an in-place edit or a missing file invalidates even a hit on the same content-addressed name.
+        const st = statSync(path, { bigint: true })
+        const stamp = `${path}:${row.sha256}:${row.size}:${st.dev}:${st.ino}:${st.size}:${st.ctimeNs}:${st.mtimeNs}`
+        const hit = this.video?.id === id && this.video.stamp === stamp ? this.video.bytes : null
+        if (head && hit) return { bytes: null, row }
+        if (!head) {
+          this.clearVideo()
+          const bytes = hit ?? this.crypto.decryptFile(path, row.size, aad, false)
+          if (bytes && bytes.length <= 50 * 1024 * 1024)
+            this.video = { id, stamp, bytes, timer: this.clock.setTimeout(() => this.clearVideo(), 30_000) }
+          return { bytes, row }
+        }
       }
-      return { bytes: this.crypto.decrypt(readFileSync(path), aad), row }
+      return { bytes: this.crypto.decryptFile(path, row.size, aad, head), row }
     } catch {
+      this.clearVideo(id)
       return null
     }
   }
@@ -314,6 +341,7 @@ export class FileMediaStore implements MediaStore {
   }
 
   async remove(id: string): Promise<void> {
+    this.clearVideo(id)
     rmSync(this.blobPath(id, mediaBlobName(this.store.db, id)), { force: true })
     this.store.db.prepare('update core_media set evicted = 1 where media_id = ?').run(id)
   }
@@ -333,6 +361,7 @@ export class FileMediaStore implements MediaStore {
   removeFiles(ids: string[]): number {
     let stuck = 0
     for (const id of ids) {
+      this.clearVideo(id)
       try {
         rmSync(this.blobPath(id, mediaBlobName(this.store.db, id)), { force: true })
       } catch {

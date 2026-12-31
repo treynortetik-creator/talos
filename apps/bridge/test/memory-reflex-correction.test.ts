@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { lookupNotes } from '../src/memory/reflex.ts'
+import { lookupNotes, refreshIndex } from '../src/memory/reflex.ts'
 import { memoryIndexFixture } from './memory-index-fixture.ts'
 
 const setup = memoryIndexFixture()
@@ -15,6 +15,7 @@ test('either gap log switch prevents saving a corrected note path', () => {
   const saved = flags.map((key) => process.env[key])
   try {
     for (const key of flags) delete process.env[key]
+    refreshIndex(ctx)
     expect(lookupNotes(ctx, 'Open the Reading List')).toHaveLength(1)
     for (const key of flags) {
       process.env[key] = '1'

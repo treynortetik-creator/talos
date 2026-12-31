@@ -74,6 +74,7 @@ export type FrameContext = {
   forgetSentReads: (threadId: string) => void
   dispatch: (frame: Frame, isCatchup?: boolean) => void
   send: (fields: Record<string, unknown>) => void
+  askWhole: SocketCtx['askWhole']
   isRecord: (v: unknown) => v is Record<string, unknown>
   applyStoredOwnerFrame: (raw: Record<string, unknown>) => void
   noteUnknown: ReturnType<typeof createUnknownNotes>

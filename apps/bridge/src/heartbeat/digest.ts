@@ -35,6 +35,10 @@ export function composeDigest(i: DigestInput): Digest | null {
   const parts: string[] = []
   const listed: StoredItem[] = []
   if (i.failedRun) parts.push(i.failedRun)
+  for (const f of i.failures)
+    parts.push(
+      f.streak >= 3 ? `${f.id} has failed ${f.streak} checks in a row: ${f.error}` : `${f.id} failed: ${f.error}`,
+    )
   if (i.needYou.length) {
     const shown = i.needYou.slice(0, ACT_LINES_MAX)
     parts.push(['Needs you:', ...shown.map((t) => `- ${t.title}`)].join('\n'))
@@ -60,12 +64,8 @@ export function composeDigest(i: DigestInput): Digest | null {
     parts.push(
       `${n} work ${n === 1 ? 'item' : 'items'} from ${source} ${n === 1 ? 'was' : 'were'} not shown: work content is turned off for Heartbeat.`,
     )
-  for (const f of i.failures)
-    parts.push(
-      f.streak >= 3 ? `${f.id} has failed ${f.streak} checks in a row: ${f.error}` : `${f.id} failed: ${f.error}`,
-    )
   parts.push(...i.notes)
   if (!parts.length) return null
   const text = parts.join('\n').slice(0, 3900)
-  return { text, silent: !i.needYou.length && !i.failedRun, listed }
+  return { text, silent: !i.needYou.length && !i.failedRun && !i.failures.length, listed }
 }

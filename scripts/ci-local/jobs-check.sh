@@ -109,14 +109,15 @@ BUN_RUNNER=apps/bridge/scripts/test-parallel.ts SLOW_PREFIX=test/schedules/
 #     above it; whole (first line, "end" last, every key once)
 #   - the same commit, the same tree (read from git here, not from the record), checked out here, the same step and the same command
 #   - on this machine, as this user, not older than CI_REUSE_MAX_AGE (a day) and not from the future
-#   - a time factor (the tests' budgets) no higher than this run's, the same heavy slots, bun, and every knob that changes what a test does: TALOS_*, BUN_*,
+#   - the same tools the gate recorded, its whole suite log intact, a time factor (the tests' budgets) no higher than
+#     this run's, the same heavy slots, bun, and every knob that changes what a test does: TALOS_*, BUN_*,
 #     NODE_OPTIONS, TZ and the hostile flags, as hashes, equal both ways except this run's and the gate's own bookkeeping
 #   - the same CI: the gate runs this suite with CI=true (env CI=true in gate.sh), as the runner does, because under it bun refuses a
 #     committed .only and a missing snapshot, which a plain local run passes and no lint catches; a run whose CI differs does not reuse
 #   - the record and its folder were made before this run began (ctime, which no one can backdate: the commit's own install and build
 #     scripts, run by this user after it began, cannot make one), and nothing else wrote them since
 # Not compared, because the tests are meant to be hermetic against them: the rest of the environment (PATH, TMPDIR, the Claude session
-# variables of a builder's shell) and the tools' versions but bun's. The checks themselves are record.sh's (reuse_check).
+# variables of a builder's shell). The checks themselves are record.sh's (reuse_check).
 . "$(dirname "${BASH_SOURCE[0]}")/record.sh"
 GATE_BUN_ALL='bun run scripts/test-parallel.ts' # the command gate.sh ran for its bun-all step
 reuse_off_why() { # why this run never reuses, or nothing
@@ -126,6 +127,7 @@ reuse_off_why() { # why this run never reuses, or nothing
   elif [ -n "${CI_NIGHTLY:-}" ]; then echo "the nightly never reuses"
   elif [ "$FULL" != 0 ]; then echo "a --full run (every dispatch, and the nightly) asks for every test"
   elif [ "${CI_STATUS_PREFIX:-local-ci}" != local-ci ]; then echo "this is not a local-ci run (${CI_STATUS_PREFIX})"
+  elif fp_red; then echo "a job of this commit failed here before"
   elif [ "${REUSE_FIRST_RUN:-0}" != 1 ]; then echo "this commit ran here before, and a rerun tests everything again"
   fi
 }
@@ -136,6 +138,15 @@ reuse_gate_step() { # reuse_gate_step <gate step> <the command the gate ran> <th
   [ "${#SHA}" = 40 ] || { reuse_no "$id" "$what" "no commit sha"; return 1; }
   REUSE_REC="$CACHE/gate-results/$SHA/$id"
   reuse_check "$id" "$cmd" "$what" || return 1
+  local k version
+  [ -n "${RUN_BUN:-}" ] && [ "$RUN_BUN" != none ] || { reuse_no "$id" "$what" "no bun version"; return 1; }
+  for k in node pnpm vitest swift python3 tmux os; do
+    version="$(fp_tool "$k")"
+    [ -n "$version" ] && [ "$version" != none ] && [ "$(reuse_val "tool.$k")" = "$version" ] ||
+      { reuse_no "$id" "$what" "different or unknown $k"; return 1; }
+  done
+  [ "$(reuse_val log)" = "$CACHE/gate-results/$(reuse_val tree)/$id.log" ] && fp_log_ok ||
+    { reuse_no "$id" "$what" "the suite log is missing or changed"; return 1; }
   gate="$(reuse_val gate)"
   case "$gate" in '' | *[!0-9A-Za-z-]*) reuse_no "$id" "$what" "the record names no gate"; return 1 ;; esac
   stamp="$(perl -e '@t = gmtime($ARGV[0]); printf "%04d-%02d-%02dT%02d:%02d:%02dZ", $t[5] + 1900, $t[4] + 1, @t[3, 2, 1, 0]' "$((10#$REUSE_AT))")"
@@ -153,6 +164,7 @@ reuse_prepare() { # once per run, before its jobs: the gate's results older than
 reuse_report() { # reuse_report <job>: a line of the run's output for each step the job took from the gate; REUSE_SAYS is the words for its status
   local f="$RESULTS/$1.reused"
   REUSE_SAYS=""
+  [ "$1" != fast ] || [ ! -f "$RESULTS/fast.limited" ] || REUSE_SAYS=", typecheck and lint only"
   [ "$1" != check ] || [ ! -e "$RESULTS/chronos.unchanged" ] || REUSE_SAYS=", Chronos not run: no input changed since ${CHRONOS_BASE:0:7}"
   [ -s "$f" ] || return 0
   REUSE_SAYS="$REUSE_SAYS, reused the gate's $(cut -f1 "$f" | sort -u | tr '\n' ' ' | sed 's/ $//; s/ /, /g') ($(cut -f2 "$f" | sort -u | sed 's/^step_bun_//' | tr '\n' '+' | sed 's/+$//'); gate $(head -1 "$f" | cut -f3))"
@@ -164,8 +176,8 @@ reuse_timings() { # the reused=<job>:<gate step>[+<gate step>],... column of tim
     [ -s "$f" ] || continue
     out="${out:+$out,}$(basename "$f" .reused):$(cut -f1 "$f" | sort -u | tr '\n' '+' | sed 's/+$//')"
   done
-  for f in "$RESULTS"/*.fullpass; do
-    [ ! -s "$f" ] || out="${out:+$out,}$(basename "$f" .fullpass):full-pass"
+  for f in $FP_REUSED; do
+    ! fp_reused "$f" || out="${out:+$out,}$f:full-pass"
   done
   [ ! -e "$RESULTS/chronos.unchanged" ] || out="${out:+$out,}check:chronos-unchanged"
   echo "reused=${out:--}"
@@ -417,25 +429,40 @@ job_vitest() {
   job_tmp vitest &&
   CI_VITEST_WORKERS="" CI_WORKERS="${CI_PART_WORKERS:-$CI_WORKERS}" run "$log" step_vitest # a part machine keeps its own count
 }
-# report-ci/fast: typecheck, lint and the unit tests (every Vitest project but scripts/, the CI and install suites) that the change
-# since check's last pass can reach (vitest --changed, by imports; a change to package.json or the Vitest config reruns all of
-# them), so a push gets an answer in about 3 minutes while the five jobs run. With no such pass (a rerun, --full, none in reach)
-# it runs typecheck and lint only: every unit test took 470 s on 2 workers at nice 15 on a loaded Mac, a second copy of check's. It is not one of the five (the verdict ignores report-ci/*) and adds
-# nothing to them: check runs all of it again. It costs the run little: it takes no mutex and no slot of its own (it never
-# waits for the suites, and never holds them up), every step runs at nice 15 so the run's own jobs come first for the CPU, and
-# Vitest gets CI_FAST_WORKERS workers (2). The install and build are the run's one setup.
+# Vitest's --changed compares base...HEAD. Its forceRerunTriggers select every test in all six projects, already in check.
+# Read whole paths and the whole diff (pipefail): on a git error keep --changed. Never trim the standalone quick job.
+fast_runs_all() {
+  [[ "$FAST_BASE" =~ ^[0-9a-f]{40}$ ]] || return 1
+  git diff --name-only -z "$FAST_BASE...HEAD" -- | perl -0ne '
+    chomp; $all = 1 if m{(?:^|/)(?:package\.json|(?:vitest|vite)\.config\.[^/]*)\z};
+    END { exit !$all }'
+}
+# report-ci/fast shares check's two workspace steps. If check never got that far (or another machine already answered
+# it), run whatever fast still needs. An actual failure of a shared step fails both jobs, without a second try.
 job_fast() {
-  local log="$1"
-  setup_ok "$log" &&
-  job_tmp fast &&
-  run "$log" nice -n 15 pnpm typecheck &&
-  run "$log" nice -n 15 pnpm lint || return 1
-  # Without check's last pass (a rerun, --full, none in reach) the unit tests would be a second full copy of check's own, beside
-  # its suites: typecheck and lint only. With it, no retry, as in check (step_vitest).
-  if [ -z "$FAST_BASE" ]; then echo "no pass of check to compare with: typecheck and lint only" >> "$log"; return 0; fi
-  run "$log" nice -n 15 pnpm exec vitest run --project protocol --project testkit --project integrations --project relay \
-    --project web --project mobile --maxWorkers="${CI_FAST_WORKERS:-2}" --changed "$FAST_BASE" \
-    --retry=0 --reporter=default --reporter="$ROOT/scripts/ci-flake-vitest.ts"
+  local log="$1" pre=""
+  setup_ok "$log" && job_tmp fast || return 1
+  if wants check; then
+    wait_for_job check check.pre
+    pre="$(cat "$RESULTS/check.pre" 2>/dev/null)" || pre=""
+  fi
+  case "$pre" in
+    passed) echo "typecheck and lint passed in check" >> "$log" ;;
+    typecheck | lint) echo "$pre failed in check, see the check log" >> "$log"; return 1 ;;
+    typecheck:mod) run "$log" nice -n 15 pnpm lint || return 1 ;; # check stopped between typecheck and lint
+    *) run "$log" nice -n 15 pnpm typecheck && run "$log" nice -n 15 pnpm lint || return 1 ;;
+  esac
+  if [ -z "$FAST_BASE" ]; then
+    echo "no pass of check to compare with: typecheck and lint only" >> "$log"
+  elif [ "$pre" = passed ] && fast_runs_all; then
+    echo "typecheck and lint only, check runs the whole unit suite" >> "$log"
+  else
+    run "$log" nice -n 15 pnpm exec vitest run --project protocol --project testkit --project integrations --project relay \
+      --project web --project mobile --maxWorkers="${CI_FAST_WORKERS:-2}" --changed "$FAST_BASE" \
+      --retry=0 --reporter=default --reporter="$ROOT/scripts/ci-flake-vitest.ts"
+    return
+  fi
+  : > "$RESULTS/fast.limited"
 }
 
 # local-ci/quick (nightly-ci/quick under the nightly): `ci-local.sh --quick`, what a push gets in place of the five jobs when the
@@ -469,6 +496,9 @@ job_check() {
   for s in $CHECK_PRE; do
     if [ -n "$bad" ]; then not_run "$log" "pnpm $bad failed" "$s"; continue; fi
     run "$log" pnpm "$s" || { rc=1; bad="$s"; }
+    if [ "$s" = lint ] || [ "$bad" = typecheck ] || [ "$bad" = typecheck:mod ]; then
+      printf '%s\n' "${bad:-passed}" > "$RESULTS/check.pre.tmp" && mv -f "$RESULTS/check.pre.tmp" "$RESULTS/check.pre"
+    fi
   done
   local pre_ok=0
   [ "$rc" != 0 ] || pre_ok=1
@@ -491,9 +521,12 @@ job_check() {
   if [ -f "$RESULTS/parts-wanted" ]; then
     elsewhere="$(while read -r p m; do grep -qx "$p" "$RESULTS/parts-taken" 2>/dev/null || printf '%s:%s ' "$p" "$m"; done < "$RESULTS/parts-wanted")"
   fi
-  # the bridge suite reused from the gate (reuse_gate_step) ran no test here: its per-test file says so, as for a part elsewhere
-  if [ -s "$(reuse_file)" ] && cut -f1 "$(reuse_file)" | grep -qx bun-all; then
-    for _p in bridge-shard-1 bridge-shard-2; do case " $elsewhere" in *" $_p:"*) ;; *) elsewhere="$elsewhere $_p:gate" ;; esac; done
+  # Credit only the piles actually taken from the gate. Schedules alone say nothing about where either pile ran.
+  local n
+  if [ -s "$(reuse_file)" ]; then
+    for n in 1 2; do
+      if cut -f2 "$(reuse_file)" | grep -Ex "step_bun_(rest|shard$n)" >/dev/null; then elsewhere="$elsewhere bridge-shard-$n:gate"; fi
+    done
   fi
   # shellcheck disable=SC2086 # <part>:<machine> words, one argument each
   check_tests_file "$log" $elsewhere
@@ -627,8 +660,8 @@ parts_here() { # parts_here <log> <part...>: those parts side by side, here
   for p in "$@"; do case "$p" in bridge-shard-1) s1=1 ;; bridge-shard-2) s2=1 ;; vitest) steps+=(step_vitest) ;; esac; done
   # both halves, or a commit whose runner cannot split: the whole rest, as today
   if [ "$s1$s2" = 11 ] || { [ "$s1$s2" != 00 ] && ! grep -q -- '--shard' "$BUN_RUNNER" 2>/dev/null; }; then steps+=(step_bun_rest)
-  elif [ "$s1" = 1 ]; then steps+=(step_bun_shard1)
-  elif [ "$s2" = 1 ]; then steps+=(step_bun_shard2); fi
+  elif [ "$s1" = 1 ]; then reuse_gate_step bun-all "$GATE_BUN_ALL" step_bun_shard1 >> "$log" || steps+=(step_bun_shard1)
+  elif [ "$s2" = 1 ]; then reuse_gate_step bun-all "$GATE_BUN_ALL" step_bun_shard2 >> "$log" || steps+=(step_bun_shard2); fi
   [ ${#steps[@]} -gt 0 ] || return 0
   together "$log" "${steps[@]}"
 }

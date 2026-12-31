@@ -4,8 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 async function open(url: string, answer: () => Response | Promise<Response>) {
   window.history.pushState({}, '', url)
-  const fetchSpy = vi.fn(async () => answer())
-  vi.stubGlobal('fetch', fetchSpy)
+  vi.stubGlobal('fetch', async () => answer())
   const { App } = await import('../../src/App.tsx')
   const { createFakeClient } = await import('../../src/lib/fakeClient.ts')
   const { createMemoryStorage } = await import('../../src/lib/storage.ts')
@@ -41,7 +40,6 @@ describe('/open/<ref>', () => {
 
   it('rejects a thread id that escapes the app route', async () => {
     await open('/open/r_AAAAAAAAAAAAAAAA', () => Response.json({ thread_id: '../../evil' }))
-    await waitFor(() => expect(window.location.pathname).not.toMatch(/^\/open/))
-    expect(window.location.pathname).not.toMatch(/evil|undefined/)
+    await waitFor(() => expect(window.location.pathname).toBe('/threads'))
   })
 })

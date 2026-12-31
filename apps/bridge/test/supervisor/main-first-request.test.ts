@@ -44,7 +44,7 @@ async function world() {
     start: (text, uuid) => started.push({ text, uuid }) > 0,
     pointer: () => pointers++,
   })
-  first.begin(true, false)
+  first.begin(true)
   const open = async () => {
     expect(first.open()).toBe(true)
     while (first.asking) await new Promise<void>((r) => setImmediate(r))

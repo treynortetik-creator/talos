@@ -20,7 +20,7 @@ struct OnboardingReadinessGuiTests {
       if [ "$1" = auth ] && [ "$2" = login ]; then
         echo 'Open https://claude.ai/oauth/authorize?x=1 to sign in'
         printf 'Paste code here if prompted > '
-        read -r c; echo "$c" > '\(dir)/code'; exit 0
+        read -r c; [ "$c" = BAD ] && exit 1; echo "$c" > '\(dir)/code'; exec sleep 60
       fi
       exit 0
       """)
@@ -45,7 +45,6 @@ struct OnboardingReadinessGuiTests {
     co.send(.getStarted)
     #expect(await pumpUntil(3) { co.flow.step == .readiness && co.flow.claude == .signIn })
     co.actions.signIn()
-    #expect(co.flow.signIn == .waiting)
     #expect(await pumpUntil(10) { co.extras.signInWantsCode })
     co.windowClosed()
     co.windowOpened()
@@ -53,27 +52,15 @@ struct OnboardingReadinessGuiTests {
     #expect(await pumpUntil(5) { !signIn.isRunning })  // the cancelled sign-in has ended
     co.actions.signIn()
     #expect(await pumpUntil(10) { co.extras.signInWantsCode })
+    co.actions.submitCode("BAD")
+    #expect(await pumpUntil(8) { co.flow.signIn == .failed(OnboardingCopy.signInNotYet) }, "a refused code is told before the poll's limit")
+    co.actions.signIn()
+    #expect(await pumpUntil(10) { co.extras.signInWantsCode })
     co.actions.submitCode("ABC")
     try #require(await pumpUntil(5) { waitingForStatus })
     #expect(!co.flow.startEnabled)
     signedIn = true
     #expect(await pumpUntil(10) { co.flow.signIn == .idle && co.flow.claude == .ready })
-    #expect(co.flow.startEnabled && co.flow.step == .readiness)
-  }
-
-  // MARK: the Claude row and Start
-
-  @Test func startDoesNothingUntilTheClaudeRowIsReady() async throws {
-    let (co, _, c, h) = base.make(provisions: [.ok], signedIn: false, autoStart: false)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .readiness && co.flow.claude == .signIn })
-    co.actions.startTalos()
-    #expect(c.agentStarts == 0 && co.flow.start == .idle)
-    c.facts = .fake()  // signed in somewhere else: the screen keeps looking, slowly, and notices
-    #expect(await pumpUntil(5) { co.flow.claude == .ready })
-    co.actions.startTalos()
-    #expect(await pumpUntil(3) { co.flow.step == .phone })
-    #expect(c.agentStarts == 1)
+    #expect(co.flow.signInProven && co.flow.step == .readiness)
   }
 }

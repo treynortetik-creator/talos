@@ -33,7 +33,7 @@ import { armDue, newDueState, onDue } from './due-timer.ts'
 import { InstanceRegistry } from './instances.ts'
 import { JobMemory } from './job-memory.ts'
 import { newBackgroundMemoryState } from './job-memory-background.ts'
-import { proposerKey, pruneScheduleKv, startedKey } from './kv-prune.ts'
+import { cardZoneKey, proposerKey, pruneScheduleKv, startedKey } from './kv-prune.ts'
 import { beforeRead, edgeAfter, type LastRead, lookAtJobs, onlyBeat, programMark } from './refresh-when.ts'
 import { askRunNow, onRunCardResolved, recoverRunCards } from './run-card.ts'
 import { noteSleep } from './run-sleep.ts'
@@ -146,6 +146,8 @@ type Problem = { code: 'adapter_timeout' | 'registry_unreadable' }
 export class ScheduleService {
   readonly sidecar: Sidecar
   readonly jobMemory: JobMemory
+  /** Results told in the chat in this run of the bridge: their marks may not have reached a full disk (service-snapshot.ts). */
+  readonly toldResults = new Set<string>()
   readonly bgMemory = newBackgroundMemoryState()
   readonly instances: InstanceRegistry
   /** The supervisor's workers.json, read again only when the file changes. */
@@ -808,6 +810,7 @@ export class ScheduleService {
   forgetCard(cardId: string) {
     try {
       this.ctx.store.kvDelete(proposerKey(cardId))
+      this.ctx.store.kvDelete(cardZoneKey(cardId))
     } catch (e) {
       this.log('schedule card row not removed', { card: cardId, error: (e as Error).message })
     }

@@ -145,7 +145,8 @@ export class MainRuntime {
     this.gaveUp = false
     if (this.appPane) this.appPane.gaveUp = undefined
   }
-  /** A Mac: the SDK ended for good and Main is still on this side. A signed-out start is not a give-up: it waits on a fresh token. */
+  /** A Mac: the SDK ended for good and Main is still on this side. A signed-out start is not a give-up: it waits on a fresh token. Nor is one
+   *  that could not read the account (offline, say): the pane would do no better, and the owner's next message tries again. */
   private sdkGaveUp() {
     const s = this.sdk.status()
     return (
@@ -154,6 +155,7 @@ export class MainRuntime {
       s.phase === 'stopped' &&
       !!s.stopReason &&
       FALLBACK_REASONS.has(s.stopReason) &&
+      !s.accountUnread &&
       !this.sdk.signedOut()
     )
   }
@@ -581,7 +583,7 @@ export class MainRuntime {
     // only the SDK host: its bridge stays connected after a stop and carries the beat; the app's stand-in has no bridge up
     if (this.active !== this.sdk) return
     const s = this.active.status()
-    if (s.phase !== 'stopped' || (s.stopReason !== 'user' && !this.sdkGaveUp())) return
+    if (s.phase !== 'stopped' || (s.stopReason !== 'user' && !s.accountUnread && !this.sdkGaveUp())) return
     if (this.d.wallMs() - this.stoppedSaidAt >= STOPPED_SAY_MS) this.sayStatus()
   }
   private sayStatus() {

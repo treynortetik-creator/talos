@@ -15,45 +15,6 @@ const ttsOk = {
   TALOS_APP_TTS_EXT: 'mp3',
 }
 
-async function delivered(body: string) {
-  const f = await h.relay.expectFrame('reply', (r) => r.message.text === body, { direction: 'from_bridge' })
-  return f.message
-}
-
-describe('reply with voice_text', () => {
-  const tenFiles = () => {
-    const dir = tempHome('talos-ten-files-')
-    return Array.from({ length: 10 }, (_, i) => {
-      const p = join(dir, `f${i}.txt`)
-      writeFileSync(p, `file ${i}`)
-      return p
-    })
-  }
-
-  test('ten files plus voice_text: text and files arrive, and the audio follows as its own message', async () => {
-    h = await startHarness({ env: ttsOk })
-    const res = await h.bridge.callTool('reply', {
-      thread_id: 'general',
-      text: 'full text',
-      voice_text: 'short spoken',
-      files: tenFiles(),
-    })
-    expect(res.isError).toBeFalsy()
-    const m = await delivered('full text')
-    expect(m.attachments).toHaveLength(10)
-    expect(m.attachments.some((a) => a.role === 'voice_reply')).toBe(false)
-    const follow = await h.relay.expectFrame(
-      'reply',
-      (r) => r.message.attachments.some((a) => a.role === 'voice_reply'),
-      {
-        direction: 'from_bridge',
-      },
-    )
-    expect(follow.message.reply_to).toBe(m.id)
-    expect(follow.message.attachments).toHaveLength(1)
-  })
-})
-
 // A TTS command that hangs must not hold the text: the text goes out alone and the audio follows as one message.
 describe('reply with voice_text and a slow TTS command', () => {
   /** A synthesis the test finishes by hand, one call at a time. */
@@ -116,5 +77,22 @@ describe('reply with voice_text and a slow TTS command', () => {
     g.finish(g.audio())
     await waitFor(() => voiceFrames().length === 1, 5000, 'the audio follow-up')
     expect(unanswered()).toEqual([idB])
+  })
+
+  test('a voice_text that fails at once is named in the same answer, which hands-free.py reads; the next one follows, also on a full disk', async () => {
+    const g = gated()
+    await start(g)
+    const p = call()
+    await waitFor(() => g.started() === 1, 5000, 'the synthesis to start')
+    g.finish({ ok: false, reason: 'no such voice' })
+    expect((await p).content[0]?.text).toContain('voice_text made no audio: no such voice')
+    h.bridge.ctx.store.addMessage = () => {
+      throw Object.assign(new Error('disk is full'), { code: 'SQLITE_FULL' })
+    }
+    const next = call()
+    await waitFor(() => g.started() === 1, 5000, 'the synthesis to start')
+    g.finish(g.audio())
+    expect((await next).isError).toBeFalsy()
+    await waitFor(() => voiceFrames().length === 1, 5000, 'the audio follow-up')
   })
 })

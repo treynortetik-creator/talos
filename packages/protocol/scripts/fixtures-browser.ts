@@ -19,6 +19,7 @@ export function browserFixtures({
     text: 'The first two sections are done, and the third is',
     state: 'writing',
   }
+  unsigned['reply.open'] = { ...env('reply.open', 247), threads: ['general'], whole: false }
   const signed: Record<string, Frame> = {}
   // the sealed password or key of a private card (secret-card.ts): a fixed made-up seal, not a real one
   const secretRequest = ulid(259)

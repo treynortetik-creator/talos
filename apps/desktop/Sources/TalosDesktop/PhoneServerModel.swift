@@ -262,7 +262,7 @@ final class PhoneServerModel: ObservableObject {
       if at == nil { pair = .starting }
     case (.pairWords(let w), .scan(let l)) where w.count == 4, (.pairWords(let w), .confirm(let l, _)) where w.count == 4:
       pair = .confirm(link: l, words: w)
-    case (.pairConnected, .connecting), (.pairSignedInAgain, _):
+    case (.pairConnected, .connecting), (.pairConnected, .failed(OnboardingCopy.pairNotYet)), (.pairSignedInAgain, _):
       for k in [Self.hostKey, Self.addressKey] { defaults.removeObject(forKey: k) }
       stage = .done
     case (.pairFailed(let m), _): pair = .failed(m)

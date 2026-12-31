@@ -15,11 +15,10 @@ import Testing
   }
 
   @Test func signInPollEndsOnlyOnTrueOrTimeout() {
-    #expect(SignInPoll.verdict(signedIn: true, waited: 1) == .signedIn)
-    #expect(SignInPoll.verdict(signedIn: false, waited: 1) == .keepWaiting)
-    #expect(SignInPoll.verdict(signedIn: nil, waited: 1) == .keepWaiting, "null is unknown, never signed in")
-    #expect(SignInPoll.verdict(signedIn: nil, waited: SignInPoll.limit) == .timedOut)
-    #expect(SignInPoll.verdict(signedIn: false, waited: SignInPoll.limit + 1) == .timedOut)
+    for unsure in [false, nil] {
+      #expect(SignInPoll.verdict(signedIn: unsure, waited: 1) == .keepWaiting, "null is unknown, never signed in")
+      #expect(SignInPoll.verdict(signedIn: unsure, waited: SignInPoll.limit) == .timedOut)
+    }
     #expect(SignInPoll.verdict(signedIn: true, waited: SignInPoll.limit + 1) == .signedIn, "a last-moment yes still counts")
   }
 }

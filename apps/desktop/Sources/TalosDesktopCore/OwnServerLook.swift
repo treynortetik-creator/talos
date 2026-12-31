@@ -1,6 +1,6 @@
 import Foundation
 
-/// The look at the server inside this app, every `OwnServerCare.look` seconds. It asks over one connection as long as each answer is good:
+/// The look at the server inside this app. It asks over one connection as long as each answer is good:
 /// a server that ends closes it, so the next look is a new connection, as after every look that was not good. The certificate is judged
 /// (`OwnServerPin`) when a connection is made; so what it is judged by, and the address, are read for each look, and a change begins anew.
 @MainActor

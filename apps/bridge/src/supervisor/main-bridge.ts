@@ -7,7 +7,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { bridgeIdentity } from '../bridge-identity.ts'
-import { FIRST_REQUEST_META, MAIN_SESSION_META } from '../call-note.ts'
+import { FIRST_REQUEST_META, MAIN_CHANGED_METHOD, MAIN_SESSION_META } from '../call-note.ts'
 import { paths } from '../config.ts'
 import { processStartTime, sameStart } from '../proc-identity.ts'
 import { REPO_DIR, resolveVersion } from '../version.ts'
@@ -146,6 +146,20 @@ export class MainBridge {
     })
     const [block] = Array.isArray(r.content) ? r.content : []
     return r.isError !== true && block?.type === 'text' && typeof block.text === 'string' ? block.text : ''
+  }
+
+  private telling = false
+  /**
+   * Main's turn began or ended (`run/main-sdk-live` says which): the bridge looks now, not at its next pass. Told once the step at hand is
+   * over, so an end that starts the next turn at once is not shown as a rest. Told to nobody, the pass still finds it.
+   */
+  mainChanged() {
+    if (this.telling) return
+    this.telling = true
+    setImmediate(() => {
+      this.telling = false
+      if (this.up) void this.live?.client.notification({ method: MAIN_CHANGED_METHOD } as never).catch(() => {})
+    })
   }
 
   endSession() {

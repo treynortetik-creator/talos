@@ -18,7 +18,7 @@ Two tools, one decision: **do you know the exact word, or only the idea?**
 
 `recall.py` always tells you what ran: `(semantic: live)`, or `NOT INSTALLED`, `NO INDEX`, `INDEX STALE`,
 `UNAVAILABLE`. Anything but `live` means the answer is keyword-only: a note that says the same thing in other
-words will be missed. Say so if it matters. A new agent has semantic search; an older one gets it with `bash scripts/memory/setup.sh`.
+words will be missed. Say so if it matters. To set it up: `bash scripts/memory/setup.sh`.
 
 ## Read the date and the confidence
 
@@ -36,8 +36,8 @@ If nothing comes back, the output ends with a verdict. Believe it:
 - `INDEX STALE` means recent notes are not searchable semantically yet. Refresh it (command printed), or
   fall back to `wiki-search.sh`, which reads the files directly.
 - `NO RESULTS -- search verified working` means the control term was found, so the search works and nothing
-  matched this phrasing. Try two or three other phrasings, then check `wiki/_index.md`, before telling the user
-  it is not recorded.
+  matched this phrasing. Try two or three other phrasings, then `wiki/_index.md`, then the chat (`search_messages`,
+  `from: "owner"`, one or two telling words), before you say it is not recorded.
 - `NO USABLE WORD` means the query held only one-letter or common words, so there was nothing to look up. This
   is **not** evidence that nothing is recorded. Search again with a name or a more specific word.
 
@@ -52,7 +52,7 @@ opens the same SQLite index; a handful at once costs memory and lock contention 
 3. Sub-agents work from the paste. They do not search.
 
 Searches that do start together take turns on `.index/recall.lock` (up to 20 s, then they run anyway with a note on
-stderr), so a stray parallel run is slow, not broken; batching is still the cheaper way.
+stderr): slow, not broken.
 
 The index has exactly one writer (`scripts/memory/mem_index.py`, one at a time, guarded by a lock). Readers wait
 briefly on a lock instead of failing.
@@ -60,9 +60,9 @@ briefly on a lock instead of failing.
 ## What is and is not indexed
 
 `wiki/`, `memory/` and `.learnings/`, minus the shipped `wiki/examples/`, the changelog, the graduation log,
-the agent log and `memory/briefs/`. Anything under a `personal/` folder is **never** indexed. A note you just
-wrote is in the lexical results immediately; it enters the semantic index at the next refresh (session
-start, the `talos-memory-index` job, the morning brief or the weekly wiki check).
+the agent log and `memory/briefs/`. Anything under a `personal/` folder is **never** indexed. A new or
+changed note is in the lexical results at once. A search that meets one says so, names the newest (open them) and,
+outside scheduled runs, starts the index refresh.
 
 ## After finding something
 

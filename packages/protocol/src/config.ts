@@ -176,6 +176,8 @@ export const AgentConfig = z.object({
     .union([z.enum(STOCK_THEME_IDS), CustomTheme])
     .optional()
     .catch(undefined),
+  /** Let fleet leads follow the same runtime choices as other sessions. Local opt-in only. */
+  sdk_fleet_leads: z.boolean().optional().catch(undefined),
   /** The default runtime for dedicated threads on computers without the Mac app. */
   sdk_default: z.boolean().optional().catch(undefined),
   /**

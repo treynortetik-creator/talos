@@ -25,6 +25,7 @@ const BUTTON =
 
 export function HtmlFrameCard({
   action,
+  drag,
   name,
   frameSrc,
   newTabHref,
@@ -36,6 +37,7 @@ export function HtmlFrameCard({
   className,
 }: {
   action?: React.ReactNode
+  drag?: React.HTMLAttributes<HTMLSpanElement> | undefined
   name: string
   /** The sandboxed page the preview and the full-screen overlay load. */
   frameSrc: string
@@ -63,7 +65,9 @@ export function HtmlFrameCard({
   return (
     <figure className={cn('m-0 overflow-hidden rounded-card border border-line', className)}>
       <figcaption className="flex items-center justify-between gap-2 border-b border-line bg-surface-2 py-1 pl-3 pr-1 font-mono text-xs text-text-2">
-        <span className="min-w-0 truncate">{name}</span>
+        <span className="min-w-0 truncate" {...(ready && drag)}>
+          {name}
+        </span>
         <div className="flex shrink-0 flex-wrap items-center justify-end">
           {ready && (
             <>
@@ -108,20 +112,27 @@ export function HtmlFrameCard({
       </figcaption>
       {/* Opaque origin: no cookies, no same-origin access (5.4). The attributes are fixed in SandboxedFrame. */}
       {ready ? (
-        <SandboxedFrame title={name} src={frameSrc} loading="lazy" openLinks className="block h-80 w-full bg-surface" />
+        <div className="h-80">
+          <FrameOverlay
+            active={open}
+            action={action}
+            title={name}
+            onClose={close}
+            link={newTabHref}
+            includePage={published}
+          >
+            <SandboxedFrame
+              title={open ? `${name} (full screen)` : name}
+              src={frameSrc}
+              loading="lazy"
+              tabIndex={open && published ? 0 : undefined}
+              openLinks
+              className={cn('block w-full bg-surface', open ? 'min-h-0 flex-1' : 'h-80')}
+            />
+          </FrameOverlay>
+        </div>
       ) : (
         placeholder
-      )}
-      {open && ready && (
-        <FrameOverlay action={action} title={name} onClose={close} link={newTabHref} includePage={published}>
-          <SandboxedFrame
-            title={`${name} (full screen)`}
-            src={frameSrc}
-            tabIndex={published ? 0 : undefined}
-            openLinks
-            className="block min-h-0 w-full flex-1 bg-surface"
-          />
-        </FrameOverlay>
       )}
     </figure>
   )

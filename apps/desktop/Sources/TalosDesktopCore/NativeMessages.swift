@@ -56,6 +56,8 @@ public enum WebToNative: Equatable, Sendable {
   /// The page's pairing screen ended without a connection and the owner pressed Start again (`new_pair_code`): this window gets a fresh
   /// code. It carries nothing: no code, no device, no name.
   case newPairCode
+  /// The person's answer to the chat's question about the phone (`phone_question`).
+  case phoneQuestion(connect: Bool)
   /// The page asks for every page row of the This Mac group (`mac_settings_get`).
   case macSettingsGet
   /// Open the empty Join sheet from the server notice.
@@ -164,6 +166,9 @@ public enum WebToNative: Equatable, Sendable {
       return only([]) ? .terminalLeave : nil
     case "new_pair_code":
       return only([]) ? .newPairCode : nil
+    case "phone_question":
+      guard only(["connect"]), let connect = JSONValue.bool(o["connect"]) else { return nil }
+      return .phoneQuestion(connect: connect)
     case "pick_folder":
       guard allowed(required: ["req"], optional: ["start"]), let req = o["req"] as? String, CompanionReq.isValid(req) else { return nil }
       var start: String?
@@ -289,7 +294,7 @@ public enum NativeToWeb: Equatable, Sendable {
   case macSettingsResult(req: String, reason: MacSettingReason?)
   /// Whether the person's own Stop keeps the agent of this Mac off (`mac_agent_now`), and how high "My agent now" wants to be in the page;
   /// nil: not drawn yet. `network`: only for a page that lists `MacSettingsGate.networkFeature`.
-  case macAgentNow(stopped: Bool, height: Int?, network: NetworkAsk? = nil, offersAnotherServer: Bool = false)
+  case macAgentNow(stopped: Bool, height: Int?, network: NetworkAsk? = nil, offersAnotherServer: Bool = false, asksAboutPhone: Bool = false)
 
   public var object: [String: Any] {
     switch self {
@@ -298,11 +303,12 @@ public enum NativeToWeb: Equatable, Sendable {
       var o: [String: Any] = ["type": "mac_settings_result", "req": r, "ok": reason == nil]
       if let reason { o["reason"] = reason.rawValue }
       return o
-    case .macAgentNow(let stopped, let height, let network, let offersAnotherServer):
+    case .macAgentNow(let stopped, let height, let network, let offersAnotherServer, let asksAboutPhone):
       var o: [String: Any] = ["type": "mac_agent_now", "stopped": stopped]
       if let height { o["height"] = height }
       if let network { o["network"] = ["reason": network.reason, "ask": network.ask] }
       if offersAnotherServer { o["offers_another_server"] = true }
+      if asksAboutPhone { o["asks_about_phone"] = true }
       return o
     case .compose(let t, let x, let id, let draft):
       var o: [String: Any] = ["type": "compose", "thread_id": t, "text": x]
@@ -347,7 +353,7 @@ public enum NativeToWeb: Equatable, Sendable {
     switch m {
     case .macSettings(let rev, let rows): return rev >= 0 && MacSettingRow.areValid(rows) ? m : nil
     case .macSettingsResult(let r, _): return CompanionReq.isValid(r) ? m : nil
-    case .macAgentNow(_, let height, let network, _):
+    case .macAgentNow(_, let height, let network, _, _):
       let fits = network.map { (1...200).contains($0.reason.utf16.count) && (1...500).contains($0.ask.utf16.count) } ?? true
       return fits && height.map(MacSettingsPlace.agentNowHeights.contains) ?? true ? m : nil
     case .compose(let t, let x, let id, _):

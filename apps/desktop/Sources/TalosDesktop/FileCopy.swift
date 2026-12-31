@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import TalosDesktopCore
+import UniformTypeIdentifiers
 import WebKit
 
 /// Only the isolated input guard can ask. The page supplies a media id or a complete text preview, never a path or URL.
@@ -24,9 +25,14 @@ final class FileCopy: NSObject, WKScriptMessageHandlerWithReply {
     replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void
   ) {
     guard let view = message.webView, gate.accept(message.frameInfo, mainFrameURL: view.url),
-      let body = message.body as? [String: Any], let id = body["id"] as? String, let request = body["request"] as? String,
-      let window = view.window as? WebNSWindow, window.takeCopyPress(id, request: request), current(view, id),
-      let name = body["name"] as? String, (1...200).contains(name.utf8.count),
+      let body = message.body as? [String: Any], let id = body["id"] as? String,
+      let window = view.window as? WebNSWindow
+    else { return replyHandler(false, nil) }
+    let drag = body["drag"] as? Bool == true
+    if !drag {
+      guard let request = body["request"] as? String, window.takeCopyPress(id, request: request) else { return replyHandler(false, nil) }
+    }
+    guard current(view, id), let name = body["name"] as? String, (1...200).contains(name.utf8.count),
       name.utf8.first != 46, name.rangeOfCharacter(from: CharacterSet(charactersIn: "/:\\").union(.controlCharacters)) == nil
     else { return replyHandler(false, nil) }
     let text = body["text"] as? String
@@ -36,9 +42,56 @@ final class FileCopy: NSObject, WKScriptMessageHandlerWithReply {
       guard id.wholeMatch(of: #/md_[0-9A-HJKMNP-TV-Z]{26}/#) != nil else { return replyHandler(false, nil) }
     }
     let source = gate.relay.url.appending(path: "media/\(id)").appending(queryItems: [URLQueryItem(name: "c", value: "2")])
+    if drag {
+      guard text == nil, let event = window.takeFileDrag() else { return replyHandler(false, nil) }
+      let provider = NSFilePromiseProvider(fileType: UTType.data.identifier, delegate: self)
+      provider.userInfo = Promise(view, source, id, name)
+      let item = NSDraggingItem(pasteboardWriter: provider)
+      let p = view.convert(event.locationInWindow, from: nil)
+      item.setDraggingFrame(NSRect(x: p.x - 16, y: p.y - 16, width: 32, height: 32), contents: NSWorkspace.shared.icon(for: .data))
+      view.beginDraggingSession(with: [item], event: event, source: self)
+      return replyHandler(true, nil)
+    }
     ClipboardFiles.shared.copy(view, source, name, text) { [weak view, weak self] ready in
       guard let view, self?.current(view, id) == true else { return replyHandler(false, nil) }
       replyHandler(ready(), nil)
+    }
+  }
+}
+
+extension FileCopy: NSDraggingSource, NSFilePromiseProviderDelegate {
+  @MainActor private final class Promise {
+    weak var view: WKWebView?
+    let source: URL
+    let id: String
+    let name: String
+    init(_ view: WKWebView, _ source: URL, _ id: String, _ name: String) {
+      self.view = view
+      self.source = source
+      self.id = id
+      self.name = name
+    }
+  }
+
+  func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+    context == .outsideApplication ? .copy : []
+  }
+
+  func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
+    (provider.userInfo as? Promise)?.name ?? "file"
+  }
+
+  /// AppKit calls on its default queue (main). Only a drop asks for bytes, and only the receiving app supplies the destination.
+  nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void) {
+    let file = provider.userInfo as? Promise
+    nonisolated(unsafe) let finish = completionHandler
+    MainActor.assumeIsolated {
+      guard let file, let view = file.view, current(view, file.id), gate.relay.contains(file.source), url.isFileURL
+      else { return finish(CocoaError(.fileWriteUnknown)) }
+      ClipboardFiles.shared.copy(view, file.source, file.name, nil, dropAt: url) { [weak view] ready in
+        guard let view, self.current(view, file.id), ready() else { return finish(CocoaError(.fileWriteUnknown)) }
+        finish(nil)
+      }
     }
   }
 }
@@ -51,6 +104,7 @@ private final class ClipboardFiles: NSObject, WKDownloadDelegate {
   private let limit = 500_000_000
   private var active: WKDownload?
   private var target: URL?
+  private var dropAt: URL?
   private var source: URL?
   private var expected = 0
   private var name = ""
@@ -105,9 +159,10 @@ private final class ClipboardFiles: NSObject, WKDownloadDelegate {
     return file
   }
 
-  func copy(_ view: WKWebView, _ url: URL, _ name: String, _ text: String?, done: @escaping (() -> Bool) -> Void) {
+  func copy(_ view: WKWebView, _ url: URL, _ name: String, _ text: String?, dropAt: URL? = nil, done: @escaping (() -> Bool) -> Void) {
     guard completion == nil else { return done { false } }
-    change = NSPasteboard.general.changeCount
+    self.dropAt = dropAt
+    if dropAt == nil { change = NSPasteboard.general.changeCount }
     completion = done
     self.name = name
     source = url
@@ -151,6 +206,7 @@ private final class ClipboardFiles: NSObject, WKDownloadDelegate {
 
   func downloadDidFinish(_ download: WKDownload) {
     guard download === active, let file = target else { return }
+    if dropAt != nil { return finish(true) }
     Task {
       let png = await Task.detached { Self.picture(file) }.value
       if download === active { finish(true, png: png) }
@@ -168,6 +224,10 @@ private final class ClipboardFiles: NSObject, WKDownloadDelegate {
       let mark = "0083;\(String(Int(Date().timeIntervalSince1970), radix: 16));Talos;\(UUID().uuidString)"
       let result = mark.withCString { setxattr(file.path, "com.apple.quarantine", $0, mark.utf8.count, 0, XATTR_NOFOLLOW) }
       guard result == 0 else { return false }
+      if let url = self.dropAt {
+        // Never replace an existing file. The now empty private directory is removed below.
+        do { try self.fm.moveItem(at: file, to: url); return true } catch { return false }
+      }
       let board = NSPasteboard.general
       let item = NSPasteboardItem()
       guard board.changeCount == self.change, item.setString(file.absoluteString, forType: .fileURL) else { return false }
@@ -180,6 +240,7 @@ private final class ClipboardFiles: NSObject, WKDownloadDelegate {
     completion = nil
     active = nil
     target = nil
+    dropAt = nil
   }
 
   nonisolated private static func picture(_ file: URL) -> Data? {

@@ -1,3 +1,4 @@
+/// <reference lib="es2024.arraybuffer" />
 // Body-size and body-time guards for the upload routes.
 import type { Context, MiddlewareHandler } from 'hono'
 import type { AppEnv } from '../services.ts'
@@ -49,32 +50,37 @@ export async function readBodyWithDeadline(c: Context<AppEnv>, maxBytes: number)
   const signal = deadlineOf(c).signal
   const stream = c.req.raw.body
   if (!stream) return { ok: true, body: new Uint8Array(0) }
+  if (signal.aborted) {
+    void stream.cancel().catch(() => undefined)
+    return { ok: false, why: 'timeout' }
+  }
+  // One destination, even for chunked uploads. Reserve only up to the route's cap and grow as bytes arrive
+  // when the length isn't known. A short body never gains zero padding.
+  const declared = Number(c.req.header('content-length') ?? Number.NaN)
+  const known = Number.isSafeInteger(declared) && declared >= 0 && !c.req.header('transfer-encoding')
+  const limit = known ? Math.min(declared, maxBytes) : maxBytes
+  const body = new Uint8Array(known ? new ArrayBuffer(limit) : new ArrayBuffer(0, { maxByteLength: limit }))
+  // Cancelling wakes the pending read. Racing every read against one promise retains all its completed chunks.
   const reader = stream.getReader()
-  const aborted = new Promise<'timeout'>((resolve) => {
-    if (signal.aborted) resolve('timeout')
-    else signal.addEventListener('abort', () => resolve('timeout'), { once: true })
-  })
-  const chunks: Uint8Array[] = []
+  const cancel = () => void reader.cancel().catch(() => undefined)
+  signal.addEventListener('abort', cancel, { once: true })
   let size = 0
   try {
     for (;;) {
-      const next = await Promise.race([reader.read(), aborted])
-      if (next === 'timeout') return { ok: false, why: 'timeout' }
+      const next = await reader.read()
+      if (signal.aborted) return { ok: false, why: 'timeout' }
       if (next.done) break
-      size += next.value.byteLength
-      if (size > maxBytes) return { ok: false, why: 'too_large' }
-      chunks.push(next.value)
+      const end = size + next.value.byteLength
+      if (end > limit) return { ok: false, why: 'too_large' }
+      if (end > body.length) body.buffer.resize(end)
+      body.set(next.value, size)
+      size = end
     }
   } finally {
-    reader.cancel().catch(() => undefined) // a no-op once the stream is done
+    signal.removeEventListener('abort', cancel)
+    cancel() // a no-op once the stream is done
   }
-  const body = new Uint8Array(size)
-  let at = 0
-  for (const ch of chunks) {
-    body.set(ch, at)
-    at += ch.byteLength
-  }
-  return { ok: true, body }
+  return { ok: true, body: body.subarray(0, size) }
 }
 
 /** Passes the body through unchanged and calls `onProgress` each time a chunk arrives (false) or the body ends (true). */

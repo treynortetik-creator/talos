@@ -1,22 +1,23 @@
-# Setting up Talos on your own accounts
+# Hosting and troubleshooting
 
 > **The ordered path is [`SETUP.md`](../SETUP.md) in the repository root** (prerequisites, the installer, the relay, the bridge,
-> starting the agent, the phone, then the extras, with a check after each step). This page is the detailed reference for the
-> relay, the bridge and the phone; `SETUP.md` links here for them.
+> starting the agent, the phone, then the extras, with a check after each step). This page has the details behind it, and what to
+> do when something does not work.
 
-## Step 1. Get the code on your Mac
+## Get the code
 
-[`SETUP.md`](../SETUP.md), steps 1 to 3. Until Step 3 below, any
+[`SETUP.md`](../SETUP.md), steps 1 to 3. Until the bridge is set up, any
 `talos-app <command>` in this guide can be run as `bun run apps/bridge/src/cli.ts <command>` from this folder.
 
-## Step 2. Create the relay on Railway
+## Railway settings
+
+Keep this order: the variables before the volume. A server that finds a volume but no `DATA_KEY` makes a key of its own and keeps it
+on the volume, and after that it refuses to start with yours.
 
 1. In Railway choose **New Project, Deploy from GitHub repo** and pick your copy of this repository. Then open the
-   service's **Settings** and set, by hand: the Dockerfile path `apps/relay/Dockerfile`, the healthcheck path `/healthz`
-   (timeout 60 seconds), the watch paths, restart on failure (10 retries), one replica and sleep off. The full list is in
-   [`deploy-railway.md`](deploy-railway.md), "Dashboard settings". Services are configured in the Railway dashboard: a
-   new service cannot read its settings from the repository, so without the Dockerfile path the build does not find the
-   image. The first start fails with "Invalid relay environment" until the variables are set.
+   service's **Settings** and set, by hand, the values in [`deploy-railway.md`](deploy-railway.md), "Dashboard settings": a new
+   service cannot read them from the repository, so without the Dockerfile path the build does not find the
+   image. The first start fails until the address and the variables are there. That is expected.
 
    > **Deploying from the command line.** A command-line deploy (`railway up`) may not use the Dockerfile path from the
    > dashboard. If it fails to find the Dockerfile, set the service variable
@@ -31,12 +32,7 @@
    > **Important: pick your address once.** Your passkey is tied to this exact address. If you later move to a custom
    > domain, every passkey and every enrolled device stops working and you must enroll each one again (see
    > "Moving to a new address" below). The free Railway address is a fine long-term choice.
-3. Add a **Volume**. It is not under the service's Settings: press **Cmd-K** on the project canvas and search for
-   "Volume" (or right-click the canvas and choose it), pick this service, and set the mount path to `/data`. Make it 5 GB:
-   you may upload up to 200 MB a day and the relay keeps files for 7 days, which is 1.4 GB, and files from your Mac, pages and
-   bug reports come on top. Pick more if you send many files. The database and any uploaded files live there, so it must exist
-   before the first real start. When less than 64 MB would be left free, the relay refuses new files (messages still go through).
-4. Open the **Variables** tab and add the ones below. `.env.example` in the repository lists every variable the relay reads, with a
+3. Open the **Variables** tab and add the ones below. `.env.example` in the repository lists every variable the relay reads, with a
    one-line explanation (the Mac bridge's own settings are not in it: they go in `bridge.env`); these are the ones you must set:
 
    | Variable            | What to put                                                                                                 |
@@ -55,7 +51,12 @@
    Railway only **stages** variable changes. After adding or editing any variable, press the **Deploy** button that
    appears at the top of the project to apply them. Leave `BRIDGE_PUBKEY` out for now; you get it in the next step. Optional variables (limits) are covered
    at the end.
-5. Keep the `DATA_KEY` safe. Without it nobody can read the stored messages and files, not even you from a backup. Page titles, device
+4. Now add a **Volume**. It is not under the service's Settings: press **Cmd-K** on the project canvas and search for
+   "Volume" (or right-click the canvas and choose it), pick this service, and set the mount path to `/data`. Make it 5 GB:
+   you may upload up to 200 MB a day and the relay keeps files for 7 days, which is 1.4 GB, and files from your Mac, pages and
+   bug reports come on top. Pick more if you send many files. Press **Deploy** if Railway asks. The database and any uploaded
+   files live there, so add it before you connect your Mac. When less than 64 MB would be left free, the relay refuses new files (messages still go through).
+5. Without the `DATA_KEY` nobody can read the stored messages and files, not even you from a backup. Page titles, device
    names, thread ids and the agent's one-line summaries of Inbox items are not encrypted.
 6. Turn on **daily backups** for the volume (Railway shows a **Backups** tab on the volume). The volume holds your
    passkey registration, the list of devices and your integration connections. If it were lost you would have to
@@ -68,13 +69,13 @@
 
 Do not turn on Railway's "sleep when idle" setting. The Mac's connection has to stay up.
 
-## Step 3. Set up the bridge on your Mac
+## Connect your Mac
 
 The normal way is [`SETUP.md`](../SETUP.md), step 5.
 
 **Advanced: a plain Claude Code folder.** To connect a folder you already use with Claude Code, without the Talos kit,
 run only the bridge part below (or `talos-app adopt --agent-dir <folder>`), then start it once with
-`talos-app start --no-kit` (step 4). The bridge remembers the folder: later starts need no flag, and `talos-app doctor`
+`talos-app start --no-kit` ("Start your agent"). The bridge remembers the folder: later starts need no flag, and `talos-app doctor`
 warns that the agent's replies rely on the `talos-app` server's instructions alone. A folder with no kit that was never
 connected this way is refused by `start` and failed by `doctor`. The bridge part:
 
@@ -87,7 +88,7 @@ apps/bridge/scripts/install.sh --agent-dir /path/to/your/agent-folder --relay-ur
 It never touches your global Claude settings and never replaces a `talos-app` file it did not write. `--bin-dir <folder>` picks where the
 `talos-app` command goes.
 
-## Step 4. Start your agent with the bridge on
+## Start your agent
 
 With the Mac app: [`SETUP.md`](../SETUP.md), step 6.
 
@@ -99,7 +100,7 @@ For another agent folder, the short way: from anywhere, run
 talos-app start --agent-dir /path/to/your/agent-folder -- <your existing flags>
 ```
 
-For a plain Claude Code folder (no Talos kit, the advanced case in step 3), add `--no-kit` before the `--` the first time.
+For a plain Claude Code folder (no Talos kit, the advanced case above), add `--no-kit` before the `--` the first time.
 
 It runs `claude` in that folder with the two variables and the development-channel flag added after your flags (add
 `--dry-run` to see the command without starting it). Everything after the `--` goes to `claude` as it is. `talos-app` never loads the agent folder's `.env` file into
@@ -130,7 +131,7 @@ turned the key away, run `talos-app doctor --key-details`: it also prints the ex
 Railway. `talos-app status` shows the state and the key check in short. (A bridge you started before updating needs one
 restart before it reports its state.)
 
-## Step 5. Add your phone
+## Connect your phone
 
 The steps are in [`SETUP.md`](../SETUP.md), step 7. The link works once and expires after ten minutes. Each browser needs its own link.
 You will also get a note in the General thread: "New device connected", with the
@@ -142,7 +143,7 @@ If the Mac has not answered after about 50 seconds, the phone says "Your Mac has
 keeps listening, so a late answer still finishes setup.
 
 If that terminal was closed before you answered, run `talos-app enroll --confirm` to answer later. If `enroll` ends with "Your server
-turned away this Mac's key", run `talos-app doctor --key-details`, paste the `BRIDGE_PUBKEY=` line it prints into Railway and deploy (Step 3).
+turned away this Mac's key", run `talos-app doctor --key-details`, paste the `BRIDGE_PUBKEY=` line it prints into Railway and deploy.
 
 ## Next: turn on the rest
 
@@ -210,7 +211,7 @@ first.
 | Scheduler: **did not finish installing**, **turned off**, **Paused**                                         | No scheduler found, switched off, or paused                                                                                                                                     | Install Chronos and restart the agent; remove `TALOS_APP_SCHEDULER=off` from `bridge.env`; or resume it in the Schedules tab.                                                                                                                                                                                                                                                                                                                                       |
 | Scheduler: **Something needs a look**, **Your jobs may not run**, **out of date**, **didn't answer in time** | Chronos reported a warning; a background run is stuck or the scheduler's files cannot be read; this Chronos is too old for Talos; or the scheduler did not answer in time       | Open the Schedules tab: it lists each problem with its fix. Run the Chronos doctor, `apps/chronos/bin/chronos doctor` in this clone (`~/.local/share/chronos/bin/chronos doctor` on Linux); the fix text shows the exact path. Too old: update this clone, then run `./install.sh` again. No answer: move the scheduler's files out of a cloud-synced or protected folder.                                                                                          |
 | Phone alerts: **No device gets alerts yet**                                                                  | No device has push on and ntfy is off                                                                                                                                           | Turn on notifications in Settings on a phone, or set up ntfy ([`HEALTH.md`](HEALTH.md)).                                                                                                                                                                                                                                                                                                                                                                            |
-| Note: **Voice replies aren't set up on your Mac**                                                            | No text-to-speech command configured                                                                                                                                            | Set `TALOS_APP_TTS_CMD` in `bridge.env` (see "Voice" below) and restart the agent.                                                                                                                                                                                                                                                                                                                                                                                  |
+| Note: **Voice replies aren't set up on your Mac**                                                            | Your computer has no voice of its own (a Mac always has one)                                                                                                                    | Set `TALOS_APP_TTS_CMD` in `bridge.env` (see "Voice" below) and restart the agent.                                                                                                                                                                                                                                                                                                                                                                                  |
 | Note: **Search and the memory browser don't work on this Mac**                                               | This Mac's SQLite lacks the search extension                                                                                                                                    | Nothing to switch on: it depends on the SQLite that macOS provides. `talos-app doctor` confirms it; the rest of Talos is unaffected.                                                                                                                                                                                                                                                                                                                                |
 
 If something stays stuck, `talos-app logs` shows the bridge log, and `talos-app report --out report.txt` makes one file for
@@ -234,7 +235,7 @@ webhook that anything can send to. Each one opens a short guided setup. For Gmai
 
 **On a Mac you need nothing to start.** Read aloud (the Speak button, replies with a spoken version, driving mode) uses the
 built-in macOS voice when no voice command is set, and falls back to it whenever another voice fails, so it never errors. For
-a better voice that costs nothing and needs no account: Settings, Voice, **Voice on your Mac (free, private)**, Download. That
+a better voice that costs nothing and needs no account: Settings, Notifications & voice, Voice, **Voice on your Mac (free, private)**, Download. That
 fetches Kokoro-82M into `~/.config/talos/app/voice/` (about 600 MB on disk once done, 1 GB free needed while it runs): a pinned
 `uv` (Apple Silicon or Intel build), its own Python 3.12 and a hashed set of wheels (no system Python, nothing installed system-wide), plus the model files, each
 checked against a pinned sha256. It shows Ready only after the voice has really spoken. Pick one of six voices and press Play
@@ -242,10 +243,11 @@ sample. Remove deletes the whole folder. Speech is made on the Mac; the finished
 your Talos server like any reply. If you also set `TALOS_APP_TTS_CMD` (below, for example an OpenAI voice), your command is used
 first (Automatic); choose "Your Mac only" in the same pane to use the local voice instead. `bridge.env` is never changed by it.
 
-The app has no voice input: dictation, voice notes and live calls are archived (2026-11-19), with how to bring them back in
-[`docs/archived/voice.md`](archived/voice.md). What stays is **spoken replies**: the agent's replies can be read aloud, and the
-Speak button on a message and driving mode play them. For that, give the bridge a text-to-speech command. Put it in
-`~/.config/talos/app/bridge.env`:
+**Which replies are spoken.** Settings, Notifications & voice, Voice, **Spoken replies**. Always: every reply comes with audio, and you tap
+Play. Never: replies come as text, and the Speak button on a message still reads it to you; a reply your agent also gives a spoken version
+comes with audio all the same. Driving mode plays replies by itself. The app has no voice input ([`archived/voice.md`](archived/voice.md)).
+
+**A voice command of your own**, which Linux needs, goes in `~/.config/talos/app/bridge.env`. Then restart the agent:
 
 ```
 TALOS_APP_TTS_CMD=["/path/to/speak","{out}","{text}"]
@@ -253,11 +255,8 @@ TALOS_APP_TTS_EXT=mp3
 TALOS_APP_FFMPEG=/path/to/ffmpeg
 ```
 
-`TALOS_APP_FFMPEG` is optional: when set, spoken replies are transcoded to a small AAC file before they are sent.
-
-`{out}` is replaced by the file to write and `{text}` by the words to speak. Commands run directly, never through a shell. In
-the app, Settings, Voice, set Spoken replies to Always to have every reply read aloud, or leave it on Never and use the Speak
-button; a reply the agent also gives a spoken version (`voice_text`) still comes with audio on Never. The kit's own `scripts/stt.sh` still transcribes an audio file you give the agent; the bridge does not call it.
+`{out}` is replaced by the file to write and `{text}` by the words to speak. Commands run directly, never through a shell, so write
+whole paths. `TALOS_APP_FFMPEG` is optional: it makes the audio smaller before it is sent.
 
 ## Optional settings on Railway
 
@@ -283,7 +282,7 @@ button; a reply the agent also gives a spoken version (`voice_text`) still comes
 | `MIN_APP_VERSION`                                              | `0.0.0` | Oldest app version (`x.y.z`) the server asks for. An older iPhone app says to update when it adds this server, and connects all the same.                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `DEVICE_PROOF_REQUIRED`                                        | `0`     | `1` makes every sign-in that names a device prove it with the device key. Leave at `0` until Settings > Account & devices shows no "Key not verified" (each device proves its key on its next page load). The default is `0` in this release; a later release may change it. After deploying, open or revoke every device that shows "Key not verified", then set `1`.                                                                                                                                                                                            |
 | `LOG_LEVEL`                                                    | `info`  | The relay never logs message text, tokens or codes at any level.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_KEY_P8`, `APNS_BUNDLE_ID` | none    | Native iPhone push. All four or it stays off. `APNS_TEAM_ID` + `APNS_BUNDLE_ID` alone also serve the app-site-association file for passkeys in the app (see `docs/IOS-PUSH.md`).                                                                                                                                                                                                                                                                                                                                                                                  |
+| `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_KEY_P8`, `APNS_BUNDLE_ID` | none    | Native iPhone push. All four or it stays off. `APNS_TEAM_ID` + `APNS_BUNDLE_ID` alone also serve a file for passkeys that nothing uses yet; the iPhone app signs in with a setup code.                                                                                                                                                                                                                                                                                                                                                                            |
 
 ## Looking after it
 
@@ -318,8 +317,10 @@ button; a reply the agent also gives a spoken version (`voice_text`) still comes
   The agent's folder, notes, messages and schedules stay until you delete them yourself. Opened again, Talos starts the agent and asks once
   whether to turn the schedules on again; until then they stay off, also after an update (Schedules has **Turn on**).
 
-  To delete those too: the agent folder, `~/.config/talos/app` (your message history) and `~/.config/chronos` with `~/.chronos` (schedules and their
-  history). If you keep the agent folder, delete the `talos-app` entry from its `.mcp.json`. Your own server: delete the Railway project. What Talos saved in the
+  To delete those too: the agent folder, `~/.config/talos/app` (your message history) and `~/.config/chronos` with `~/.chronos` (every
+  schedule and its history, also jobs you made without Talos: if you have any, keep these two folders).
+  If you keep the agent folder, delete the `talos-app` entry from its `.mcp.json`. **A server you rent keeps costing money** until you
+  delete its project at Railway, or the service at Render, and cancel the plan there if you need it for nothing else. What Talos saved in the
   Keychain, and how to delete it: [`kit/UNINSTALL.md`](../kit/UNINSTALL.md), "The Keychain". A browser that the browser panel opened closes at the
   next restart of the Mac. Without the app, `talos-app supervise launchd off --all` takes the same things out of the login items.
 
@@ -435,7 +436,7 @@ Steps marked **(not tested)** come from reading the code and the other guides.
 2. **Sign in to Railway in your phone's browser** with the Mac switched off. Check: you can open the relay's Variables page.
 3. **Keep these in a password manager on your phone:** `DATA_KEY`, and your Railway, GitHub and Claude logins. Check: none
    of them needs the Mac for a second step.
-4. **Pair a second device** ([Step 5](#step-5-add-your-phone)). Check: `talos-app devices` lists both.
+4. **Pair a second device** ([Connect your phone](#connect-your-phone)). Check: `talos-app devices` lists both.
 5. **Turn on FileVault and Find My.** Check: `fdesetup status` says `FileVault is On.`
 
 ### If the Mac was stolen, do this now, from your phone
@@ -514,12 +515,12 @@ The long way is for an older copy, or when no device is connected any more:
 4. **Tell the relay to trust the new Mac.** On Railway, set `BRIDGE_PUBKEY` to the value after the `=`, set
    `BRIDGE_PUBKEY_FORCE=1`, and press **Deploy**. If `BRIDGE_PUBKEY` already has that value and `BRIDGE_PUBKEY_FORCE` is not
    there, skip this step and step 7. **(not tested on Railway)**
-5. **Start the agent** ([Step 4](#step-4-start-your-agent-with-the-bridge-on)) and run `talos-app doctor`. Check: it prints
+5. **Start the agent** ([Start your agent](#start-your-agent)) and run `talos-app doctor`. Check: it prints
    no `FAIL` line. If Talos asks **Allow Talos to update itself?**, check that it names your copy of the code and press **Allow
    updates**. If it asks you to confirm how it starts your agent, do that too. If Talos says the conversation can't be resumed, start a new one.
 6. **Check your devices** with `talos-app devices`. An old copy can list devices you had already removed: remove those with
    `talos-app devices revoke <id>`. The Talos window on the new Mac has to be connected again too: in the Talos menu bar item,
-   choose **Settings…**, Accounts (under This Mac), **Connect this Mac…**. If your phone is not listed, pair it ([Step 5](#step-5-add-your-phone)). If the iPhone
+   choose **Settings…**, Accounts (under This Mac), **Connect this Mac…**. If your phone is not listed, pair it ([Connect your phone](#connect-your-phone)). If the iPhone
    app says "This is not your Mac", remove the server there and pair again, even if the phone is listed. **(not tested)**
 7. **Take `BRIDGE_PUBKEY_FORCE` away** on Railway and press **Deploy** again. **(not tested on Railway)**
 8. **Look at your last messages.** Messages marked as waiting arrive by themselves once the phone you sent them from is
@@ -534,8 +535,8 @@ The long way is for an older copy, or when no device is connected any more:
 
 The most likely reason the app says **Your Mac is offline** is that the Mac is asleep. The bridge runs inside your Claude
 session on the Mac, so when the Mac sleeps (a closed lid, or the screen-saver timer on a laptop running on battery) the
-connection drops and nothing you send is picked up. Your messages are not lost: the server keeps them for up to 7 days and
-your agent reads them when the Mac wakes and the session reconnects.
+connection drops and nothing you send is picked up. The server keeps what you send for 7 days (`BUFFER_DAYS`), and your agent reads
+it when the Mac is back. Under a message that waited longer, the app says that it did not reach your agent: send it again.
 
 What the app tells you, and what to do:
 
@@ -561,6 +562,7 @@ next session posts a line saying it may not have been answered; send it again if
 | You see                                                                        | Try                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The relay does not start on Railway                                            | Open the deploy logs. It names the variable that is missing or malformed.                                                                                                                                                                                                                                                                                                              |
+| "DATA_KEY does not match" in the deploy logs                                   | The server started once without your `DATA_KEY` and made its own. Take `DATA_KEY` out of the variables and press Deploy: it goes on with its own key, which is on the volume and in its backups. To have the key apart, and only while nothing is on the server yet, delete the volume, set `DATA_KEY`, deploy, and add a new volume.                                                  |
 | `/healthz` is fine but the Mac shows offline in the app                        | Is the agent running with `TALOS_APP_BRIDGE=1`? Is the confirmation screen accepted? `talos-app doctor`. Is the Mac asleep (see above)?                                                                                                                                                                                                                                                |
 | Nothing arrives in the agent session                                           | Is `BRIDGE_PUBKEY` on Railway exactly the line `talos-app init` printed?                                                                                                                                                                                                                                                                                                               |
 | "A message failed its security check"                                          | That device is not pinned or was revoked. `talos-app devices`; enroll it again if needed.                                                                                                                                                                                                                                                                                              |
@@ -568,7 +570,7 @@ next session posts a line saying it may not have been answered; send it again if
 | `enroll` says your server turned away this Mac's key                           | Run `talos-app doctor --key-details`, paste the `BRIDGE_PUBKEY=` line it prints into Railway and press Deploy.                                                                                                                                                                                                                                                                         |
 | `talos-app: command not found`                                                 | Run `apps/bridge/scripts/install.sh` again and follow the PATH line it prints, or run `bun run apps/bridge/src/cli.ts <command>`.                                                                                                                                                                                                                                                      |
 | The enroll link says it expired                                                | Links work once for ten minutes. Press **Connect a phone…** in Settings, This Mac, Accounts, for a new one. Without the Mac app: run `talos-app enroll` again.                                                                                                                                                                                                                         |
-| No notifications on iPhone                                                     | The app must be opened from the Home Screen icon, and notifications switched on in Settings.                                                                                                                                                                                                                                                                                           |
+| No notifications on iPhone                                                     | The app must be opened from the Home Screen icon, and notifications switched on in Settings, Notifications & voice, Notifications.                                                                                                                                                                                                                                                     |
 
 More detail on the bridge is in [`docs/bridge.md`](bridge.md). What each protection does is in
 [`docs/SECURITY.md`](SECURITY.md).

@@ -31,6 +31,7 @@ export function onPresence(ctx: FrameContext, frame: FrameOf<'presence'>): void 
     // the bridge's features ride every presence (S1.5): dropping them here hid Schedules behind "Update Talos"
     presence: {
       bridge_online: frame.bridge_online,
+      ...(frame.legacy_threads ? { legacy_threads: true } : {}),
       last_seen: frame.last_seen,
       queue_depth: frame.queue_depth,
       ...(frame.features

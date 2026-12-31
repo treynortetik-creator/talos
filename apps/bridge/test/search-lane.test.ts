@@ -46,16 +46,17 @@ describe('laneSearch', () => {
       expect(r.hits.map((h) => h.message_id)).toEqual([trip.id])
       expect(r.hits.every((h) => h.thread_id === 'trip')).toBe(true)
     }
-    // the agent's tool in a thread's session: another thread's messages stay out, whatever it asks for
     const config = { dedicated: { enabled: true }, threads: [{ id: 'trip', session: 'dedicated' }] }
     const ctx = { worker: { thread: 'trip' }, config: { config }, search: svc, store } as never
-    const out = (await searchMessages.handler(ctx, { query: 'ferry', thread_id: 'trip' })).content[0]?.text
+    const search = async (dates = {}) =>
+      (await searchMessages.handler(ctx, { query: 'ferry', thread_id: 'trip', ...dates })).content[0]?.text
+    const out = await search({ after: trip.created_at, before: trip.created_at })
     expect(out).toContain('island')
     expect(out).not.toContain('allotment')
-    // a sub-thread or linked one it may read is not searched: an error, never "nothing found"
+    expect(await search({ before: '2000-01-01' })).toContain('no messages')
+    expect(await search({ after: '2100-01-01' })).toContain('no messages')
     const other = await searchMessages.handler(ctx, { query: 'ferry', thread_id: 'garden' })
     expect(other.content[0]?.text).toBe('Search covers only your own thread. Use read_thread.')
-    // the unwrapped service still sees both, so the filter is what narrows it
     expect((await svc.query(q('ferry'))).hits).toHaveLength(2)
     store.close()
   })
@@ -68,10 +69,6 @@ describe('laneSearch', () => {
           { message_id: 'm_a', thread_id: 'trip' },
           { message_id: 'm_b', thread_id: 'garden' },
         ],
-        next_cursor: null,
-        total_estimate: 2,
-        took_ms: 1,
-        index: 'ready',
       }),
     } as never
     const r = await laneSearch(leaky, 'trip').query(q('x'))

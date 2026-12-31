@@ -5,10 +5,13 @@
 // One of the two hands a message over, never both: a yes is given only while the Mac still owes the line and has typed none of it
 // (workers.json), and the Mac is told to drop exactly that line (`workers/<id>/handed`). Each message gets one yes, so a session that
 // does not read is not sent back for ever. If it is still unread a minute later, the Mac is asked to type the line after all.
+import { existsSync, lstatSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { HubTurnEnd, threadSessionMode } from '@talos-app/protocol'
+import { writeFileAtomic } from '../fsutil.ts'
 import { writeThreadWake } from '../router/wake-file.ts'
 import { originalId } from '../sent-again-id.ts'
-import { pointerOwedUntil, readWake, writeHanded } from '../worker/files.ts'
+import { pointerOwedUntil, readWake, workerDir, writeHanded } from '../worker/files.ts'
 import type { WorkerStore } from '../worker/store.ts'
 import type { Conn } from './conn.ts'
 import type { HookHost } from './hook-lines.ts'
@@ -41,7 +44,7 @@ export class TurnEnds {
     c.sock.end()
   }
 
-  private handOver(msg: { thread_id: string; pid: number; nonce: string }, peerPid: number | undefined): boolean {
+  private handOver(msg: ReturnType<typeof HubTurnEnd.parse>, peerPid: number | undefined): boolean {
     const { ctx } = this.h
     const thread = msg.thread_id
     if (ctx.mode !== 'live' || ctx.closing) return false
@@ -50,12 +53,27 @@ export class TurnEnds {
     const ids = this.unread(thread)
       .filter((r) => now - r.woke_at >= TURN_END_MIN_WAIT_MS && !this.handed.has(r.message_id))
       .map((r) => r.message_id)
+    // The terminal's Stop hook also reports live helpers. Only a proved pane may keep itself
+    // awake. A missing or unwritable snapshot must not prevent handing a message over.
+    const dir = workerDir(ctx.paths.home, thread)
+    const file = join(dir, 'background-agents.json')
+    const count = msg.background_agents
+    const report = count !== undefined && (count > 0 || existsSync(file))
+    if (!ids.length && !report) return false
+    if (this.h.proveAsker(msg, 'turn end', peerPid)) return false
+    if (report) {
+      try {
+        if (lstatSync(dirname(dir)).isDirectory() && lstatSync(dir).isDirectory())
+          writeFileAtomic(file, JSON.stringify({ count, at: new Date(now).toISOString() }))
+      } catch {
+        ctx.log.warn('hub: background count not saved', { thread })
+      }
+    }
     if (!ids.length) return false
     // a wake the Mac has not taken yet: it is about to look, and would type a line this answer could not take back
     if (readWake(ctx.paths.home, thread)) return false
     const until = pointerOwedUntil(ctx.paths.home, thread)
     if (until === undefined) return false
-    if (this.h.proveAsker(msg, 'turn end', peerPid)) return false
     writeHanded(ctx.paths.home, thread, until)
     for (const id of ids) this.handed.add(id)
     ctx.clock.setTimeout(() => this.lookAgain(thread, ids), TURN_END_READ_MS)

@@ -10,7 +10,7 @@ import {
 } from '@talos-app/protocol'
 import { desktopJsonPath, readDesktopSettings } from '../app-managed.ts'
 import { readJsonFile, readJsonKept } from '../fsutil.ts'
-import { fleetLeadIsMain } from '../peer/fleet-lead.ts'
+import { mainNeedsFleetPane } from '../peer/fleet-lead.ts'
 import { readSdkDefault } from '../sdk-thread/default-runtime.ts'
 import { withFlagValue } from './flag-value.ts'
 import { carriedModeFlags, isMacAppHome, sameAgentDir } from './mac-main.ts'
@@ -141,7 +141,7 @@ export function readSupervisorConfig(
   // Linux: `workers: false` leaves no thread to lead. A Mac has no such switch (the app's MainRuntimeChoice knows none), so only config.json says
   // the app's home on a Mac has no workers switch (MainRuntimeChoice.swift); a second home keeps the Linux rule
   const noWorkers = !macDesktop && o.workers === false
-  const fleetMain = fleetLeadIsMain(config, noWorkers)
+  const needsPane = mainNeedsFleetPane(config, noWorkers)
   const args = (o.args as string[] | undefined)?.slice() ?? [
     '--dangerously-load-development-channels',
     'server:talos-app',
@@ -150,7 +150,7 @@ export function readSupervisorConfig(
   // launch arguments or agent folder keeps that choice. Only the explicit permission mode crosses over.
   if (
     runtime === 'sdk' &&
-    !fleetMain &&
+    !needsPane &&
     o.args === undefined &&
     mac?.args &&
     sameAgentDir(mac.agentDir, agentDir, userHome)
@@ -164,8 +164,8 @@ export function readSupervisorConfig(
       : {}
   const finalArgs = phoneFlags(args, phone, warn)
   return {
-    runtime: fleetMain ? 'cli' : runtime,
-    ...(fleetMain && explicit && runtime === 'sdk' ? { sdkRefusedForFleetLead: true } : {}),
+    runtime: needsPane ? 'cli' : runtime,
+    ...(needsPane && explicit && runtime === 'sdk' ? { sdkRefusedForFleetLead: true } : {}),
     agentDir: resolve(tilde(agentDir)),
     claudePath: tilde((o.claude_path as string | undefined) ?? 'auto'),
     args: finalArgs,

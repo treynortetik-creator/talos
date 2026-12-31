@@ -22,7 +22,7 @@ HOW A NAME IS RESOLVED (strict order; the first arm that hits decides)
   wrong pointers.
 
 LIMITS (by design)
-  - at most 3 pointers; a note already pointed at in this session (session_id) is skipped, until a compaction or a clear (the
+  - at most 3 pointers; a note already pointed at in this session (session_id) and not changed since is skipped, until a compaction or a clear (the
     SessionStart hook entry that runs `memory-reflex.py reset` for those two sources forgets that session's list, so a note can
     be offered again once the conversation has lost it; startup and resume do not reset);
   - each pointer carries the note's date, `[updated YYYY-MM-DD]`, else `[created ...]`, else `[undated]`;
@@ -45,11 +45,13 @@ BUILD python3 scripts/wiki-gazetteer.py   (session start refreshes it in the bac
 
 FAILS OPEN, ALWAYS: any exception -> print nothing, exit 0. It can never block or delay a prompt.
 """
+import datetime
 import json
 import os
 import re
 import sys
 import time
+import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -110,8 +112,9 @@ def log(rec):
 
 CHANNEL_OPEN = re.compile(r"<channel((?:[ \t\r\n]+[A-Za-z_][\w\-]*=\"[^\"]*\")*)[ \t\r\n]*>")
 CHANNEL_ATTR = re.compile(r"([A-Za-z_][\w\-]*)=\"([^\"]*)\"")
-# any look-alike of a channel tag, in the folded view of the prompt (NFKC, no invisible characters, lower case)
-CHANNEL_MENTION = re.compile(r"(?:<|&lt;|&#0*60;|&#x0*3c;)\s*/?\s*channel")
+# any look-alike of a channel tag, in the folded view of the prompt (NFKC, no invisible characters, lower case). Brackets and slashes as the
+# shared scan reads them: any number of slashes (an entity too), and an entity with or without its semicolon. One run, so it takes linear time
+CHANNEL_MENTION = re.compile(r"(?:<|&lt;?|&#0*60;?|&#x0*3c;?)(?:[\s/]|&#0*47;?|&#x0*2f;?|&sol;)*channel")
 
 
 def owner_body(head):
@@ -162,9 +165,11 @@ def tokenize(text):
     """Strip code/urls/paths, then tokenise with sentence-start and adjacency info."""
     text = strip_text(text)
     toks = []
-    for m in TOK.finditer(text):
-        raw = m.group(0)
+    # Python's \w splits a word at a vowel mark. Mask only for finding the span, keeping offsets.
+    spans = text if text.isascii() else "".join("x" if unicodedata.category(c)[0] == "M" else c for c in text)
+    for m in TOK.finditer(spans):
         s, e = m.start(), m.end()
+        raw = text[s:e]
         # sentence start: nothing but quotes/brackets/bullets between here and a terminator or line start
         j = s - 1
         while j >= 0 and text[j] in " \t\"'([{*_>#\u201c\u2018":
@@ -229,7 +234,7 @@ def rule_ok_multi(note, n, toks_slice):
     """Case rule for a multi-word TITLE hit."""
     if note.get("pe"):
         return True                                  # a person's full name: any case
-    caps_ok = all(is_cap_word(t) or t["k"] in CONNECTORS for t in toks_slice)
+    caps_ok = all(is_cap_word(t) or N.uncased(t["raw"]) or t["k"] in CONNECTORS for t in toks_slice)
     if note.get("e") and n >= 3:
         return True
     return caps_ok
@@ -240,11 +245,11 @@ def resolve(toks, g):
     alias, title, surname, given = g["alias"], g["title"], g["surname"], g["given"]
     ordinary, caps, ignore = set(g.get("ordinary", ())), set(g.get("caps", ())), set(g.get("ignore", ()))
     ranked, dropped = [], []
-    i, N = 0, len(toks)
-    while i < N:
+    i, count = 0, len(toks)
+    while i < count:
         matched = False
         # ---- multi-word spans, longest first
-        top = min(MAX_NGRAM, N - i)
+        top = min(MAX_NGRAM, count - i)
         for n in range(top, 1, -1):
             if not all(toks[i + d]["join"] for d in range(n - 1)):
                 continue
@@ -271,7 +276,7 @@ def resolve(toks, g):
         # ---- single word
         t = toks[i]
         k, st = t["k"], case_state(t["raw"])
-        if k and k not in ignore and (len(k) >= 3 or k in alias):
+        if k and k not in ignore and (len(k) >= 3 or k in alias or N.uncased(k)):
             if k in alias:                                         # explicit alias: any case, trusted
                 hits = list(dict.fromkeys(alias[k]))
                 if st != "lower" and k in given and inside_longer_name(toks, i, ordinary):
@@ -281,7 +286,7 @@ def resolve(toks, g):
                 else:
                     ranked.append({"idx": hits[0], "arm": 0, "len": 1, "pos": t["s"], "name": k})
             else:
-                ok_case = (st == "title") or (st == "caps" and k in caps)
+                ok_case = (st == "title") or (st == "caps" and k in caps) or N.uncased(k)
                 tit = [h for h in title.get(k, []) if notes[h].get("e")]
                 if st == "lower" and tit and k not in ordinary and len(k) >= 5 and not notes[tit[0]].get("pe"):
                     ok_case = True                                 # "quasarfin", "acmecorp": coined names
@@ -375,13 +380,23 @@ def seen_path(sid):
     return os.path.join(SESS_DIR, sid + ".json")
 
 
+def sent_list(d):
+    """{path: when the note was last changed as it was pointed at, in whole ms}. 0 = not known (a list an older version wrote): stays shown."""
+    at = d.get("at") if isinstance(d.get("at"), dict) else {}
+    return {x: at[x] if type(at.get(x)) in (int, float) else 0 for x in d.get("sent", []) if isinstance(x, str)}
+
+
+def changed_at(p):
+    return os.stat(os.path.join(C.ROOT, p)).st_mtime_ns // 1000000
+
+
 def load_seen(sid):
     try:
         with open(seen_path(sid)) as f:
             d = json.load(f)
-        return set(d.get("sent", []))
+        return sent_list(d)
     except Exception:
-        return set()
+        return {}
 
 
 def save_seen(sid, sent):
@@ -391,7 +406,7 @@ def save_seen(sid, sent):
         fd = os.open(seen_path(sid), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w") as f:
-            json.dump({"sent": sorted(sent), "ts": int(time.time())}, f)
+            json.dump({"sent": sorted(sent), "at": sent, "ts": int(time.time())}, f)
         if int(time.time()) % 50 == 0:                             # rare housekeeping: drop sessions >3 days old
             cutoff = time.time() - 3 * 86400
             for n in os.listdir(SESS_DIR):
@@ -422,10 +437,10 @@ def thread_seen(lane):
             d = json.load(f)
         ts = d.get("ts")
         if isinstance(ts, bool) or not isinstance(ts, (int, float)) or time.time() - ts / 1000.0 > SENT_TTL:
-            return set()
-        return set(x for x in d.get("sent", []) if isinstance(x, str))
+            return {}
+        return sent_list(d)
     except Exception:
-        return set()
+        return {}
 
 
 def save_thread_seen(lane, sent):
@@ -440,7 +455,7 @@ def save_thread_seen(lane, sent):
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w") as f:
-            json.dump({"sent": sorted(sent), "ts": int(time.time() * 1000)}, f)
+            json.dump({"sent": sorted(sent), "at": sent, "ts": int(time.time() * 1000)}, f)
         os.replace(tmp, path)
     except Exception:
         pass
@@ -454,19 +469,24 @@ def clip(desc, n):
     return " ".join(w) if len(w) <= n else " ".join(w[:n]) + "..."
 
 
-DATE_RE = re.compile(r"(?m)^(updated|created):[ \t]*[\"']?(\d{4}-\d{2}-\d{2})")
+DATE_RE = re.compile(r"(?m)^(verified|stale_after|updated|created):[ \t]*[\"']?(\d{4}-\d{2}-\d{2})")
 
 
 def note_date(path):
-    """'updated YYYY-MM-DD' (frontmatter `updated:`), else 'created YYYY-MM-DD', else 'undated'. Reads the first 3,000 characters only."""
+    """Prefer verification over edits, flag an expired note. Reads the first 3,000 characters only."""
     try:
         head = C.read_contained(os.path.join(C.ROOT, path), 3000)
         fm = re.match(r"^---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(\r?\n|$)", head.lstrip("\ufeff"), re.S)
         if fm:
-            found = {k: v for k, v in DATE_RE.findall(fm.group(1))}
-            for k in ("updated", "created"):
-                if k in found:
-                    return "%s %s" % (k, found[k])
+            found = {}
+            for k, v in DATE_RE.findall(fm.group(1)):
+                try:
+                    found[k] = datetime.date.fromisoformat(v)
+                except ValueError:
+                    pass
+            stale = found.get("stale_after", datetime.date.max) < datetime.date.today()
+            date = next(("%s %s" % (k, found[k]) for k in ("verified", "updated", "created") if k in found), "undated")
+            return ("stale, " if stale else "") + date
     except Exception:
         pass
     return "undated"
@@ -560,17 +580,17 @@ def main():
     sid = data.get("session_id")
     # a missing or odd session id gets no sent list at all (a shared "anon" list would never be reset): such a prompt is offered every time
     sid = sid if isinstance(sid, str) and 0 < len(sid) <= 128 and re.fullmatch(r"[\w\-]+", sid) else None
-    seen = load_seen(sid) if sid else set()
+    seen = load_seen(sid) if sid else {}
     lane = own_lane()
-    tseen = thread_seen(lane) if lane else set()                    # the bridge's lookup for this thread may have pointed at a note already
-    seen = seen | tseen
+    tseen = thread_seen(lane) if lane else {}                       # the bridge's lookup for this thread may have pointed at a note already
     # best first: alias > title > surname > loose, longer span, entity before concept, earlier in message
     ranked.sort(key=lambda r: (r["arm"], -r["len"], 0 if notes[r["idx"]].get("e") else 1, r["pos"]))
-    chosen, paths, now = [], set(), {}
+    chosen, paths, now = [], {}, {}
     # notes are looked up under THIS agent folder; a gazetteer built for another folder (or a stale entry) points at nothing
     for r in ranked:
         p = notes[r["idx"]]["p"]
-        if p in seen or p in paths:
+        shown_at = [d[p] for d in (seen, tseen) if p in d]
+        if p in paths or 0 in shown_at:
             continue
         if any(seg.lower() == "personal" for seg in re.split(r"[\\/]+", p)):
             continue                                                # second defence: a gazetteer from an older build may list a private note
@@ -578,12 +598,15 @@ def main():
             continue                                                # hidden character is never shown (and never pointed at)
         if not C.contained(os.path.join(C.ROOT, p)) or not os.path.exists(os.path.join(C.ROOT, p)):
             continue                                                # stale gazetteer entry: never point at a ghost
+        changed = changed_at(p)
+        if changed in shown_at:
+            continue                                                # shown, and the same since; a corrected note is offered again
         shown = read_public(p, bridge_roots)
         if shown is None:
             continue                                                # a note that is private today, whatever the index says
         chosen.append(r)
         now[r["idx"]] = shown
-        paths.add(p)
+        paths[p] = changed
         if len(chosen) >= MAX_POINTERS:
             break
     ms = round((time.time() - t0) * 1000, 1)
@@ -594,9 +617,9 @@ def main():
         return
     out = render(chosen, now)                                       # before anything is marked sent: a render that raises shows nothing
     if sid:
-        save_seen(sid, (seen - tseen) | paths)
+        save_seen(sid, dict(seen, **paths))
     if lane:
-        save_thread_seen(lane, tseen | paths)
+        save_thread_seen(lane, dict(tseen, **paths))
     sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                                          "additionalContext": out}}))
 

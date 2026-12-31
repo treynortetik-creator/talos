@@ -30,14 +30,16 @@ class PdfBinaryDataFactory {
 }
 
 GlobalWorkerOptions.workerSrc = workerUrl
-const worker = PDFWorker.create({})
+let worker: PDFWorker | undefined
+let documents = 0
 
 /** `onLocked` is called when the PDF needs a password, and again after a wrong one. The password goes to the PDF worker on this device only. */
 export function openPdf(
   source: string | Uint8Array,
   onLocked: (wrong: boolean, unlock: (password: string) => void) => void,
 ) {
-  // A caller-owned worker survives the destruction of any individual document.
+  // PDF.js leaves a caller-owned worker alive. Share it until the last document finishes closing.
+  worker ??= PDFWorker.create({})
   const task = getDocument({
     ...(typeof source === 'string' ? { url: source } : { data: source }),
     worker,
@@ -49,7 +51,20 @@ export function openPdf(
   })
   task.onPassword = (unlock: (password: string) => void, reason: number) =>
     onLocked(reason === PasswordResponses.INCORRECT_PASSWORD, unlock)
-  return task
+  documents++
+  return {
+    promise: task.promise,
+    async destroy() {
+      try {
+        await task.destroy()
+      } finally {
+        if (--documents === 0) {
+          worker?.destroy()
+          worker = undefined
+        }
+      }
+    },
+  }
 }
 
 /** Keep the selectable words aligned with the bitmap as the page zooms or the window changes size. */

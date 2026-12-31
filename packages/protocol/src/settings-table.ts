@@ -631,6 +631,7 @@ export const SETTINGS_TABLE = defineSettingsTable({
     },
     default: undefined,
   },
+  sdk_fleet_leads: { phone: false, agent: false, risk: 'mac', default: undefined },
   // Absent in older files: the CLI stays the default.
   // The four switches that live in the Mac app's desktop.json (DESKTOP_JSON_KEYS). The bridge does not write them to config.json:
   // it hands the new value to the Mac app (docs/desktop-settings-handoff.md), and refuses it on a computer without that app. The

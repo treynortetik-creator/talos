@@ -46,20 +46,12 @@ export const THREAD_TOPIC_MAX = 200
 /** Bridge feature: it keeps `Thread.color` and `Thread.topic` and tells the agent about thread edits (docs/THREADS.md). */
 export const THREADS_FEATURE = 'threads/2'
 
-/** The most threads the owner may have (the inbox included). */
+/** The most active threads the owner may have (the inbox included). */
 export const MAX_THREADS = 40
-/**
- * Threads kept in all, archived ones included: what the schema reads. Above MAX_THREADS on purpose: a config with more than 40
- * threads must still parse here, so the day the cap lifts no reader is stuck. A web bundle from before #1816 reads at most 40
- * (`.max(40)`) and would fail `ready` and `config.sync` on a longer list, so the bridge does not write one yet.
- */
+/** The schema's storage limit, including archived threads. */
 export const MAX_THREADS_STORED = 500
-/**
- * Whether the Mac still counts archived threads toward MAX_THREADS (#1825: two steps). While true, deleting an archived thread is
- * the way to make room. The follow-up flips it to false (archived threads stop counting) once web bundles from before #1816 are
- * gone; the app reads this too, so nothing else changes.
- */
-export const BRIDGE_TOTAL_CAP_ENFORCED = true
+/** Count active threads unless the relay reports a connected app that can only read 40 in all. */
+export const BRIDGE_TOTAL_CAP_ENFORCED = false
 export const LINKED_THREADS_FEATURE = 'linked-threads/1'
 
 export const Thread = z.object({
@@ -141,6 +133,10 @@ export const AttachmentRef = z.object({
  */
 export const OwnerAttachmentRef = AttachmentRef.extend({ role: z.enum(['attachment', 'voice_reply']) }).strict()
 
+/** An agent's picture strip can point at a second, smaller upload. Signed owner attachments stay unchanged. */
+const MessageAttachment = AttachmentRef.extend({ thumbnail_id: MediaId.optional() })
+export type MessageAttachmentT = z.infer<typeof MessageAttachment>
+
 /**
  * One shown MCP app view (a `Message` of kind `app` carries it). Not strict: a newer bridge may add fields. The page
  * is the pinned HTML (`/media/:id/app`); the result is inline up to 128 KiB, else JSON media, never both.
@@ -210,7 +206,7 @@ export const Message = z
       .object({ message_id: MsgId, text: z.string().min(1).max(32_000).optional() })
       .optional()
       .catch(undefined),
-    attachments: z.array(AttachmentRef).max(MAX_MESSAGE_ATTACHMENTS_V2).refine(messageFilesFit).default([]),
+    attachments: z.array(MessageAttachment).max(MAX_MESSAGE_ATTACHMENTS_V2).refine(messageFilesFit).default([]),
     transcript: z
       .object({ text: z.string(), engine: z.string().max(40), status: z.enum(['pending', 'done', 'failed']) })
       .optional(),
@@ -822,6 +818,8 @@ export const READY_WIDE_FEATURE = 'ready-64/1'
 export const FeatureList = z.array(z.string().max(40)).max(FEATURES_MAX)
 
 export const Presence = z.object({
+  /** Whether a paired app from before 0.1.36 is connected. Absent from an older relay. */
+  legacy_threads: z.boolean().optional().catch(undefined),
   bridge_online: z.boolean(),
   last_seen: IsoTs.nullable(),
   queue_depth: z.number().int(),

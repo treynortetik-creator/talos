@@ -10,6 +10,7 @@ import {
   supervisorFresh,
   trustOn,
   type WorkerStoppedWhyT,
+  type WorkersFileT,
   type WorkersReadT,
 } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
@@ -53,6 +54,13 @@ export class HubLiveNotes {
   }
 }
 
+/** Main's choice of terminal has no bearing on a thread's own runtime. */
+export function missingTerminal(ctx: Pick<BridgeContext, 'config'>, file: WorkersFileT | null, id: string): boolean {
+  if (!file?.supervisor.sdk_only) return false
+  const thread = ctx.config.thread(id)
+  return !thread || configuredRuntime(ctx.config.config, thread, ctx.config.sdkDefault) !== 'sdk'
+}
+
 export function reachThread(
   d: {
     ctx: BridgeContext
@@ -71,6 +79,7 @@ export function reachThread(
   if (!file) return goneBecause('no_workers_file')
   if (!supervisorFresh(file, ctx.clock.now())) return goneBecause('supervisor_stale')
   if (!file.supervisor.workers_supported) return goneBecause('workers_off')
+  if (missingTerminal(ctx, file, thread)) return goneBecause('no_tmux')
   const warm = (why: string): Decision => {
     d.notes.note(ctx, thread, why)
     return { to: 'worker', thread, cold: false }

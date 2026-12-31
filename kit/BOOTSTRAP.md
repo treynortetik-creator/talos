@@ -75,7 +75,7 @@ Collect answers into a map keyed by the placeholder names listed at the bottom o
 ## Step 2 — Render the config
 
 1. `CLAUDE.md` at the project root is already rendered from `templates/CLAUDE.md.tmpl` with defaults. Change its lines; if it is still the shipped placeholder, copy the template over it. A line they wrote themselves stays.
-2. Substitute **every** `{{TOKEN}}` from the interview map. A line with no answer is left out, and so is a heading with nothing under it. `TBD` counts as no answer. On a line with several answers, keep only those given and drop leftover label words, commas and "at". A line missing in `CLAUDE.md` is taken from `templates/CLAUDE.md.tmpl`.
+2. Substitute **every** `{{TOKEN}}` from the interview map. A line with no answer is left out, and so is a heading with nothing under it; only "What you are" and "Tone" keep the default from `scripts/render-default.py`. `TBD` counts as no answer. On a line with several answers, keep only those given and drop leftover label words, commas and "at". A line missing in `CLAUDE.md` is taken from `templates/CLAUDE.md.tmpl`.
 3. There is no setup-first section in the config: an agent works right away, and `python3 scripts/render-default.py --into .` renders the same file and leaves out every line the interview has not answered yet. If this session dies, `wiki/_onboarding-progress.md` is the resume anchor.
 4. **Verify:** `grep -rnE '\{\{[A-Z_]+\}\}' CLAUDE.md` must return nothing.
 
@@ -273,7 +273,7 @@ are not interested.
    this answer until they ask in a later conversation. "Not now" is a full answer: never ask again unprompted.
 2. **Setup is finished as of this line, and not before.** (`CLAUDE.md` has no setup section to delete.)
 3. **Rewrite `memory/HANDOFF.md` to the finished state:** setup done; the seed, vault and brief
-   answers under a do-not-re-litigate line; Next = interview waves 5-8, then HOMEWORK day 1. Day
+   answers under a do-not-re-litigate line; Next = interview waves 4-8, then HOMEWORK day 1. Day
    two wakes on this file, and the version from step 7 still says setup is in flight.
 4. **Commit the finished state:** `git add CLAUDE.md memory/HANDOFF.md wiki/_onboarding-progress.md && git commit -m "setup complete"`.
    The day-zero snapshot from step 7, item 7, still says setup is in flight; this commit is the one an

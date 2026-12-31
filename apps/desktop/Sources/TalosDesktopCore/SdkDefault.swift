@@ -7,15 +7,19 @@ import Foundation
 public enum SdkDefault {
   public static let field = "sdk_default"
 
-  /// The Mac's twin of the bridge's `effectiveRuntime`, same rule order: an explicit `sdk` or `cli` wins; else a fleet lead stays cli; else
+  /// The Mac's twin of the bridge's `effectiveRuntime`, same rule order: an explicit `sdk` or `cli` wins; else a fleet lead needs the opt-in to follow
   /// the switch. Any other `runtime` value (null, a number, another word or case) reads as unset. The caller has already judged the thread
   /// dedicated (the bridge's `configuredRuntime` only lets a dedicated thread inherit the switch; a shared one is cli), and
   /// `DedicatedSettings.readable` only sorts dedicated entries. One shared table holds both sides (Tests/Fixtures/sdk-handoff/default-runtime.json).
-  public static func runtimeIsSdk(_ thread: [String: Any], on: Bool) -> Bool {
+  public static func runtimeIsSdk(_ thread: [String: Any], on: Bool, config: [String: Any] = [:]) -> Bool {
     if let runtime = thread["runtime"] as? String, runtime == "sdk" || runtime == "cli" { return runtime == "sdk" }
     // exactly `true`: a number or text is not a lead (the bridge's `=== true`)
-    if JSONValue.bool((thread["session_opts"] as? [String: Any])?["fleet_lead"]) == true { return false }
+    if JSONValue.bool((thread["session_opts"] as? [String: Any])?["fleet_lead"]) == true { return on && fleetLeadsEnabled(config) }
     return on
+  }
+
+  static func fleetLeadsEnabled(_ config: [String: Any]) -> Bool {
+    JSONValue.bool(config["sdk_fleet_leads"]) == true
   }
 
   /// desktop.json's bytes to the switch.

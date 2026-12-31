@@ -7,9 +7,13 @@ import { mergeSnapshot } from './socket-state.ts'
 export type StoreName = 'keys' | 'outbox' | 'blobs' | 'cache' | 'drafts' | 'schedules' | 'problems'
 export const STORE_NAMES: readonly StoreName[] = ['keys', 'outbox', 'blobs', 'cache', 'drafts', 'schedules', 'problems']
 
+/** A stored draft that still reads `was` becomes `now` ('' is no draft). `changed`: called once it has, not where it read otherwise. */
+export type DraftSwap = { key: string; was: string; now: string; changed(): void }
+
 export interface Storage {
   get<T>(store: StoreName, key: string): Promise<T | undefined>
-  put(store: StoreName, key: string, value: unknown): Promise<void>
+  /** With `draft`, the row and the change of that draft are stored together or not at all. */
+  put(store: StoreName, key: string, value: unknown, draft?: DraftSwap): Promise<void>
   del(store: StoreName, key: string): Promise<void>
   /**
    * Like `put`, with an immediate local copy when available. Resolves false if neither store took it.
@@ -326,6 +330,32 @@ export function createIdbStorage(): Storage {
       }
     }
   }
+  const putWithDraft = async (
+    d: IDBPDatabase<TalosDB>,
+    store: StoreName,
+    key: string,
+    value: unknown,
+    { key: at, was, now: next, changed }: DraftSwap,
+  ) => {
+    const tx = d.transaction([store, 'drafts'], 'readwrite')
+    tx.done.catch(() => {})
+    await tx.objectStore(store).put(value, key)
+    const drafts = tx.objectStore('drafts')
+    const stored = (await drafts.get(at)) ?? ''
+    let mirror: string | null | undefined
+    try {
+      mirror = ls()?.getItem(pendingKey('drafts', at))
+    } catch {}
+    const same = (mirror ? mirror === JSON.stringify(was) : stored === was) && was !== next
+    if (same) {
+      // The next page reads the mirror first: it goes before the commit where the database has the same words.
+      if (mirror && stored === was) dropPending('drafts', at, mirror)
+      await (next ? drafts.put(next, at) : drafts.delete(at))
+    }
+    await tx.done
+    if (same && mirror) dropPending('drafts', at, mirror)
+    if (same) changed()
+  }
   let gone: ReadonlySet<string> = new Set()
   const refused = (store: StoreName, key: string) => store === 'drafts' && isDraftOf(gone, key)
   const clear = async (store: StoreName) => {
@@ -370,10 +400,15 @@ export function createIdbStorage(): Storage {
       } catch {}
       return (await run(store, (d) => d.get(store, key))) as T | undefined
     },
-    async put(store, key, value) {
+    async put(store, key, value, draft) {
       if (refused(store, key)) return
       dropPending(store, key)
-      await run(store, (d) => d.put(store, value, key), key)
+      if (!draft || refused('drafts', draft.key)) {
+        await run(store, (d) => d.put(store, value, key), key)
+        return
+      }
+      bump(keyWrites, `drafts:${draft.key}`) // an older save of it that is still parked is stale now
+      await run(store, (d) => putWithDraft(d, store, key, value, draft), key)
     },
     async putSync(store, key, value, mirror = value) {
       if (refused(store, key)) return false
@@ -460,8 +495,12 @@ export function createMemoryStorage(): Storage {
     async get<T>(store: StoreName, key: string) {
       return s(store).get(key) as T | undefined
     },
-    async put(store, key, value) {
+    async put(store, key, value, draft) {
       if (!refused(store, key)) s(store).set(key, value)
+      if (!draft || (s('drafts').get(draft.key) ?? '') !== draft.was) return
+      if (!draft.now) s('drafts').delete(draft.key)
+      else if (!refused('drafts', draft.key)) s('drafts').set(draft.key, draft.now)
+      draft.changed()
     },
     async del(store, key) {
       s(store).delete(key)

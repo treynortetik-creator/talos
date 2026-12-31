@@ -226,12 +226,6 @@ const accountSentences = (): Record<AccountProblemCode, string> => ({
 /** The owner's sentence for a refusal code. */
 export const accountSentence = (code: AccountProblemCode): string => accountSentences()[code]
 
-/** `accountProblem` as the owner's sentence, or null when the account is fine. */
-export function accountProblemSentence(account: unknown, o: { fileToken?: boolean } = {}): string | null {
-  const code = accountProblem(account, o)
-  return code === null ? null : accountSentence(code)
-}
-
 const parts = (v: string): number[] | null => {
   const m = /^(\d+)\.(\d+)\.(\d+)/.exec(v.trim())
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null

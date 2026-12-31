@@ -47,6 +47,9 @@ struct StatusMenuContent: View {
     if facts.moved == nil, StatusMenuModel.showsConnect(setupNeeded: facts.setupNeeded, notConnected: facts.notConnected, fix: line.fix) {
       Button(MacWords.connectThisMac) { SignInAction.start(model: model) }
     }
+    if facts.moved == nil, !facts.setupNeeded, let phone = SignInAction.phoneTitle(model: model) {
+      Button(phone) { SignInAction.startPhone(model: model) }
+    }
     if updates.menuDot {
       Button(MacWords.installUpdate) { updates.menuChoice() }
     }

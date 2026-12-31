@@ -33,7 +33,10 @@ final class ShareModel: ObservableObject {
     private var token: ShareToken?
     private var relay: URL?
     private var scratch: URL?
-    private var retryKey = ShareRetryKey()
+    /// In this extension's own storage: iOS can end the sheet half way through an upload.
+    private var retryKey = ShareRetryKey(
+        file: try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("unconfirmed-shares.json"))
 
     deinit { if let scratch { try? FileManager.default.removeItem(at: scratch) } }
 
@@ -66,17 +69,26 @@ final class ShareModel: ObservableObject {
         }
     }
 
+    // Once the upload starts we cannot promise that the Mac did not get it.
+    var canCancel: Bool { phase != .sending && phase != .sent }
+
+    func cancel() {
+        guard canCancel else { return }
+        onClose()
+    }
+
     func send() {
         guard let token, let relay, phase == .ready || isFailed else { return }
         var p = payload
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         p.note = trimmed.isEmpty ? nil : trimmed
-        let key = retryKey.key(for: p)
+        let key = retryKey.key(for: p, to: relay)
         phase = .sending
         Task {
             let result = await ShareClient.send(p, token: token, relayHost: relay, idempotencyKey: key)
             phase = Self.phase(for: result)
             if phase == .sent {
+                retryKey.confirmed()
                 try? await Task.sleep(nanoseconds: 900_000_000)
                 onClose()
             }

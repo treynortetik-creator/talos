@@ -12,7 +12,7 @@ import { IconClose, IconExpand } from '../../ui/icons.tsx'
 import { PopoverBox } from '../../ui/popover.tsx'
 import { OVERLAY_BOX_CLASS, useFrameOverlay } from '../../ui/SandboxedFrame.tsx'
 import { fileTarget, PinButton } from '../files/pins.tsx'
-import { CopyFile } from './CopyFile.tsx'
+import { CopyFile, fileDrag } from './CopyFile.tsx'
 import { Markdown } from './Markdown.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
 import { type Chunk, type Heading, isOutlineHeading, LARGE_BYTES, siblingImages, splitDoc } from './markdownDoc.ts'
@@ -425,7 +425,9 @@ function MarkdownFullscreen({
       className={OVERLAY_BOX_CLASS}
     >
       <div className="flex items-center gap-2 border-b border-line bg-surface-2 px-3 py-1 font-mono text-xs text-text-2">
-        <span className="min-w-0 flex-1 truncate">{att.name}</span>
+        <span className="min-w-0 flex-1 truncate" {...fileDrag(att)}>
+          {att.name}
+        </span>
         <CopyFile att={att} />
         <button
           ref={closeBtn}
@@ -466,7 +468,9 @@ export function MarkdownFileCard({
   return (
     <figure className="m-0 overflow-hidden rounded-card border border-line" data-testid="md-card">
       <figcaption className="flex items-center justify-between gap-2 border-b border-line bg-surface-2 py-1 pl-3 pr-1 font-mono text-xs text-text-2">
-        <span className="min-w-0 truncate">{att.name}</span>
+        <span className="min-w-0 truncate" {...(state === 'ready' && fileDrag(att))}>
+          {att.name}
+        </span>
         <div className="flex shrink-0 flex-wrap items-center justify-end">
           <PinButton target={fileTarget(att)} />
           <button

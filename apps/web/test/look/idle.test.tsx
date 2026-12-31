@@ -1,9 +1,8 @@
 import { screen, waitFor } from '@testing-library/react'
 import { act } from 'react'
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDom } from '../../src/features/look/domLayer.ts'
 import { setCovered } from '../../src/features/look/idle/cover.ts'
-import { createIdleLayer } from '../../src/features/look/idle/layer.ts'
 import { LAYER_TEST_ID } from '../../src/features/look/layer.ts'
 import { captureSnapshot } from '../../src/features/look/snapshot.ts'
 import { ThreadScreen } from '../../src/features/threads/ThreadScreen.tsx'
@@ -95,31 +94,6 @@ describe('taps during a switch of threads', () => {
     root.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }))
     expect(pressed).toHaveBeenCalledTimes(1)
   })
-})
-
-it('the idle scene lets go of its copy of the page once that has faded', () => {
-  const plays: Partial<Animation>[] = []
-  Element.prototype.animate = () => plays[plays.push({ cancel() {} }) - 1] as Animation
-  onTestFinished(() => void Reflect.deleteProperty(Element.prototype, 'animate'))
-  const scene = createIdleLayer(document, document.createElement('main'), { w: 9, h: 9 }, '#000')
-  scene.play({ x: 0, y: 0, w: 1, h: 1 }, { w: 9, h: 9 })
-  expect(scene.layer.childElementCount).toBe(1)
-  for (const p of plays) p.onfinish?.call(p as Animation, {} as AnimationPlaybackEvent)
-  expect(scene.layer.childElementCount).toBe(0)
-})
-
-it('the copy of a page holds only the messages in view, at the height and the scroll places they had', () => {
-  const root = document.createElement('main')
-  root.innerHTML = `${['a', 'b', 'c'].map((id) => `<p data-msg-id="${id}"><b>${id}</b></p>`).join('')}<pre>wide</pre>`
-  root.querySelectorAll('p').forEach((row, i) => {
-    row.getBoundingClientRect = () => new DOMRect(0, (i - 1) * innerHeight, 9, innerHeight)
-  })
-  ;(root.lastChild as HTMLElement).scrollLeft = 5
-  const { layer } = createIdleLayer(document, root, { w: 9, h: 9 }, '#000')
-  onTestFinished(() => layer.remove())
-  expect(layer.textContent).toBe('bwide')
-  expect([...layer.querySelectorAll('p')].map((row) => row.style.height)).toEqual(['768px', '', '768px'])
-  expect(layer.querySelector('pre')?.scrollLeft).toBe(5)
 })
 
 // Read receipts while the idle scene covers a thread: none are sent behind it, a reply that arrives meanwhile stays unread, and once

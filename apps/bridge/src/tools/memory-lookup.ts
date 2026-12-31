@@ -6,7 +6,7 @@ import { projectOf } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { within } from '../memory/config.ts'
 import { fold } from '../memory/deny.ts'
-import { titleAndDescription } from '../memory/index-build.ts'
+import { aliasesOf, titleAndDescription } from '../memory/index-build.ts'
 import { inPieces, type Steps } from '../memory/pieces.ts'
 import { type OpenNote, openShareable } from '../memory/project-note.ts'
 import { excerptOf, memoryScope, noteDate, pointerFields } from '../memory/reflex.ts'
@@ -15,7 +15,7 @@ import { asText, type MemoryScope, type Opened } from '../memory/scope.ts'
 import { splitFrontmatter } from '../memory/text.ts'
 import { fail, ok, str } from './common.ts'
 import { type ToolRecord, WORKER_NO_THREAD } from './define.ts'
-import { wholeNote } from './memory-note-read.ts'
+import { notePage, offsetField, wholeNote } from './memory-note-read.ts'
 
 const MAX_HITS = 8
 const MAX_NOTES = 20_000
@@ -24,49 +24,154 @@ const MAX_WORDS = 12
 const SEARCH_MS = 15_000
 const EXCERPT = 240
 
-type Hit = { note: string; title: string; date: string; excerpt: string; words: number; score: number }
+type Hit = {
+  exact: boolean
+  alias: boolean
+  whole: number
+  variants: number
+  note: string
+  title: string
+  date: string
+  excerpt: string
+  words: number
+  score: number
+}
 
 const wordsOf = (query: string): string[] => [
   ...new Set(
     fold(query)
-      .split(/[^\p{L}\p{N}]+/u)
+      .split(/[^\p{L}\p{N}\p{M}]+/u)
       .filter((w) => w.length > 1),
   ),
 ]
 
-/** How well one note answers the words; null when none is in it. */
-function judge(got: OpenNote, note: string, words: readonly string[]): Hit | null {
-  const buf = asText(got.head, true)
-  if (!buf) return null
-  const raw = buf.toString('utf8')
-  const body = splitFrontmatter(raw).body
-  const fields = titleAndDescription(got.facts.fields, note)
-  const top = fold(`${note} ${fields.t} ${fields.d}`)
-  const text = fold(body)
-  let found = 0
-  let score = 0
-  let first = -1
-  for (const w of words) {
-    const inTop = top.includes(w)
-    const at = text.indexOf(w)
-    if (inTop || at >= 0) found++
-    score += (inTop ? 5 : 0) + (at >= 0 ? Math.min(text.split(w).length - 1, 5) : 0)
-    if (at >= 0 && (first < 0 || at < first)) first = at
+// Chinese, Japanese and Korean have no spaces between words: there a word inside a longer run is the word itself.
+const NO_SPACES = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/
+
+// The same conservative English endings as recall_rank.py. Query words hold only letters, digits and their marks.
+function matcher(word: string) {
+  const other: string[] = []
+  if (/^[a-z]{3,}$/.test(word)) {
+    if (/[^aeiou]ies$/.test(word)) other.push(`${word.slice(0, -3)}y`)
+    if (/(?:ch|sh|[sxz])es$/.test(word)) other.push(word.slice(0, -2))
+    if (word.endsWith('s') && !/(ss|us|is)$/.test(word)) other.push(word.slice(0, -1))
+    else if (/[^aeiou]y$/.test(word)) other.push(`${word.slice(0, -1)}ies`)
+    else other.push(word + (/(?:ch|sh|[sxz])$/.test(word) ? 'es' : 's'))
   }
-  if (found === 0) return null
-  const from = first > 60 ? body.lastIndexOf(' ', first - 40) + 1 : 0
-  const excerpt = `${from > 0 ? '…' : ''}${excerptOf(body.slice(from), EXCERPT)}`
-  return {
-    note,
-    title: pointerFields(fields).title,
-    date: noteDate(raw),
-    excerpt: defuseNote(excerpt),
-    words: found,
-    score,
+  const whole = (w: string) => new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])(?:${w})(?![\\p{L}\\p{N}\\p{M}])`, 'u')
+  const literal = NO_SPACES.test(word) ? new RegExp(word, 'u') : whole(word)
+  const variant = other.length ? whole(other.join('|')) : null
+  return (text: string, more = false) => {
+    const at = text.indexOf(word)
+    const exact = at < 0 ? null : literal.exec(text)
+    // A page break isn't a word boundary. The next page revisits the end of this one.
+    if (exact && (!more || exact.index + word.length < text.length)) return { at: exact.index, rank: 3 }
+    const alternate = variant?.exec(text)
+    if (alternate && (!more || alternate.index + alternate[0].length < text.length))
+      return { at: alternate.index, rank: 2 }
+    return { at, rank: at < 0 ? 0 : 1 }
   }
 }
 
-function* search(scope: MemoryScope, words: readonly string[], until: number): Steps<{ hits: Hit[]; cut: boolean }> {
+const nameKey = (s: string) =>
+  fold(s)
+    .replace(/\.md$/, '')
+    .replace(/[\s_–—-]+/g, ' ')
+    .trim()
+
+// A correction belongs to the matching sentence or the very next line. Keep its date in the same excerpt budget.
+function passage(body: string, at: number) {
+  const line = body.slice(at).split(/\r?\n/, 2)
+  const fix = /(?:^|[.!?—–(])[-*> ]*((?:\d{4}-\d\d-\d\d[ :—–-]+)?correct(?:ion|ed)\b.*)/i
+  const corrected = fix.exec(line[0] ?? '')?.[1] ?? fix.exec(line[1] ?? '')?.[1]
+  if (corrected) return excerptOf(corrected, EXCERPT)
+  const start = at > 60 ? Math.max(at - 60, body.lastIndexOf(' ', at - 40) + 1) : 0
+  return (start ? '…' : '') + excerptOf(body.slice(start), EXCERPT)
+}
+
+/** Search pages from the handle that passed the privacy check. Carry the end across page breaks for split words. */
+function* judge(
+  got: OpenNote,
+  note: string,
+  key: string,
+  words: string[],
+  match: ReturnType<typeof matcher>[],
+  maxBytes: number,
+  until: number,
+): Steps<Hit | null> {
+  const end = Math.min(got.opened.size, maxBytes)
+  const head = got.head.subarray(0, end)
+  const buf = asText(head, got.opened.size > head.length)
+  if (!buf) return null
+  const raw = buf.toString('utf8')
+  const fields = titleAndDescription(got.facts.fields, note)
+  const aliases = aliasesOf(got.facts.fields, got.facts.block)
+  const top = fold([note, fields.t, fields.d, ...aliases].join(' '))
+  const ranks = match.map((find) => find(top).rank)
+  const counts = words.map(() => 0)
+  const score = ranks.filter(Boolean).length * 5
+  let body = splitFrontmatter(raw).body
+  let excerpt = ''
+  let best = 0
+  let offset = buf.length
+  const keep = EXCERPT + Math.max(...words.map((w) => w.length))
+  let overlap = 0
+  for (;;) {
+    const text = fold(body)
+    let first = -1
+    let quality = 0
+    match.forEach((find, i) => {
+      const { at, rank } = find(text, offset < end)
+      if (!rank) return
+      ranks[i] = Math.max(ranks[i] ?? 0, rank)
+      const w = words[i] as string
+      const fresh = overlap ? text.slice(Math.max(0, overlap - w.length + 1)) : text
+      counts[i] = Math.min(5, (counts[i] ?? 0) + fresh.split(w, 6).length - 1)
+      if (rank > quality || (rank === quality && at < first)) {
+        quality = rank
+        first = at
+      }
+    })
+    if (quality > best || (quality && quality === best && first < overlap)) {
+      best = quality
+      excerpt = passage(body, first)
+    }
+    if (offset >= end || performance.now() > until) break
+    yield
+    const next = notePage(got.opened, end, offset)
+    if (!next?.length) break
+    const tail = body.slice(-keep)
+    overlap = tail.length
+    body = tail + next.toString('utf8')
+    offset += next.length
+  }
+  const exact = [note, note.slice(note.lastIndexOf('/') + 1), fields.t].some((s) => nameKey(s) === key)
+  const alias = aliases.some((a) => nameKey(a) === key)
+  const found = ranks.filter(Boolean).length
+  if (!found && !exact && !alias) return null
+  return {
+    note,
+    exact,
+    alias,
+    title: pointerFields(fields).title,
+    date: noteDate(raw),
+    excerpt: defuseNote(excerpt || excerptOf(splitFrontmatter(raw).body, EXCERPT)),
+    words: found,
+    whole: ranks.filter((r) => r === 3).length,
+    variants: ranks.filter((r) => r === 2).length,
+    score: score + counts.reduce((a, b) => a + b, 0),
+  }
+}
+
+function* search(
+  scope: MemoryScope,
+  query: string,
+  words: string[],
+  maxBytes: number,
+  until: number,
+): Steps<{ hits: Hit[]; cut: boolean }> {
+  const key = nameKey(query)
+  const match = words.map(matcher)
   const hits: Hit[] = []
   const seen = new Set<string>()
   let cut = false
@@ -83,8 +188,9 @@ function* search(scope: MemoryScope, words: readonly string[], until: number): S
       try {
         if (seen.has(got.opened.abs)) continue
         seen.add(got.opened.abs)
-        const hit = judge(got, note, words)
+        const hit = yield* judge(got, note, key, words, match, maxBytes, until)
         if (hit) hits.push(hit)
+        if (performance.now() > until) return { hits, cut: true }
       } finally {
         got.opened.close()
       }
@@ -142,16 +248,29 @@ async function lookup(ctx: BridgeContext, args: Record<string, unknown>) {
     const at = find(s.scope, note, project.lookup, attachedIn(ctx, thread))
     if (!at) return ok(NOT_HERE)
     try {
-      return ok(wholeNote(at.opened, at.root, at.path, s.maxBytes) ?? NOT_HERE)
+      return ok(wholeNote(at.opened, at.root, at.path, s.maxBytes, args.offset) ?? NOT_HERE)
     } finally {
       at.opened.close()
     }
   }
   const words = wordsOf(query as string).slice(0, MAX_WORDS)
   if (words.length === 0) return fail('Search with at least one word of two letters or more.')
-  const r = await inPieces(search(s.scope, words, performance.now() + SEARCH_MS), () => ctx.closing === true)
+  const r = await inPieces(
+    search(s.scope, query as string, words, s.maxBytes, performance.now() + SEARCH_MS),
+    () => ctx.closing === true,
+  )
   if (!r) return fail('This session is stopping.')
-  const best = r.hits.sort((a, b) => b.words - a.words || b.score - a.score || (a.note < b.note ? -1 : 1))
+  const unique = r.hits.filter((h) => h.alias).length === 1
+  const exact = (h: Hit) => Number(h.exact || (unique && h.alias))
+  const best = r.hits.sort(
+    (a, b) =>
+      exact(b) - exact(a) ||
+      b.whole + b.variants - a.whole - a.variants ||
+      b.whole - a.whole ||
+      b.words - a.words ||
+      b.score - a.score ||
+      (a.note < b.note ? -1 : 1),
+  )
   const some = r.cut ? '\n(Not every note was searched.)' : ''
   if (best.length === 0) return ok(`Nothing found.${some}`)
   const shown = best.slice(0, MAX_HITS).map((h) => `${h.note}\n${h.title} (${h.date})\n${h.excerpt}`)
@@ -170,6 +289,7 @@ export const memoryLookupTool: ToolRecord = {
     type: 'object',
     properties: {
       query: { type: 'string', description: 'Words to search for.' },
+      offset: offsetField,
       note: { type: 'string', description: 'The note to open, as the search or `memory_path` names it.' },
     },
     additionalProperties: false,

@@ -84,6 +84,7 @@ export function createClientSend(
       text,
       attachments = [],
       waitingFiles,
+      draft,
       refs,
       replyTo,
       shareContent,
@@ -128,7 +129,7 @@ export function createClientSend(
       if (runBlock) fields.run_block = runBlock
       if (runWhere) fields.run_where = runWhere
       try {
-        return await c.enqueue('message', threadId, clientMsgId, fields, waitingFiles)
+        return await c.enqueue('message', threadId, clientMsgId, fields, waitingFiles, draft)
       } catch (e) {
         // Nothing was queued: the row shown for it goes too, and the caller gets the words back.
         set((st) => ({

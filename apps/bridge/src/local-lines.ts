@@ -15,9 +15,9 @@ export const withoutPages = (text: string): string =>
     .replace(/(Check|Review) it in Schedules\b/, 'Ask your agent to look at it')
     .replace(/ another thread in Schedules,/, ' another thread,')
 
-/** Claude is signed out and no server is joined: the chat window has the button (LocalChatWindow.swift), so no command is named. */
+/** Access failed and no server is joined. The chat window has the sign-in button (LocalChatWindow.swift). */
 export const SIGN_IN_HERE_LINE =
-  "Claude is signed out, so your agent can't answer yet. Press Sign in to Claude at the top of this window. If no answer comes after that, send your message again."
+  'Your agent can’t access Claude, so it can’t answer. Press Sign in to Claude at the top of this window. If no answer comes after that, send your message again.'
 
 /**
  * Keeps `message` in the history. When the newest row of its thread already is this very line, nothing is added: a supervisor that starts

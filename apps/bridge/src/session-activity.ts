@@ -106,13 +106,26 @@ export const worksBeside = (home: string, id: string, t: WorkerEntryT | undefine
   t?.state === 'live' &&
   ((readSdkWorkersRaw(home).threads?.[id]?.sdk_background as unknown[] | undefined)?.length ?? 0) > 0
 
-/** No session is in a turn, about to start one, or has work running beside it. What cannot be read counts as working. */
-export function allQuiet(ctx: BridgeContext): boolean {
+/** Main is in a turn, about to start one, or has work running beside it. What cannot be read counts as working. */
+function mainWorks(ctx: BridgeContext): boolean {
   const { home } = ctx.paths
   const main = mainActivity(ctx).state
   // the SDK host removes this file only after Main's process is gone
   const noMain = main === 'unknown' && ctx.env.mainSdk === true && !existsSync(join(home, MAIN_LIVE_FILE))
-  if ((main !== 'idle' && !noMain) || sdkMainState(home, ctx.clock.now())?.tasks) return false
+  return (main !== 'idle' && !noMain) || sdkMainState(home, ctx.clock.now())?.tasks === true
+}
+
+/** The same for one session: a thread's own, or Main (null). */
+export function sessionWorks(ctx: BridgeContext, lead: string | null): boolean {
+  if (lead === null) return mainWorks(ctx)
+  if (workerActivity(ctx, lead).state !== 'idle') return true
+  return worksBeside(ctx.paths.home, lead, new WorkersReader(ctx.paths.home).read()?.threads[lead])
+}
+
+/** The same for every session: none works. */
+export function allQuiet(ctx: BridgeContext): boolean {
+  if (mainWorks(ctx)) return false
+  const { home } = ctx.paths
   const file = new WorkersReader(home).read()
   if (!file) return true
   const works = ([id, t]: [string, WorkerEntryT | undefined]) =>

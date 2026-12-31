@@ -261,6 +261,7 @@ export function createSocketDispatch(c: SocketCtx) {
     forgetSentReads: c.forgetSentReads,
     dispatch,
     send: c.send,
+    askWhole: (thread) => c.askWhole(thread),
     isRecord,
     applyStoredOwnerFrame,
     noteUnknown,

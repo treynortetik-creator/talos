@@ -9,6 +9,7 @@ import { pgidOf } from '../src/hub/server.ts'
 import { TOO_LONG_AGENT_CHANGE } from '../src/permission/relay.ts'
 import { readWake } from '../src/worker/files.ts'
 import { WorkerStore } from '../src/worker/store.ts'
+import { writeTrip } from './dedicated-trip.ts'
 import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 // the waits of one test (the harness's start, an owner answer, the hook's reply) add up past bun's 5 s default
@@ -63,7 +64,7 @@ async function start() {
   writeFileSync(join(h.home, 'bridge.pid'), JSON.stringify({ pid: process.pid, started_at: '', instance: 'test' }), {
     mode: 0o600,
   })
-  writeWorkers(h.home, { trip: myPgid() })
+  writeTrip(h.home, { pane_pid: myPgid() })
   mkdirSync(join(h.home, 'workers', 'trip'), { recursive: true })
   writeFileSync(join(h.home, 'workers', 'trip', 'nonce'), NONCE)
   // what a start records for the bridge's folder check (worker/project-settings.ts): a folder with no project settings, by
@@ -73,27 +74,6 @@ async function start() {
     JSON.stringify({ v: 1, folders: [{ folder: realpathSync(h.home), agent_folder: false }] }),
   )
   return h
-}
-
-function writeWorkers(home: string, panes: Record<string, number>) {
-  const t: Record<string, unknown> = {}
-  for (const [id, pane] of Object.entries(panes))
-    t[id] = {
-      state: 'live',
-      session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
-      tmux: `t-${id}`,
-      pane_pid: pane,
-      cwd: home,
-      error: null,
-    }
-  writeFileSync(
-    join(home, 'workers.json'),
-    JSON.stringify({
-      v: 1,
-      supervisor: { pid: 1, heartbeat_at: new Date().toISOString(), workers_supported: true },
-      threads: t,
-    }),
-  )
 }
 
 type Answer = { t: string; id: string; decision: string; reason?: string }
@@ -356,11 +336,12 @@ describe('the real hook script, end to end', () => {
       Object.assign(all.threads.trip, { enter_owed: undefined, ...extra })
       writeFileSync(file, JSON.stringify(all))
     }
-    const stop = async (nonce = NONCE) => {
+    const agents = join(x.home, 'workers', 'trip', 'background-agents.json')
+    const stop = async (nonce = NONCE, background_tasks?: object[]) => {
       const env = { TALOS_APP_HOME: x.home, TALOS_APP_PERM_HOOK_SOURCE: 'worker', TALOS_APP_WORKER_THREAD: 'trip' }
       const run = runHook(
         { ...env, TALOS_APP_WORKER_NONCE: nonce, CLAUDE_PID: String(process.pid) },
-        JSON.stringify({ hook_event_name: 'Stop', session_id: 's1', stop_hook_active: false }),
+        JSON.stringify({ hook_event_name: 'Stop', session_id: 's1', stop_hook_active: false, background_tasks }),
       )
       return (await run.out).stdout
     }
@@ -371,11 +352,15 @@ describe('the real hook script, end to end', () => {
     owe({ pointer_owed_until: until, state: 'stopping' }) // a park waits for this turn to end
     expect(await stop()).toBe('')
     owe({ pointer_owed_until: until, state: 'busy' })
-    expect(await stop('nope-nope-nope-nope-nope')).toBe('')
+    const tasks = [{ type: 'agent', status: 'running' }, { type: 'shell' }, { type: 'agent', status: 'completed' }]
+    expect(await stop('nope-nope-nope-nope-nope', tasks)).toBe('')
+    expect(existsSync(agents)).toBe(false)
     expect(existsSync(handed)).toBe(false)
-    expect(JSON.parse(await stop())).toEqual({ decision: 'block', reason: WORKER_POINTER_TEXT })
+    expect(JSON.parse(await stop(NONCE, tasks))).toEqual({ decision: 'block', reason: WORKER_POINTER_TEXT })
+    expect(JSON.parse(readFileSync(agents, 'utf8')).count).toBe(1)
     expect(JSON.parse(readFileSync(handed, 'utf8'))).toEqual({ v: 1, until })
-    expect(await stop()).toBe('')
+    expect(await stop(NONCE, [])).toBe('')
+    expect(JSON.parse(readFileSync(agents, 'utf8')).count).toBe(0)
     // still unread a minute later: the Mac is asked for a typed line after all
     expect(readWake(x.home, 'trip')).toBeUndefined()
     x.bridge.hub?.['turnEnds']['lookAgain']('trip', [id])

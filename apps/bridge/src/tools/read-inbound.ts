@@ -190,7 +190,7 @@ function confirmWords(messages: readonly Notification[]): { note?: string } {
   if (!messages.length || !callMainSession()) return {}
   const byAnswer = messages.filter((m) => m.meta.thread_id && owesAnswer(m.meta)).length
   if (byAnswer === messages.length)
-    return { note: 'Your `reply`, `card` or `no_answer` in its thread confirms a message: no `ack_batch` needed.' }
+    return { note: '`reply`, `card` or `no_answer` in its thread confirms it: no `ack_batch`.' }
   if (byAnswer === 0) return { note: 'Confirm these with `ack_batch` when done.' }
   return { note: 'Your answer in its thread confirms an owner message; confirm the rest with `ack_batch` when done.' }
 }

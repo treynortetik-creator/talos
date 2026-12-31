@@ -166,7 +166,7 @@ describe('audio replay', () => {
       await b.run(300)
       const loadsBefore = b.s.loads
       b.s.silent = true
-      fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Play v.webm' }))
       await b.run(8000)
       expect(b.s.loads).toBeGreaterThan(loadsBefore)
       expect(b.s.moving).toBe(true)

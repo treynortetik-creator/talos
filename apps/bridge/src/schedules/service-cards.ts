@@ -43,7 +43,7 @@ import { localZone } from './discovery.ts'
 import { shortWhen } from './format.ts'
 import { heartbeatProblemOf } from './heartbeat-problem.ts'
 import { applyTalosFields, memoryProblem } from './job-memory-run.ts'
-import { proposerKey } from './kv-prune.ts'
+import { cardZoneKey, proposerKey } from './kv-prune.ts'
 import { lateStart, neverRuns, onceMoved, onceRunOf, onceTooLate } from './once-when.ts'
 import type { ScheduleService } from './service.ts'
 import { isTalosOnly } from './service-shared.ts'
@@ -74,6 +74,8 @@ export async function prepareCard(
     sessionName?: string
     /** The zone a new time was worked out in: the card is refused when the scheduler answers in another one. */
     zone?: string
+    /** The agent gave a one-time `at` with an offset: the job stays at that moment, whatever zone the Mac is in then. */
+    keepsMoment?: boolean
   },
 ): Promise<
   | { ok: true; card: CardT }
@@ -169,7 +171,7 @@ export async function prepareCard(
           },
           expectedEtag: base.schedule.etag,
         }
-      : await this.adapter.validate(split.chronos)
+      : await this.adapter.validate(split.chronos, ...(o.keepsMoment && o.zone ? [o.zone] : []))
   if (!v.ok) {
     const text = v.errors.map((e) => (e.path ? `${e.path}: ${e.message}` : e.message)).join('; ')
     return { ok: false, error: `${v.code}: ${text}`, code: v.code, fields: v.errors }
@@ -237,6 +239,7 @@ export async function prepareCard(
     return { ok: false, error: (e as Error).message, code: 'too_large' }
   }
   this.ctx.ledger.create(card, 'bridge')
+  if (o.keepsMoment && o.zone) this.ctx.store.kvSet(cardZoneKey(card.id), o.zone)
   return { ok: true, card }
 }
 
@@ -434,13 +437,16 @@ export async function applyCardInner(
   const baseNow = change.op === 'create' ? null : ((await this.baseOf(change.id).catch(() => null))?.base ?? null)
   // The card promised a moment; the scheduler would read the same digits in the zone the Mac is in now.
   const once = onceRunOf(change, baseNow?.schedule)
-  if (onceMoved(once, preview.tz, snap.health.tz))
+  // One given as a moment stays at it, unless the scheduler can't keep a zone.
+  const zone = ctx.store.kvGet(cardZoneKey(cardId))
+  const pinned = zone && this.chronos()?.hasFeature('once_zone') ? zone : undefined
+  if (!pinned && onceMoved(once, preview.tz, snap.health.tz))
     return finish(
       false,
       `The scheduler's time zone changed from ${preview.tz} to ${snap.health.tz} after this card was drawn, so the job would run at another time. Nothing was saved. Ask again.`,
     )
   // A card can wait a day. Past the job's catch-up window the scheduler takes the job and never starts it.
-  if (onceTooLate(once, this.now(), snap.health.tz))
+  if (onceTooLate(once, this.now(), pinned ?? snap.health.tz))
     return finish(
       false,
       'The time for this job has passed, so it would never run. Nothing was saved. Pick a later time.',
@@ -460,7 +466,7 @@ export async function applyCardInner(
       : x.detail.schedule.etag !== change.base_etag
         ? { ok: false, code: 'schedule_conflict', message: 'moved' }
         : { ok: true, etag: x.detail.schedule.etag }
-  } else r = await d.adapter.apply(split.chronos as ChronosChangeT, expected)
+  } else r = await d.adapter.apply(split.chronos as ChronosChangeT, expected, ...(zone ? [zone] : []))
   if (!r.ok) {
     // Asking again fails the same way until the owner fixes what Chronos names, so the card carries Chronos's own reason (#2220)
     if (r.code === 'delete_failed') return finish(false, deleteFailedText(r.message))
@@ -507,7 +513,7 @@ export async function applyCardInner(
     const tz = x ? (this.lastGood?.health.tz ?? preview.tz) : preview.tz
     text = change.op === 'adopt' ? 'Approved as it is on disk.' : 'Saved.'
     if (next) text += ` Next run ${shortWhen(next, tz)}.`
-    else if (x) text += lateStart(once, x.detail.schedule, snap.health.paused_all, tz)
+    else if (x) text += lateStart(once, x.detail.schedule, snap.health.paused_all, tz, pinned)
   }
   if (sideErr) text = `${text.replace(/\.$/, '')}. Result thread not set (${sideErr}).`
   if (memErr) text = `${text.replace(/\.$/, '')}. Memory setting not saved (${memErr}).`

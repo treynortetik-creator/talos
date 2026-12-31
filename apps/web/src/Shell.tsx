@@ -33,7 +33,6 @@ import { PaletteHost } from './features/palette/PaletteHost.tsx'
 import { usePalette } from './features/palette/store.ts'
 import { PaneColumn, TerminalOver } from './features/panes/Panes.tsx'
 import { useTerminalOver } from './features/panes/panesStore.ts'
-import { PhoneChrome } from './features/phone/PhoneChrome.tsx'
 import { usePhonePanel } from './features/phone/phoneStore.ts'
 import { UpdateReady } from './features/pwa/UpdateReady.tsx'
 import { toggleSessionDock, useSessionDockOpen } from './features/session/dockPref.ts'
@@ -52,7 +51,6 @@ import { useKeyboardLayout } from './lib/keyboardViewport.ts'
 import type { KeyEntry } from './lib/keymap.ts'
 import { detectShell } from './lib/native/detect.ts'
 import { watchModalView } from './lib/native/modalView.ts'
-import { watchNativeViewing } from './lib/nativePush.ts'
 import { setPrivateDetailsHidden, usePrivateDetailsHidden } from './lib/privateDetails.ts'
 import { useGlobalKeys } from './lib/useKeyboard.ts'
 import { cn } from './ui/cn.ts'
@@ -120,13 +118,11 @@ export function Shell() {
   useEffect(() => {
     document.title = needs > 0 ? `(${needs}) ${agent}` : agent
   }, [needs, agent])
-  // the thread on screen: /t/:thread, or the thread of the card on /card/:id (CardScreen shows that thread's view, as
-  // ThreadBanner already reads it), so the iPhone shell holds that thread's replies and Ctrl/Cmd+F searches it
+  // Ctrl/Cmd+F searches the thread, including one opened through a card.
   const cardThread = useTalos((s) =>
     onCard ? (s.cards.find((c) => c.id === onCard.params.id)?.thread_id ?? null) : null,
   )
   const viewing = onThread?.params.thread ?? cardThread
-  useEffect(() => watchNativeViewing(viewing), [viewing])
   // the Mac app's companion keeps off an open sheet (a no-op in a browser)
   useEffect(() => watchModalView(), [])
   useAnnounceNeedsYou(viewing)
@@ -224,7 +220,6 @@ export function Shell() {
           style={{ '--sidebar-w': folded ? '4.25rem' : '15rem' } as CSSProperties}
         >
           <Sidebar />
-          <PhoneChrome />
           <BellArrival />
           <div className="@container relative flex min-w-0 flex-1 flex-col">
             {hidden && (

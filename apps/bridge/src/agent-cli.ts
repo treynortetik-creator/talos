@@ -6,7 +6,7 @@
 // anything else is an agent session and is judged here from the bridge's own records. These stay terminal-only: `enroll`, `rotate`
 // (the bridge key), `trust on`, `install-guards --remove`. The guards, when installed, still deny these commands (talos.ts).
 //
-// (A) link, accept, create, add, rotate and revoke are refused while outside text reached ANY thread, a lead handed main anything, or the peer taint
+// (A) Asking for a link code only warns. Accept, create, add, rotate and revoke are refused while outside text reached ANY thread, a lead handed main anything, or the peer taint
 //     stands, since the owner's latest words; one rule for every session, whatever it says it is (the session name is only for the audit line): Main's rule, and also outside text in a thread with its own session since his latest words in that thread. (B) revoke never takes the last approved device nor the one his
 //     latest message came from. Every agent run writes one audit line to bridge.log; the CLI posts no thread row (the bridge posts
 //     the rows for what it sees change: peer/changes.ts).
@@ -47,7 +47,9 @@ export function agentCliRefusal(
   let warned = false
   const warn = (l: string) => {
     warned = true
-    ;(opts.warn ?? ((x: string) => process.stderr.write(`${x}\n`)))(l)
+    if (opts.warn) opts.warn(l)
+    // For a link the live bridge returns the warning with the code. cli-link.ts prints it once.
+    else if (name !== 'peer link') process.stderr.write(`${l}\n`)
   }
   const verdict = judge(env, name, argv, opts.terminal, opts.now ?? Date.now(), warn)
   if (!opts.terminal) {
@@ -107,9 +109,9 @@ function judge(
   let store: HistoryStore | undefined
   try {
     store = openHistory(p.historyDb)
-    const outside = outsideVerdictForCli(store, now, sessionThreads(env.home, file.config))
+    const outside = outsideVerdictForCli(store, now, sessionThreads(env.home, file.config), name)
     if (outside.refusal) return `talos-app ${name}: ${outside.refusal}`
-    if (outside.warning) warn(`talos-app ${name}: ${outside.warning}`)
+    if (outside.warning) warn(name === 'peer link' ? outside.warning : `talos-app ${name}: ${outside.warning}`)
     if (name !== 'devices revoke') return undefined
     return revokeRefusal(p.devicesJson, argv[2], store)
   } catch (e) {

@@ -41,7 +41,6 @@ import {
   READINESS_FEATURE,
   RELAY_DESCRIPTOR_PATH,
   RELAY_STORAGE_LOW,
-  sha256Hex,
   TERM_SHELL_FEATURE,
   TERM_TYPE_FEATURE,
   TERM_VIEW_FEATURE,
@@ -122,6 +121,7 @@ export function register(services: RelayServices): void {
   const hub = findRuntime(services)?.hub
   hub?.onBridgeGone(() => hub.browser.bridgeGone()) // the browser views end with the Mac too
   hub?.onBridgeGone(() => hub.ephemeral.threadLists.clear()) // the SDK threads' lists are the Mac's: gone with it, sent again by its next hello
+  hub?.onBridgeGone(() => hub.ephemeral.replyOpen.reset())
   hub?.onBridgeGone(() => hub.term.bridgeGone()) // the terminal views end with the Mac; nothing waits for its next hello
   services.bus.onBridgeFrame('widget.state', (f) => onWidgetState(services, f)) // the last copy, for a phone while the Mac is away
   registerRelayFeature(PROBLEMS_FEATURE)
@@ -357,6 +357,7 @@ routes.get('/api/push/apns', requireSession, async (c) => {
   // How the last message push to this phone left (Settings: "Why was that push plain?"). Absent before the first one.
   const last = deviceId && registered ? pushLast(rt(c).store.db, deviceId) : null
   const body: ApnsStatusT = {
+    accepts_mark: true,
     configured: rt(c).push.apnsConfigured,
     registered,
     ...(last
@@ -430,8 +431,15 @@ routes.post('/api/push/apns', requireSession, requireCsrf, rateLimit('push_apns'
     return c.body(null, 204)
   }
   if (!rt(c).push.apnsConfigured) return c.json({ error: 'not_configured' }, 409)
-  if (reg.token && reg.env) dropPushLastIfTokenChanged(services.db, reg.device_id, reg.token)
-  if (reg.token && reg.env) store.putPushDevice({ deviceId: reg.device_id, token: reg.token, env: reg.env })
+  if (reg.token && reg.env) {
+    dropPushLastIfTokenChanged(services.db, reg.device_id, reg.token)
+    store.putPushDevice({
+      deviceId: reg.device_id,
+      token: reg.token,
+      env: reg.env,
+      ...(reg.mark ? { mark: reg.mark } : {}),
+    })
+  }
   return c.body(null, 204)
 })
 
@@ -670,7 +678,10 @@ routes.post('/api/media', ...mediaBodyGuard, requireSession, requireCsrf, async 
   // The real type of a text file (its Content-Type was hidden as octet-stream). Refused before the body is read.
   const declaredType = declaredFileType(c.req.header(FILE_TYPE_HEADER))
   if (declaredType !== null && !fileTypeAllowed(declaredType)) return c.json({ error: 'file_type_not_allowed' }, 415)
-  const bytes = new Uint8Array(await c.req.arrayBuffer())
+  const read = await readBodyWithDeadline(c, max)
+  if (!read.ok)
+    return read.why === 'timeout' ? c.json({ error: 'request_timeout' }, 408) : c.json({ error: 'too_large' }, 413)
+  const bytes = read.body
   if (lateRequest(c)) return c.json({ error: 'request_timeout' }, 408) // the client was told it failed; save nothing
   // A refusal after the body was read spends no hourly token, but has its own bound (`media_refused`): each one cost a read.
   const refused = (body: Record<string, string>, status: 400 | 429 | 507, retryAfterS?: number) => {
@@ -757,14 +768,15 @@ routes.get('/media/:id', requireSession, (c) => {
     hasTag(c.req.header('if-none-match'), base.ETag)
   )
     return new Response(null, { status: 304, headers: base })
-  const data = row.evicted ? null : r.media.read(id, c.req.method === 'HEAD')
-  // Past the buffer window the bytes live on the Mac; the app asks for them with `media.fetch` and waits for `media.ready`.
-  if (!data) return c.json({ error: 'gone', rehydrate: true }, 410, mediaHeaders({}))
-  const bytes = data.bytes
-  const size = bytes?.length ?? row.size
+  const size = row.size
   // A stale `If-Range` validator (RFC 9110 13.1.5) means the saved prefix belongs to other bytes: send everything.
   const ifRange = c.req.header('if-range')?.trim()
   const range = ifRange && ifRange !== base.ETag ? null : parseRange(c.req.header('range'), size)
+  const head = c.req.method === 'HEAD' || range === 'unsatisfiable'
+  const data = row.evicted ? null : r.media.read(id, head, !!range)
+  // Past the buffer window the bytes live on the Mac; the app asks for them with `media.fetch` and waits for `media.ready`.
+  if (!data) return c.json({ error: 'gone', rehydrate: true }, 410, mediaHeaders({}))
+  const bytes = data.bytes
   if (range === 'unsatisfiable')
     return new Response(null, { status: 416, headers: { ...base, 'Content-Range': `bytes */${size}` } })
   if (range) {
@@ -883,7 +895,7 @@ export async function bridgeAuth(c: Context<AppEnv>, maxBytes: number): Promise<
     const body = read.body
     if (provenHash) {
       // Signed over `provenHash`; a body with any other hash is not what the Mac signed.
-      if (sha256Hex(body) !== provenHash) return c.json({ error: 'unauthorized' }, 401)
+      if (fileSha256(body) !== provenHash) return c.json({ error: 'unauthorized' }, 401)
       return { keyId: provenKey, body }
     }
     const res = await verifyBridgeHttp(c, body)

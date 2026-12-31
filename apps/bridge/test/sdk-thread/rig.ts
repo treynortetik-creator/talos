@@ -30,7 +30,7 @@ export type Sent = { message: { content: string }; priority?: string; uuid?: str
 /** What a thread's launch plan can carry beyond the plain one. */
 export type Start = { env?: Record<string, string> }
 
-export function rig(
+export function rigPort(
   o: Parameters<typeof fakeSdkQuery>[0] = {},
   thread: () => WorkerThread = () => THREAD,
   start: Start = {},
@@ -76,6 +76,11 @@ export function rig(
     trace: { append: () => undefined, error: () => undefined },
     ...more,
   }
+  return { port, sdk, clock, store, posts, audits }
+}
+
+export function rig(...args: Parameters<typeof rigPort>) {
+  const { port, sdk, clock, store, posts, audits } = rigPort(...args)
   const runner = new SdkThreadRunner(port)
   const sent = (n = sdk.children.length - 1) => (sdk.children[n]?.inputs ?? []) as Sent[]
   const pointers = () =>

@@ -1,7 +1,7 @@
 // The agent's reply as it is being written (protocol reply-partial.ts, #1720): the text so far, by thread. Memory only, on purpose: it is
 // never a row of the thread, never saved and never counted, so a reload shows the finished message alone. Only the row that draws it
 // (LiveReplyRow) reads this store; the timeline does not.
-import { ownValue } from '@talos-app/protocol'
+import { ownValue, REPLY_OPEN_MAX, ThreadId } from '@talos-app/protocol'
 import { create } from 'zustand'
 import { noteLine } from './readerLine.ts'
 
@@ -25,12 +25,48 @@ export function takeLanded(thread: string): boolean {
   return at !== undefined && Date.now() - at < LANDED_MS
 }
 
-export type LiveReply = { key: string; text: string; at: number }
+/** The conversations on screen now (ThreadView), and who hears that they changed (the socket: socket-lifecycle.ts). */
+const open = new Map<string, number>()
+const openListeners = new Set<() => void>()
+let openQueued = false
+
+export const openThreads = (): string[] =>
+  [...open.keys()].filter((t) => ThreadId.safeParse(t).success).slice(0, REPLY_OPEN_MAX)
+
+function openChanged(): void {
+  if (openQueued) return
+  openQueued = true
+  // from one conversation to the next is one change
+  queueMicrotask(() => {
+    openQueued = false
+    for (const fn of [...openListeners]) fn()
+  })
+}
+
+/** `thread` is on screen until the returned function is called. */
+export function noteOpen(thread: string): () => void {
+  open.set(thread, (open.get(thread) ?? 0) + 1)
+  openChanged()
+  return () => {
+    const left = (open.get(thread) ?? 1) - 1
+    if (left > 0) open.set(thread, left)
+    else open.delete(thread)
+    openChanged()
+  }
+}
+
+export function onOpenThreads(fn: () => void): () => void {
+  openListeners.add(fn)
+  return () => void openListeners.delete(fn)
+}
+
+/** `id`: the frame that brought it to `text`; a piece is added only to the text of the frame it names. */
+export type LiveReply = { key: string; text: string; at: number; id?: string | undefined }
 
 type LiveReplyState = {
   byThread: Record<string, LiveReply>
   /** The text so far of reply `key` in `thread`; a new key replaces the old one. `at` is when it arrived here. */
-  set(thread: string, key: string, text: string, at: number): void
+  set(thread: string, key: string, text: string, at: number, id?: string): void
   /** The row of `thread` goes (its message arrived, or the reply was refused); with `key`, only if it is that reply's. */
   drop(thread: string, key?: string): void
   /** Every row goes (a new connection, a sign-out). */
@@ -39,7 +75,7 @@ type LiveReplyState = {
 
 export const useLiveReply = create<LiveReplyState>((set) => ({
   byThread: {},
-  set: (thread, key, text, at) => set((s) => ({ byThread: { ...s.byThread, [thread]: { key, text, at } } })),
+  set: (thread, key, text, at, id) => set((s) => ({ byThread: { ...s.byThread, [thread]: { key, text, at, id } } })),
   drop: (thread, key) =>
     set((s) => {
       const was = ownValue(s.byThread, thread)

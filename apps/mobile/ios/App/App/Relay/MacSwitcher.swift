@@ -17,6 +17,8 @@ final class MacSwitcher: UIViewController, UITableViewDataSource, UITableViewDel
     private let onPick: (RelayProfile) -> Void
     private let onAdd: () -> Void
     private let onRemove: (RelayProfile) -> Void
+    /// Only this presentation can continue a notification. Dismissing the sheet drops the request.
+    private var onChoice: ((RelayProfile) -> Void)?
 
     init(
         macs: [RelayProfile], activeId: String?, onPick: @escaping (RelayProfile) -> Void, onAdd: @escaping () -> Void,
@@ -98,6 +100,7 @@ final class MacSwitcher: UIViewController, UITableViewDataSource, UITableViewDel
         tableView.deselectRow(at: indexPath, animated: true)
         if indexPath.row == macs.count { return dismiss(animated: true) { self.onAdd() } }
         let mac = macs[indexPath.row]
+        if let onChoice { return dismiss(animated: true) { onChoice(mac) } }
         if mac.id == activeId { return dismiss(animated: true) }
         dismiss(animated: true) { self.onPick(mac) }
     }
@@ -144,7 +147,7 @@ final class MacSwitcher: UIViewController, UITableViewDataSource, UITableViewDel
 
     // MARK: Opening it
 
-    static func present(from host: UIViewController) {
+    static func present(from host: UIViewController, onChoice: ((RelayProfile) -> Void)? = nil) {
         guard let store = TalosBridgeViewController.runtime().store(), let macs = try? store.list(), !macs.isEmpty else {
             return AddRelayViewController.present(from: host)
         }
@@ -156,17 +159,19 @@ final class MacSwitcher: UIViewController, UITableViewDataSource, UITableViewDel
                 let now = (try? store.list()) ?? macs
                 host.present(RemoveConfirm.alert(mac: MacNames.name(ofKeyId: mac.keyId, in: now) ?? "this Mac") { remove(mac, from: host) }, animated: true)
             })
+        sheet.onChoice = onChoice
         host.present(sheet, animated: true)
     }
 
     /// For a tap on a notification that cannot be placed: the list, over whatever is on screen.
-    static func presentFromRoot() {
+    static func presentFromRoot(onChoice: ((RelayProfile) -> Void)? = nil) {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
               var top = scene.windows.first(where: \.isKeyWindow)?.rootViewController else { return }
         while let next = top.presentedViewController { top = next }
         // the list is already up, or a new Mac is being connected: nothing opens over either
-        if top is MacSwitcher || (top as? AddRelayViewController)?.isModalInPresentation == true { return }
-        present(from: top)
+        if let sheet = top as? MacSwitcher { sheet.onChoice = onChoice; return }
+        if (top as? AddRelayViewController)?.isModalInPresentation == true { return }
+        present(from: top, onChoice: onChoice)
     }
 
     /// Opens the Mac with this key id (a tap on its notification). False, and nothing changes, when it is not on the phone.

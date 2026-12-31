@@ -199,6 +199,7 @@ export const FRAME_TABLE = {
   'quiet.lines': row({ dirs: [R2A, B2R], family: 'quiet_lines' }),
   // the agent's reply so far: sent live to the visible apps that listed reply-partial/1 (core/hub-bridge-frames.ts), never stored or replayed
   'reply.partial': row({ dirs: [R2A, B2R], family: 'reply_partial' }),
+  'reply.open': row({ dirs: [R2B], family: 'reply_partial' }),
   'workers.status': row({ dirs: [R2A, B2R], family: 'thread_session', toApps: true }),
   'session.agents': row({ dirs: [R2A, B2R], family: 'session', toApps: true }),
   'session.mcp_servers': row({ dirs: [R2A, B2R], family: 'session', toApps: true }),

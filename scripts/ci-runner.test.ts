@@ -1,26 +1,13 @@
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { spawnAsync } from './run-async.ts'
+import { runAsync } from './run-async.ts'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const script = join(here, 'ci-runner.sh')
-
-const CLEAN = ['PATH', 'TMPDIR'] // nothing of the real environment's GitHub or CI settings leaks in
-function env(extra: Record<string, string> = {}): Record<string, string> {
-  const e: Record<string, string> = {}
-  for (const k of CLEAN) if (process.env[k]) e[k] = process.env[k] as string
-  return { ...e, ...extra }
+const script = join(import.meta.dirname, 'ci-runner.sh')
+function bash(args: string[], extra?: Record<string, string>) {
+  const { PATH, TMPDIR } = process.env
+  return runAsync(['bash', ...args], { env: { PATH, TMPDIR, ...extra } })
 }
-async function sh(code: string) {
-  const r = await spawnAsync('bash', ['-c', `. "${script}"\n${code}`], { env: env(), encoding: 'utf8' })
-  return { code: r.status, out: r.stdout, err: r.stderr }
-}
-async function run(sub: string, extra: Record<string, string>) {
-  const r = await spawnAsync('bash', [script, sub], { env: env(extra), encoding: 'utf8' })
-  return { code: r.status, out: r.stdout, err: r.stderr }
-}
-
+const sh = (code: string) => bash(['-c', `. "${script}"\n${code}`])
 const SHA = 'a'.repeat(40)
 const prEnv = {
   GITHUB_EVENT_NAME: 'pull_request',
@@ -32,18 +19,29 @@ const prEnv = {
 
 describe.concurrent('ci-runner.sh guard: a PR never runs here, plain refs do', () => {
   it('refuses a well-formed same-repo PR, for guard and for plan', async () => {
-    // A branch cut before the PR move still carries a workflow that starts the self-hosted jobs; the base's script stops them.
     for (const sub of ['guard', 'plan']) {
-      const r = await run(sub, prEnv)
+      const r = await bash([script, sub], prEnv)
       expect(r.code, sub).toBe(1)
     }
   })
 
   it('refuses a dispatch ref that could be an option or a command', async () => {
     for (const ref of ['--help', '$(id)']) {
-      const r = await run('guard', { GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: ref })
+      const r = await bash([script, 'guard'], { GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: ref })
       expect(r.code, JSON.stringify(ref)).toBe(1)
     }
+  })
+  it('keeps check local for a release pass on main only', async () => {
+    const r = await sh(`
+      GITHUB_EVENT_NAME=workflow_dispatch INPUT_REF=main CI_DELPHI=on CI_CYCLOPS=on
+      GITHUB_EVENT_PATH=$(mktemp) || exit 1
+      trap 'rm -f "$GITHUB_EVENT_PATH"' EXIT
+      echo '{"inputs":{"release":"true","full_pass":"${'a'.repeat(64)}"}}' > "$GITHUB_EVENT_PATH"
+      HERE=$GITHUB_EVENT_PATH # no online lookup
+      ci_git_net() { :; }
+      git() { echo ${SHA}; }
+      for ref in main other; do GITHUB_REF=refs/heads/$ref ci_plan | grep '^remote_parts='; done`)
+    expect(r.out.trim()).toBe('remote_parts=\nremote_parts=bridge-shard-1:delphi vitest:delphi bridge-shard-2:cyclops')
   })
 })
 

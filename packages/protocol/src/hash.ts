@@ -22,15 +22,21 @@ export function sha256(data: Uint8Array): Bytes {
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
   ])
   const bitLen = data.length * 8
-  const padded = new Uint8Array(((data.length + 9 + 63) >> 6) << 6)
-  padded.set(data)
-  padded[data.length] = 0x80
+  // Read whole blocks in place. Only the last block or two need padding, even when signing a 50 MiB upload.
+  const tail = data.length % 64
+  const full = data.length - tail
+  const input = new DataView(data.buffer, data.byteOffset, full)
+  const padded = new Uint8Array(tail < 56 ? 64 : 128)
+  padded.set(data.subarray(full))
+  padded[tail] = 0x80
   const view = new DataView(padded.buffer)
   view.setUint32(padded.length - 8, Math.floor(bitLen / 0x100000000))
   view.setUint32(padded.length - 4, bitLen >>> 0)
   const w = new Uint32Array(64)
-  for (let off = 0; off < padded.length; off += 64) {
-    for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4)
+  for (let off = 0; off < full + padded.length; off += 64) {
+    const block = off < full ? input : view
+    const start = off < full ? off : off - full
+    for (let i = 0; i < 16; i++) w[i] = block.getUint32(start + i * 4)
     for (let i = 16; i < 64; i++) {
       const w15 = w[i - 15] as number
       const w2 = w[i - 2] as number

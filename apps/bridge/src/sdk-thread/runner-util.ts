@@ -109,7 +109,7 @@ export function storedOf(rec: Rec): StoredSdk {
     ...(rec.warm ? { warm: true as const } : {}),
     ...(rec.mcpSkip ? { mcpSkip: rec.mcpSkip } : {}),
     ...(rec.rewindResult ? { rewindResult: rec.rewindResult } : {}),
-    ...(rec.child && rec.reportedMode ? { reportedMode: rec.reportedMode } : {}),
+    ...(rec.child && !rec.permission?.changing && rec.reportedMode ? { reportedMode: rec.reportedMode } : {}),
     ...(background.length > 0 ? { background } : {}),
     ...(rec.lostWork.length === 0 && background.length ? { backgroundStartedAt: backgroundStartedAt(rec) } : {}),
     ...(rec.workWokeAt !== null ? { workWokeAt: rec.workWokeAt } : {}),

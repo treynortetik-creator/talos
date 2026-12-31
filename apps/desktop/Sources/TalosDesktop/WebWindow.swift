@@ -655,6 +655,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     case .droppedFolder(let req): droppedFolder(req: req)
     case .captureAck(let req, let ok, let reason): onCaptureAck?(req, ok, reason)
     case .newPairCode: newPairCodeAsked()
+    case .phoneQuestion(let connect): phoneQuestionAnswered(connect: connect)
     case .controlsView(let rects): controlRects = rects; applyModal()
     case .macSettingsGet: macSettingsAsked()
     case .macSettingsSet(let req, let key, let value): macSettings.set(req: req, key: key, value: value)
@@ -936,6 +937,31 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     let js = "try { const r = await fetch('/api/me', { credentials: 'include' }); if (!r.ok) return null; const j = await r.json(); return typeof j.device_id === 'string' ? j.device_id : null } catch (e) { return null }"
     guard let id = (try? await wv.callAsyncJavaScript(js, contentWorld: .page)) as? String, DevicesList.isDeviceId(id) else { return nil }
     return id
+  }
+
+  /// Whether the server lists this device as connected, asked by the signed-in page. false: not yet, or no answer (the server can't be
+  /// reached, the page reloads or hangs). nil only when the server says this window is signed out, so its answer says nothing.
+  func serverHasPinned(_ id: String) async -> Bool? {
+    let js = """
+      try {
+        const r = await fetch('/api/devices', { credentials: 'include', signal: AbortSignal.timeout(5000) })
+        if (r.status === 401 || r.status === 403) return null
+        return r.ok && (await r.json()).some((d) => d.id === id && d.pinned === true && !d.revoked)
+      } catch (e) { return false }
+      """
+    guard let wv = webView else { return false }
+    let (answers, answer) = AsyncStream.makeStream(of: Bool?.self)
+    Task { @MainActor in
+      do { answer.yield(try await wv.callAsyncJavaScript(js, arguments: ["id": id], contentWorld: .page) as? Bool) } catch { answer.yield(false) }
+    }
+    // a page that hangs never answers, and the script's own limit hangs with it
+    let limit = Task {
+      try? await Task.sleep(nanoseconds: 8_000_000_000)
+      answer.yield(false)
+    }
+    defer { limit.cancel() }
+    for await a in answers { return a }
+    return false
   }
 
   /// Wipes every kind of site data for the relay host, cookies and IndexedDB included.

@@ -29,6 +29,7 @@ import type { BrowserClient } from './browserClient.ts'
 import { bindMcpSignInClient } from './mcpSignInBinding.ts'
 import { initialSchedulesSlice, type SchedulesClient, type SchedulesSlice } from './schedulesClient.ts'
 import type { SecretClient } from './secretClient.ts'
+import type { DraftSwap } from './storage.ts'
 import type { TermClient } from './termClient.ts'
 import type { TraceClient } from './traceClient.ts'
 import type {
@@ -250,6 +251,8 @@ export interface TalosClient {
     text: string
     attachments?: AttachmentRefT[]
     waitingFiles?: WaitingFiles
+    /** Asked as the message is stored: the stored draft it was typed in, which changes in the same step. `done`: both are stored. */
+    draft?: () => (DraftSwap & { done(): void }) | undefined
     /** Notes from Memory; the Mac checks each again before the agent may open it. */
     refs?: MessageRefT[]
     shareContent?: MessageT['share_content']

@@ -126,7 +126,7 @@ export class MainSdkHost {
     start: (text, uuid) => this.sendOwed(text, uuid),
     pointer: () => this.sendOwed(MAIN_POINTER),
   })
-  /** Ends a turn at the reply marked as its last (main-last-reply.ts), when that is switched on. */
+  /** Ends a turn at the reply marked as its last (main-last-reply.ts), unless that is switched off. */
   private readonly last = new MainLastReply((e, f) => this.d.audit(e, f))
   private epoch = randomUUID()
   private commandsSeq = 0
@@ -378,6 +378,7 @@ export class MainSdkHost {
     this.spoke.clear()
     delete this.state.stage
     delete this.state.needsYou
+    delete this.state.accountUnread
     if (!this.heldWhy) delete this.state.note
     if (!this.heldWhy && previousPhase !== 'blocked') this.publish() // a start that waits asks again every few seconds: it says so once, not each time
     let stage = 'launch settings'
@@ -519,7 +520,7 @@ export class MainSdkHost {
       )
       options = withCronWatch(options, this.crons, () => started !== undefined && started === this.child)
       this.last.watch(options, fewer?.last === true, () => {
-        if (started !== this.child || !this.nothingWaits()) return false
+        if (started !== this.child || !this.nothingWaits() || this.crons.hasCrons) return false
         const tasks = this.agents?.backgroundState().live !== false
         if (stopHookHasWork({ agentDir: cfg.agentDir, env: options.env ?? {}, given: own, tasks })) return false
         return writeNoTasks(bridgeHome, this.state.sessionId, Math.floor(this.d.wallMs()))
@@ -603,7 +604,9 @@ export class MainSdkHost {
       if (problem) {
         stage = 'Claude sign-in'
         this.d.audit('main_account_refused', { why: problem })
-        if (problem === 'no account report' || problem === 'not signed in' || problem === 'not the claude.ai login')
+        // no account report (offline, say) is not signed out: the person tries again, and keeps the sign-in they have
+        if (problem === 'no account report') this.state.accountUnread = true
+        if (problem === 'not signed in' || problem === 'not the claude.ai login')
           this.state.needsYou = { kind: 'dialog', dialog: 'login' }
         throw new Error(accountSentence(problem))
       }
@@ -630,7 +633,7 @@ export class MainSdkHost {
         this.fresh = undefined
         this.marker.clear()
       }
-      this.first.begin(fewer?.first === true, this.owed)
+      this.first.begin(fewer?.first === true)
       this.state.phase = 'running'
       this.newTurnState()
       this.releaseHold()
@@ -689,7 +692,7 @@ export class MainSdkHost {
       this.state.note = note
       this.state.stage = stage
       const problem = stage === 'Claude sign-in' ? this.account?.problem_code : null
-      const signIn = problem === 'not signed in' || problem === 'no account report'
+      const signIn = problem === 'not signed in'
       this.d.audit('main_sdk_start_refused', { stage })
       if (recovery && !problem) return this.finish('start_failed')
       this.d.tell?.({ kind: 'sdk_line', text: note, stopped: true, ...(signIn ? { signIn: true as const } : {}) })
@@ -726,6 +729,7 @@ export class MainSdkHost {
     this.epoch = randomUUID()
     this.putInventory()
     this.writeLive()
+    this.bridge.mainChanged()
   }
   /** Says the SDK child is up (pid and wall time). Written when it starts and again every MAIN_LIVE_REFRESH_MS from tick, turn or none. */
   private writeLive() {
@@ -996,7 +1000,8 @@ export class MainSdkHost {
     if (this.owed && !this.queuedPointer && !this.first.asking) {
       if (!this.busy) {
         // while Claude surely can't answer, the message stays unread: the owner can still change it or take it back
-        if (this.ownWaits.waiting || !this.first.open()) this.sendOwed(MAIN_POINTER)
+        const cannot = this.ownWaits.waiting(this.d.signInNeed?.status(false).claudeSignInNeeded)
+        if (cannot || !this.first.open()) this.sendOwed(MAIN_POINTER)
       } else if (!this.last.ending) {
         const pointer = userText(MAIN_POINTER)
         if (this.input?.push(pointer)) {
@@ -1134,7 +1139,10 @@ export class MainSdkHost {
               ? 'running'
               : 'idle'
             : 'off',
-        send: (line) => this.send(line),
+        send: (line) => {
+          this.last.doubt(line)
+          return this.send(line)
+        },
         reply: this.reply,
         settings: this.d.saveFlag ? mainSettings(active, this.d, this.inUse) : undefined,
         home: () => this.env?.TALOS_APP_HOME ?? this.home,

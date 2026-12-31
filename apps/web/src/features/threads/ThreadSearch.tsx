@@ -33,11 +33,11 @@ export type ThreadSearch = {
   close: () => void
 }
 
-export function useThreadSearch(initial: ParkedListSearch | null = null): ThreadSearch {
-  const [searching, setSearching] = useState(initial !== null)
-  const [query, setQuery] = useState(initial?.query ?? '')
+export function useThreadSearch(): ThreadSearch {
+  const [searching, setSearching] = useState(false)
+  const [query, setQuery] = useState('')
   const submit = useRef<(() => void) | null>(null)
-  const run = useRef<ListSearchRun>(initial?.run ?? { ended: false })
+  const run = useRef<ListSearchRun>({ ended: false })
   const parkHere = useParkListSearch()
   // stable: an effect that lists them (the sidebar folding) must not rerun on every keystroke
   const start = useCallback((parked?: ParkedListSearch) => {

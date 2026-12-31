@@ -184,6 +184,7 @@ extension Supervisor {
   func sdkGaveUpTick() {
     guard !mainRuntime.sdkRecovery, mainRuntime.active == .sdk, mainRuntime.desired == .sdk, !mainRuntime.switching, !isLive, !mainRuntime.fellBack, !sdkMainRunning(), !mainRuntime.updateGateOpen(),
       !SdkMainStop.loginPending(probe.readFile(talosAppHome + "/" + SdkMainStop.statusFile)),  // a signed-out start waits for the sign-in, on the SDK (the helper keeps its bridge)
+      !SdkMainStop.accountUnread(probe.readFile(talosAppHome + "/" + SdkMainStop.statusFile)),  // one that could not read the account is tried again, on the SDK
       let stop = SdkMainStop.read(
         probe.readFile(talosAppHome + "/" + SdkMainStop.statusFile), notBefore: mainRuntime.sdkAskedAtMs.map { Date(timeIntervalSince1970: $0 / 1000) },
         reasons: SdkMainSwitchCheck.giveUpReasons, ignoringStartId: mainRuntime.sdkAskedStartId),

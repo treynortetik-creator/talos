@@ -19,15 +19,17 @@ extension SettingsView {
 
   var modeSection: some View {
     let reading = PermissionModeSetting.read(cfg.args)
+    // the picked card is the mode the agent works in; what is saved, when it differs, stands in `unappliedLine`
+    let shown = model.agentIsUp ? runningMode.map { .mode($0.mode) } ?? reading : reading
     // beside each other in the Mac's window; the page's column is too narrow for three
     let cards = look == nil ? AnyLayout(HStackLayout(alignment: .top, spacing: 10)) : AnyLayout(VStackLayout(spacing: 8))
     return SettingsSection(title: PermissionModeSetting.title) {
       cards {
-        ForEach(PermissionMode.allCases, id: \.self) { m in modeCard(m, picked: reading == .mode(m)) }
+        ForEach(PermissionMode.allCases, id: \.self) { m in modeCard(m, picked: shown == .mode(m)) }
       }
       .accessibilityElement(children: .contain)
       .accessibilityLabel(PermissionModeSetting.title)
-      if reading == .mode(.bypass) {
+      if shown == .mode(.bypass) || reading == .mode(.bypass) {
         SettingsCaption(PermissionModeSetting.bypassLine, color: SP.orange, size: 12)
           .accessibilityIdentifier("permission-bypass-line")
       }

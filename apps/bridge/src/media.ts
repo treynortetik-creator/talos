@@ -8,15 +8,17 @@ import {
   existsSync,
   fstatSync,
   lstatSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
-import { type AttachmentRefT, newId } from '@talos-app/protocol'
+import { type AttachmentRefT, type MessageAttachmentT, newId } from '@talos-app/protocol'
 import type { BridgePaths } from './config.ts'
 import { runArgv } from './exec.ts'
 import { ensureDir, removeFile, writeFileAtomic } from './fsutil.ts'
@@ -146,6 +148,14 @@ const HEIC_CONVERT_MS = 20_000
  * folders closed to this project (supervisor/project-start.ts).
  */
 export type Sender = { worker?: boolean; leadCwd?: string; leadParentCwd?: string; thread?: string; closed?: string[] }
+
+export type UploadOptions = {
+  role?: 'attachment' | 'voice_reply'
+  name?: string
+  mime?: string
+  kind?: AttachmentRefT['kind']
+  thumbnail?: boolean
+}
 
 export class MediaStore {
   constructor(
@@ -354,7 +364,7 @@ export class MediaStore {
         if (!isSameOneNameFile(look, fstatSync(fd, { bigint: true })))
           throw new MediaError(`the file changed while it was being read: ${basename(path)}`)
       }
-      return new Uint8Array(readFileSync(fd))
+      return readFileSync(fd)
     } catch (e) {
       if (e instanceof MediaError) throw e
       throw new MediaError(`cannot read ${basename(path)}`)
@@ -384,38 +394,42 @@ export class MediaStore {
    * Set in a key-less command-line process (R0754): the file goes to the live bridge, which reads it, uploads it and answers the ref.
    * This process still judges the path first; the bridge judges it again by the same rules.
    */
-  remote?: (
-    path: string,
-    o: { role?: 'attachment' | 'voice_reply'; name?: string; mime?: string; kind?: AttachmentRefT['kind'] },
-  ) => Promise<AttachmentRefT>
+  remote?: (path: string, o: UploadOptions) => Promise<MessageAttachmentT>
 
   /** Uploads a local file and returns its AttachmentRef. */
   async upload(
     path: string,
-    opts: {
-      role?: 'attachment' | 'voice_reply'
-      name?: string
-      mime?: string
-      kind?: AttachmentRefT['kind']
+    opts: UploadOptions & {
       /** Who is sending (what `checkUploadable` takes). The path is resolved and judged again here, by these same rules, and
        * the file is read from that resolution: a name re-pointed since the caller's own check gets no weaker a look. */
       sender?: Sender
     } = {},
-  ): Promise<AttachmentRefT> {
+  ): Promise<MessageAttachmentT> {
     const { realPath, dev, ino } = this.checkUploadable(path, opts.sender)
-    if (this.remote)
-      return this.remote(path, {
+    if (this.remote) {
+      const o: UploadOptions = {
         ...(opts.role ? { role: opts.role } : {}),
         ...(opts.name !== undefined ? { name: opts.name } : {}),
         ...(opts.mime ? { mime: opts.mime } : {}),
         ...(opts.kind ? { kind: opts.kind } : {}),
-      })
+      }
+      if (!opts.thumbnail) return this.remote(path, o)
+      try {
+        return await this.remote(path, { ...o, thumbnail: true })
+      } catch (e) {
+        // a live bridge from before the previews refuses the unknown word before it reads the file: ask as before
+        if (!/unrecognized key.*thumbnail/i.test((e as Error).message)) throw e
+        return this.remote(path, o)
+      }
+    }
     const own = this.readChecked(path, { realPath, dev, ino }, opts.sender)
     const mime = opts.mime ?? mimeFor(realPath)
     const bytes = mime === 'text/html' ? this.withPageFiles(realPath, own, opts.sender) : own
     const sha = fileSha256(bytes)
     const id = newId('md')
     const name = opts.name === undefined ? ownFileName(realPath) : storedFileName(opts.name, realPath, mime)
+    // beside the file itself, so the message hardly waits for it; it never throws
+    const small = opts.thumbnail ? this.thumbnail(bytes, mime) : undefined
     await this.http.putMedia(id, bytes, sha, mime, name)
     const ref: AttachmentRefT = {
       media_id: id,
@@ -444,7 +458,39 @@ export class MediaStore {
     }
     // the sidecar index lets `media.fetch` re-upload it after the relay's buffer expires
     writeFileAtomic(join(this.p.media, `${id}.json`), JSON.stringify({ path: keepPath, ref }), 0o600)
-    return ref
+    const thumbnail_id = await small
+    return thumbnail_id ? { ...ref, thumbnail_id } : ref
+  }
+
+  /**
+   * A disposable second upload for a 112px picture. Converts only the checked bytes, never reopens the caller's path. A PNG stays
+   * one (it can be see-through); GIF and WebP get none, because a moving one would stand still.
+   */
+  private async thumbnail(bytes: Uint8Array, mime: string): Promise<string | undefined> {
+    const type = /^image\/(jpeg|png)$/.exec(mime)?.[1]
+    if (process.platform !== 'darwin' || bytes.length < 32 * 1024 || !type) return
+    let dir: string | undefined
+    try {
+      dir = mkdtempSync(join(tmpdir(), 'talos-thumb-'))
+      const source = join(dir, `in.${type}`)
+      const out = join(dir, `out.${type}`)
+      writeFileSync(source, bytes, { mode: 0o600 })
+      const r = await runArgv(['/usr/bin/sips', '-Z', '448', '-s', 'format', type, source, '--out', out], 5000)
+      const made = r.ok && readRegularFile(out, 512 * 1024)
+      const small = made && type === 'jpeg' ? withoutCameraData(made) : made
+      if (!small || small.length >= bytes.length) return
+      const id = newId('md')
+      await this.http.putMedia(id, small, fileSha256(small), mime, `preview.${type}`)
+      return id
+    } catch {
+      // The original goes out even when the conversion or the smaller upload fails.
+    } finally {
+      if (dir) {
+        try {
+          rmSync(dir, { recursive: true, force: true })
+        } catch {}
+      }
+    }
   }
 
   private readonly rehydrating = new Map<string, Promise<boolean>>()
@@ -503,10 +549,8 @@ export class MediaStore {
       /** MCP apps: the `X-Talos-App-Csp` the page was first uploaded with; a re-upload without it would 404 at the relay. */
       headers?: Record<string, string>
     }
-    const data = readRegularFile(path, MAX_FILE_BYTES)
-    if (!data) return false
-    const bytes = new Uint8Array(data)
-    if (fileSha256(bytes) !== ref.sha256) return false
+    const bytes = readRegularFile(path, MAX_FILE_BYTES)
+    if (!bytes || fileSha256(bytes) !== ref.sha256) return false
     await this.http.putMedia(mediaId, bytes, ref.sha256, ref.mime, ref.name, headers ?? {})
     return true
   }

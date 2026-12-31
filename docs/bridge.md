@@ -92,7 +92,7 @@ shows the same start time and a command containing `apps/bridge/src/server.ts`. 
 | `TALOS_APP_CHRONOS_NOW`         | unset                       | test builds only (`NODE_ENV=test`), passed to Chronos as `CHRONOS_NOW`; any other environment refuses to start                                  |
 | `TALOS_APP_APPS`                | unset                       | `1` = MCP apps on (the three app tools, the app instructions, `app.request` handling). Re-read every 2 s, so `0` takes effect without a restart |
 | `TALOS_APP_BROWSER_CHROME`      | the newest installed        | the Chrome the browser panel runs, or `off`. Unset, only a bridge in the default folder on a Mac runs one (see "The browser panel" below)       |
-| `TALOS_APP_MAIN_FEWER_REQUESTS` | on                          | main and SDK threads get your message right away; `off`: they fetch it. `both` also ends a turn at the last reply, a try; restart Talos         |
+| `TALOS_APP_MAIN_FEWER_REQUESTS` | on                          | your message goes in right away, and main's turn ends with its last reply. `first`: only the former; `off`: neither; `all`: threads end so too  |
 | `TALOS_APP_ALERT_NTFY_URL`      | unset                       | an ntfy topic that gets one line after 10 minutes without the relay while the Mac is awake                                                      |
 
 Under `TALOS_INBOX_ROOT` Talos prunes and removes only the thread folders it made (each holds a `.talos-inbox-folder`
@@ -447,7 +447,7 @@ list `custom-themes/1`. Everything else is refused by name or by the closed list
   MCP list) need only that nothing from outside reached the agent since his last words. Not asked, or locked: a card, with
   nothing written until the owner taps Apply. Adding an "Always allow" or a plugin is always a card.
 - **Threads.** Past 20 active agent threads a proposal
-  still goes ahead, and the agent is told in a warning to check with the owner; 40 threads in all, archived ones included, is the limit and still refuses. One proposal counts its own
+  still goes ahead with a warning to check with the owner. The [thread limit](THREADS.md#limit-and-delete) is 40 active threads. One proposal counts its own
   new threads and any thread it brings back from the archive against both. Archiving is for agent-made threads
   only, never the default thread. A system thread (`inbox`) is never changed.
 - **`create_thread` and `archive_thread`** keep their names and arguments and are thin wrappers over the same path
@@ -572,7 +572,7 @@ with the command that puts it back.
 Reads onboarding facts locally, also before the bridge or relay starts. It sends no message to Claude.
 
 - `claude` reports `found`, `version`, the Talos `minVersion`, and `tooOld`. The minimum is inclusive.
-- `account` reports `signedIn`, `planLabel`, `problem`, `tokenSource`, `apiKeySource`, and `apiProvider`. `problem` is null for an own login on a paid plan (Pro, Max, Team or Enterprise), otherwise one plain sentence on why Talos will not start (API key, another provider or endpoint, not the claude.ai login, free or API plan, or no report) and what to do. A company rule (Claude Code's managed settings, read only: `company-rules.ts`) that stops Talos comes first, by name. There is no API-key option. Settings → Help & updates → Connection details shows it as the "Claude account" row.
+- `account` reports `signedIn`, `planLabel`, `problem`, `problemCode` (the same as a short code), `tokenSource`, `apiKeySource`, and `apiProvider`. `problem` is null for an own login on a paid plan (Pro, Max, Team or Enterprise), otherwise one plain sentence on why Talos will not start (API key, another provider or endpoint, not the claude.ai login, free or API plan, or no report) and what to do. A company rule (Claude Code's managed settings, read only: `company-rules.ts`) that stops Talos comes first, by name. There is no API-key option. Settings → Help & updates → Connection details shows it as the "Claude account" row.
 - `mainRuntime` is the supervisor's configured runtime after applying its defaults. It is null until the supervisor has a readable configuration.
 - `claude.install` is the status of the last `talos-app claude install` (see below), or null when there is none or it is older than 30 minutes.
 - `tmux.found` records availability on PATH. `tmux.optional` is true.
@@ -657,22 +657,28 @@ share: Chrome for Testing, headless, found under `~/Library/Application Support/
 port on loopback (`127.0.0.1:9333`) and the profile `~/.config/talos/browser/profile` (the saved logins). Code:
 `apps/bridge/src/browser`.
 
-- **The agent's browser tools.** The first time this browser is up, the bridge enters a tool named `browser` in the list of
+- **The agent's browser tools.** Once the browser is installed, the bridge enters a tool named `browser` in the list of
   added tools: the pinned `@playwright/mcp`, run by Talos's own bun behind Talos's lock
   (`browser/tool-server.ts`), connected to `http://127.0.0.1:9333`. Switched off it
   stays off and removed it stays removed (`browser-tool-added` in the Talos folder records that). It is not entered while
   Claude's setup or that list already has a server on port 9333 or 8931, or Claude has a server of that name. Threads that run
-  in a terminal don't get it. The tools don't start the browser.
+  in a terminal don't get it. A call starts the browser when it is not up and keeps it up until it is answered, over the
+  hub socket (one `browser_use` line, `browser/tool-wake.ts`).
   Page copies go to `~/.config/talos/browser/out`, where the tool deletes the oldest past 100 MB. The lock refuses, in every
   permission mode, any tool not on its list (the one that runs programs on this Mac among them), and puts a file the agent
   names into that folder. An upload reads only from the session's working folder or that folder, and never a file known to hold keys by its name or folder (`.env`, `.envrc`, `.netrc`, `.npmrc`, an SSH key, anything in `.ssh`, `.aws` or `.git`; `KEY_FILES` in `browser/tool-server.ts`), a folder or a relative
   path. No tab may show a file, a page of the browser itself or its control port. Sessions share the tabs, so their calls take turns.
 - **Connecting another tool by hand.** It must use `--cdp-endpoint http://127.0.0.1:9333`; one that launches its own Chrome on
   the same profile locks the bridge out. While another Chrome holds the profile, the bridge launches nothing, says why in
-  `bridge.log` and looks again.
+  `bridge.log` and looks again. With such a tool in Claude's setup or the list of added tools when the bridge starts, the
+  browser starts with the bridge and does not rest.
 - **Who can reach it.** Any program on this Mac can use that port, and so the browser's logged-in sites. The profile's cookies
   are stored without the macOS keychain, as the agent's browser tools stored them.
-- **Keeping it alive.** It is started again after it ends, waiting longer each time (1 s up to 30 s). A bridge that stops or
+- **When it runs.** It starts at the first request: the panel, a call of the agent's tools or the login import. 15 minutes
+  after the last one it is closed (2 hours on a Mac with more than 16 GB); the next request brings its tabs and logins back.
+  It stays open while a session that used it still works, or a card of that session's conversation waits for the owner.
+  After a bridge restart, when it is not known who used it, any session and any card count.
+- **Keeping it alive.** In between it is started again after it ends, waiting longer each time (1 s up to 30 s). A bridge that stops or
   restarts leaves it running, with its tabs and whatever the agent is doing in it, and the next bridge takes it over. A bridge
   started with `TALOS_APP_BROWSER_CHROME=off` closes the one left running.
 - **The stream** is in [PROTOCOL.md](PROTOCOL.md), "The browser stream".

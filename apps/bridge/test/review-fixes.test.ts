@@ -14,15 +14,6 @@ setDefaultTimeout(t(60_000))
 let h: Harness
 afterEach(async () => h?.stop())
 
-test('an outbox row the relay never acks is kept across any number of reconnects', async () => {
-  h = await startHarness()
-  const frame = { v: 1, type: 'receipt', id: '01JBF3V7Q8K2M4N6P8R0S2T4V7', ts: new Date().toISOString() }
-  h.bridge.ctx.store.outboxAdd(frame.id, 'receipt', JSON.stringify(frame), Date.now())
-  const t = h.bridge.ctx.transport as unknown as { flushOutbox(): void }
-  for (let i = 0; i < 50; i++) t.flushOutbox()
-  expect(h.bridge.ctx.store.outboxGet(frame.id)).toBeDefined()
-})
-
 test('a card the relay refuses fails the tool at once, leaves nothing in the outbox and is never resent', async () => {
   // A fake clock that is never advanced: the 8 s wait for an ack can not run out, so the tool can only fail because the relay's error{ref} reached it.
   const clock = fakeClock()

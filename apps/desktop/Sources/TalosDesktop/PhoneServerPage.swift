@@ -2,19 +2,17 @@ import AppKit
 import SwiftUI
 import TalosDesktopCore
 
-/// "Use Talos on your phone": an invite, a server at a host, or this Mac over Tailscale. Setup’s
-/// phone step draws it in its own window (`flow`); Settings and the menu in `PhoneServerWindow`.
+/// "Use Talos on your phone": an invite, a server at a host, or this Mac over Tailscale. In `PhoneServerWindow`, from Settings, the menu
+/// and the question in the chat.
 struct PhoneServerPage: View {
   @ObservedObject var model: PhoneServerModel
   @ObservedObject private var own = OwnServerHost.shared
-  var flow: OnboardingFlow?
   var pasteInvite: () -> Void
   /// The page is over: the phone is connected, or not now.
   var done: () -> Void
-  var leave = PhoneServerCopy.notNow
 
   var body: some View {
-    OBFrame(flow: flow, title: flow == nil ? PhoneServerCopy.windowTitle : OnboardingCopy.windowTitle) {
+    OBFrame(flow: nil, title: PhoneServerCopy.windowTitle) {
       switch model.stage {
       case .choose: choose
       case .steps(.mac): macSteps
@@ -51,7 +49,7 @@ struct PhoneServerPage: View {
     switch model.stage {
     case .choose:
       Spacer()
-      Button(leave, action: finish).buttonStyle(PillStyle(kind: .outline)).accessibilityIdentifier("phone-server-leave")
+      Button(PhoneServerCopy.notNow, action: finish).buttonStyle(PillStyle(kind: .outline)).accessibilityIdentifier("phone-server-leave")
     case .steps:
       Button(OnboardingCopy.back, action: model.back).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
       Spacer()
@@ -59,13 +57,13 @@ struct PhoneServerPage: View {
         PillRealClickButton(title: "Turn off access", width: 155) { model.checkMac(.off) }
           .accessibilityIdentifier("phone-server-mac-off")
       }
-      Button(leave, action: finish).buttonStyle(PillStyle(kind: .outline))
+      Button(PhoneServerCopy.notNow, action: finish).buttonStyle(PillStyle(kind: .outline))
     case .agent:
       Spacer()
       Button(PhoneServerCopy.agentStop, action: model.stopAgent).buttonStyle(PillStyle(kind: .outline)).accessibilityIdentifier("phone-server-agent-stop")
     case .moving, .connecting: Color.clear.frame(height: 44)
     case .code:
-      Button(leave, action: finish).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
+      Button(PhoneServerCopy.notNow, action: finish).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
       Spacer()
       VStack(alignment: .trailing, spacing: 4) {
         if let problem = model.problem { Text(problem).font(OB.body(14)).foregroundStyle(OB.danger) }
@@ -263,7 +261,7 @@ struct PhoneServerPage: View {
   }
 }
 
-/// The page in a window of its own: from Settings and from the menu's "Connect a phone…".
+/// The page in a window of its own.
 @MainActor
 final class PhoneServerWindow: NSObject, NSWindowDelegate {
   private static let shared = PhoneServerWindow()
@@ -271,6 +269,7 @@ final class PhoneServerWindow: NSObject, NSWindowDelegate {
 
   static func show() {
     guard let model = SupervisorController.current else { return }
+    PhoneQuestion.answered()  // the person is there: the chat need not ask any more
     PhoneServerModel.shared.opened(.live(model: model))
     shared.front()
   }

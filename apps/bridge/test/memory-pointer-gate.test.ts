@@ -60,7 +60,7 @@ function setup(opts: { threads?: object[] } = {}) {
 const pointers = (s: ReturnType<typeof setup>, text: string) => {
   const gaz = loadGazetteer(s.file)
   if (!gaz) throw new Error('planted index not read')
-  return notesFor(text, { gaz, scope: s.scope, seen: new Set() }).map((p) => p.path)
+  return notesFor(text, { gaz, scope: s.scope, seen: new Map() }).map((p) => p.path)
 }
 
 describe('a planted or stale index never gives a pointer to a note that is private now', () => {
@@ -96,7 +96,7 @@ describe('a pointer shows the title and description the note has now, not the on
     if (!row) throw new Error('no row')
     row.t = 'Old Title'
     row.d = 'Old words, door code 4417'
-    const out = notesFor('Ask Dana Ok about it', { gaz, scope: s.scope, seen: new Set() })
+    const out = notesFor('Ask Dana Ok about it', { gaz, scope: s.scope, seen: new Map() })
     expect(out).toHaveLength(1)
     expect(JSON.stringify(out)).not.toMatch(/4417|Old Title/)
     return { title: out[0]?.title, description: out[0]?.description }

@@ -89,12 +89,9 @@ describe('signed registration', () => {
     const w = await world()
     expect((await register(w)).status).toBe(204)
     expect(tokens(w)).toEqual([TOKEN])
-    const row = w.r.relay.services.db.prepare('select * from core_push_devices').get() as Record<
-      string,
-      Buffer | string
-    >
+    const row = w.r.relay.services.db.prepare('select * from core_push_devices').get() as { sealed: Buffer }
     expect(Buffer.from(JSON.stringify(row)).includes(TOKEN)).toBe(false)
-    expect(Buffer.from(row.sealed as Buffer).includes(TOKEN)).toBe(false)
+    expect(row.sealed.includes(TOKEN)).toBe(false)
   })
 
   it('refuses unsigned, wrongly signed, tampered and cross-device registrations', async () => {
@@ -106,6 +103,7 @@ describe('signed registration', () => {
     const forged = await signed(w, {}, { ...stranger, deviceId: w.dev.deviceId } as DeviceKey)
     expect((await post(w, forged)).status).toBe(401)
     expect((await post(w, { ...ok, env: 'production' })).status).toBe(401)
+    expect((await post(w, { ...ok, mark: 'a'.repeat(22) })).status).toBe(401)
     const other = await addDevice(w.r)
     expect((await post(w, await signed(w, {}, other), w.dev.deviceId)).status).toBe(403) // another device's frame, my session
     expect(tokens(w)).toEqual([])
@@ -142,7 +140,8 @@ it('an unreadable phone row still lets the other phone receive the push', async 
 })
 it('a retry reaches only the phone that missed the first push, and a dead token is dropped', async () => {
   const w = await world()
-  await register(w, { token: TOKEN })
+  const mark = 'a'.repeat(22)
+  await register(w, { token: TOKEN, mark })
   const other = await addDevice(w.r)
   await post(w, await signed(w, { token: TOKEN2 }, other), other.deviceId)
   w.fake.reply(TOKEN, [
@@ -153,6 +152,7 @@ it('a retry reaches only the phone that missed the first push, and a dead token 
     w.r.runtime.push.notifyCounted({ template: 'session_waiting', thread_id: 'general' }, { events: ['e'] })
   await ring()
   expect(tokens(w).sort()).toEqual([TOKEN, TOKEN2])
+  for (const r of w.fake.requests) expect(r.body.talos_route).toBe(r.token === TOKEN ? mark : undefined)
   await ring()
   expect(w.fake.requests.map((r) => r.token).sort()).toEqual([TOKEN, TOKEN, TOKEN2])
   expect(tokens(w)).toEqual([TOKEN2])

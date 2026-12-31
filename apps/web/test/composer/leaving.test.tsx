@@ -346,6 +346,61 @@ describe('sign out clears composer', () => {
     )
   })
 
+  it.each(['', 'next'])(
+    'an app closed before a sent message is stored still has its words (typed since: %j)',
+    async (next) => {
+      const base = createMemoryStorage()
+      const draft = () => base.get('drafts', 'general')
+      let save: (() => void) | undefined
+      const storage: Storage = {
+        ...base,
+        put: async (...a) => {
+          if (a[0] === 'outbox') await new Promise<void>((r) => (save = r))
+          await base.put(...a)
+          if (a[0] === 'outbox' && !next) expect(await draft()).toBeUndefined() // in the same step
+        },
+      }
+      render(boxOn(storage, createSocketClient({ storage, wsUrl: 'ws://127.0.0.1:9/ws', isOnline: () => false })))
+      await userEvent.type(textbox(), 'first')
+      await waitFor(async () => expect(await draft()).toBe('first'))
+      await userEvent.click(sendButton())
+      if (next) await userEvent.type(textbox(), next)
+      await waitFor(async () =>
+        expect([save === undefined, await draft()]).toEqual([false, next ? 'first\n\nnext' : 'first']),
+      )
+      save?.()
+      await waitFor(async () => expect([(await base.all('outbox')).length, (await draft()) ?? '']).toEqual([1, next]))
+    },
+  )
+
+  it.each(['', 'third'])('two quick sends leave only the words typed since in the draft: %j', async (next) => {
+    const base = createMemoryStorage()
+    const saves: (() => void)[] = []
+    const storage: Storage = {
+      ...base,
+      put: async (...a) => {
+        if (a[0] === 'outbox') await new Promise<void>((r) => saves.push(r))
+        await base.put(...a)
+      },
+    }
+    render(boxOn(storage, createSocketClient({ storage, wsUrl: 'ws://127.0.0.1:9/ws', isOnline: () => false })))
+    await act(async () => {})
+    for (const value of ['first', 'second']) {
+      fireEvent.change(textbox(), { target: { value } })
+      fireEvent.click(sendButton())
+    }
+    await waitFor(() => expect(saves).toHaveLength(2))
+    if (next) saves.reverse() // the second is stored first, and waits for its turn
+    for (const [i, save] of saves.entries()) {
+      if (i && next) fireEvent.change(textbox(), { target: { value: next } })
+      await act(async () => save())
+      await waitFor(async () => expect(await base.all('outbox')).toHaveLength(i + 1))
+      await act(() => new Promise<void>((r) => setTimeout(r)))
+    }
+    cleanup() // the thread is left before the 300 ms save
+    await waitFor(async () => expect((await base.get('drafts', 'general')) ?? '').toBe(next))
+  })
+
   describe('words that were in the composer when the session ended', () => {
     // The close can also land while the message is being signed. The row is still saved, and the box does not give up silently.
     it.each([

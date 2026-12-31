@@ -5,7 +5,7 @@ import { type FileHandle, open } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { forkSession, getSessionMessages, type Options, type SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk'
 import { writeFileAtomic } from '../fsutil.ts'
-import { firstRequestResult, MAIN_FIRST_LINE, MAIN_REWOUND_LINE } from '../main-wake.ts'
+import { firstRequestResult, MAIN_REWOUND_LINE, mainFirstResult } from '../main-wake.ts'
 import { findTranscript } from '../session-transcript.ts'
 import { isSessionId } from '../supervisor/session-id.ts'
 import { newNonce } from '../worker-lifecycle/index.ts'
@@ -229,9 +229,8 @@ export async function forkAtOwnerMessage(
   const row = entries.find((entry) => entry.uuid === boundary && entry.type === 'user')
   if (isRecord(row?.message)) {
     const historyText = (text: string) => {
-      if (!text.startsWith(`${MAIN_FIRST_LINE}\n`)) return text
-      const result = text.slice(MAIN_FIRST_LINE.length + 1)
-      return endsWith(result, thread, messageId) ? `${MAIN_REWOUND_LINE}\n${result}` : text
+      const result = mainFirstResult(text)
+      return result !== undefined && endsWith(result, thread, messageId) ? `${MAIN_REWOUND_LINE}\n${result}` : text
     }
     const content = row.message.content
     if (typeof content === 'string') row.message.content = historyText(content)

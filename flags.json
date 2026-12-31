@@ -45,7 +45,7 @@
       "surface": "bridge",
       "default": "on",
       "readers": ["apps/bridge/src/config.ts"],
-      "legacy": "on unless off, by decision after a try with a real agent: the main agent and a thread's own session get the owner's message with their first request. both also ends its turn at the last reply (a try: no Stop hook runs then), last does only that",
+      "legacy": "on unless off, by decision after a try with a real agent: the main agent and a thread's own session get the owner's message with their first request. The main agent's turn also ends at its last reply, unless something still hangs on the turn's own end. The value first leaves that out, last does only that. all ends the turns of threads on the SDK so too (a try: not yet with a real agent)",
       "owner": "bridge",
       "added": "2026-12-24",
       "removeBy": "2027-03-31"

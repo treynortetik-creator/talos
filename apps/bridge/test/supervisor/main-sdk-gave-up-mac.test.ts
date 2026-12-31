@@ -74,17 +74,17 @@ it('a Mac crash loop hands the bridge to the app only with SDK recovery off', as
   }
 })
 
-it('a signed-out start waits on the SDK with its bridge and no second notice', async () => {
-  const w = macWorld(false, fakeSdkQuery({ account: null }))
-  await w.main.attachOrStart(true)
-  const closes = w.counts.closes
-  expect(w.main.signedOut()).toBe(true)
-  for (let i = 0; i < 9; i++) await w.advance(6)
-  expect(w.main.signedOut()).toBe(true)
-  expect(w.main.status().paneRunBy).toBeUndefined()
-  expect(w.counts.closes).toBe(closes)
-  expect(w.events.some((e) => e.kind === 'stopped')).toBe(false)
-})
+for (const account of [null, { apiProvider: 'firstParty', tokenSource: 'none' }])
+  it(`a start ${account ? 'signed out' : 'with no account report'} waits on the SDK with its bridge and no second notice`, async () => {
+    const w = macWorld(false, fakeSdkQuery({ account }))
+    await w.main.attachOrStart(true)
+    const closes = w.counts.closes
+    for (let i = 0; i < 9; i++) await w.advance(6)
+    expect(w.main.signedOut()).toBe(account !== null)
+    expect(w.main.status().paneRunBy).toBeUndefined()
+    expect(w.counts.closes).toBe(closes)
+    expect(w.events.some((e) => e.kind === 'stopped')).toBe(false)
+  })
 
 it('an app that leaves gives Main back unless its pane runs or the owner stopped it', async () => {
   for (const held of ['nothing', 'pane', 'stop'] as const) {

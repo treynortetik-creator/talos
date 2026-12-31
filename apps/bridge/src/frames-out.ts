@@ -323,7 +323,7 @@ export const sessionThreadInventoryFrame = (
 /** The reply being written, as far as it is (REPLY_PARTIAL_FEATURE): the caller sends it only to a relay that lists the feature. */
 export const replyPartialFrame = (
   now: number,
-  r: { thread: string; key: string; text: string; state: 'writing' | 'gone' },
+  r: { thread: string; key: string; text: string; state: 'writing' | 'gone'; onto?: string; pieces?: boolean },
 ): Of<'reply.partial'> => ({
   ...env(now),
   type: 'reply.partial',
@@ -331,6 +331,8 @@ export const replyPartialFrame = (
   key: r.key,
   text: r.text,
   state: r.state,
+  ...(r.onto ? { onto: r.onto } : {}),
+  ...(r.pieces ? { pieces: true as const } : {}),
 })
 
 /** C2.5: the outcome of a `session.control` (durable; a replayed control gets the stored one back). */

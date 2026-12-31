@@ -15,6 +15,15 @@ public enum OnboardingCopy {
   }
   public static let welcomeSteps = ["Talos gets itself ready", "You sign in to Claude", "You say hello"]
   public static let getStarted = "Get started"
+  /// Beside Get started: what the agent may do by itself, in the mode the press sets, and the one other choice.
+  public static func mayDo(_ mode: PermissionMode) -> String {
+    switch mode {
+    case .auto: return "Your agent does everyday work on its own and asks before anything risky."
+    case .ask: return "Your agent asks before it changes anything."
+    case .bypass: return "Your agent does almost everything without asking you."
+    }
+  }
+  public static let askFirst = "Ask me before changes"
   public static let robotAlt = "Talos, the bronze robot"
 
   // 2 Getting Talos ready
@@ -73,12 +82,14 @@ public enum OnboardingCopy {
 
   // 3 Sign in
   public static let signInButton = "Sign in with Claude"
+  /// The same button after a try that did not work.
+  public static let signInRetry = "Try sign-in again"
   public static let signInWaiting = "Waiting for you in the browser\u{2026}"
   public static let signInNoBrowser = "The browser didn't open? Open the sign-in page"
   public static let back = "Back"
 
-  public static let signInNotYet = "Still not signed in. Press Sign in with Claude and finish the page in your browser."
-  public static let signInCouldNot = "Talos couldn't start the sign-in. Press Sign in with Claude to try again."
+  public static let signInNotYet = "Still not signed in. Press Try sign-in again and finish the page in your browser."
+  public static let signInCouldNot = "Talos couldn't start the sign-in. Press Try sign-in again."
   public static let signInCodeSend = "Send code"
 
   /// What the sign-in step says when a try did not end signed in. nil: nothing to say (the owner cancelled).
@@ -108,11 +119,15 @@ public enum OnboardingCopy {
   public static let noPlanLink = "See Claude's plans"
   public static let noPlanPage = "https://claude.com/pricing"
   public static let rowAttention = "Talos can't use this Claude account. It needs a paid Claude plan."
+  public static let otherAccountButton = "Use another Claude account"
+  /// The browser still knows the account without the plan.
+  public static let rowOtherAccount = "In your browser, switch to the Claude account that has your paid plan."
   public static let rowUnreadable = "Talos couldn't check Claude on this Mac."
   public static let rowReady = "Ready"
-  /// A sign-in is saved, but nobody could tell whether it still works: before a start, and before this Mac takes the old one's place.
-  public static let rowNotChecked = "Signed in, not checked"
-  public static let rowSignInUnknown = "Not checked"
+  /// A sign-in is saved, but nobody could tell yet whether it still works: before a start, and before this Mac takes the old one's place.
+  public static let rowAccountCheck = "Checking your Claude account\u{2026}"
+  public static let rowAccountOffline = "No answer about your Claude account yet. Talos keeps trying by itself."
+  public static let rowNotConfirmed = "Claude didn\u{2019}t confirm that you are still signed in."
   public static let rowSignInDoubt = "Claude didn\u{2019}t confirm that you are still signed in. Sign in again before this Mac takes over from the old one."
   public static let signInAgainButton = "Sign in again"
   public static let startAnyway = "Go on anyway"
@@ -126,7 +141,13 @@ public enum OnboardingCopy {
 
   // 3b Starting Talos (the agent starts before any pairing is offered)
   public static let startTitle = "Starting Talos"
-  public static let startConnecting = "Starting\u{2026}"
+  public static let startServer = "Getting this Mac ready for your chat\u{2026}"
+  public static let startAgent = "Starting your agent\u{2026}"
+  public static let startWindow = "Opening your chat\u{2026}"
+  /// The same three once they run long (`OnboardingCoordinator.Deps.longAfter`). Each ends by itself: the limits are `OwnServerHost`'s and `AgentStartWait.bound`.
+  public static let startServerLong = "This is taking longer than it should. You can wait: after 3 minutes at most, Talos goes on by itself."
+  public static let startAgentLong = "This is taking longer than it should. You can wait. If your agent doesn\u{2019}t start, you can try again here."
+  public static let startWindowLong = "This is taking longer than it should. You don\u{2019}t have to do anything: your chat opens within a minute."
   public static let stopStart = "Stop"
   public static let stoppingStart = "Stopping\u{2026}"
   public static let startFailedTitle = "Talos couldn't start"
@@ -205,6 +226,9 @@ public enum OnboardingCopy {
   public static let pairCopyHint = "Can\u{2019}t scan it? Copy the link and open it on your phone."
   public static let pairMaking = "Making a code for your phone\u{2026}"
   public static let pairConnecting = "Connecting your phone\u{2026}"
+  public static let pairDone = "Your phone is connected."
+  /// The yes was given, but nothing says the phone is connected: it may still come, so this never says nothing was connected.
+  public static let pairNotYet = "Your phone isn't connected yet. Check that this Mac and your phone are online, then try again with a new code."
   public static let pairNoCode = "No code yet. Try again makes a new one."
   public static let pairNoAgent = "Talos isn't running on this Mac yet, so your phone can't be connected. Start it, then try again."
   public static let pairFailed = "Talos couldn't connect your phone this time. Nothing was connected."

@@ -1,6 +1,6 @@
 # The Mac app (Talos.app)
 
-A small menu-bar app for your Mac. It is optional: everything in [`SETUP.md`](SETUP.md) works without it. What it adds:
+A small menu-bar app for your Mac. It is optional: everything in [`SETUP.md`](../SETUP.md) works without it. What it adds:
 
 - **It runs your agent for you.** Talos starts your agent, keeps it running and starts it again (resuming the conversation) if it
   crashes. A new install needs no tmux and no terminal for this. An agent that still runs on the Claude Code CLI runs in a tmux
@@ -24,7 +24,7 @@ it from source.
 ## What you need
 
 - A Mac on macOS 14 or newer, with the Swift command line tools (`xcode-select --install`). You do not need Xcode.
-- The bridge installed and working: [`SETUP.md`](SETUP.md) steps 1 to 4. Use the bridge from this same checkout.
+- The bridge installed and working: [`SETUP.md`](../SETUP.md) steps 1 to 5. Use the bridge from this same checkout.
 - `claude` (Claude Code) on your PATH.
 - Optional: `tmux` 3.2 or newer (`brew install tmux`). Threads with their own CLI session and the agent's screen need it, and an
   agent on the Claude Code CLI needs it to keep running when you quit or update Talos. A new install does not.
@@ -275,16 +275,16 @@ click on the Dock icon brings setup forward. The one exception is connecting thi
 Did you already make the agent folder and connect your own server ([`SETUP.md`](../SETUP.md), steps 3 to 5)? Close that window and
 use "Advanced: use a folder I already have" below: without an invite, the setup window sets this Mac up with the server inside the app.
 
-1. **Welcome to Talos**: press **Get started**. Your agent does everyday work on its own and asks before anything risky; change that in Settings, This Mac, Permissions.
+1. **Welcome to Talos**: press **Get started**. Your agent does everyday work on its own and asks before anything risky; the line beside the button says so. Tick **Ask me before changes** there if you want to be asked first. Settings, This Mac, Permissions changes it later.
 2. Talos and Claude load behind the next two pages; one line at the bottom says how far they are.
 3. **Got an invite? Paste it. No? Continue.** An invite link comes from someone who runs a Talos server: press **Join**, and Talos then also works on your phone. **Continue** gives you the whole app on this Mac alone; your phone can come later.
-4. **Get Talos going**: you need a paid Claude plan. **Install Claude** if it is missing, **Sign in with Claude** (your browser opens by itself on a new Mac). Then Talos starts by itself; **Stop** ends that. If you could bring recent Claude chats along, or an agent moves to this Mac, press **Start Talos**.
+4. **Get Talos going**: you need a paid Claude plan. **Install Claude** if it is missing, **Sign in with Claude** (your browser opens by itself on a new Mac). Then Talos starts by itself, and one line says what it is doing; **Stop** ends that. Without an invite, your chat opens next. If you could bring recent Claude chats along, or an agent moves to this Mac, press **Start Talos**.
 5. **Connect this Mac** (only with an invite). If Talos asks you to check four words, compare the ones in the small Talos window with the ones in the chat window, then press **The words match**.
-6. **Use Talos on your phone?** Without an invite, this page leads you to a small server of your own, or your agent sets it up; **Just this Mac for now** skips it, and Settings, This Mac, Accounts has it later. With an invite, scan the code, and press **The words match** only if both show the same four words. **Connect a phone…** in Settings, This Mac, Accounts, does it later.
+6. **Use Talos on your phone?** Without an invite, the chat asks this once, after your agent's first answer or, if you set up your own agent, after its questions: **Connect my phone** shows the ways to do it, and **Use Talos on your phone…** in the Talos menu and in Settings, This Mac, Accounts, does the same later. With an invite, setup asks here: scan the code, and press **The words match** only if both show the same four words. **Connect a phone…** in Settings, This Mac, Accounts, does it later.
 7. Whether this Mac stays awake, your agent asks in the chat after your first reminder. A closed lid can still put it to sleep. Change it in Settings, This Mac, General.
 
-The Talos window then asks "How do you want to start?": set up your own agent with a few short questions, start a project, or both. Close it and
-your agent greets you: "Let's do one small thing now. What would help?", with three buttons.
+The Talos window then asks "How do you want to start?": write a message, plan your day or make a checklist, right away. Below that, you can set up your own
+agent with a few short questions, or start a project. Close it and your agent greets you with the same three things.
 
 Permissions come later, when a task needs one. To give them now: the Talos menu, Settings…, This Mac, then Permissions. Add Full Disk
 Access, Accessibility and Screen Recording only if you want the agent to use them.
@@ -340,7 +340,7 @@ waits for your Allow on a card. A switch by the agent to Bypass all always posts
 
 **Sign this device in**, lower on the same screen, does what **Connect this Mac…** in the Window menu does: it pairs the Talos window
 with your relay as another device. It runs `talos-app enroll --label "Mac app"` for you and shows four words in a small window; press
-**The words match** when they are the ones in the Talos window (the same check as [`SETUP.md`](SETUP.md) step 5).
+**The words match** when they are the ones in the Talos window (the same check as [`SETUP.md`](../SETUP.md) step 6).
 
 ### Advanced: an agent on the Claude Code CLI
 

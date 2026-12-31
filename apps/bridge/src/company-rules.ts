@@ -111,6 +111,13 @@ function needed(s: Settings): Settings {
   })
   const keys = (billingNames(JSON.stringify(s)) ?? []).filter((n) => n.startsWith('env.'))
   return {
+    // Only copy prohibitions, so a second managed source can't erase one from the first.
+    ...(s.disableAutoMode || (s.permissions as { disableAutoMode?: unknown } | undefined)?.disableAutoMode
+      ? { disableAutoMode: 'disable' }
+      : {}),
+    ...(s.permissions?.disableBypassPermissionsMode
+      ? { permissions: { disableBypassPermissionsMode: 'disable' } }
+      : {}),
     disableAllHooks: s.disableAllHooks,
     allowManagedHooksOnly: s.allowManagedHooksOnly,
     strictPluginOnlyCustomization: s.strictPluginOnlyCustomization,
@@ -171,14 +178,19 @@ export async function readCompanyRules(o: { env: Env; cwd: string }): Promise<Ma
 }
 
 /** The sentence for the first rule that turns off Talos's protection, else keeps its server out, else sets a key; null when none does. */
-export function companyRuleSentence(r: ManagedRules | 'unread' | null, how: TalosServer): string | null {
+export function companyRuleSentence(r: ManagedRules | 'unread' | null, how: TalosServer, mode?: string): string | null {
   if (r === null) return null
   if (r === 'unread') return UNREAD
+  if (
+    (mode === 'auto' && r.managed.disableAutoMode) ||
+    (mode === 'bypassPermissions' && r.managed.permissions?.disableBypassPermissionsMode)
+  )
+    return 'Your company doesn’t allow that permission setting.'
   return hooksRule(r) ?? serverRule(r, how) ?? keyRule(r)
 }
 
-export type CompanyRuleCheck = (o: { env: Env; cwd: string; how: TalosServer }) => Promise<string | null>
-export const companyRule: CompanyRuleCheck = async (o) => companyRuleSentence(await readCompanyRules(o), o.how)
+export type CompanyRuleCheck = (o: { env: Env; cwd: string; how: TalosServer; mode?: string }) => Promise<string | null>
+export const companyRule: CompanyRuleCheck = async (o) => companyRuleSentence(await readCompanyRules(o), o.how, o.mode)
 
 if (import.meta.main) {
   const [cwd = '', serverPath = ''] = process.argv.slice(2)

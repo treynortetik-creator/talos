@@ -170,6 +170,7 @@ export function signInDriverFor(a: {
     },
     ...(a.runtime ? { sdkAccount: () => (sdk() ? probeNow() : Promise.resolve(null)) } : {}),
     signedOut: () => a.main.signedOut(),
+    accountUnread: () => a.main.status().accountUnread === true,
     // the thread sessions whose pane waits on a sign-in prompt
     signedOutThreads: () =>
       (a.threads() ?? []).filter((t) => a.workers.entry(t.id)?.needs_you?.kind === 'sign in').map((t) => t.id),

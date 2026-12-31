@@ -5,11 +5,11 @@ import {
   isStartQuestion,
   type MessageT,
   ownValue,
-  START_BOTH,
   START_LATER,
   START_OWN_AGENT,
   START_PROJECT,
   START_QUESTION,
+  START_TASKS,
 } from '@talos-app/protocol'
 import { type ComponentType, type SVGProps, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -17,13 +17,18 @@ import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { cn } from '../../ui/cn.ts'
 import { Dialog, DialogTitle } from '../../ui/dialog.tsx'
-import { IconChevron, IconClose, IconFolder, IconUser } from '../../ui/icons.tsx'
+import { IconChecks, IconChevron, IconClock, IconClose, IconPencil } from '../../ui/icons.tsx'
 import { OVERLAY_LAYER } from '../../ui/layers.ts'
 import { PotteryFrieze } from '../../ui/Meander.tsx'
 import { shownChoicesIds } from '../threads/ChoiceButtons.tsx'
 import { NEW_PROJECT_PATH } from '../threads/newThread.ts'
 
 const NONE: MessageT[] = []
+const TASKS = [
+  { title: START_TASKS[0], line: 'A thank-you, a request, a reply.', icon: IconPencil, primary: true },
+  { title: START_TASKS[1], line: 'What comes first, what can wait.', icon: IconClock },
+  { title: START_TASKS[2], line: 'For a trip, a party, a move.', icon: IconChecks },
+]
 
 export function FirstStart({ threadId }: { threadId: string }) {
   const messages = useTalos((s) => ownValue(s.messages, threadId) ?? NONE)
@@ -76,28 +81,21 @@ function Question({ m }: { m: MessageT }) {
             </div>
             <DialogTitle className="m-0 mb-6 text-center text-[2rem] leading-tight">{START_QUESTION}</DialogTitle>
             <div className="flex flex-col gap-3">
-              <Way
-                primary
-                icon={IconUser}
-                title={START_OWN_AGENT}
-                line="A few questions. Stop any time."
-                onPick={() => void pick(START_OWN_AGENT)}
-              />
-              <Way
-                icon={IconFolder}
-                title={START_PROJECT}
-                line="One thing you want to get done."
-                onPick={() => void pick(START_PROJECT)}
-              />
+              {TASKS.map((t) => (
+                <Way key={t.title} {...t} onPick={() => void pick(t.title)} />
+              ))}
             </div>
-            <div className="mt-3 flex justify-center">
-              <AnswerButton
-                variant="ghost"
-                className="text-base font-normal text-accent-text underline underline-offset-2"
-                onClick={() => void pick(START_BOTH)}
-              >
-                {START_BOTH}
-              </AnswerButton>
+            <div className="mt-5 flex flex-wrap justify-center gap-x-2">
+              {[START_OWN_AGENT, START_PROJECT].map((text) => (
+                <AnswerButton
+                  key={text}
+                  variant="ghost"
+                  className="text-base font-normal text-accent-text underline underline-offset-2"
+                  onClick={() => void pick(text)}
+                >
+                  {text}
+                </AnswerButton>
+              ))}
             </div>
             {failed && (
               <p role="alert" className="m-0 mt-2 text-center text-sm text-text-2">

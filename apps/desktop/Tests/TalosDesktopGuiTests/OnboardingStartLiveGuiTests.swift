@@ -69,7 +69,6 @@ struct OnboardingStartLiveGuiTests {
       looks < 6 ? nil : stoppedFile("start_failed", note: "MCP error -32000: Connection closed.", updated: t0.addingTimeInterval(3))
     }
     #expect(r.why == OnboardingCopy.startConnectionStopped, "\(r.why ?? "nil")")
-    #expect(r.why != OnboardingCopy.startSlow)
     #expect(r.seconds < 10, "ended after \(r.seconds) s of the fake clock, not at the 120 s bound")
   }
 

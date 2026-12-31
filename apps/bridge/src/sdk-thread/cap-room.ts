@@ -26,8 +26,31 @@ function works(rec: Rec, now: number): boolean {
 /** A session quiet for less than this is still in use: the owner may be reading its answer. */
 const IN_USE_MS = 10 * 60_000
 
-/** How many sessions may stay open by the computer's memory: six with 32 GB, in proportion with less, never more than six. */
-export const keepLiveFor = (memoryBytes: number): number => Math.min(6, Math.floor((memoryBytes / 2 ** 30) * (6 / 32)))
+/** Below 24 GB keep one quiet session per 8 GB. Larger Macs keep their usual allowance for recent sessions. */
+export function keepLiveFor(memoryBytes: number): number {
+  const gb = memoryBytes / 2 ** 30
+  return gb < 24 ? Math.max(1, Math.floor(gb / 8)) : Math.min(6, Math.floor(gb * (6 / 32)))
+}
+
+/** Keep the newest quiet sessions on smaller Macs. Give each turn a minute for follow-up work.
+ * Check for pending messages and cards on disk only if there are enough idle sessions to matter. */
+export function excessIdle(recs: Iterable<Rec>, p: SdkThreadPort, canRest: (r: Rec) => boolean): Rec[] {
+  const keep = p.keepLive?.() ?? DEFAULT_MAX_LIVE
+  if (keep >= DEFAULT_MAX_LIVE) return []
+  const quiet = [...recs].filter(
+    (r) => r.agent === null && r.state === 'idle' && !r.warm && !r.hasCrons && !holdsBackground(r),
+  )
+  if (quiet.length <= keep) return []
+  const now = p.clock.now()
+  const free = quiet.filter(canRest)
+  const oldest: Rec[] = []
+  while (free.length > keep) {
+    const r = idleVictim(free)!
+    free.splice(free.indexOf(r), 1)
+    if (now - Date.parse(r.entry.last_active_at ?? '') >= 60_000) oldest.push(r)
+  }
+  return oldest
+}
 
 /** Parked before any other: not used for a while, and no loop that would end with it. */
 const unused = (r: Rec, now: number): boolean =>
@@ -50,6 +73,7 @@ export function roomFor(
   max: number | null,
   elsewhere: number,
   keep: number | null,
+  canRest: (r: Rec) => boolean,
 ): Rec | 'free' | 'over' | 'hold' {
   const all = [...recs]
   const held = slotsHeld(all) + elsewhere
@@ -57,7 +81,7 @@ export function roomFor(
   const warmed = all.find((r) => r.warm && r.state !== 'stopping') // nothing was ever sent into it: it goes first
   if (warmed) return warmed
   const quiet = all.filter((r) => r.state === 'idle')
-  const free = quiet.filter((r) => !works(r, now))
+  const free = quiet.filter((r) => (keep !== null && keep < DEFAULT_MAX_LIVE ? canRest(r) : !works(r, now)))
   if (held - free.length >= max) return free.length < quiet.length ? 'over' : 'hold'
   const old = free.filter((r) => unused(r, now))
   if (held - old.length >= max && max >= DEFAULT_MAX_LIVE && held < (keep ?? 0)) return 'free'

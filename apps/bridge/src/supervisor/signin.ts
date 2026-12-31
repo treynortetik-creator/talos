@@ -427,6 +427,8 @@ export interface SignInDriverDeps {
   status: () => Promise<'in' | 'out' | 'unknown'>
   /** Main shows it is signed out (first-start sign-in screen, a refused token, or the not-logged-in hint). */
   signedOut: () => boolean
+  /** Main's start ended because Claude gave no account report: no sign-in is asked for it, but one that is made starts it. */
+  accountUnread?: () => boolean
   /** The thread sessions waiting on a sign-in prompt. */
   signedOutThreads: () => string[]
   /**
@@ -855,7 +857,8 @@ export class SignInDriver {
     const reportedMain = taken.main
     const reportedThreads = taken.threads
     this.owed = null // those of an earlier, untaken card are in `needed`: their promise is kept now
-    const main = (this.needed.main || this.d.signedOut() || reportedMain) && !this.d.ownerStopped()
+    const down = this.d.signedOut() || this.d.accountUnread?.() === true
+    const main = (this.needed.main || down || reportedMain) && !this.d.ownerStopped()
     const threads = [...new Set([...this.needed.threads, ...this.d.signedOutThreads(), ...reportedThreads])].filter(
       (id) => !this.closed(id),
     )

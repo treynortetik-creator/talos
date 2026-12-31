@@ -50,6 +50,7 @@ const MediaArgs = z.strictObject({
   name: Str(4096).optional(),
   mime: Str(100).optional(),
   kind: z.enum(['image', 'audio', 'voice_note', 'video', 'file', 'html']).optional(),
+  thumbnail: z.boolean().optional(),
 })
 const VoiceArgs = z.strictObject({ text: Str(1500) })
 const BeginArgs = z.strictObject({

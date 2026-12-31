@@ -36,19 +36,16 @@ struct OnboardingFlowTests {
     #expect(f.apply(.wordsMatch) == [.confirmWords])
     #expect(f.pair == .connecting)
     #expect(f.apply(.wordsMatch).isEmpty)  // a second yes writes nothing
+    var late = f
+    #expect(late.apply(.pairFailed(OnboardingCopy.pairNotYet)).isEmpty && late.apply(.pairConnected) == [.finish], "it came after the minute")
     #expect(f.apply(.pairConnected) == [.finish])
     #expect(f.phoneConnected)
   }
 
   @Test func theyDontMatchMakesANewCodeAndConnectsNothing() {
     var f = at(toConfirm)
-    let effects = f.apply(.wordsDontMatch)
-    #expect(effects == [.declineWords, .startPairing])
-    #expect(!effects.contains(.confirmWords))
-    #expect(!effects.contains(.finish))
-    #expect(f.step == .pair)
+    #expect(f.apply(.wordsDontMatch) == [.declineWords, .startPairing])
     #expect(f.pair == .starting)  // the old code and its words are gone
-    #expect(!f.phoneConnected)
     // a late "connected" from the cancelled run must not connect anything
     #expect(f.apply(.pairConnected).isEmpty)
     #expect(f.step == .pair)

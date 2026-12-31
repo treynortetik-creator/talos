@@ -47,7 +47,7 @@ export async function runnerTick(this: ScheduleService): Promise<void> {
   }
   let due: Awaited<ReturnType<SchedulerAdapter['dueForSession']>>
   try {
-    due = mustAskDue.call(this) ? await d.adapter.dueForSession() : []
+    due = mustAskDue.call(this) ? await d.adapter.dueForSession(this.deps.instance) : []
   } catch (e) {
     this.onProblem(e as AdapterError)
     return
@@ -121,6 +121,8 @@ export async function offer(
   again: boolean,
   /** Set to true just before the step that can start the job (the offer is recorded): a throw after it may have started it. */
   progress?: { started: boolean },
+  /** A repair: the run is claimed for `ds`, not for the day Chronos would pick, and not at all once the owner has paused the job since it failed. */
+  repair = false,
 ): Promise<
   | { ok: true; runId: string; untested?: boolean }
   | { ok: false; code: 'held' | 'schedule_invalid' | 'schedule_not_found'; testRequired?: string }
@@ -172,6 +174,7 @@ export async function offer(
     window_ends: windowEnds,
     trigger,
     again,
+    ...(repair ? { repair: true as const } : {}),
     content_hash: sp.contentHash,
     ...(memory ? { memory_binding: memory.binding, memory_epoch: memory.epoch } : {}),
     instance: this.deps.instance,

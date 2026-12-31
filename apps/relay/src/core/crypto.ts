@@ -3,6 +3,8 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import type { CryptoService } from '../services.ts'
 
+const CHUNK = 128 * 1024
+
 export function createCryptoService(dataKeyB64: string): CryptoService {
   const key = Buffer.from(dataKeyB64, 'base64')
   if (key.length !== 32) throw new Error('DATA_KEY must decode to 32 bytes')
@@ -11,12 +13,20 @@ export function createCryptoService(dataKeyB64: string): CryptoService {
     d.setAAD(Buffer.from(aad))
     return d
   }
+  // One cipher and one tag for the entire file, just as for a field. Only the writes are split.
+  function* encryptChunks(plain: Uint8Array, aad: string) {
+    const iv = randomBytes(12)
+    const c = createCipheriv('aes-256-gcm', key, iv)
+    c.setAAD(Buffer.from(aad))
+    yield iv
+    for (let off = 0; off < plain.length; off += CHUNK) yield c.update(plain.subarray(off, off + CHUNK))
+    yield c.final()
+    yield c.getAuthTag()
+  }
   return {
+    encryptChunks,
     encrypt(plain, aad) {
-      const iv = randomBytes(12)
-      const c = createCipheriv('aes-256-gcm', key, iv)
-      c.setAAD(Buffer.from(aad))
-      return Buffer.concat([iv, c.update(plain), c.final(), c.getAuthTag()])
+      return Buffer.concat([...encryptChunks(plain, aad)])
     },
     decrypt(blob, aad) {
       if (blob.length < 28) throw new Error('ciphertext too short')
@@ -26,11 +36,12 @@ export function createCryptoService(dataKeyB64: string): CryptoService {
       d.final()
       return plain
     },
-    verifyFile(path, size, aad) {
+    decryptFile(path, size, aad, head) {
       const fd = openSync(path, 'r')
       try {
         if (fstatSync(fd).size !== size + 28) throw new Error('wrong ciphertext size')
-        const buf = Buffer.allocUnsafe(Math.min(size + 28, 128 * 1024))
+        const buf = Buffer.allocUnsafe(Math.min(size + 28, CHUNK))
+        const plain = head ? null : Buffer.allocUnsafe(size)
         const read = (length: number) => {
           let offset = 0
           while (offset < length) {
@@ -41,9 +52,13 @@ export function createCryptoService(dataKeyB64: string): CryptoService {
           return buf.subarray(0, length)
         }
         const d = decipher(read(12), aad)
-        for (let left = size; left > 0; left -= buf.length) d.update(read(Math.min(left, buf.length)))
+        for (let off = 0; off < size; off += buf.length) {
+          const chunk = d.update(read(Math.min(size - off, buf.length)))
+          if (plain) chunk.copy(plain, off)
+        }
         d.setAuthTag(read(16))
-        d.final()
+        d.final() // no bytes leave this function before the whole file authenticates
+        return plain
       } finally {
         closeSync(fd)
       }

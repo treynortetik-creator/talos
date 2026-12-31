@@ -17,7 +17,6 @@ import {
   isInheritedName,
   jcs,
   LibraryPinList,
-  MAX_THREADS,
   NO_MESSAGE_YET,
   newThreadNameIssue,
   otherAgent,
@@ -126,6 +125,7 @@ export class ConfigFile {
     return this.defaultOn
   }
   private seenMtime = -1
+  private heldForOldApp = false
   /** Canonical form of the last config the relay was told about. */
   private syncedKey = ''
 
@@ -138,10 +138,12 @@ export class ConfigFile {
   private readonly macSharedFolder: () => boolean
   private readonly macFolderlessParent: () => boolean
   private readonly macProjects: () => boolean
+  readonly countsArchived: () => boolean
 
   constructor(
     private readonly path: string,
     opts: {
+      countsArchived?: () => boolean
       roots?: WorkerRoots
       /** Is the Mac app here to take desktop.json settings (docs/desktop-settings-handoff.md)? Absent = this machine's platform is macOS. */
       macApp?: () => boolean
@@ -159,6 +161,7 @@ export class ConfigFile {
       projectsSupported?: () => boolean
     } = {},
   ) {
+    this.countsArchived = opts.countsArchived ?? (() => BRIDGE_TOTAL_CAP_ENFORCED)
     this.roots = opts.roots ?? defaultWorkerRoots(path)
     this.macApp = opts.macApp ?? (() => process.platform === 'darwin')
     this.macSubThreads = opts.subthreadsSupported ?? (() => false)
@@ -229,34 +232,33 @@ export class ConfigFile {
     if (base && (changed || previous !== this.defaultOn)) this.runtimeSetBy(base, this.current, () => false, previous)
   }
 
-  /**
-   * While the Mac still counts archived threads (BRIDGE_TOTAL_CAP_ENFORCED) a hand-edited file with more than 40 threads in all
-   * is not taken, because older clients cannot read such a list: the last good config stays, the owner is told in the log, and
-   * `write` leaves the file alone. A config that was over the limit when it was loaded still takes a file that adds no thread
-   * (`activeThreadsIssue`). Why the file is not taken, or null.
-   */
-  private overTotalCap(c: AgentConfigT): string | null {
-    if (!BRIDGE_TOTAL_CAP_ENFORCED || !activeThreadsIssue(this.current ?? { threads: [] }, c)) return null
-    const most = Math.max(MAX_THREADS, this.current?.threads.length ?? 0)
-    return `it has ${c.threads.length} threads and at most ${most}, archived ones included, are taken for now`
+  /** Apply both limits to edits on disk and to patches. A restore can raise the active count without adding a row. */
+  private threadLimit(after: AgentConfigT, before = this.current ?? { threads: [] }): string | null {
+    return activeThreadsIssue(before, after) ?? (this.countsArchived() ? activeThreadsIssue(before, after, true) : null)
   }
 
-  /** `overTotalCap` for a file just read, said in the log. */
+  /** Leave an over-limit file on disk alone and keep the last good config. */
   private refusedOverCap(c: AgentConfigT): boolean {
-    const over = this.overTotalCap(c)
+    const over = this.threadLimit(c)
+    this.heldForOldApp = over !== null && this.countsArchived()
     if (over) this.log?.warn(`config.json not loaded: ${over}; the last good config stays`, { path: this.path })
     return over !== null
+  }
+
+  // An edit held back by an old window becomes readable when it closes, without another disk write.
+  private alreadyRead(m: number): boolean {
+    return m === this.seenMtime && (!this.heldForOldApp || this.countsArchived())
   }
 
   private reloadConfig(): boolean {
     const m = mtimeMs(this.path)
     // `refresh()` may already have loaded an outside write (and moved seenMtime): it still has to be bumped and synced here
     const pending = this.refreshedFromRev
-    if (m === this.seenMtime && pending === undefined) return false
-    if (pending !== undefined && this.current && m === this.seenMtime) {
+    if (this.alreadyRead(m) && pending === undefined) return false
+    if (pending !== undefined && this.current && this.alreadyRead(m)) {
       // the file changed again after that write and `refresh()` did not take it: nothing to write over, and the bump stays pending
       const now = parseConfig(readJsonFile(this.path), this.schema)
-      if (now.ok && this.overTotalCap(now.config)) return false
+      if (now.ok && this.threadLimit(now.config)) return false
       this.refreshedFromRev = undefined
       const cur = this.current
       const unswitched = clearUnswitchedSessions(cur)
@@ -294,7 +296,7 @@ export class ConfigFile {
    */
   refresh(): void {
     const m = mtimeMs(this.path)
-    if (m === this.seenMtime) {
+    if (this.alreadyRead(m)) {
       this.noticeRuntime(this.current, false)
       return
     }
@@ -451,7 +453,7 @@ export class ConfigFile {
     if (inherited) throw new Error(inheritedMessage(inherited))
     const nameTaken = newThreadNameIssue(base, checked.config)
     if (nameTaken) throw new Error(nameTaken)
-    const over = activeThreadsIssue(base, checked.config) ?? reusedThreadIssue(base, checked.config)
+    const over = this.threadLimit(checked.config, base) ?? reusedThreadIssue(base, checked.config)
     if (over) throw new Error(over)
     // the same Mac-only rule as a patch, so a tool that writes through update() cannot skip it
     const macOnly = threadOptsIssue(base, checked.config)
@@ -561,7 +563,7 @@ export class ConfigFile {
     if (nameTaken) return { ok: false, code: 'bad_frame', message: nameTaken }
     const issue =
       threadPatchIssue(checked.config) ??
-      activeThreadsIssue(cur, checked.config) ??
+      this.threadLimit(checked.config, cur) ??
       // a thread the patch leaves out is deleted: only an archived one may go (the app offers it on ``deleted_threads` in the config the Mac sends`)
       threadRemovalIssue(cur, checked.config) ??
       reusedThreadIssue(cur, checked.config)
@@ -675,7 +677,7 @@ export class ConfigFile {
         )
       }
       // One that reads but is not taken for its number of threads is left alone too: the copy in memory lacks the ones added there.
-      const over = this.overTotalCap(readable.config)
+      const over = this.threadLimit(readable.config)
       if (over) {
         this.log?.warn('config.json not written: the file on disk has too many threads, so it was left as it is', {
           path: this.path,

@@ -7,6 +7,7 @@ import {
   dedicatedPatchIssue,
   dedicatedSettings,
   SWITCH_NAMES,
+  THREAD_TERMINAL_UNAVAILABLE,
   threadSessionsAllowed,
   trustOn,
 } from '@talos-app/protocol'
@@ -79,9 +80,11 @@ export function ThreadSessionsSection({ readOnly }: SettingsSectionProps) {
       {status && (
         <>
           <p className="m-0 text-sm text-text-2">
-            {supported
-              ? `Then turn on Its own agent in a thread’s settings. Everything else stays with ${agent}.`
-              : `Your Mac app isn’t running thread agents. ${agent} answers every thread.`}
+            {status.sdk_only
+              ? `${THREAD_TERMINAL_UNAVAILABLE}, so thread agents only run in the background.`
+              : supported
+                ? `Then turn on Its own agent in a thread’s settings. Everything else stays with ${agent}.`
+                : `Your Mac app isn’t running thread agents. ${agent} answers every thread.`}
           </p>
           {paused && (
             <p className="m-0 text-sm" role="status" data-testid="thread-sessions-paused">

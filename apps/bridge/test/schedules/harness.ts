@@ -3,7 +3,7 @@
 // and FakeApp at the far end and `FakeAgent` standing in for the Claude session. Chronos's own clock follows the
 // bridge's injected clock through `chronosNow`, so a 60 s loop, a midnight and a restart are real Chronos decisions.
 import { setDefaultTimeout } from 'bun:test'
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setImmediate as yieldToIo } from 'node:timers/promises'
 import {
@@ -17,7 +17,7 @@ import { type FakeClock, FakeScheduler, fakeClock, fakeProgram, t, waitScale } f
 import type { Notification } from '../../src/notify.ts'
 import { type AdapterMeta, ChronosAdapter, exposedEtag } from '../../src/schedules/chronos-adapter.ts'
 import { advanceSteps, HARNESS_START_MS, type Harness, sleep, startHarness, tempHome, waitFor } from '../helpers.ts'
-import { ChronosBox, MON_0700_EDT, TZ } from './chronos-box.ts'
+import { ChronosBox, freshBox, MON_0700_EDT, TZ } from './chronos-box.ts'
 
 /**
  * Real Chronos processes and minutes of injected time: bun's 5 s per test is too tight. Bun applies the default per test FILE,
@@ -49,33 +49,6 @@ export type SchedHarness = Harness & {
   noteKinds(): string[]
   /** Notifications of one kind, in order. */
   notesOf(kind: string): Notification[]
-}
-
-/**
- * A new box with the starting config and jobs a test asked for. The same start (time, config, jobs) is built through real
- * Chronos once per process and copied after that: the files are what Chronos wrote, byte for byte.
- */
-const templates = new Map<string, ChronosBox>()
-function freshBox(
-  now: string,
-  o: { sessionRunner?: 'talos' | 'hook'; approvalRequired?: boolean; jobs?: ChronosDraftT[] },
-): ChronosBox {
-  const settings = { sessionRunner: o.sessionRunner ?? 'talos', approvalRequired: o.approvalRequired ?? true }
-  const key = JSON.stringify([now, settings, o.jobs ?? []])
-  // The new box first: making it is what sweeps the temp folders of the files before this one (testTempDir, when a run shares
-  // one process), the template's among them. Checked after that, a template that went with them is built again; checked
-  // before, it was still there and was gone by the copy (a new file's first box failed with ENOENT).
-  const box = new ChronosBox(now)
-  let template = templates.get(key)
-  if (!template || !existsSync(template.home)) {
-    template = new ChronosBox(now)
-    template.configure(settings)
-    // made at midnight, before their times that day: a time that came before the job was made is not caught up
-    const day = new Date(now).toLocaleDateString('en-CA', { timeZone: TZ })
-    for (const j of o.jobs ?? []) template.create(j, `${day}T00:00`)
-    templates.set(key, template)
-  }
-  return box.copyHomeFrom(template)
 }
 
 /**

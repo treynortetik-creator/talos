@@ -216,6 +216,16 @@ final class WebNSWindow: NSWindow {
   /// Whether the mouse press that is down now began in the key window. The click that only brings this window to the front does not
   /// count: it was not aimed at anything in the window.
   private var pressBeganInKeyWindow = false
+  private var fileDrag: NSEvent?
+
+  /// A drag consumes the press. Its release cannot stand in for another action on the page.
+  func takeFileDrag() -> NSEvent? {
+    guard pressBeganInKeyWindow, isKeyForActivation(), let event = fileDrag, NSEvent.pressedMouseButtons & 1 != 0 else { return nil }
+    fileDrag = nil
+    pressBeganInKeyWindow = false
+    settingAimedAt()
+    return event
+  }
 
   /// Return, the numeric pad's Enter and Space: the keys that press a focused button.
   private static let activationKeys: Set<UInt16> = [36, 76, 49]
@@ -352,6 +362,7 @@ final class WebNSWindow: NSWindow {
   }
 
   private func noteHumanActivation(_ event: NSEvent) {
+    if event.type == .leftMouseDown || event.type == .leftMouseUp || event.type == .leftMouseDragged { fileDrag = nil }
     if event.type == .leftMouseDown || (event.type == .keyDown && !event.isARepeat) { settingsPress.began() }
     if event.type == .leftMouseDown || event.type == .keyDown { lastTab = nil }
     guard SyntheticInputGuard.origin(of: event) == .human, isAimedAtThePage(event) else {
@@ -363,6 +374,8 @@ final class WebNSWindow: NSWindow {
       // in a window that is key, and that did not become key (or whose app did not become active) a moment ago
       let settled = lastBroughtForwardAt.map { activationClock() - $0 > PaneRun.activationSettleSeconds } ?? true
       pressBeganInKeyWindow = isKeyForActivation() && settled
+    case .leftMouseDragged:
+      if pressBeganInKeyWindow { fileDrag = event }
     case .leftMouseUp:
       let counts = pressBeganInKeyWindow
       pressBeganInKeyWindow = false

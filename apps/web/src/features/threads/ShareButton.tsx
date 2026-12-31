@@ -1,5 +1,4 @@
-import type { AttachmentRefT } from '@talos-app/protocol'
-import { useEffect, useState } from 'react'
+import type { AttachmentRefT, MessageAttachmentT } from '@talos-app/protocol'
 import { isIosWeb, isNativeShell } from '../../lib/native.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconArrowDown, IconShare } from '../../ui/icons.tsx'
@@ -48,21 +47,6 @@ export function DeliveryNoteView({
   )
 }
 
-/** True once the element has been on screen (or at once where IntersectionObserver is missing). */
-export function useInView(rootMargin = '300px'): [(el: Element | null) => void, boolean] {
-  const [el, setEl] = useState<Element | null>(null)
-  const [seen, setSeen] = useState(typeof IntersectionObserver === 'undefined')
-  useEffect(() => {
-    if (!el || seen || typeof IntersectionObserver === 'undefined') return
-    const io = new IntersectionObserver((rows) => rows.some((r) => r.isIntersecting) && setSeen(true), {
-      rootMargin,
-    })
-    io.observe(el)
-    return () => io.disconnect()
-  }, [el, seen, rootMargin])
-  return [setEl, seen]
-}
-
 /**
  * The one Share (phone) / Download (desktop) control for an attachment that has no download link of its own. It waits for the
  * media gate: no tap lands on the relay's 410. `floating` is the pill drawn over the image viewer.
@@ -72,14 +56,13 @@ export function ShareButton({
   floating = false,
   shareOnly = false,
 }: {
-  att: AttachmentRefT
+  att: MessageAttachmentT
   floating?: boolean
   /** Draw nothing where the control would say Download or Open: the card above already has its own. */
   shareOnly?: boolean
 }) {
-  const gate = useMediaGate(att, mediaUrl(att.media_id), undefined, false)
-  const [ref, inView] = useInView()
-  const d = useDelivery(att, gate.state, inView)
+  const gate = useMediaGate(att, mediaUrl(att.media_id))
+  const d = useDelivery(att, gate.state)
   const copy = gate.state === 'ready' ? <CopyFile att={att} /> : null
   if (shareOnly && d.verb !== 'Share') return copy
   const testId = floating ? 'viewer-save' : 'attachment-share'
@@ -97,11 +80,11 @@ export function ShareButton({
   if (gate.state === 'ready') {
     control = (
       <a
-        ref={ref}
         href={gate.url}
         download={d.download}
         onClick={d.onClick}
         onPointerDown={d.onPointerDown}
+        onPointerCancel={d.onPointerCancel}
         aria-label={`${d.verb} ${att.name}`}
         aria-busy={d.preparing}
         data-testid={testId}
@@ -114,7 +97,7 @@ export function ShareButton({
     )
   } else if (gate.state === 'gone') {
     control = (
-      <button ref={ref} type="button" onClick={gate.load} data-testid={testId} className={look}>
+      <button type="button" onClick={gate.load} data-testid={testId} className={look}>
         {icon}
         <span>Get {att.name}</span>
       </button>
@@ -122,7 +105,7 @@ export function ShareButton({
   } else if (gate.state === 'failed' || gate.state === 'unopened') {
     control = (
       <>
-        <button ref={ref} type="button" onClick={gate.retry} data-testid={testId} className={look}>
+        <button type="button" onClick={gate.retry} data-testid={testId} className={look}>
           {icon}
           <span>Try again</span>
         </button>
@@ -137,7 +120,7 @@ export function ShareButton({
     )
   } else {
     control = (
-      <button ref={ref} type="button" disabled aria-busy="true" data-testid={testId} className={look}>
+      <button type="button" disabled aria-busy="true" data-testid={testId} className={look}>
         {icon}
         <span>{gate.state === 'fetching' ? 'Fetching…' : 'Checking…'}</span>
       </button>

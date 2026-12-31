@@ -26,13 +26,23 @@ public enum TmuxHealth {
     return "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
   }
 
+  /// A busy Mac gets one more try on a new socket. A second timeout is still inconclusive.
+  public static func probe(_ tmux: String, timeout: Double = 5) -> Check {
+    retryTimeout(timeout) { attempt(tmux, timeout: $0) }
+  }
+
+  static func retryTimeout(_ timeout: Double, run: (Double) -> Check) -> Check {
+    let first = run(timeout)
+    return first.timedOut ? run(timeout * 2) : first
+  }
+
   /// Asks tmux two things, each with a time limit, each in a process group of its own that is ended whole on a time-out. First `-V`, the
   /// version. That alone is NOT enough: `-V` prints and exits before tmux sets up its event loop, and that setup (`event_init`, libevent's
   /// signal init) is exactly where the bundled 3.8 crashed, so a tmux that answers `-V` can still die on any real command. Second,
   /// `start-server`, `new-session -d` and `kill-server` on a private socket in a folder of its own with no config file: the same setup the app's
-  /// own start does, and nothing is left running. A crash (a signal ends the process), a nonzero exit, no answer in time and a version
+  /// own start does, and nothing is left running. A crash (a signal ends the process), a nonzero exit and a version
   /// below the minimum (`TmuxCommands.versionIsSupported`) are all "does not work".
-  public static func probe(_ tmux: String, timeout: Double = 5) -> Check {
+  private static func attempt(_ tmux: String, timeout: Double) -> Check {
     let v = ProcessRunner.run([tmux] + TmuxCommands.version(), timeout: timeout, killGroup: true)
     if let bad = failure(v, timeout: timeout, step: "version") { return bad }
     guard TmuxCommands.versionIsSupported(v.out) else { return Check(works: false, reason: "version not supported", fresh: true) }
@@ -135,13 +145,12 @@ public enum TmuxFallback {
   /// Returns the line to show, or nil when there is nothing to say. The switch is written only on a FRESH failure (the first time for this app
   /// and macOS version), never from a remembered answer, so an owner who turns the SDK off later keeps that. Nothing is done when tmux works,
   /// there is no desktop.json yet (setup writes the switch itself), the owner pinned `main.runtime` by hand, Main was already on the SDK, the
-  /// answer was a time-out while a tmux server of ours runs (a pane Main may be alive: `ownServerRuns`), and the line is said only when the
+  /// answer was a time-out, and the line is said only when the
   /// runtime then really reads as the SDK (the fleet-lead rule, with the bridge's config at `bridgeConfigPath`, can keep Main on the terminal).
   public static func apply(
-    _ check: TmuxHealth.Check, configPath: String, bridgeConfigPath: String? = nil, ownServerRuns: Bool = false
+    _ check: TmuxHealth.Check, configPath: String, bridgeConfigPath: String? = nil
   ) -> String? {
-    guard !check.works, check.fresh, let data = FileManager.default.contents(atPath: configPath) else { return nil }
-    if check.timedOut && ownServerRuns { return nil }
+    guard !check.works, !check.timedOut, check.fresh, let data = FileManager.default.contents(atPath: configPath) else { return nil }
     let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     if (root?["main"] as? [String: Any])?["runtime"] != nil { return nil }
     let wasOn = SdkDefault.read(data)

@@ -25,6 +25,8 @@ type CallState = {
 export const MAIN_SESSION_META = 'talos/main-session'
 /** The `_meta` key of the supervisor's own `read_inbound`: the uuid of the turn it wants to start with the result. Never let through from Main. */
 export const FIRST_REQUEST_META = 'talos/first-request'
+/** The supervisor's word to the bridge it hosts that a turn of SDK Main began or ended. It carries nothing: the bridge reads the live file. */
+export const MAIN_CHANGED_METHOD = 'notifications/talos/main_changed'
 
 const store = new AsyncLocalStorage<CallState>()
 

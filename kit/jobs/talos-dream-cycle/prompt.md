@@ -10,7 +10,9 @@ spawn sub-agents, so you do both jobs yourself in two passes. Use full paths sta
 Be honest about what you are: in pass 2 you judge proposals you wrote yourself in pass 1, which is weaker than an
 independent judge. Compensate by being hostile to your own output. The scripts, not you, enforce the quotes.
 
-1. Run `date`. D is its YYYY-MM-DD part. The run folder is RUN = `{{TALOS_HOME}}/memory/dream/D`.
+1. The run folder is RUN = `{{TALOS_HOME}}/memory/dream/D`. If Chronos starts this prompt with COLLECTED, use
+   the date D and counts it gives you. Go straight to step 3. Do not collect again.
+   Otherwise run `date`. D is its YYYY-MM-DD part.
 
 2. COLLECT. Run, exactly, in the FOREGROUND: `bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/collect.py`
    It prints how many notes and shards it made. If it fails, run it once more. If it still fails, write

@@ -6,6 +6,7 @@
   "features": [
     "times",
     "meta",
-    "memory"
+    "memory",
+    "once_zone"
   ]
 }

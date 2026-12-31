@@ -2,27 +2,41 @@
 // model, no real folder: the plan is a small fake of the CLI's, and the store is in memory (store.test.ts has the file).
 
 import { describe, expect, it, spyOn } from 'bun:test'
-import { join as debtJoin } from 'node:path'
-import { WORKER_POINTER_TEXT, type WorkerEntryT, type WorkerPlanRequest, type WorkerThread } from '@talos-app/protocol'
+import { join } from 'node:path'
+import {
+  FleetMode,
+  newUlid,
+  WORKER_POINTER_TEXT,
+  type WorkerEntryT,
+  type WorkerPlanRequest,
+  type WorkerThread,
+} from '@talos-app/protocol'
 import {
   askCanUseTool,
   expectAllow,
   expectDeny,
   FAKE_THREAD,
   fakeClock,
-  fakeSdkQuery,
+  loadExampleConfig,
   startCanUseTool,
 } from '@talos-app/testkit'
+import { companyRuleSentence, type ManagedRules } from '../../src/company-rules.ts'
+import { writeJsonAtomic } from '../../src/fsutil.ts'
 import { openHistory as debtHistory } from '../../src/history-store.ts'
+import { PeerLedger } from '../../src/peer/ledger.ts'
+import { processStartTime } from '../../src/proc-identity.ts'
 import { withDebt } from '../../src/reply-debt.ts'
 import { CANCELLED_MESSAGE, NO_TURN_MESSAGE, type ToolAsk } from '../../src/sdk-thread/can-use-tool.ts'
 import { makeDescendantWatch } from '../../src/sdk-thread/descendants.ts'
-import type { SdkQuery, SdkQueryFn, SdkStore, SdkThreadPort, StoredSdk } from '../../src/sdk-thread/port.ts'
+import { writeMainLive } from '../../src/sdk-thread/main-ask-proof.ts'
+import { threadPermissionPath } from '../../src/sdk-thread/permission-change.ts'
+import type { SdkQuery, SdkStore, SdkThreadPort, StoredSdk } from '../../src/sdk-thread/port.ts'
+import { freshEntry } from '../../src/sdk-thread/rec.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
+import { fleetConfig, writeMainMode } from '../peer/fleet-helpers.ts'
 import { testTempDir } from '../temp-dirs.ts'
 import { hostPart } from './host-part.ts'
-
-import { flush, MemStore, SID } from './rig.ts'
+import { flush, MemStore, rigPort, SID } from './rig.ts'
 
 const WORK: WorkerThread = { ...FAKE_THREAD, id: 'work', cwd: '/nohome/alex/work' }
 type Rig = ReturnType<typeof rig>
@@ -35,6 +49,7 @@ function rig(
     account?: Record<string, unknown> | null
     /** The plan asks for bypassPermissions (the CLI's --dangerously-skip-permissions). */
     bypass?: boolean
+    companyRule?: SdkThreadPort['companyRule']
     busy?: boolean
     wrapQuery?: (q: SdkQuery) => void
     /** Who shows tool asks: filled in with the asks and withdrawals it saw. */
@@ -43,84 +58,53 @@ function rig(
     home?: string
   } = {},
 ) {
-  const clock = fakeClock()
-  const sdk = fakeSdkQuery({
-    ...(o.account !== undefined ? { account: o.account } : {}),
-  })
-  const store = o.store ?? new MemStore()
-  const posts: Array<[string, string]> = []
+  const account = o.account === undefined ? {} : { account: o.account }
+  const { clock, sdk, posts, port: base, store: memory } = rigPort(account)
+  const store = o.store ?? memory
   const plans: WorkerPlanRequest[] = []
-  let ids = 0
+  const peek = (id: string) => {
+    const sessionId = o.handed?.get(id)
+    return sessionId ? { sessionId, owed: false } : null
+  }
   const port: SdkThreadPort = {
-    clock,
-    queryFn: ((p) => {
-      const q = (sdk.queryFn as unknown as SdkQueryFn)(p)
+    ...base,
+    queryFn: (p) => {
+      const q = base.queryFn(p)
       o.wrapQuery?.(q)
       return q
-    }) as SdkQueryFn,
+    },
+    ...(o.companyRule ? { companyRule: o.companyRule } : {}),
     ...(o.busy ? { maxLive: () => 1, liveElsewhere: () => 1 } : {}),
     threads: () => o.threads ?? [FAKE_THREAD],
     runtime: o.runtime ?? (() => 'sdk'),
     plan: (r) => {
       plans.push(r)
-      return {
-        launch: {
-          session: `t-${r.thread.id}`,
-          argv: [
-            '/usr/bin/claude',
-            '--settings',
-            `/h/workers/${r.thread.id}/settings.json`,
-            r.resume ? '--resume' : '--session-id',
-            r.sessionId,
-            ...(o.bypass ? ['--dangerously-skip-permissions'] : []),
-          ],
-          cwd: r.thread.cwd,
-          env: {
-            ...r.baseEnv,
-            TALOS_APP_WORKER_THREAD: r.thread.id,
-            TALOS_APP_WORKER_NONCE: r.nonce,
-          },
-        },
-        settingsJSON: '{}',
-        cwd: r.thread.cwd,
+      const plan = base.plan(r)
+      if (!('refused' in plan)) {
+        plan.launch.argv.splice(1, 0, '--settings', `/h/workers/${r.thread.id}/settings.json`)
+        if (o.bypass) plan.launch.argv.push('--dangerously-skip-permissions')
       }
+      return plan
     },
-    ...hostPart(o.home),
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
-    sessionSaved: () => true,
-    newSessionId: () => SID(++ids),
-    nonce: () => 'ab'.repeat(16),
-    release: () => {},
+    homePaths: hostPart(o.home).homePaths,
     handoff: {
-      peek: (id) => {
-        const sessionId = o.handed?.get(id)
-        return sessionId ? { sessionId, owed: false } : null
-      },
+      peek,
       take: (id) => {
-        const v = o.handed?.get(id) ?? null
+        const v = peek(id)
         o.handed?.delete(id)
-        return v ? { sessionId: v, owed: false } : null
+        return v
       },
       give: (id, sid) => {
         if (sid) o.handed?.set(id, sid)
       },
     },
     store,
-    audit: () => {},
-    ...(o.toolAsks
-      ? {
-          toolAsks: {
-            ask: (a: ToolAsk) => void o.toolAsks?.asked.push(a),
-            withdrawn: (_t: string, id: string) => void o.toolAsks?.withdrawn.push(id),
-          },
-        }
-      : {}),
-    post: async (t, text) => {
-      posts.push([t, text])
-      return 'sent'
-    },
-    pinnedClaudeVersion: () => null,
-    options: { realFile: (p) => p },
+    ...(o.toolAsks && {
+      toolAsks: {
+        ask: (a) => void o.toolAsks?.asked.push(a),
+        withdrawn: (_t, id) => void o.toolAsks?.withdrawn.push(id),
+      },
+    }),
   }
   const runner = new SdkThreadRunner(port)
   return { clock, sdk, store, posts, plans, runner, port }
@@ -267,19 +251,10 @@ describe('a bridge restart', () => {
 
   const was = (state: WorkerEntryT['state'], over: Partial<StoredSdk> = {}): StoredSdk => ({
     entry: {
+      ...freshEntry(FAKE_THREAD),
       state,
       session_id: SID(5),
-      previous_ids: [],
-      tmux: 't-trip',
-      pane_pid: 0,
-      cwd: '/nohome/alex/trip',
-      model: 'inherit',
       started_at: '2026-10-28T14:00:00.000Z',
-      last_turn_at: null,
-      parked_at: null,
-      restarts: [],
-      error: null,
-      runtime: 'sdk',
     },
     owed: false,
     start: null,
@@ -395,19 +370,11 @@ describe('the launch checks, before anything is sent to the session', () => {
 describe('a turn that was cut', () => {
   const base = (turn: StoredSdk['turn'], restarts: string[] = []): StoredSdk => ({
     entry: {
+      ...freshEntry(FAKE_THREAD),
       state: 'busy',
       session_id: SID(5),
-      previous_ids: [],
-      tmux: 't-trip',
-      pane_pid: 0,
-      cwd: '/nohome/alex/trip',
-      model: 'inherit',
       started_at: '2026-10-28T14:00:00.000Z',
-      last_turn_at: null,
-      parked_at: null,
       restarts,
-      error: null,
-      runtime: 'sdk',
       turn_started_at: '2026-10-28T14:30:00.000Z',
       last_active_at: fakeClock().iso(),
     },
@@ -514,25 +481,76 @@ describe('canUseTool on every query', () => {
     extra: Record<string, unknown>,
   ) => f('Bash', input, { signal: new AbortController().signal, requestId: 'x', ...extra })
 
-  it('denies a dangerous removal under bypassPermissions without asking the owner, and asks otherwise', async () => {
+  it('denies dangerous removal in Bypass and keeps open asks and job limits across live changes', async () => {
     const t = seen()
-    const { r, f } = await running({ toolAsks: t, bypass: true })
-    const d = await callWith(
-      f,
-      { command: 'rm -rf /nohome/alex/x' },
-      { toolUseID: 'toolu_a', decisionReason: 'Dangerous rm operation detected: rm -rf /nohome/alex/x' },
-    )
-    expectDeny(d)
-
+    const home = testTempDir('lead-')
+    const fleet: ReturnType<typeof loadExampleConfig> = fleetConfig(loadExampleConfig())
+    const cfg = { ...fleet, sdk_default: true, sdk_fleet_leads: true }
+    writeJsonAtomic(join(home, 'config.json'), cfg)
+    writeMainMode(home, 'bypassPermissions')
+    // this process stands for Main, a child of the supervisor
+    const born = (pid: number) => processStartTime(pid) ?? ''
+    writeJsonAtomic(join(home, 'supervisor.lock'), { pid: process.ppid, start: born(process.ppid) })
+    const main = (mode: string) =>
+      writeMainLive(home, { v: 1, nonce: 'n'.repeat(16), child: process.pid, start: born(process.pid), mode })
+    main('bypassPermissions')
+    let managed: ManagedRules['managed'] = {
+      disableAutoMode: 'disable',
+      permissions: { disableBypassPermissionsMode: 'disable' },
+    }
+    const { r, c, f } = await running({
+      threads: [{ ...FAKE_THREAD, fleetLead: true }],
+      toolAsks: t,
+      bypass: true,
+      home,
+      companyRule: async ({ how, mode }) => companyRuleSentence({ managed, allowed: [], onlyServers: null }, how, mode),
+    })
+    const why = { decisionReason: 'Dangerous rm operation detected: rm -rf x' }
+    expectDeny(await callWith(f, { command: 'rm -rf x' }, { ...why, toolUseID: 'toolu_a' }))
     expect(t.asked).toEqual([])
     // a matched ask rule is the owner's own rule, and another reason is not the guard's: both ask
-    void callWith(
-      f,
-      { command: 'rm -rf x' },
-      { toolUseID: 'toolu_b', decisionReason: 'Dangerous rm operation', matchedAskRule: 'Bash(rm:*)' },
-    )
+    void callWith(f, { command: 'rm -rf x' }, { ...why, toolUseID: 'toolu_b', matchedAskRule: 'Bash(rm:*)' })
     void callWith(f, { command: 'ls' }, { toolUseID: 'toolu_c', decisionReason: 'something else' })
+    const entry = r.runner.entryOf('trip')!
+    const target = { thread: 'trip', session: entry.session_id, started: entry.started_at }
+    const ts = r.clock.now()
+    const request = { v: 1, action: 'set_permission_mode', ts, target }
+    const change = async (mode: string) => {
+      writeJsonAtomic(threadPermissionPath(home), { ...request, mode, control_id: newUlid() })
+      await r.runner.checkPermission()
+    }
+    const history = debtHistory(join(home, 'history.sqlite'))
+    const jobs = new PeerLedger(history.db)
+    writeJsonAtomic(join(home, 'config.json'), { ...cfg, settings_lock: true })
+    await change('ask')
+    writeJsonAtomic(join(home, 'config.json'), cfg)
+    expect(c.permissionModes).toEqual([])
+    const task = { job: 'j', thread: 'trip', dir: 'in', peer: 'p', msg_id: 'm', label: 'TASK', at: ts } as const
+    jobs.holdTask(task, { content: 'job', meta: {} }, 'default', false)
+    expect(jobs.takeTask('j', 'trip', ts, FleetMode.parse(c.options.permissionMode), 'bypassPermissions')).toBe(false)
+    await change('ask')
+    expect(c.permissionModes).toEqual(['default'])
+    expect(jobs.takeTask('j', 'trip', ts, 'default', 'bypassPermissions')).toBe(true)
+    await change('bypass')
+    await change('auto')
+    expect(r.posts.filter(([, line]) => line.includes('company'))).toHaveLength(2)
+    managed = {}
+    await change('auto') // nothing: a job is never widened after it was accepted
+    jobs.answerJob('j', 'in', 'RESULT', ts)
+    history.close()
+    main('default')
+    await change('auto') // nothing: Main itself asks
+    main('bypassPermissions')
+    await change('auto')
+    await change('bypass')
+    // Claude Code refuses `auto` in a thread: its settings turn that mode off
+    expect(c.permissionModes).toEqual(['default', 'default', 'bypassPermissions'])
+    expect(r.sdk.children).toHaveLength(1)
     expect(r.runner.asksOf('trip')?.pending()).toEqual(['toolu_b', 'toolu_c'])
+    r.clock.advance(1)
+    await r.runner.restart('trip', false)
+    await change('ask')
+    expect(r.sdk.last().permissionModes).toEqual([])
   })
 
   it('withdraws the ask of a background job’s turn when it ends, though the owner’s message still waits for its own turn', async () => {
@@ -598,7 +616,7 @@ describe('reply debt at the end of a thread turn (#2058)', () => {
   const OWNER_MSG = { trust: 'owner', kind: 'text' }
   const withHome = () => {
     const home = testTempDir('talos-debt-')
-    debtHistory(debtJoin(home, 'history.sqlite')).close()
+    debtHistory(join(home, 'history.sqlite')).close()
     return home
   }
   const arm = (r: ReturnType<typeof rig>, home: string, id: string) =>

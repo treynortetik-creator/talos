@@ -163,9 +163,16 @@ extension WebController {
     let now = NativeToWeb.macAgentNow(
       stopped: model.stoppedByPerson, height: agentNowHeight,
       network: pageFeatures.contains(MacSettingsGate.networkFeature) ? StatusCoordinator.shared.network : nil,
-      offersAnotherServer: offersAnotherServer && pageFeatures.contains(MacSettingsGate.serverFeature))
+      offersAnotherServer: offersAnotherServer && pageFeatures.contains(MacSettingsGate.serverFeature),
+      asksAboutPhone: PhoneQuestion.isOpen && onOwnServer && pageFeatures.contains(MacSettingsGate.phoneFeature))
     guard now != agentNowTold, deliver(now) else { return }
     agentNowTold = now
+  }
+  /// The person answered the chat's question about the phone. Only while it is open, so a page can bring the phone page up once at most.
+  func phoneQuestionAnswered(connect: Bool) {
+    guard pageHasMacSettings, !shellPaneBarred, PhoneQuestion.isOpen, let model = SupervisorController.current else { return }
+    if connect { SignInAction.startPhone(model: model) } else { PhoneQuestion.answered() }
+    tellAgentNow()
   }
   /// The page's Settings has "This Mac", and it can show it now.
   var pageHasMacSettings: Bool {

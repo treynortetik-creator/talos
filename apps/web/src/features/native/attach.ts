@@ -6,6 +6,7 @@ import {
   WEB_FEATURE_CAPTURE_DROP,
   WEB_FEATURE_MAC_SETTINGS,
   WEB_FEATURE_NETWORK_ASK,
+  WEB_FEATURE_PHONE_QUESTION,
 } from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
 import { setCompanionReplies } from '../../lib/native/companionReplies.ts'
@@ -75,7 +76,7 @@ export function attachShell(shell: Shell, client: TalosClient, opts: Opts = {}) 
       takeMacResult(m.req, m.reason)
     },
     mac_agent_now(m) {
-      takeMacAgentNow(m.stopped, m.height, m.network, m.offers_another_server)
+      takeMacAgentNow(m.stopped, m.height, m.network, m.offers_another_server, m.asks_about_phone)
     },
     compose(m) {
       // Only a signed-in, pinned page sends; a shell cannot make a message appear before the Mac trusts this device.
@@ -155,7 +156,9 @@ export function attachShell(shell: Shell, client: TalosClient, opts: Opts = {}) 
   // listed only where Settings draws the This Mac group: an app that hears nothing shows its own page for those rows
   const features = [
     ...NATIVE_FEATURES,
-    ...(macSettingsHere(shell) ? [WEB_FEATURE_MAC_SETTINGS, WEB_FEATURE_NETWORK_ASK, WEB_FEATURE_ANOTHER_SERVER] : []),
+    ...(macSettingsHere(shell)
+      ? [WEB_FEATURE_MAC_SETTINGS, WEB_FEATURE_NETWORK_ASK, WEB_FEATURE_ANOTHER_SERVER, WEB_FEATURE_PHONE_QUESTION]
+      : []),
   ]
   if (opts.storage) shell.drafts = serverDrafts(client, opts.storage, signedIn)
   let lastSigned: boolean | null = null

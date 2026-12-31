@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { DIRECTION_TYPES, OWNER_FRAME_TYPES, WS_CLOSE } from '@talos-app/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import { type Replay, START_ISO, sent, startReplay, uid } from './hub-harness.ts'
 
 vi.setConfig({ testTimeout: 60_000 })
@@ -50,7 +51,7 @@ const untouched = (r: Replay, seq: number) => {
 describe('hub entry points, app socket', () => {
   it('before hello, any frame but the hello closes the socket 4401 and stores nothing', async () => {
     rp = await startReplay()
-    await rp.bridge('bridge')
+    const mac = await rp.bridge('bridge')
     const seq = rp.relay.runtime.store.maxSeq()
     for (const type of appTypes) {
       const s = rp.app(`pre-${type}`)
@@ -59,12 +60,26 @@ describe('hub entry points, app socket', () => {
       // the pre-hello gate's own close carries no reason; 'device_changed' would be the hello check running on a non-hello
       expect(s.conn.closed?.reason, type).toBeUndefined()
     }
-    // control: the hello itself opens the socket
+    // Only an older window that got through hello holds the total thread limit.
+    const [cfg, threads] = [DEFAULT_AGENT_CONFIG, [...DEFAULT_AGENT_CONFIG.threads]]
+    for (let i = threads.length; i < 41; i++)
+      threads.push({ ...threads[0]!, id: `old_${i}`, name: `Old ${i}`, archived: true, kind: 'agent' })
+    await rp.bridgeSend(mac, fresh('config.sync', { config: { ...cfg, threads }, rev: cfg.rev }))
     const ok = rp.app('control')
-    await rp.hello(ok)
-    expect(ok.conn.closed).toBeNull()
-    expect(sent(rp, 'control').some((f) => f.type === 'ready')).toBe(true)
-    untouched(rp, seq)
+    await rp.hello(ok, { client: { version: '0.1.36', standalone: false, platform: 'web' } })
+    expect(sent(rp, 'control').find((f) => f.type === 'ready')?.threads).toHaveLength(41)
+    const old = rp.app('old')
+    await rp.hello(old, { client: { version: '0.1.35', standalone: false, platform: 'web' } })
+    const ready = sent(rp, 'old').find((f) => f.type === 'ready')
+    expect(ready?.threads).toHaveLength(40)
+    expect(ready?.agent_config).toMatchObject({ threads: ready?.threads })
+    const patch = fresh('config.patch', { patch: { threads: ready?.threads }, device_id: rp.device.deviceId })
+    await appSend(rp, old, patch)
+    expect(errors(rp, 'old').at(-1)?.message).toMatch(/^Reload this window/)
+    expect(sent(rp, 'bridge').at(-1)?.legacy_threads).toBe(true)
+    old.at.onClose()
+    expect(sent(rp, 'bridge').at(-1)?.legacy_threads).toBe(false)
+    untouched(rp, seq + 1)
   })
 
   it("a hello from a device other than the session's closes it 4401 device_changed", async () => {

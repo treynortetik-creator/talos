@@ -126,7 +126,10 @@ final class StatusCoordinator: ObservableObject {
     }
     path.start(queue: .main)
     schedule(5) { $0.readBridge() }
-    schedule(60) { $0.pollRelay() }
+    schedule(60) { status in
+      if status.relayOK == true, let relay = WebController.shared.relay, OwnServerHost.shared.recentlyAnswered(relay) { return }
+      status.pollRelay()
+    }
     readBridge()
     pollRelay()
     recompute()

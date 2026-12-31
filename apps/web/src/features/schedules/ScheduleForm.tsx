@@ -33,6 +33,7 @@ import {
   draftFromForm,
   type FormState,
   fieldOfPath,
+  formatTime,
   formFromSchedule,
   slug,
   takeOverWords,
@@ -48,6 +49,7 @@ import { MemoryToggle } from './MemoryToggle.tsx'
 import { ProposalCard, proposeError, useCardFor } from './Proposal.tsx'
 import { CAPS, FIELD, Field, restartOnce, useSchedTime } from './shared.tsx'
 import { refreshSchedules } from './sync.ts'
+import { skippedTo } from './zones.ts'
 
 const KINDS: Array<{ id: WhenKind; label: string }> = [
   { id: 'daily', label: 'Every day' },
@@ -230,6 +232,11 @@ export function ScheduleForm(p: Props) {
     if (!f.time) errs.time = 'Enter a time.'
     if (f.kind === 'days' && f.days.length === 0) errs.when = 'Pick at least one day.'
     if (f.kind === 'once' && !f.onceDate) errs.when = 'Pick a date.'
+    if (f.kind === 'once' && (p.mode === 'create' || whenTouched(original, f))) {
+      const next = skippedTo(f.onceDate, f.time, t.tz)
+      if (next !== null)
+        errs.time = `The clocks go forward then, so ${formatTime(`${f.onceDate}T${f.time}:00Z`, 'UTC')} doesn't happen that day. The next time is ${formatTime(new Date(next).toISOString(), t.tz)}.`
+    }
     if (f.kind === 'monthdays' && whenFromForm(f) === null) errs.when = 'List days 1 to 31, like 1, 15.'
     if (Object.keys(errs).length) return showErrors(errs)
     setErrors({})

@@ -30,6 +30,12 @@ export function splitDesktopPatch(patch: Record<string, unknown>): {
   return { desktop, rest, bad }
 }
 
+/** What the Mac app has not picked up yet: it counts as set already. */
+export function pendingDesktopSettings(talosHome: string): Partial<Record<DesktopJsonKey, boolean>> {
+  const was = Pending.safeParse(readJsonFile(desktopHandoffPath(talosHome)))
+  return was.success ? Object.fromEntries(Object.entries(was.data.set).filter(([k]) => isDesktopJsonKey(k))) : {}
+}
+
 /**
  * Leaves `set` for the Mac app: written whole and atomically (0600, a temp file renamed over the target). A value the app has not
  * picked up yet is replaced by a newer one for the same key; keys it has not picked up are kept.
@@ -40,9 +46,6 @@ export function writeDesktopHandoff(
   now: number,
 ): void {
   const path = desktopHandoffPath(talosHome)
-  const was = Pending.safeParse(readJsonFile(path))
-  const merged: Record<string, boolean> = {}
-  if (was.success) for (const [k, v] of Object.entries(was.data.set)) if (isDesktopJsonKey(k)) merged[k] = v
-  Object.assign(merged, set)
+  const merged = { ...pendingDesktopSettings(talosHome), ...set }
   writeFileAtomic(path, `${JSON.stringify({ v: 1, at: new Date(now).toISOString(), set: merged }, null, 2)}\n`, 0o600)
 }

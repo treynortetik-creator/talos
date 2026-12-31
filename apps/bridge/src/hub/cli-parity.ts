@@ -23,7 +23,7 @@ export function cliParityRefusal(
   op: string,
   args: Record<string, unknown>,
   o: {
-    /** Told the notice when the outside-text rule lets the op through with a warning (the owner spoke a moment ago). */
+    /** Told the notice when the outside-text rule lets the op through with a warning. */
     warn?: (line: string) => void
     /** The line said it came from a real terminal. */
     terminal?: boolean
@@ -32,14 +32,20 @@ export function cliParityRefusal(
   // peers are locked by the operation table; removing a device is locked here, with the settings line the CLI prints
   if (op === 'devices_revoke' && ctx.config.config.settings_lock === true)
     return { code: 'settings_locked', message: SETTINGS_LOCKED }
-  const name = GATED[op]
+  const preparing = op === 'peer_create' && args.for_link === true
+  const name = preparing ? 'peer link' : GATED[op]
   if (!name) return undefined
+  const outside = outsideVerdictForCli(
+    ctx.store,
+    ctx.clock.now(),
+    sessionThreads(ctx.paths.home, ctx.config.config),
+    name,
+  )
   if (o.terminal) {
     // as in agent-cli.ts: a terminal is the owner's own and skips the outside-text check (a tty can be faked, which is accepted there too); logged so it is visible
     ctx.log.info('agent cli', { session: 'hub', command: name, outcome: 'terminal' })
     // the flag is the caller's word: when it overrode a refusal or warning, the owner is told, so a faked one is never silent
-    const outside = outsideVerdictForCli(ctx.store, ctx.clock.now(), sessionThreads(ctx.paths.home, ctx.config.config))
-    if (outside.refusal || outside.warning) {
+    if (!preparing && (outside.refusal || outside.warning)) {
       const who = typeof args.name === 'string' ? ` for "${args.name}"` : ''
       void postSystemNotice(
         ctx,
@@ -47,18 +53,20 @@ export function cliParityRefusal(
       ).catch((e) => ctx.log.warn('outside-text notice not posted', { error: (e as Error).message }))
     }
   } else {
-    // the hub can't tell who calls, so every thread with a session is checked
-    const outside = outsideVerdictForCli(ctx.store, ctx.clock.now(), sessionThreads(ctx.paths.home, ctx.config.config))
     if (outside.refusal) return { code: 'outside_text', message: `talos-app ${name}: ${outside.refusal}` }
     if (outside.warning) {
-      o.warn?.(`talos-app ${name}: ${outside.warning}`)
       // the same audit outcome the CLI writes for a warned agent run (agent-cli.ts agentCliRefusal)
       ctx.log.info('agent cli', { session: 'hub', command: name, outcome: 'warned' })
+      // A new inbox and the code are two calls. Tell the owner once, when the code is requested.
+      if (preparing) return undefined
+      o.warn?.(name === 'peer link' ? outside.warning : `talos-app ${name}: ${outside.warning}`)
       // the owner is told too, in the bridge's usual notice line (the warning above reaches only the agent)
       const who = typeof args.name === 'string' ? ` for "${args.name}"` : ''
       void postSystemNotice(
         ctx,
-        `An agent ran "${name}"${who} while outside text in thread ${outside.overridden ?? 'unknown'} had come in since you last spoke there. It went ahead because you spoke a moment ago. If that was not you, check what it did.`,
+        name === 'peer link'
+          ? outside.warning
+          : `An agent ran "${name}"${who} while outside text in thread ${outside.overridden ?? 'unknown'} had come in since you last spoke there. It went ahead because you spoke a moment ago. If that was not you, check what it did.`,
       ).catch((e) => ctx.log.warn('outside-text notice not posted', { error: (e as Error).message }))
     }
   }

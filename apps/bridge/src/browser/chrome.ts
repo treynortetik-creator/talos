@@ -15,7 +15,7 @@
 // the feature off closes it. Ending: `Browser.close`, because a signal ends Chrome without writing its newest cookies, and a
 // login would be lost. Chrome runs in its own process group, so a signal to the bridge's group does not cut it off mid-write.
 import { spawn as nodeSpawn } from 'node:child_process'
-import { mkdirSync, readlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { hostname as osHostname } from 'node:os'
 import { join } from 'node:path'
 import type { Clock } from '../clock.ts'
@@ -249,14 +249,31 @@ export class ChromeKeeper {
   }
 
   /** The browser is no longer wanted: ends the one this keeper started or took over, or one an earlier bridge left running. */
-  async close(): Promise<void> {
+  async close(restoreTabs = false): Promise<void> {
     this.stopped = true
     this.closing = null
     this.clear()
+    const url = this.running?.url ?? (this.child ? null : await this.leftover())
+    if (restoreTabs && url) {
+      this.restore = true
+      // A bridge update can fall between Browser.close and the next request. Chrome saves the tabs itself.
+      try {
+        writeFileSync(this.restoreMark, '', { flag: 'wx', mode: 0o600 })
+      } catch {}
+    }
     if (this.child) return this.endChild()
-    const url = this.running?.url ?? (await this.leftover())
     this.set(null)
-    if (url) await (this.d.closeBrowser ?? askToClose)(url).catch(() => {})
+    if (!url) return
+    const pid = restoreTabs && this.lock()?.pid
+    await (this.d.closeBrowser ?? askToClose)(url).catch(() => {})
+    // A browser we took over can answer before it finishes saving. Don't take it over again as it exits.
+    const until = this.d.clock.now() + CLOSE_MS
+    while (pid && this.lock()?.pid === pid && this.d.clock.now() < until)
+      await new Promise<void>((resolve) => this.d.clock.setTimeout(resolve, ASK_AGAIN_MS))
+  }
+
+  private get restoreMark(): string {
+    return join(this.d.profileDir, 'talos-restore-tabs')
   }
 
   private async endChild(): Promise<void> {
@@ -479,11 +496,17 @@ export class ChromeKeeper {
       return void this.retry()
     }
     mkdirSync(this.d.profileDir, { recursive: true, mode: 0o700 })
+    const rested = existsSync(this.restoreMark)
     const child = (this.d.spawn ?? spawnChrome)(
       binary,
-      chromeArgs(this.d.profileDir, this.d.port, chromeUserAgent(binary), this.restore),
+      chromeArgs(this.d.profileDir, this.d.port, chromeUserAgent(binary), this.restore || rested),
       chromeEnv(this.d.env ?? process.env),
     )
+    if (rested) {
+      try {
+        unlinkSync(this.restoreMark)
+      } catch {}
+    }
     this.restore = false // once: a tab that ends the browser must not end every start after it
     this.child = child
     let done: () => void = () => {}

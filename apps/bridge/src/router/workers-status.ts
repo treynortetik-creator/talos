@@ -81,12 +81,14 @@ export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorRea
   return {
     supported: fresh && file?.supervisor.workers_supported === true,
     supervisor_online: fresh,
+    ...(fresh && file?.supervisor.sdk_only ? { sdk_only: true as const } : {}),
     threads: capThreads(threads),
     governor: g.resets_at ? { state: g.state, resets_at: g.resets_at } : { state: g.state },
     at: new Date(now).toISOString(),
     main_rewind: mainRewindStatus(ctx, now),
     rewind: true, // controls.ts rewindChat
     warm: true, // warm.ts
+    active_threads: true, // config-file.ts threadLimit
     ...(ctx.secretCards ? { save_key: true as const } : {}), // secrets/service.ts prepareNew
     ...(ctx.folderDrop?.available ? { folder_drop: true as const } : {}), // files/folder-drop.ts
     ...(agents ? { agents } : {}),

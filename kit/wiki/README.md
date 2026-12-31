@@ -48,7 +48,8 @@ The fields beyond the first block, and the lint warns (it does not fail the run)
 
 **A correction keeps history.** When a fact in a note turns out to be out of date, the fix is added beside the old
 wording, dated, not typed over it: the old sentence stays word for word inside the new text, and no date, number, link or
-URL it carried is dropped. The nightly dream cycle follows the same rule for the few corrections it may apply
+URL it carried is dropped. Put it on the next line and start it with `Correction YYYY-MM-DD:`, so a search shows the fix and not
+the old sentence. The nightly dream cycle follows the same rule for the few corrections it may apply
 (`setup/dream-cycle.md`; off unless you switch it on), and never edits frontmatter or a timeline.
 
 ## The rules that matter

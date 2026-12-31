@@ -32,13 +32,13 @@ while you are typing.
 ## Quick start
 
 Setting this up with an agent's help? Point it at [`SETUP.md`](../SETUP.md) in the repository root: one ordered guide, from
-prerequisites to the phone. This page is the kit on its own.
+prerequisites to the phone, with the Mac app. This page is the kit on its own, and so is the installer below.
 
 ```bash
 git clone https://github.com/treynortetik-creator/talos.git
 cd talos
-./install.sh --dry-run        # see the plan, change nothing
-./install.sh                  # install into ~/talos-agent (use --agent-dir to choose); kit flags below pass through
+./kit/install.sh --dry-run    # see the plan, change nothing
+./kit/install.sh              # install into ~/talos-agent (use --agent-dir to choose)
 cd ~/talos-agent && claude
 ```
 
@@ -48,20 +48,21 @@ voice), `--with-qwen-voice`, `--with-parakeet`, `--with-diarize` (the suggested 
 (point every Claude Code session at the agent's memory), `--notify talos|macos` (where Chronos sends job reports). Chronos comes
 with every install, with its Claude jobs off; a Chronos you made yourself is never taken over without `--reinstall-chronos`.
 
-Then tell it: **`Read BOOTSTRAP.md and set me up.`** It asks you five short questions (about 25 minutes to a
+Then tell it: **`Read BOOTSTRAP.md and set me up.`** It asks you three short questions (about 25 minutes to a
 working agent, 45-60 with everything), builds its own config and memory, and tells you to restart it. Come back
 tomorrow and ask **"Where did we leave off?"** [`START-HERE.md`](START-HERE.md) has
 the longer, friendlier version, including installing Claude Code itself.
 
-The installer **copies** the kit into your agent folder. Your memory and wiki never live inside the clone,
-so a stray `git push` from the clone cannot publish them.
+Your instructions, notes and memory live in your agent folder, never inside the clone, so a stray `git push` from the clone cannot
+publish them. `scripts/` and `hooks/` there are links to the installed Talos in `~/.local/share/talos/kit`: a copy of the folder alone does
+not hold them, so on another computer install Talos too.
 
 > **Keep the agent folder out of `~/Desktop`, `~/Documents` and `~/Downloads`** (use `~/agent` or the default
 > `~/talos-agent`). If the agent's workspace lives in one of them, every Claude Code auto-update triggers a macOS
 > "would like to access files in your Desktop folder" prompt that silently blocks background runs until you
 > click Allow. The installer refuses those folders when Chronos is on, and warns if you override it.
 
-`./install.sh --no-load` writes Chronos's launchd files and loads nothing, so nothing runs and nothing serves
+`./kit/install.sh --no-load` writes Chronos's launchd files and loads nothing, so nothing runs and nothing serves
 the web UI yet; the installer prints the exact lines that start them. `--no-load` does nothing when a Chronos config already exists, unless its timer file is missing on this Mac (below) or you add `--reinstall-chronos`.
 
 **A Mac set up from a copy of your folders.** The copy brings Chronos's config and jobs, not its launchd timer. Run `./install.sh`: it
@@ -133,7 +134,7 @@ Room); those four are turned off by removing their entry from
 | `channel-debt.py` | SessionStart, UserPromptSubmit, PostToolUse, Stop | if you use the Talos app or iMessage: a reply owed on the channel blocks the turn from ending once, then lets it go |
 | `hands-free.py` | PostToolUse, Stop | while the user has asked for audio replies (`hands-free.py on 60`), blocks a long text-only chat reply, and audio sent without its full text |
 | `memory-reflex.py` | UserPromptSubmit | a name in your message that matches exactly one note in your wiki gets up to three pointers injected before the agent answers. Only your own words are looked up, never an email, a web page or a peer's message |
-| `compaction-guard.py` | PreCompact | carries the corrections of the last three days, an open hands-free window and an owed reply across a compaction |
+| `compaction-guard.py` | PreCompact | carries the corrections of the last three days, an open hands-free window and an owed reply across a compaction; `session-start.py` shows the newest three corrections at every other start |
 | `agent-log.py` | SubagentStop | writes `memory/agent-log.md`, listing an artifact only if the file exists |
 | `notification-relay.py` | Notification | only with the Talos app: tells you that the session asked something at its terminal |
 | `mod-fallback.py` | Stop, PreModelSwitch | only with the Talos app: hands the Talos mod what Claude Code may not |
@@ -234,6 +235,8 @@ A lead is a dedicated session for one thread. It is a role, a
 memory and a boot file in its **own folder outside the agent folder** (for example `~/leads/trip/`), so it does not inherit
 the main agent's rules, memory or hooks.
 
+Make the thread in the app first and ask your agent for its ID. Put that ID in place of `trip`. General and Inbox can't have a lead.
+
 ```bash
 talos-app lead init trip --folder ~/leads/trip --agent-dir ~/talos-agent    # type it, or ask the agent (it runs it when you asked)
 talos-app lead check ~/leads/trip --agent-dir ~/talos-agent                 # sizes and fence, safe to script; again after a Claude Code update
@@ -277,7 +280,7 @@ prompt you edited are never overwritten. On Linux the jobs that use Claude are n
 | `talos-weekly-wiki-lint` | Monday 08:17 | `scripts/weekly-wiki-check.sh`, a plain command (no Claude usage): the linter, the config lint and the deep-dive selector; reports, fixes nothing. **On** from install |
 | `talos-weekly-snapshot` | Friday 16:11 | `scripts/weekly-snapshot.sh`, a plain command (no Claude usage): stages `memory`, `wiki`, `.learnings` and makes one local commit. **On** from install |
 | `talos-memory-index` | daily 06:41 | refreshes the semantic search index. A plain command (needs Chronos 0.2.1): no Claude session, no usage. Only useful after `scripts/memory/setup.sh`, which enables it |
-| `talos-state-sweep` | weekdays 16:37 | read-only check of `memory/STATE.md`: size, rows that look finished, stale rows, overdue hard dates, dates coming up |
+| `talos-state-sweep` | weekdays 16:37 | read-only check of `memory/STATE.md`: size, rows that look finished, stale rows, overdue hard dates, dates coming up. As shipped it runs without Claude and uses no plan time |
 | `talos-dream-cycle` | daily 02:30 | restricted Claude job: finds links, contradictions and stale facts in what changed, quote-verifies them by script, adds up to 15 links and, if enabled, up to three checked corrections. The morning brief offers Undo. [`setup/dream-cycle.md`](setup/dream-cycle.md) |
 | `talos-watch-am` / `-mid` / `-pm` / `-eve` | weekdays 09:45, 12:15, 14:45, 18:45 | plain commands (no Claude): silent unless a calendar event is close, a STATE.md date is inside 48 hours or an event changed; one short message through your notify command. Needs `~/.config/talos/watcher.json`. [`setup/quiet-checkins.md`](setup/quiet-checkins.md) |
 

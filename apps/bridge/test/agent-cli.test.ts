@@ -1,24 +1,20 @@
 // `talos-app peer ...` and `talos-app devices list|revoke` for the agent (owner ruling 2026-11-19): the agent runs them itself unless
 // "Lock Talos settings" is on. The real config.json, history.sqlite and devices.json in a temp home. Fixed fake ids only.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { newId } from '@talos-app/protocol'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { agentCliRefusal } from '../src/agent-cli.ts'
 import { loadEnv } from '../src/config.ts'
+import { ConfigFile } from '../src/config-file.ts'
 import { denyRules } from '../src/guards/rules.ts'
 import { HistoryStore } from '../src/history-store.ts'
+import { cliParityRefusal } from '../src/hub/cli-parity.ts'
 import { terminalOnly } from '../src/talos.ts'
 import { SETTINGS_LOCKED } from '../src/trust.ts'
 import { HandoffLedger } from '../src/worker/handoff.ts'
 import { tempHome } from './helpers.ts'
-
-const homes: string[] = []
-afterEach(() => {
-  for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true })
-})
 
 const D1 = 'd_aaaaaaaaaaaaaaaaaaaa'
 const D2 = 'd_bbbbbbbbbbbbbbbbbbbb'
@@ -45,7 +41,6 @@ function world(
   } = {},
 ) {
   const home = tempHome('talos-agentcli-')
-  homes.push(home)
   const cfg = loadExampleConfig('default')
   if (o.workers !== undefined) writeFileSync(join(home, 'workers.json'), o.workers)
   if (!o.noConfig)
@@ -125,11 +120,7 @@ function world(
   }
   return { home, env: loadEnv({ TALOS_APP_HOME: home } as Record<string, string>) }
 }
-const plain = () => {
-  const d = mkdtempSync(join(realpathSync(tmpdir()), 'ac-cwd-'))
-  homes.push(d)
-  return d
-}
+const plain = () => tempHome('ac-cwd-')
 const MAIN = {}
 const thread = (t: string) => ({ TALOS_APP_WORKER_THREAD: t, TALOS_SESSION_ROLE: 'worker' })
 function gate(w: World, argv: string[], o: { terminal?: boolean; raw?: Record<string, string> } = {}) {
@@ -287,72 +278,50 @@ describe('(B) device lock-out', () => {
 
 describe('the audit line', () => {
   test('no secret, url or conn id reaches it', () => {
-    const w = world()
-    gate(w, [
-      'peer',
-      'add',
-      'work',
-      '--url',
-      'https://example.com/hook/peer/cn_abc123',
-      '--secret-file',
-      '/x/work.secret',
-    ])
+    const [w, url] = [world(), 'https://example.com/hook/peer/cn_abc123']
+    gate(w, ['peer', 'add', 'work', '--url', url, '--secret-file', '/x/work.secret'])
     const raw = readFileSync(join(w.home, 'bridge.log'), 'utf8')
     expect(raw).not.toMatch(/cn_|https?:|whsec_|example\.com|secret-file/)
   })
 })
 
-describe('issue 1429: owner-asked peer link from a thread session', () => {
-  const LINK = ['peer', 'link', 'work']
-  const AS_TALOS = thread('talos')
-  const warnings = (w: World, raw: Record<string, string>) => {
-    const seen: string[] = []
-    const r = agentCliRefusal(w.env, LINK, { terminal: false, raw, cwd: plain(), warn: (l) => seen.push(l) })
-    return { r, seen }
-  }
-  // delphi is a live dedicated session that had outside text after the owner's last words THERE; he spoke later in talos
-  const delphiTainted = (talosMin: number) =>
-    world({
-      dedicated: ['talos', 'delphi'],
-      owner: [
-        { thread: 'delphi', minutes: -200 },
-        { thread: 'talos', minutes: talosMin },
-      ],
-      outside: { delphi: -190 },
-      lastDevice: { id: D1, minutes: talosMin },
-    })
-  test('(b) the owner spoke 2 minutes ago in another thread, the outside text is older than his words: warn and proceed', () => {
-    for (const raw of [AS_TALOS, MAIN]) {
-      const w = delphiTainted(-2)
-      const { r, seen } = warnings(w, raw)
-      expect(r).toBeUndefined()
-      expect(seen.join('\n')).toMatch(/outside text reached thread delphi/)
+describe('asking for a link code', () => {
+  const link = ['peer', 'link', 'work']
+  const warning = 'Your agent asked for a link code after getting a message from outside this chat.'
+  test('warn even after five minutes or a later arrival, keeping the lock', () => {
+    const dirty = (minutes: number) =>
+      world({ dedicated: ['trip'], outside: { trip: -30 }, lastDevice: { id: D1, minutes } })
+    const hand = world({ handoff: { lead: 'trip', minutes: -1 } })
+    for (const w of [dirty(-2), dirty(-20), dirty(-60), world({ taint: true }), hand]) {
+      const seen: string[] = []
+      const opts = { terminal: false, raw: thread('trip'), cwd: plain(), warn: (l: string) => seen.push(l) }
+      expect(agentCliRefusal(w.env, link, opts)).toBeUndefined()
+      expect(seen).toEqual([warning])
     }
+    expect(gate(world({ lock: true, taint: true }), link)).toBe(SETTINGS_LOCKED)
+    expect(gate(dirty(-2), ALL[0]!)).toBeUndefined() // accepting one keeps the five minutes; the four below stay refused
+    for (const w of [dirty(-20), dirty(2), hand, world({ taint: true, lastDevice: { id: D1, minutes: -2 } })])
+      expect(gate(w, ALL[0]!)).toMatch(/not run for the agent now/)
   })
-  test('(b) a taint, or a hand-off, after his words refuses inside the window', () => {
-    const taint = world({
-      owner: [{ thread: 'general', minutes: -2 }],
-      taint: true,
-      lastDevice: { id: D1, minutes: -2 },
-    })
-    expect(warnings(taint, MAIN).r).toMatch(/linked agent|peer/i)
-    const hand = world({
-      owner: [{ thread: 'general', minutes: -2 }],
-      handoff: { lead: 'trip', minutes: -1 },
-      lastDevice: { id: D1, minutes: -2 },
-    })
-    const { r, seen } = warnings(hand, MAIN)
-    expect(r).toMatch(/outside text.*terminal/s)
-    expect(seen).toEqual([])
-  })
-  test('(b) a clock stepped back (his words dated after now) does not stretch the window', () => {
-    const w = world({
-      dedicated: ['talos', 'delphi'],
-      outside: { talos: -30 },
-      lastDevice: { id: D1, minutes: 2 },
-    })
-    const { r, seen } = warnings(w, AS_TALOS)
-    expect(r).toMatch(/outside text.*terminal/s)
-    expect(seen).toEqual([])
+  test('the hub tells the owner once across the two steps of creating a code', () => {
+    const { home } = world({ outside: { general: -1 } })
+    const store = new HistoryStore(join(home, 'history.sqlite'))
+    const notices: string[] = []
+    const ctx = {
+      paths: { home },
+      store,
+      clock: Date,
+      config: new ConfigFile(join(home, 'config.json')),
+      log: { info() {}, warn() {} },
+      transport: { sendDurable: (f: { message: { text: string } }) => notices.push(f.message.text) },
+    } as never
+    try {
+      expect(cliParityRefusal(ctx, 'peer_create', {})?.code).toBe('outside_text')
+      expect(cliParityRefusal(ctx, 'peer_create', { for_link: true })).toBeUndefined()
+      expect(cliParityRefusal(ctx, 'peer_link_mint', {})).toBeUndefined()
+      expect(notices).toEqual([warning])
+    } finally {
+      store.close()
+    }
   })
 })

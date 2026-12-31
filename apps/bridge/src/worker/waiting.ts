@@ -54,8 +54,9 @@ export function goneOn(home: string, thread: string, cutAt: string): boolean {
 }
 
 /**
- * Is something of this thread still open: a card (its own, or one its session raised), a set wake or a job in steps? A session with one
- * is not compacted on its way to sleep (sdk-thread/sleep-compact.ts). True also when that cannot be told.
+ * Is something of this thread still open: a card (its own, one its session raised, or one that asks to change its permissions: that
+ * card names this very session), a set wake or a job in steps? A session with one is not compacted on its way to sleep
+ * (sdk-thread/sleep-compact.ts). True also when that cannot be told.
  */
 export function holdsOpen(home: string, thread: string): boolean {
   let db: Database | undefined
@@ -63,7 +64,8 @@ export function holdsOpen(home: string, thread: string): boolean {
     db = new Database(join(home, 'history.sqlite'), { readonly: true })
     db.exec('PRAGMA busy_timeout = 1000')
     const raised = has(db, 'card_raisers') ? ' OR id IN (SELECT card_id FROM card_raisers WHERE thread_id = ?1)' : ''
-    const asks = [`SELECT 1 FROM cards WHERE state = 'pending' AND (thread_id = ?1${raised}) LIMIT 1`]
+    const target = " OR json_extract(binding_json, '$.payload.permission_mode.target.thread') = ?1"
+    const asks = [`SELECT 1 FROM cards WHERE state = 'pending' AND (thread_id = ?1${raised}${target}) LIMIT 1`]
     if (has(db, 'wake_me'))
       asks.push("SELECT 1 FROM wake_me WHERE thread_id = ?1 AND state IN ('creating', 'pending', 'firing') LIMIT 1")
     if (has(db, 'step_jobs')) asks.push("SELECT 1 FROM step_jobs WHERE thread_id = ?1 AND state = 'open' LIMIT 1")

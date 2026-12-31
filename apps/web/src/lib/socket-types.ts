@@ -44,6 +44,7 @@ export type OutboxEntry = {
 /** A message from the press of Send until the caller has its answer. Kept from before its row can be seen by a flush. */
 export type NewSend = {
   files?: WaitingFiles
+  draft?: Parameters<TalosClient['sendMessage']>[0]['draft']
   /** It is in the queue, or has been: put there once, by its own save or by a reconnect that read the saved row first. */
   queued: boolean
   written: boolean

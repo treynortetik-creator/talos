@@ -142,14 +142,9 @@ describe('sent files paging', () => {
         asked.push(id)
         setTimeout(() => client.emit('media.ready', { media_id: id } as never), 0)
       }
-      const gone = new Set(files.map((f) => f.file.media_id))
       vi.stubGlobal(
         'fetch',
-        vi.fn(async (url: string) => {
-          const id = /md_[0-9A-Z]+/.exec(url)?.[0] ?? ''
-          // the relay has it again once the Mac was asked for it
-          return { ok: !gone.has(id) || asked.includes(id), status: !gone.has(id) || asked.includes(id) ? 200 : 410 }
-        }),
+        async (url: string) => new Response(null, { status: asked.some((id) => url.includes(id)) ? 200 : 410 }),
       )
       const wrapper = ({ children }: { children: ReactNode }) => (
         <ClientProvider client={client}>{children}</ClientProvider>
@@ -158,11 +153,16 @@ describe('sent files paging', () => {
       return { hook, asked }
     }
 
-    it('a small one is asked back from the Mac at once, so its row is a link again (one tap opens it)', async () => {
+    it('even a small file waits for a tap before asking the Mac', async () => {
       const small = old(1, 1000)
       const { hook, asked } = mount([small])
-      await waitFor(() => expect(asked).toEqual([small.file.media_id]))
-      await waitFor(() => expect(hook.result.current.states).toEqual({}))
+      await waitFor(() => expect(Object.values(hook.result.current.states)).toEqual(['gone']))
+      expect(asked).toEqual([])
+      await act(async () => {
+        await hook.result.current.getBack(small)
+      })
+      expect(asked).toEqual([small.file.media_id])
+      expect(hook.result.current.states).toEqual({})
       vi.unstubAllGlobals()
     })
   })

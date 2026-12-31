@@ -408,7 +408,7 @@ it('SDK Main never retries a refused sign-in on its own across long waits', asyn
   const w = world(false)
   try {
     await w.host.start()
-    expect(w.host.status().phase).toBe('stopped')
+    expect([w.host.status().phase, w.host.signedOut()]).toEqual(['stopped', false]) // no account report
     w.sdkOpts.account = SIGNED_IN
     for (let i = 1; i <= 5; i++) {
       w.advanceTo(100 + i * 86_400)
@@ -646,10 +646,12 @@ it('a turn that read an owner message and ended without answering is given one m
   await w.host.stop({ quiet: true })
 })
 
-it('fewer requests: the message opens the turn, the reply marked last ends it only when nothing waits, and off changes nothing', async () => {
-  for (const on of [false, true]) {
+it('fewer requests: the message opens the turn unless Claude can’t answer since before the start, the reply marked last ends it only when nothing waits or hangs on its end, and off changes nothing', async () => {
+  for (const [on, wait] of [[false], [true, 'limit'], [true, 'sign-in'], [true]] as const) {
     const w = world()
-    writeFileSync(join(w.home, 'bridge.env'), `TALOS_APP_MAIN_FEWER_REQUESTS=${on ? 'both' : 'off'}\n`)
+    if (wait === 'limit') writeFileSync(join(w.home, 'main-limit-reset.json'), '{"reset":"2999-01-01T00:00:00Z"}')
+    w.deps.signInNeed = { status: () => ({ claudeSignInNeeded: wait === 'sign-in' }), look() {}, message() {} } as never
+    if (!on) writeFileSync(join(w.home, 'bridge.env'), 'TALOS_APP_MAIN_FEWER_REQUESTS=off\n')
     const told: string[] = []
     w.deps.tell = (e) => void told.push(e.kind)
     const history = openHistory(join(w.home, 'history.sqlite'))
@@ -659,43 +661,66 @@ it('fewer requests: the message opens the turn, the reply marked last ends it on
     }
     w.host.bridge.readFirst = async (uuid) => JSON.stringify(claimFirst(history.db, uuid, 'main') ?? '')
     try {
+      say('m_one') // it waits when Main starts
       await w.host.start()
-      say('m_one')
       await w.host.tick()
       await flush()
       const child = w.sdk.last()
-      const sent = () => JSON.stringify(child.inputs)
-      expect(sent().includes('words of m_one')).toBe(on)
-      expect(sent().includes(MAIN_POINTER)).toBe(!on)
+      expect(JSON.stringify(child.inputs)).toContain(on && !wait ? 'words of m_one' : MAIN_POINTER)
       const hook = (child.options as Options).hooks?.PostToolBatch?.[0]?.hooks[0]
       expect(hook !== undefined).toBe(on)
-      if (!hook) continue
+      if (!hook || wait) continue
       child.say({ type: 'system', subtype: 'init', session_id: w.id, claude_code_version: '2.1.355' })
       await flush()
-      const step = (last: boolean, result = 'sent (id: m_x)', more: string[] = []) =>
-        hook(
-          {
-            hook_event_name: 'PostToolBatch',
-            tool_calls: [
-              { tool_name: 'mcp__talos-app__reply', tool_input: { last }, tool_use_id: 'a', tool_response: result },
-              ...more.map((tool_name) => ({ tool_name, tool_input: {}, tool_use_id: 'b', tool_response: 'ok' })),
-            ],
-          } as never,
-          undefined,
-          { signal: new AbortController().signal },
-        )
-      expect(await step(true)).toEqual({}) // its message is not confirmed yet
-      claimMainInbound(history.db, claimMainInbound(history.db).batch_id)
-      expect(await step(false)).toEqual({})
-      expect(await step(true, 'sent (id: m_x)\nvoice_text made no audio')).toEqual({})
-      expect(await step(true, 'sent (id: m_x)', ['Bash'])).toEqual({})
-      expect(await step(true)).toMatchObject({ continue: false })
+      const ask = (h: typeof hook, input: object) => h(input as never, undefined, {} as never)
+      const step = async (tool_input: object, tool_response = 'sent (id: m_x)', more: string[] = []) => {
+        const reply = { tool_name: 'mcp__talos-app__reply', tool_input, tool_response }
+        const tool_calls = [reply, ...more.map((tool_name) => ({ ...reply, tool_name }))]
+        await flush()
+        return ask(hook, { hook_event_name: 'PostToolBatch', tool_calls, transcript_path })
+      }
+      const [last, transcript_path] = [{ last: true }, join(w.home, 'talk.jsonl')]
+      const goal = (met: boolean) =>
+        writeFileSync(transcript_path, JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', met } }))
+      const writes = (text: string) =>
+        child.say({ type: 'assistant', message: { content: [{ type: 'text', text }], id: text } })
+      const confirm = () => claimMainInbound(history.db, claimMainInbound(history.db).batch_id)
+      const endsItself = async (id: string, session_crons: object[] = [], subtype = 'status') => {
+        for (const g of (child.options as Options).hooks?.Stop ?? [])
+          for (const h of g.hooks) await ask(h, { hook_event_name: 'Stop', session_crons })
+        child.say({ type: 'system', subtype })
+        await endTurn(w, { terminal_reason: 'completed' })
+        say(id)
+        await w.host.tick()
+        if (id !== 'm_next') confirm()
+      }
+      confirm()
+      goal(true)
+      expect(await step(last)).toEqual({}) // a goal from before the start may still be open
+      await endsItself('m_job', [{ id: 'job' }])
+      expect(await step(last)).toEqual({}) // a repeating job, which only the turn's own end reports
+      await endsItself('m_next')
+      expect(await step(last)).toEqual({}) // its message is not confirmed yet
+      confirm()
+      expect(await step({ last: false })).toEqual({})
+      expect(await step(last, 'sent (id: m_x)\nvoice_text made no audio')).toEqual({})
+      expect(await step(last, undefined, ['Bash'])).toEqual({})
+      w.host['last'].doubt('/goal the trip is booked')
+      await endsItself('m_failed', [], 'notification')
+      expect(await step(last)).toEqual({}) // the goal's check failed
+      goal(false)
+      await endsItself('m_goal')
+      expect(await step(last)).toEqual({}) // nothing was said, but the goal is not known to be over
+      goal(true)
+      writes('Now I will save a note.')
+      expect(await step(last)).toEqual({}) // more was announced beside the reply
+      writes('')
+      expect(await step(last)).toMatchObject({ continue: false })
       say('m_two') // after the turn was ended: it waits for the result and is not put into the turn
       await w.host.tick()
-      expect(child.inputs).toHaveLength(1)
-      child.say({ type: 'result', subtype: 'error_during_execution', is_error: true, terminal_reason: 'hook_stopped' })
-      await flush()
-      expect(child.inputs).toHaveLength(2)
+      expect(child.inputs).toHaveLength(5)
+      await endTurn(w, { subtype: 'error_during_execution', is_error: true, terminal_reason: 'hook_stopped' })
+      expect(child.inputs).toHaveLength(6)
       expect(told).toEqual([]) // no "stopped" line for an end of our own
     } finally {
       history.close()

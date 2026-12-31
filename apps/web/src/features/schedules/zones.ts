@@ -73,3 +73,11 @@ export function wallInstant(date: string, time: string, tz: string): number | nu
   }
   return hi
 }
+
+/** For a wall-clock time the clock of `tz` skips on that date: the instant it goes on, the first minute after the gap. Null for a time that exists. */
+export function skippedTo(date: string, time: string, tz: string): number | null {
+  const ms = wallInstant(date, time, tz)
+  if (ms === null) return null
+  const reads = new Date(ms + (offsetMinutes(ms, tz) ?? 0) * MIN).toISOString().slice(0, 16)
+  return reads === `${date}T${time}` ? null : ms
+}

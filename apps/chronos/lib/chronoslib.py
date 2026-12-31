@@ -42,7 +42,7 @@ SLOT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{4})?\Z")        # a run key: a dat
 TIMES_MAX = 24                         # most slots one job may have
 TIMES_MIN_GAP_MIN = 15                 # Chronos's own floor between two slots (the tick runs every 5 minutes)
 META_MAX_BYTES = 4096                  # canonical JSON size of a job's `meta`
-FEATURES = ["times", "meta", "memory"]   # `chronos api version` reports these so a client can tell what this install understands
+FEATURES = ["times", "meta", "memory", "once_zone"]   # `chronos api version` reports these so a client can tell what this install understands
 DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 DAY_LONG = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 NOTIFY_MODES = ("failure", "always", "never")
@@ -542,6 +542,27 @@ def parse_once(s):
         raise ValueError("that is not a real date and time")
 
 
+def once_dt(job):
+    """The one-shot's date and time on the scheduler's clock now, naive. A job with `once_zone` was set for a moment: its `once` is read in that
+    zone, so it stays at that moment when the Mac changes zone. Without it (or with a zone nobody knows) `once` is the local time wherever the Mac
+    is. The run key stays the date in `once`, whatever day the moment falls on here. Raises ValueError as `parse_once`."""
+    dt, name = parse_once(job["once"]), job.get("once_zone")
+    if not isinstance(name, str) or not name or name == zone_name():
+        return dt
+    import zoneinfo
+    try:
+        return dt.replace(tzinfo=zoneinfo.ZoneInfo(name)).astimezone(zone_info()).replace(tzinfo=None)
+    except Exception:
+        return dt
+
+
+def once_id(job):
+    """Which one-shot the job is: its `once`, and the zone it is meant in when it names one (the same clock time in two zones is two moments).
+    None for a recurring job. It begins with the date, which is the run key. Claims, `ran-` markers and an edit's old value are compared by it."""
+    once, zone = job.get("once") or None, job.get("once_zone")
+    return "%s %s" % (once, zone) if once and zone else once
+
+
 def fmt_clock(hh, mm):
     return "%d:%02d %s" % (hh % 12 or 12, mm, "AM" if hh < 12 else "PM")
 
@@ -555,7 +576,7 @@ def english(job):
     if not clock_on(job):
         return "On events only (clock schedule off)"
     if job.get("once"):
-        dt = parse_once(job["once"])
+        dt = once_dt(job)
         return "Once on %s %s %d at %s" % (dt.strftime("%a"), dt.strftime("%b"), dt.day, fmt_clock(dt.hour, dt.minute))
     if is_times(job):
         names = [fmt_clock(h, m) for h, m in parse_times(job["times"])]
@@ -585,7 +606,7 @@ def is_due_day(job, d):
         return False
     if job.get("once"):
         try:
-            return parse_once(job["once"]).date() == d
+            return once_dt(job).date() == d
         except ValueError:
             return False
     try:
@@ -602,25 +623,34 @@ def is_due_day(job, d):
 
 
 def before_created(job, d, at, f):
-    """True for a recurring job's fire `f` (on day `d`) that came before the job was made: a daily 09:00 job made at 10:00 first runs tomorrow, and one
-    made at 00:30 for 23:30 has no fire last night to catch up on. A one-shot names its own date, and a job without a readable `created`, or with
+    """True for a recurring job's fire `f` (on day `d`) that came before the job was made, or before its times were changed (`rescheduled`): a daily
+    09:00 job made at 10:00 first runs tomorrow, and one made at 00:30 for 23:30 has no fire last night to catch up on. A one-shot names its own date, and a job without a readable `created`, or with
     one still to come, is never held back."""
     if job.get("once"):
         return False
     born = str(job.get("created") or "")[:10]
     if d < at.date() and DATE_RE.match(born) is not None and day_str(d) < born:
         return True
-    try:
-        return _utc(localize(f)) < _aware_utc(job.get("created")) <= _utc(localize(at))
-    except (ValueError, TypeError, AttributeError):
-        return False
+    for stamp in ("created", "rescheduled"):
+        try:
+            if _utc(localize(f)) < _aware_utc(job.get(stamp)) <= _utc(localize(at)):
+                return True
+        except (ValueError, TypeError, AttributeError):
+            continue
+    return False
+
+
+def note_rescheduled(new, old):
+    """Stamp the edited record `new` when its times are not those of `old`: a time of the new schedule that had already passed by then is not run late."""
+    if any((new.get(k) or None) != (old.get(k) or None) for k in ("days", "once", "once_zone", "times") + (() if is_times(new) else ("time",))):
+        new["rescheduled"] = aware_iso(now())
 
 
 def fire_dt(job, d):
     """The naive local fire time for date d. A time that does not exist (spring forward) is the first valid minute after it, so
     the catch-up window starts when the clock actually reaches it."""
     if job.get("once"):
-        return valid_local(parse_once(job["once"]))
+        return valid_local(once_dt(job))
     hh, mm = parse_times(job["times"])[0] if is_times(job) else parse_time(job["time"])
     return valid_local(datetime.datetime(d.year, d.month, d.day, hh, mm))
 
@@ -632,10 +662,10 @@ def slots(job, d):
         return []
     if job.get("once"):
         try:
-            o = parse_once(job["once"])
+            o = once_dt(job)
         except ValueError:
             return []
-        return [(day_str(o.date()), valid_local(o))] if o.date() == d else []
+        return [(date_key(job, o), valid_local(o))] if o.date() == d else []
     if not is_due_day(job, d):
         return []
     if is_times(job):
@@ -683,10 +713,10 @@ def next_fires(job, after, count=3, horizon_days=800, cfg=None, spent=None):
         return out
     if job.get("once"):
         try:
-            dt = parse_once(job["once"])
+            dt = once_dt(job)
         except ValueError:
             return out
-        if spent(day_str(dt.date())):
+        if spent(date_key(job, dt)):
             return out
         return [dt] if _utc(localize(dt)) > after_u else []
     day = after.date()
@@ -1205,11 +1235,20 @@ def claim_lock(cfg, jid):
         os.close(fd)                                  # closing releases the lock
 
 
-def other_run_live(cfg, job, ds, at=None):
-    """True when a job with `times` has a claim that blocks a key other than `ds`: one run of a job at a time."""
-    if not (is_times(job) and not job.get("once")):
+def other_run_live(cfg, job, ds, at=None, instance=None):
+    """True when a job with `times` has a claim that blocks a key other than `ds`: one run of a job at a time. For any other repeating job only
+    a Run now of another day does (a repair of yesterday's run, still going when today's time comes): today's run waits, inside its window. A session's
+    Run now older than stale_claim_min counts only when `instance`, the bridge that asks, holds it: one a dead bridge left open is no run."""
+    if job.get("once"):
         return False
     at = at or now()
+    if not is_times(job):
+        for k in blocking_claims(cfg, job["id"], at):
+            own = _read_obj(owner_path(cfg, job["id"], k))
+            left = own.get("runner") == "session" and own.get("bridge_instance") != instance and claim_stale(cfg, claim_path(cfg, job["id"], k), at)
+            if k != ds and own.get("trigger") == "run_now" and not left:
+                return True
+        return False
     # an orphaned claim (no owner file at all, older than stale_claim_min) does not block: due and claim agree. A session claim keeps blocking
     # until it is abandoned (see `claim_abandoned`)
     return any(k != ds and not claim_orphaned(cfg, claim_path(cfg, job["id"], k), at) for k in blocking_claims(cfg, job["id"], at))
@@ -1555,8 +1594,8 @@ def _due_ds(cfg, j, jid, ds, at=None):
         at = at or now()
         if newer_slot_started(j, ds, at):
             return False            # superseded: a later slot has started, and it covers this one
-        if other_run_live(cfg, j, ds, at):
-            return False            # one run of a job at a time: this slot waits (inside its window) for the live one
+    if other_run_live(cfg, j, ds, at):
+        return False            # one run of a job at a time: this one waits (inside its window) for the live one
     if os.path.exists(stalled_path(cfg, jid, ds)):
         return False            # N5: a stalled (id, ds) is terminal for the tick, block or no block. Only Run now clears it.
     if os.path.exists(cfg["blocked_file"]) and not is_command(j):
@@ -1752,8 +1791,8 @@ def clear_failed_today(cfg, jid, at=None):
 # when the owner moves the one-shot to a time that has not run, the marker goes but its text is kept in moved-<id>.json, by run key. So a move
 # back to a time that did run (or back to a recurring job) puts the marker back: a finished run is never forgotten, only set aside.
 def once_moved(old_once, job):
-    """Did an edit change the one-shot: its date and time, or whether the job is one at all?"""
-    return isinstance(job, dict) and (job.get("once") or None) != (old_once or None)
+    """Did an edit change the one-shot (`old_once`: its `once_id` before): its date, time or zone, or whether the job is one at all?"""
+    return isinstance(job, dict) and once_id(job) != (old_once or None)
 
 
 def moved_path(cfg, jid):
@@ -1809,7 +1848,7 @@ def _covers(started, fire, at):
 def _spent_by(runs, job, at):
     """The first of `runs` that already did the one-shot `job`: it ran as this very one-shot, or it started at or after its time."""
     fire = fire_dt(job, None)
-    return next((r for r in runs if r.get("once") == job["once"] or _covers(r.get("started"), fire, at)), None)
+    return next((r for r in runs if r.get("once") == once_id(job) or _covers(r.get("started"), fire, at)), None)
 
 
 def spent_after_move(cfg, jid, old_once, job, at=None):
@@ -1913,10 +1952,15 @@ def retire_schedule_markers(cfg, jid):
                 pass  # already retired by pruning
 
 
+def recent_notice(path):
+    # Shorter than the bridge's eight days of receipts, even if housekeeping did not run while asleep.
+    return os.lstat(path).st_mtime >= time.time() - 7 * 86400
+
+
 def prune_markers(cfg, at=None):
     """Delete the per-slot markers of a job with `times` once their date is more than PRUNE_DAYS days old (about 1,000 files a year per job
     otherwise). Touches only ran-, failed-, stalled-, run-*.json and waitnotified- names that carry a slot (T####), plus the date-only
-    waitnotified- marker of a job that currently has `times`. A plain job's markers, claims and approvals are never touched.
+    waitnotified- marker of a job that currently has `times`. Also removes expired unsent notices, never claims or approvals.
     -> the names removed."""
     at = at or now()
     cutoff = at.date() - datetime.timedelta(days=PRUNE_DAYS)
@@ -1930,6 +1974,15 @@ def prune_markers(cfg, at=None):
         times_ids = set()
     gone = []
     for n in names:
+        if n.startswith("unsent-") and MEMORY_RUN_RE.fullmatch(n[7:]):
+            path = os.path.join(cfg["state_dir"], n)
+            try:
+                if not recent_notice(path):
+                    os.remove(path)
+                    gone.append(n)
+            except OSError:
+                pass
+            continue
         m = _SLOT_MARKER_RE.match(n)
         if not m:
             continue
@@ -2180,6 +2233,30 @@ def event_settings(cfg, job):
             "mcp": "open" if any(a.startswith("mcp__") for a in allowed) else "strict"}
 
 
+# The two Talos jobs a script can do without Claude, whole or on an empty night: sha256 of prompt.md, a zero byte and guard.md as in kit/jobs,
+# with the agent folder as {{TALOS_HOME}}. Changed one of those files? Put the new hash here, or the job asks Claude every time again.
+# A job whose words the owner changed, or one of an older kit, does not match and goes to Claude as it always did.
+LOCAL_JOBS = {
+    "talos-state-sweep": ("sweep", ("state-sweep",), "a14e00d702eb3c5b82537e4e78cc0a7ef573eb13650332d1dfc145794707ee06"),
+    "talos-dream-cycle": ("dream", ("dream/collect", "dream/digest"), "2830784bc970ee1418b2c71cccf3d9b228807de7cd1b9535388b9289ac84f886"),
+}
+
+
+def local_step(cfg, job, st, settings):
+    """What Chronos may run itself for this job: "sweep", "dream" or "". Only scripts the job may run already, and no Bash deny rule."""
+    name, scripts, want = LOCAL_JOBS.get(job["id"], ("", (), ""))
+    if not name or not is_restricted(job):
+        return ""
+    ws = cfg["workspace"]
+    rules = ["Bash(bash %s/scripts/talos-py.sh %s/scripts/%s.py)" % (ws, ws, s) for s in scripts]
+    deny = st["deny"] + json.loads(settings).get("permissions", {}).get("deny", [])
+    if not all(r in st["allowed"] for r in rules) or any(d.lstrip().startswith("Bash") for d in deny):
+        return ""
+    text = _read_bytes(prompt_file(cfg, job["id"])) + b"\0" + _read_bytes(guard_file(cfg, job["id"]))
+    text = text.replace(ws.encode("utf-8"), b"{{TALOS_HOME}}")
+    return name if hashlib.sha256(text).hexdigest() == want else ""
+
+
 def job_env(cfg, jid):
     """Shell assignments for one job's run settings: eval "$(bin/chronos jobenv <id>)". Raises ValueError for an unknown job."""
     job = next((j for j in load_jobs(cfg) if isinstance(j, dict) and j.get("id") == jid), None)
@@ -2189,10 +2266,12 @@ def job_env(cfg, jid):
     if job.get("restricted") is True and job.get("in_session") is True:
         raise ValueError("a restricted job cannot also run in a live session")
     st = event_settings(cfg, job)
+    settings = run_settings_json(cfg)
     q = shlex.quote
     return "\n".join([
         "CH_RESTRICTED=%s" % ("1" if is_restricted(job) else "0"),
-        "CH_RSETTINGS=%s" % q(run_settings_json(cfg)),
+        "CH_RSETTINGS=%s" % q(settings),
+        "CH_LOCAL=%s" % local_step(cfg, job, st, settings),
         "CH_JOB_MODEL=%s" % q(st["model"]),
         "CH_EV_ALLOWED=%s" % q(",".join(st["allowed"])),
         "CH_EV_TOOLS=%s" % q(",".join(st["builtin"])),
@@ -2515,7 +2594,7 @@ def disable_once(cfg, jid, **kw):
         jobs = load_jobs(cfg)
         hit = False
         for j in jobs:
-            if j.get("id") == jid and j.get("once") and j.get("enabled") and ("once" not in kw or j.get("once") == kw["once"]):
+            if j.get("id") == jid and j.get("once") and j.get("enabled") and ("once" not in kw or once_id(j) == kw["once"]):
                 j["enabled"] = False
                 j["updated"] = iso(now())
                 hit = True
@@ -2657,8 +2736,8 @@ def sha256_ref(b):
 
 
 def record_etag(record, prompt_bytes, guard_bytes):
-    """etag = sha256(canon(record - {created, updated}) 0x00 prompt 0x00 guard). Moves on any config change."""
-    rec = {k: v for k, v in record.items() if k not in ("created", "updated")}
+    """etag = sha256(canon(record - {created, updated, rescheduled}) 0x00 prompt 0x00 guard). Moves on any config change."""
+    rec = {k: v for k, v in record.items() if k not in ("created", "updated", "rescheduled")}
     return sha256_ref(canon(rec) + b"\0" + prompt_bytes + b"\0" + guard_bytes)
 
 
@@ -2741,7 +2820,7 @@ def when_obj(job):
     if not clock_on(job):
         return {"type": "events"}
     if job.get("once"):
-        return {"type": "once", "at": job["once"]}
+        return {"type": "once", "at": once_dt(job).strftime("%Y-%m-%dT%H:%M")}
     kind, vals = parse_days(job["days"])
     if is_times(job):
         parse_times(job["times"])
@@ -2834,7 +2913,7 @@ def day_state(cfg, job, d, at=None):
     if job.get("enabled") is not True or not clock_on(job):
         return "not_due"
     if job.get("once"):
-        if parse_once(job["once"]).date() != d:
+        if once_dt(job).date() != d:
             return "not_due"
     elif not is_due_day(job, d) or d > at.date() or before_created(job, d, at, fire_dt(job, d)):
         return "not_due"
@@ -2852,9 +2931,11 @@ SLOT_PRECEDENCE = ("running", "waiting", "held", "pending", "stalled", "failed",
 
 
 def marker_keys(job, d):
-    """The run keys whose markers a job can have for calendar date d: its slot keys, or for a plain job the date."""
+    """The run keys whose markers a job can have for calendar date d: its slot keys, or for a plain job the date. A one-shot with a zone: its own
+    key on the day its moment falls on here."""
     try:
-        return [k for k, _f in slots(job, d)] if is_times(job) and not job.get("once") else [day_str(d)]
+        by_slot = job.get("once_zone") if job.get("once") else is_times(job)
+        return [k for k, _f in slots(job, d)] if by_slot else [day_str(d)]
     except (ValueError, KeyError, TypeError):
         return []            # a hand-edited bad `times` has no keys; it must not take health or the job list down with it
 
@@ -2923,7 +3004,10 @@ def current_day(cfg, job, at=None):
     y = at.date() - datetime.timedelta(days=1)
     if job.get("once"):
         try:
-            y = parse_once(job["once"]).date() if parse_once(job["once"]).date() == y else None   # an open one-shot stays on its own date
+            day = once_dt(job).date()
+            if day < at.date() and day_state(cfg, job, day, at) == "missed":
+                return day, "missed"       # a one-shot has no next day to take its place
+            y = day if day == y else None
         except ValueError:
             y = None
     if y is not None:
@@ -2937,36 +3021,40 @@ MISS_LOOKBACK_DAYS = 7           # below the 8 days Talos remembers what it told
 
 
 def last_miss(cfg, job, at=None):
-    """The job's latest miss, {"ds": run key, "quiet": bool}, or None. Today's when `today` reads missed; otherwise that of its last
-    scheduled day BEFORE today, which `current_day` no longer shows by the time a late window (or one the Mac slept through) has closed.
-    `quiet`: nobody expected that run (see `_not_expected`)."""
+    """The latest missed run still worth telling. Check every time, even if a later one ran.
+    Prefer a miss the owner expected over one that closed under a pause or hold."""
     at = at or now()
     if job.get("enabled") is not True or not clock_on(job):
         return None
     several = is_times(job) and not job.get("once")
-    if several:
-        ds, _d, f, state = current_slot(cfg, job, at)
-    else:
-        d, state = current_day(cfg, job, at)
-        ds, f = next(iter(slots(job, d)), (None, None))
-    if state == "missed":
-        return {"ds": ds, "quiet": _not_expected(cfg, job, _window_end_utc(f, job), at)}
-    for back in range(1, MISS_LOOKBACK_DAYS + 1):
-        d = at.date() - datetime.timedelta(days=back)
-        day = slots(job, d)
-        if not day:
-            continue
-        ds, f = day[-1]                  # the day of a job with `times` is told by its last slot
-        state = slot_state(cfg, job, d, ds, f, at) if several else day_state(cfg, job, d, at)
-        if state == "held" and not window_open(f, at, job):
-            state = _closed_without_running(cfg, job, ds, f)          # held or not, nothing can run it now
-        if state != "missed":
+    if job.get("once"):
+        try:
+            days = [once_dt(job).date()]           # the day of its moment here; `slots` gives the run key
+        except ValueError:
             return None
-        end = _window_end_utc(f, job)
-        if several:
-            end = _missed_until(cfg, job, d, ds, end, at)
-        return None if end is None else {"ds": ds, "quiet": _not_expected(cfg, job, end, at)}
-    return None
+    else:
+        days = (at.date() - datetime.timedelta(days=back) for back in range(MISS_LOOKBACK_DAYS + 1))
+    quiet = None
+    for d in days:
+        day = slots(job, d)
+        for ds, f in reversed(day):
+            state = slot_state(cfg, job, d, ds, f, at) if several else day_state(cfg, job, d, at)
+            if state == "held" and not window_open(f, at, job):
+                state = _closed_without_running(cfg, job, ds, f)
+            if state != "missed":
+                continue
+            end = _window_end_utc(f, job)
+            if several:
+                end = _missed_until(cfg, job, d, ds, end, at)
+                if end is None:
+                    continue
+            if not _not_expected(cfg, job, end, at):
+                return {"ds": ds, "quiet": False}
+            quiet = quiet or {"ds": ds, "quiet": True}
+        # A single-time job still reports today or its last scheduled day, as before.
+        if not several and (quiet or (day and d < at.date())):
+            break
+    return quiet
 
 
 def _missed_until(cfg, job, d, ds, end, at):
@@ -3021,9 +3109,9 @@ def session_eligible(cfg, job):
             and not is_restricted(job) and not is_command(job) and (not job.get("once") or cfg.get("session_runner") == "talos"))
 
 
-def due_for_session(cfg, at=None):
+def due_for_session(cfg, at=None, instance=None):
     """[{id, ds, fire_at, window_ends}]: jobs a live session may take now. Today's AND yesterday's fire are checked, there is no
-    grace (the session goes first), and a held or paused job is never offered."""
+    grace (the session goes first), and a held or paused job is never offered. `instance`: the bridge that asks (see `other_run_live`)."""
     at = at or now()
     out = []
     if os.path.exists(cfg["pause_all"]):
@@ -3046,15 +3134,15 @@ def due_for_session(cfg, at=None):
                         end = window_end(f, j)
                         out.append({"id": jid, "ds": ds, "fire_at": aware_iso(f), "window_ends": aware_iso(end)})
                 continue
-            days = [parse_once(j["once"]).date()] if j.get("once") else [at.date() - datetime.timedelta(days=1), at.date()]
+            days = [once_dt(j).date()] if j.get("once") else [at.date() - datetime.timedelta(days=1), at.date()]
             for d in days:
                 if not j.get("once") and not is_due_day(j, d):
                     continue
-                if day_state(cfg, j, d, at) != "waiting":
+                if day_state(cfg, j, d, at) != "waiting" or other_run_live(cfg, j, day_str(d), at, instance):
                     continue
                 f = fire_dt(j, d)
                 end = window_end(f, j)
-                out.append({"id": jid, "ds": day_str(d), "fire_at": aware_iso(f), "window_ends": aware_iso(end)})
+                out.append({"id": jid, "ds": date_key(j, at) if j.get("once") else day_str(d), "fire_at": aware_iso(f), "window_ends": aware_iso(end)})
         except Exception as e:
             sys.stderr.write("skip job %r: %s\n" % (j.get("id") if isinstance(j, dict) else j, e))
     return sorted(out, key=lambda x: (x["fire_at"], x["id"]))

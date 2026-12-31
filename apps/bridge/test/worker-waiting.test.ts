@@ -108,8 +108,11 @@ test('a message put into a turn waits again only when the turn did nothing with 
 test('a card or a set wake of the thread is open; with no database that cannot be told, so it counts as open', () => {
   expect(holdsOpen(place(), 'trip')).toBe(true)
   const x = hub()
-  x.db.exec("CREATE TABLE cards (id, thread_id, state); INSERT INTO cards VALUES ('c_1', 'main', 'pending')")
-  x.db.exec('CREATE TABLE wake_me (thread_id, state)')
+  x.db.exec('CREATE TABLE cards (id, thread_id, state, binding_json); CREATE TABLE wake_me (thread_id, state)')
+  const binding = JSON.stringify({ payload: { permission_mode: { target: { thread: 'trip' } } } })
+  x.db.query("INSERT INTO cards VALUES ('c_1', 'main', 'pending', ?)").run(binding)
+  expect(holdsOpen(x.home, 'trip')).toBe(true)
+  x.db.exec("UPDATE cards SET binding_json = '{}'")
   expect(holdsOpen(x.home, 'trip')).toBe(false)
   x.store.setCardRaiser('c_1', 'trip', NOW)
   expect(holdsOpen(x.home, 'trip')).toBe(true)

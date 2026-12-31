@@ -2,7 +2,16 @@
 // stays mounted underneath, so closing puts you back exactly where you were reading. A hit opens its message in context
 // (the app's one jump-to-message, `/t/:id?m=`); "Search all threads" widens the same query. Words match SearchScreen's.
 import { MATCH_IN_LABEL } from '@talos-app/protocol'
-import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+} from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { clockTime, dayLabel } from '../../lib/format.ts'
@@ -10,6 +19,7 @@ import { macWords } from '../../lib/hostWords.ts'
 import { opensHere } from '../../lib/threadOpens.ts'
 import { IconBack, IconChevron, IconClose, IconSearch } from '../../ui/icons.tsx'
 import { reactEscapeIntent, searchBoxKeys } from '../../ui/keys.ts'
+import { attachSwipeClose } from '../../ui/swipeClose.ts'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { SentFiles, SentMatches } from '../files/SentFiles.tsx'
 import { DATE_LABEL, type KeptFilters, KIND_CHIPS, keptWords, NOTHING_KEPT, TYPE_CHIPS } from '../files/sentLogic.ts'
@@ -336,6 +346,11 @@ export function ThreadSearchPanel({
     ...(all ? {} : { first: 3 }), // the rows above "Show all"
   })
   const inputRef = useRef<HTMLInputElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const swipeClose = useEffectEvent(onClose)
+  useEffect(() => {
+    if (panel.current) return attachSwipeClose(panel.current, null, 'right', swipeClose)
+  }, [])
   const listRef = useRef<HTMLDivElement>(null)
   const q = text.trim()
 
@@ -409,6 +424,7 @@ export function ThreadSearchPanel({
 
   return (
     <div
+      ref={panel}
       role="dialog"
       aria-modal="true"
       aria-label="Search this thread"

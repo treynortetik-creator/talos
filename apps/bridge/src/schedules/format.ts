@@ -58,8 +58,8 @@ export function listText(snap: ScheduleSnapshotT): string {
   return lines.join('\n')
 }
 
-/** One job in full: settings, the whole prompt, the standing rules, and its last runs. */
-export function detailText(d: ScheduleDetailT): string {
+/** One job: settings, state and its last runs. `full`: the whole prompt and the standing rules too; else how long they are and how to get them. */
+export function detailText(d: ScheduleDetailT, full: boolean): string {
   const s = d.schedule
   const lines = [
     `${s.id} | ${cell(s.name, 80)}`,
@@ -72,11 +72,13 @@ export function detailText(d: ScheduleDetailT): string {
     `Runs: ${s.runner} | permissions: ${s.permissions}${s.allowed_tools.length ? ` (${s.allowed_tools.join(', ')})` : ''} | model: ${s.model ?? 'default'} | notify: ${s.notify}`,
     `State: ${s.enabled ? 'on' : 'off'}${s.paused ? ', paused' : ''} | today: ${s.today} | editable: ${s.editable ? 'yes' : `no (${s.read_only_reason ?? 'read-only'})`}`,
     `Next runs: ${d.next_runs.join(', ') || '-'}`,
-    '',
-    'Prompt:',
-    d.prompt + (d.prompt_truncated ? '\n… (truncated)' : ''),
   ]
-  if (d.guard)
+  if (full) lines.push('', 'Prompt:', d.prompt + (d.prompt_truncated ? '\n… (truncated)' : ''))
+  else
+    lines.push(
+      `Not shown: its prompt (${d.prompt.length} characters)${d.guard ? ` and standing rules (${d.guard.length})` : ''}. Call again with full=true for the whole text.`,
+    )
+  if (full && d.guard)
     lines.push(
       '',
       'Standing rules (guard):',

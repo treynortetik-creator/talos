@@ -186,6 +186,7 @@ A JSON list of objects:
 | `meta` | object | Optional. Opaque JSON a client keeps on the job (at most 4 KiB as canonical JSON). Chronos never reads it, but an edit to it holds the job for approval like a prompt edit. |
 | `days` | string | `daily`, `weekdays`, a list like `mon,wed,fri`, or `dom:1,15` (days of month). |
 | `once` | `"YYYY-MM-DDTHH:MM"` or `null` | Makes it a one-shot. `time` and `days` are then ignored. The job disables itself after a successful run. Moved (in the app, the web page or the API) to a later time the same day, it runs again at that time; a time that already ran never does. |
+| `once_zone` | string | Optional, with `once`: the zone `once` is meant in (`America/New_York`). The job stays at that moment when the Mac changes zone. Without it `once` is the local time wherever the Mac is. |
 | `catchup_min` | int 15-1440 | How long after the fire time Chronos may still start it. Default 180. |
 | `enabled` | bool | Only `true` jobs run. |
 | `in_session` | bool | Also offer it to a live session: through the optional hook, or through Talos with `session_runner: "talos"`. |
@@ -199,6 +200,7 @@ A JSON list of objects:
 | `allowed_tools` | list | Tool list for this job's **event** runs, and for its **scheduled** runs when `restricted` is `true` (`--allowedTools` syntax). Default: the `event_allowed_tools` config key. |
 | `restricted` | bool | `true`: scheduled runs of this job get the narrow tool list (no `--dangerously-skip-permissions`, none of `claude_args`). Default `false`. See [Restricted jobs](#restricted-jobs). |
 | `created`, `updated` | ISO timestamp | Bookkeeping. |
+| `rescheduled` | ISO timestamp | Optional. When the job's times were last changed: a time of a repeating job that had passed by then is not run late. |
 
 ### Several times a day
 
@@ -432,14 +434,14 @@ echo '{"scope": {"id": "daily-digest"}, "paused": true}' | chronos api pause
 | Verb | In | Out |
 |---|---|---|
 | `version` | none | `api` (the major; the same major is compatible), `chronos`, `session_runner`, `approval_required`, `features` (`times`, `meta`, `memory`) |
-| `snapshot` | none | `tz`, `as_of`, `session_runner`, `approval_required`, `paused_all`, `session_beat_age_s`, `tick_age_s`, `misses[]` (`id`, `ds`, `quiet`: each job's latest miss, today's or that of its last scheduled day in the seven days before; `quiet` when nobody expected the run: the job was paused or held when the window closed, or changed since), `schedules[]`. Each schedule has `ds` (the day Chronos is showing: today, or yesterday while yesterday's window is open) and `date_key` (the date its claim and markers are stored under: always equal to `ds` for a recurring job, including after midnight while yesterday's window is open; for a one-shot, the date it was set for, even when that is not today or has passed) |
+| `snapshot` | none | `tz`, `as_of`, `session_runner`, `approval_required`, `paused_all`, `session_beat_age_s`, `tick_age_s`, `misses[]` (`id`, `ds`, `quiet`: each job's latest miss, today's or that of its last scheduled day in the seven days before, for a job with `times` any slot no later one covered, for a one-shot its own date however old; `quiet` when nobody expected the run: the job was paused or held when the window closed, or changed since), `unsent[]` (only when there are any: `id`, `run_id`, `outcome` of finished or usage-limited runs of the last seven days whose `notify` failed or is not set), `schedules[]`. Each schedule has `ds` (the day Chronos is showing: today, or yesterday while yesterday's window is open) and `date_key` (the date its claim and markers are stored under: always equal to `ds` for a recurring job, including after midnight while yesterday's window is open; for a one-shot, the date it was set for, even when that is not today or has passed) |
 | `detail <id>` | none | `schedule`, `prompt` (at most 64 KiB, `prompt_truncated`), `guard` (at most 16 KiB), `guard_truncated` (`true` when the guard was cut; `false` when one of that length was not; otherwise left out), `next_runs`, `runs` (the 20 most recent, newest first: `run_id`, `ds`, `status`, `runner`, `trigger`, `started_at`, `ended_at`, `duration_s`, `has_report`; a day with only a failed/stalled marker has `run_id: null`); for a job with event triggers also `triggers` (as the trigger pass reads them, at most 100; one it would refuse is `{"type": "unreadable"}`) |
 | `validate` | a change (below) | `ok`, `normalized`, `preview` (`when_text`, `next_runs`, `tz`), `expected_etag`. Never writes |
 | `apply` | `{"change": ..., "expected_etag": ...}` | `{"ok": true, "etag": ...}` |
 | `pause` | `{"scope": "all" \| {"id": ...}, "paused": true\|false}` | the new pause state |
 | `disable <id>` | none | `{"ok": true, "etag": ...}` |
 | `config set <key> <value> ...` | or the same keys as JSON on stdin | the keys written, in one atomic write |
-| `due --for session` | none | `due[]` of `{id, ds, fire_at, window_ends}`, and it refreshes the session heartbeat |
+| `due --for session [--bridge-instance <x>]` | none | `due[]` of `{id, ds, fire_at, window_ends}`, and it refreshes the session heartbeat. A Run now of another day that `<x>` holds keeps today's run back for as long as it takes, another instance's only until it is `stale_claim_min` old |
 | `session-beat` | none | refreshes the session heartbeat |
 | `approved <id>` | none | the approved record, or `null` |
 | `report <id> [--date <date_key>] [--run <run_id>]` | none | read-only: `job_id`, `date_key`, `run_id`, `status`, `runner`, `started_at`, `ended_at`, `report` (at most 256 KiB, `truncated`), `late_note` (whole, with `late_note_truncated: true` if it was cut at the cap) when one exists. The id may instead come as JSON on stdin (`{"id": ..., "date": ..., "run": ...}`), like `detail`. A symlink, or anything whose real path is outside the reports folder, is treated as not stored. A repeated flag is `bad_request`. `--run` picks that run (its date comes from its row); `--date` the latest run of that day; neither, the newest run. Both given must agree. Not found when the job, run or date does not exist or the run has no stored report. Writes nothing |
@@ -454,7 +456,7 @@ echo '{"scope": {"id": "daily-digest"}, "paused": true}' | chronos api pause
 | `claim <id>` | `{run_id, ds, fire_at, manual, again, runner, bridge_instance}` | `{"ok": true, run_id, ds}` or `{"ok": false, "reason": already_done \| running_elsewhere \| not_due \| window_passed \| held \| paused \| failed_today}`. Writes the claim's sibling `claim-<id>-<ds>.owner.json`. `manual` (Run now) skips the window and clears `failed-`/`stalled-` (and `ran-` with `again`). With no `ds`, a Run now just after midnight goes under yesterday's date (when that day was scheduled and today's fire is more than 12 hours away), so it never uses up tonight's run. It is refused (`running_elsewhere`) while any run of the job is going, also a session run older than `stale_claim_min` |
 | `finish <id>` | `{run_id, status: ok\|failed\|timed_out\|session_ended, report}` | `{"ok": true}` or `{"ok": false, "reason": "not_owner" \| "late"}`. Writes `reports/<id>-<ds>-<run_id>.md` and keeps `reports/<id>-<ds>.md` as a copy of the latest |
 | `orphans --bridge-instance <x>` | none | `orphans[]` of `{id, ds, run_id}`: session claims owned by another instance |
-| `start <id>` | `{"again": bool}` | run now in the background: `{"ok": true, run_id, ds}` or `{"ok": false, code: already_running\|headless_blocked\|held\|schedule_invalid, message}` |
+| `start <id>` | `{"again": bool, "ds": "YYYY-MM-DD"}` (`ds` is optional: the day to run again, for a repair of its failed run; a job with `times` ignores it) | run now in the background: `{"ok": true, run_id, ds}` or `{"ok": false, code: already_running\|headless_blocked\|held\|schedule_invalid, message}` |
 | `session-prompt <id>` | none | `{guard, prompt, content_hash}`; error `held` when the files differ from the approved record |
 | `health` | none | raw signals (an install with no `jobs.json` yet is healthy: `headless: unused`, no issues): `headless` (`ok`/`blocked`/`unused`), `tick_age_s`, `tcc_suspected`, `issues[]` of `{code, schedule_id}` |
 | `probe` | none | Retry background runs: `{ok, text, stalled_in_window[]}`. Runs `claude -p "Reply with the word OK."` as a one-off `launchctl submit` job. **Callers must not wait on it synchronously**: it can take up to `probe_timeout_s` (default 120 s), so start it and poll `health` (`headless`) for the answer. `headless.blocked` stays in place until the probe hears OK, so a caller that gives up early never leaves headless unblocked |
@@ -485,7 +487,7 @@ valid minute; an ambiguous one (fall back) fires at its first occurrence, and on
 {"op": "adopt",  "id": "daily-digest", "content_hash": "sha256:..."}
 ```
 
-`when.type` is `daily`, `weekdays`, `days`, `monthdays` or `once`. `runner` is `session` (offered to a live session only; the tick
+`when.type` is `daily`, `weekdays`, `days`, `monthdays` or `once` (which may carry a `zone`, stored as `once_zone`). `runner` is `session` (offered to a live session only; the tick
 never spawns it) or `headless` (the tick spawns `claude -p`). The old `in_session: true` with no `headless` key means **both**
 (session first, background backup after the grace period); it is shown, but an edit must choose one. `{"in_session": false,
 "headless": false}` can never run and is refused. Restricted, command and event-only jobs are always headless; command and
@@ -496,7 +498,7 @@ re-validates, refuses if the change is not exactly the `normalized` form `valida
 `expected_etag` that is not what the write would produce (`schedule_conflict`, nothing written), then writes the prompt
 **byte for byte** (trailing newline or none), `jobs.json` (with a history snapshot) and the approved record together.
 
-**Hashes** (opaque; Chronos computes them): `etag` = sha256 of the job record without `created`/`updated`, the prompt bytes and
+**Hashes** (opaque; Chronos computes them): `etag` = sha256 of the job record without `created`/`updated`/`rescheduled`, the prompt bytes and
 the guard bytes, so it moves on any change; `content_hash` covers only what the job is told to do and how it may act (kind,
 command, restricted, allowed tools, model, `in_session`, `headless`, prompt, guard, and `triggers` and `meta` when present), so renaming, rescheduling, `notify` and
 `disable_once` leave it alone; `state_rev` moves on runs, pauses, holds and the session going stale.

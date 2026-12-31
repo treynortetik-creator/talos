@@ -11,15 +11,15 @@
   <sub>Mac from 2020 or older with Intel? <a href="https://github.com/treynortetik-creator/talos/releases/latest/download/Talos-Intel.dmg">Download this one.</a></sub>
 </p>
 
-<p align="center">You need a Mac with macOS 14 or newer and a paid Claude plan for your main agent; threads can also run on your ChatGPT plan or your Google account.</p>
+<p align="center">Talos is free. You need a Mac with macOS 14 or newer and a paid Claude plan for your main agent; threads can also run on your ChatGPT plan or your Google account.</p>
 
 1. If you’re unsure, open the Apple menu and choose **About This Mac**. If you see **Intel**, use the smaller link below the button. Otherwise, press **Download for Mac**.
-2. Open the file in Downloads and double-click Talos. It walks you through the rest.
+2. Open the file in Downloads and double-click Talos. Tick **Ask me before changes** if you want your agent to check with you more often, then press **Get started**.
+3. Paste your invite if you have one, and press **Continue**. Sign in with Claude and say hello.
 
-Without an invite you then have the whole app on your Mac.
-For phone access, accept an invite, rent a server or use Tailscale to connect to your Mac while it’s awake.
+Without an invite you chat and run jobs on your Mac, at no extra cost. Your phone, and sharing or webhooks from elsewhere, need one more step:
+an invite, Tailscale (free for personal use, while your Mac is awake) or a server you rent (about $5 a month at Railway, $8 at Render).
 On your Mac, open **Settings → This Mac → Accounts** and choose **Use Talos on your phone…** or **Connect a phone…** to get the code.
-To run everything by hand, follow [`SETUP.md`](SETUP.md).
 
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template/ENE7Qn)
 
@@ -71,9 +71,11 @@ Install Talos first: the same button in the app fills in the code Railway asks f
   over the relay itself could, by changing the app it serves, so protect your hosting and GitHub logins well.
 - **Outside text is data, not orders.** Emails, webhooks and chat messages reach the agent marked as "not from you", and it is told
   to act on them only through a card. That makes tricks much harder, not impossible.
-- **Lead sandbox fence.** A thread's own agent session can run inside an OS sandbox limited to its folder
-  ([`docs/OPTION-C.md`](docs/OPTION-C.md)).
-- **Your chats live on your Mac.** It keeps them for good, unless you choose a time in Settings. Your Talos server keeps encrypted messages for seven days by default. The server owner can change that, and backups may last longer. Whoever runs that server could read them, so use your own or one you trust.
+- **A thread's own folder is not a wall.** Its agent still works on your Mac as you. An optional sandbox limits its commands and
+  closes some folders ([`docs/OPTION-C.md`](docs/OPTION-C.md)).
+- **What your agent reads goes to the company behind it.** That is Anthropic for Claude. A thread you give to ChatGPT, Gemini or Grok
+  sends its messages, and the files it opens, to OpenAI, Google or xAI.
+- **Your chats live on your Mac.** It keeps them for good, unless you choose a time in Settings. Your Talos server keeps encrypted messages for seven days by default. The server owner can change that, and backups may last longer. Whoever runs that server could read them, so use your own or one you trust. A server from the Deploy button keeps its key beside the messages, so a full backup of it can be read too.
 
 ## Pick your apps
 
@@ -83,32 +85,10 @@ The same relay and Mac serve all three; the web app is all you need to start.
 - **iPhone app** (optional): a native shell around the web app that you build and sign yourself, free or with a paid Apple account ([`docs/ios.md`](docs/ios.md)). The web app on the Home Screen is the default phone path.
 - **Mac app**: a menu-bar app that runs and restarts your agent and shows bridge status ([`docs/desktop.md`](docs/desktop.md)).
 
-## What you need to build it yourself
+## Build it yourself
 
-If you downloaded the Mac app, skip this: it needs only the Mac and the paid Claude plan for your main agent, and fetches the rest itself.
-
-The full list, with install and check commands, is in [`SETUP.md`](SETUP.md), step 1.
-
-## Quick start
-
-**Setting this up for yourself, or pointing your own coding agent at it?** Follow [`SETUP.md`](SETUP.md): one ordered guide from
-prerequisites to your phone, with the steps only you can do marked `[YOU]` and a check after each step. The first part of it:
-
-```bash
-git clone https://github.com/<you>/talos.git && cd talos   # your own fork; SETUP.md step 2
-./install.sh --dry-run          # print every step, change nothing
-./install.sh                    # agent in ~/talos-agent, plus the Mac app on macOS
-./install.sh --no-app           # terminal only, no Mac app
-~/talos-agent/start-talos.sh    # start the agent from a terminal (refused while the Mac app runs it: use the app, or TALOS_EVEN_WITH_APP=1 to start anyway)
-```
-
-That gets you an agent on your Mac. The relay on Railway, the bridge key and your phone are `SETUP.md` steps 4 to 7. Kit options
-(`--with-vault DIR`, `--with-memory-search`, `--with-parakeet` and the rest of the list in `kit/install.sh --help`) pass straight
-through; the scheduler (Chronos) comes with every install, and a Chronos you made yourself is left alone unless
-you pass `--reinstall-chronos`; `--relay-url https://<host>` also sets up the bridge.
-
-`--agent-dir <path>` picks another folder (a non-empty folder that is not a Talos agent is refused, and a CLAUDE.md you
-tuned is never overwritten); `--yes` skips the prompt.
+If you downloaded the Mac app, skip this. To build Talos and run your own server, or to point your own coding agent at it, follow
+[`SETUP.md`](SETUP.md): one ordered guide, with the steps only you can do marked `[YOU]`.
 
 ## Start here
 
@@ -123,6 +103,7 @@ tuned is never overwritten); `--yes` skips the prompt.
 | Build the iPhone app (optional)              | [`docs/ios.md`](docs/ios.md)                                                                |
 | Run the Mac menu-bar app                     | [`docs/desktop.md`](docs/desktop.md)                                                        |
 | Fix something that stopped working           | [`docs/SETUP.md`](docs/SETUP.md) ("Next: turn on the rest", "When something does not work") |
+| Remove Talos                                 | [`docs/SETUP.md`](docs/SETUP.md#looking-after-it) ("Uninstalling")                          |
 | Set up the agent kit on its own              | [`kit/README.md`](kit/README.md)                                                            |
 
 ## What is in the repository
@@ -150,9 +131,7 @@ Agents and new contributors: read [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md) b
 
 ## Credits
 
-Talos is its own app, written from scratch. It is not a fork of T3 Code.
-
-Some parts do come from [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools Inc. (MIT): code that runs Claude, handles permissions, reads usage limits and shows MCP servers was copied or adapted from it, and many features follow its design. Every such file is listed, with its source, in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Thank you to the T3 Code team.
+Talos is its own app, not a fork of T3 Code. Some parts do come from [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools Inc. (MIT): code that runs Claude, handles permissions, reads usage limits and shows MCP servers was copied or adapted from it, and many features follow its design. Every such file is listed, with its source, in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Thank you to the T3 Code team.
 
 ## License
 

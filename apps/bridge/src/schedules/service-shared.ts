@@ -14,15 +14,6 @@ export const FAILURE_WORDS: Record<string, string> = {
   session_ended: 'the session restarted mid-run',
 }
 
-/**
- * Chronos records a run the plan's usage limit stopped as `launch_stalled` (the one status every reader knows; a new status would break an
- * older Talos) and says so in the run's `summary`, which begins with these words. It has already told the owner itself, in its own words,
- * and it blocks nothing: the bridge must not add "it never started (macOS may be waiting for permission)" or wake Main to repair it.
- */
-export const USAGE_LIMIT_SUMMARY = "The plan's usage limit was reached"
-export const isUsageLimitRun = (r: { summary?: string | undefined } | null | undefined): boolean =>
-  r?.summary?.startsWith(USAGE_LIMIT_SUMMARY) === true
-
 export const FAILURE_STATUSES = new Set(['failed', 'timed_out', 'launch_stalled', 'session_ended'])
 /** One notice per cause: the run id when Chronos has one, and the job's day, so the two paths can't both fire. */
 export const failKeys = (id: string, runId: string | undefined, ds: string, status: string) => [

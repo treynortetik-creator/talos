@@ -342,12 +342,12 @@ function fail(fd: number): null {
 }
 
 /** Reads at most `max` bytes from the open file. */
-export function readCapped(o: Opened, max: number): Buffer {
-  const want = Math.min(o.size, max)
+export function readCapped(o: Opened, max: number, offset = 0): Buffer {
+  const want = Math.min(o.size - offset, max)
   const buf = Buffer.alloc(want)
   let got = 0
   while (got < want) {
-    const n = readSync(o.fd, buf, got, want - got, got)
+    const n = readSync(o.fd, buf, got, want - got, offset + got)
     if (n <= 0) break
     got += n
   }

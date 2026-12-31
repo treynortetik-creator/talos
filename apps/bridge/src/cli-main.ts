@@ -822,7 +822,7 @@ async function cmdStart(
     values['even-with-app'] || process.env.TALOS_EVEN_WITH_APP ? undefined : await appManagedMessage(agentDir, userHome)
   if (appRuns) throw new CliError(appRuns)
   // Only the bridge in the folder (its own install.sh ran, the root one never did): the agent would start with none of Talos.
-  // --no-kit says that is the point: a plain Claude Code folder, connected to the app (SETUP.md step 3). Once said (or once
+  // --no-kit says that is the point: a plain Claude Code folder, connected to the app (docs/SETUP.md "Connect your Mac"). Once said (or once
   // adopt connected it) the bridge home remembers it, so doctor warns instead of failing and the flag is not needed again.
   const kit = hasTalosKit(agentDir)
   const ownFolder = !kit && isOwnFourNames(agentDir) // connected before it counted as plain: it must still start

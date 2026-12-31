@@ -240,12 +240,20 @@ def check_prompt(text):
     return text
 
 
+def _check_zone(name):
+    import zoneinfo
+    try:
+        return zoneinfo.ZoneInfo(name).key
+    except Exception:
+        raise ValueError("when.zone must be a time zone like America/New_York")
+
+
 def when_to_fields(when):
     """The Talos `when` object -> Chronos {time, days, once}. Raises ValueError."""
     if not isinstance(when, dict) or when.get("type") not in _WHEN_KEYS:
         raise ValueError("when.type must be one of: daily, weekdays, days, monthdays, once, times")
     t = when["type"]
-    extra = set(when) - _WHEN_KEYS[t]
+    extra = set(when) - _WHEN_KEYS[t] - ({"zone"} if t == "once" else set())       # `zone`: the time is that moment, wherever the Mac is then
     if extra or not _WHEN_KEYS[t] <= set(when):
         raise ValueError("when for %r takes exactly: %s" % (t, ", ".join(sorted(_WHEN_KEYS[t]))))
     if t == "once":
@@ -305,6 +313,8 @@ def _check_fields(cfg, d):
             if e2:
                 raise ValueError("; ".join(e2))
             out["when"] = C.when_obj(clean)
+            if "zone" in d["when"]:
+                clean["once_zone"] = out["when"]["zone"] = _check_zone(d["when"]["zone"])
             out["_sched"] = clean
         except (ValueError, KeyError, TypeError) as e:
             bad("when", str(e))
@@ -376,6 +386,8 @@ def _build_record(cfg, n, now_s):
     rec.update({"notify": n["notify"], "once": sc.get("once")})
     if sc.get("times") is not None:
         rec["times"] = sc["times"]
+    if sc.get("once_zone"):
+        rec["once_zone"] = sc["once_zone"]
     if n.get("meta") is not None:
         rec["meta"] = n["meta"]
     if n["model"]:
@@ -401,6 +413,11 @@ def _apply_set(job, n, now_s):
             new["times"] = sc["times"]
         else:
             new.pop("times", None)
+        if sc.get("once_zone"):
+            new["once_zone"] = sc["once_zone"]
+        else:
+            new.pop("once_zone", None)
+        C.note_rescheduled(new, job)
     if "meta" in n:
         if n["meta"] is None:
             new.pop("meta", None)
@@ -527,8 +544,8 @@ def preview(cfg, plan):
     nf = []
     try:
         if rec is not None and C.clock_on(rec):
-            if old is not None and C.once_moved(old.get("once"), rec):
-                spent = C.spent_after_move(cfg, plan["id"], old.get("once"), rec)
+            if old is not None and C.once_moved(C.once_id(old), rec):
+                spent = C.spent_after_move(cfg, plan["id"], C.once_id(old), rec)
             nf = [C.aware_iso(x) for x in C.next_fires(rec, C.now(), 3, cfg=state, spent=spent)]
     except Exception:
         nf = []
@@ -584,7 +601,7 @@ def execute(cfg, plan, jobs, via):
             snapshot_prompt(cfg, jid)
             atomic_write(C.prompt_file(cfg, jid), plan["prompt"], 0o644)
         out = [plan["new"] if j.get("id") == jid else j for j in jobs]
-        with C.moving_once(cfg, jid, plan["old"].get("once"), plan["new"]):      # a one-shot moved within its date runs at its new time
+        with C.moving_once(cfg, jid, C.once_id(plan["old"]), plan["new"]):      # a one-shot moved within its date runs at its new time
             write_jobs(cfg, out)
         if "when" in plan["set"] or plan["prompt"] is not None:
             C.clear_failed_today(cfg, jid)      # a changed schedule or task is a new job for today: the old one's failed marker must not lock it out

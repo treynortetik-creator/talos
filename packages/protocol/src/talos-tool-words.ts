@@ -253,8 +253,8 @@ const SAYS_ITSELF: ReadonlyMap<string | undefined, readonly string[]> = new Map(
   [TITLES.list_threads, []],
   [TITLES.memory_lookup, []],
   [TITLES.memory_note_read, ['root']],
-  [TITLES.read_thread, ['limit', 'before']],
-  [TITLES.schedules_list, []],
+  [TITLES.read_thread, ['limit', 'before', 'short', 'message']],
+  [TITLES.schedules_list, ['full']],
   [TITLES.search_messages, ['from', 'limit']],
   [TITLES.settings_read, []],
 ])
@@ -367,8 +367,8 @@ export function faceWords(
       if (json === 'true') out.push('Also what was written before it became a project')
       else more = true
     } else if (key === 'Why') out.push(`Why, in your agent's words: ${text(json)}`)
-    else if (Object.hasOwn(PART_LABELS, key) && /^"/.test(json)) out.push(`${PART_LABELS[key]}: ${text(json)}`)
     else if (key === 'thread_id' || key === 'In thread' || SAYS_ITSELF.get(title)?.includes(key)) more = true
+    else if (Object.hasOwn(PART_LABELS, key) && /^"/.test(json)) out.push(`${PART_LABELS[key]}: ${text(json)}`)
     else unsure = true
   }
   if (title === KEEP_JOB)

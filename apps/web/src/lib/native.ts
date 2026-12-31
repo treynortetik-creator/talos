@@ -76,11 +76,12 @@ export function isNativeShell(scope: unknown = globalThis): boolean {
 
 /** One file the shell's TalosPicker plugin hands back. */
 export type NativePickedFile = { name: string; mime: string; base64: string }
+type NativePick = { files: NativePickedFile[]; failed?: number[]; next?: string }
 /** The iPhone shell's own pickers (apps/mobile TalosPicker.swift). Each resolves `{ files }`; a dismissed picker gives []. */
 export type NativePicker = {
-  pickPhotos: () => Promise<{ files: NativePickedFile[] }>
-  takePhoto: () => Promise<{ files: NativePickedFile[] }>
-  pickFiles: () => Promise<{ files: NativePickedFile[] }>
+  pickPhotos: (options: { limit: number } | { next: string }) => Promise<NativePick>
+  takePhoto: () => Promise<NativePick>
+  pickFiles: () => Promise<NativePick>
 }
 
 /** The shell's TalosPicker plugin, or null outside the shell (or in a shell build without it). */

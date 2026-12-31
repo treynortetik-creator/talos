@@ -2,8 +2,9 @@ import { type InboxItemT, MsgId, NAME_QUESTION, ownValue, projectOf, STOP_HERE }
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { headerEndPad, useChatWidth } from '../../lib/chatWidth.ts'
-import { useTalos } from '../../lib/client.ts'
+import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { useMacName } from '../../lib/macInfo.ts'
+import { watchNativeViewing } from '../../lib/nativePush.ts'
 import { useOpenCount } from '../../lib/threadOpens.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { cn } from '../../ui/cn.ts'
@@ -38,6 +39,7 @@ import { ChatWidthButton } from './ChatWidthButton.tsx'
 import { HeaderStatusLabel } from './HeaderStatusLabel.tsx'
 import { HEADER_WORD, headerOpener, nameCh, TIGHT_CHIP_ROOM_PX, useHeaderFold } from './headerFold.ts'
 import { ItemSheet } from './ItemSheet.tsx'
+import { noteOpen } from './liveReply.ts'
 import { NeedsYouChip } from './NeedsYouChip.tsx'
 import { SearchTurns, useThreadSearch } from './phoneThreadSearch.tsx'
 import { SideChatKeep } from './SideChatKeep.tsx'
@@ -123,6 +125,10 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
   const { searching, openSearch, closeSearch } = useThreadSearch()
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const phone = useMediaQuery(PHONE_QUERY)
+  const covered = phone && searching
+  const client = useTalosClient()
+  const viewing = thread && !covered ? threadId : null
+  useEffect(() => watchNativeViewing(viewing, client), [viewing, client])
   const findBar = useThreadFindBar({ threadId, onScreen: thread !== undefined, phone, searching, closeSearch })
   const panesWide = useMediaQuery(PANES_QUERY)
   // a header too narrow to name its actions (the panes or the session panel took the room) keeps only the thread menu, which
@@ -156,6 +162,8 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
     return () => setPhoneThread(null)
   }, [threadId, setPhoneThread])
 
+  useEffect(() => noteOpen(threadId), [threadId]) // its reply is sent more often while it is written
+
   // a side chat that dropped while it was open: back to the thread it sat under, with nothing said
   if (thread?.drops && thread.parent_id) dropsUnder.current = thread.parent_id
   if (missing === 'gone') return <Navigate to={dropsUnder.current ? `/t/${dropsUnder.current}` : '/threads'} replace />
@@ -168,12 +176,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
   return (
     <DropZone threadId={threadId} className="relative flex h-full min-h-0 flex-col" data-testid="thread-screen">
       {/* everything under the search panel in ONE container: while the panel is open it is inert and hidden from a screen reader, whatever mounts in it later (a stopped strip, a banner) */}
-      <div
-        data-testid="thread-under-search"
-        className="contents"
-        inert={phone && searching}
-        aria-hidden={phone && searching ? true : undefined}
-      >
+      <div data-testid="thread-under-search" className="contents" inert={covered} aria-hidden={covered || undefined}>
         {phone ? (
           <>
             <div className={findBar.open ? 'hidden' : 'contents'}>
@@ -327,12 +330,13 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
             </ScrollRegion>
             <Timeline
               threadId={threadId}
+              covered={covered}
               highlightCard={highlightCard}
               bare={chatEmpty}
               onOpenItem={setItem}
               scrollRef={scrollRef}
               turnsHost={phone && !searching ? null : turnsHost}
-              onTurnPicked={phone && searching ? closeSearch : undefined}
+              onTurnPicked={covered ? closeSearch : undefined}
               visit={visit}
               onTurnsOpener={onTurnsOpener}
               find={find}
@@ -342,11 +346,12 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
         ) : (
           <Timeline
             threadId={threadId}
+            covered={covered}
             highlightCard={highlightCard}
             onOpenItem={setItem}
             scrollRef={scrollRef}
             turnsHost={phone && !searching ? null : turnsHost}
-            onTurnPicked={phone && searching ? closeSearch : undefined}
+            onTurnPicked={covered ? closeSearch : undefined}
             visit={visit}
             onTurnsOpener={onTurnsOpener}
             find={find}
@@ -380,7 +385,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
         </TimelineScrollProvider>
         <ItemSheet item={item} onClose={() => setItem(null)} />
       </div>
-      {phone && searching && (
+      {covered && (
         <ThreadSearchPanel threadId={threadId} onClose={closeSearch} onFind={findBar.findHit} tools={turnList} />
       )}
     </DropZone>

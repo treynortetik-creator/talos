@@ -14,7 +14,7 @@ TUE_0800 = "2026-10-06T08:00"
 MON = "2026-10-05"
 OLD = {"created": "2026-09-01T09:00:00", "updated": "2026-09-01T09:00:00"}
 TOLD, QUIET = [("alpha", MON, False)], [("alpha", MON, True)]
-TIMES = {"time": None, "in_session": False}
+TIMES = {"time": None, "in_session": False, "created": MON + "T19:00"}
 
 
 def epoch(local):
@@ -41,6 +41,8 @@ class Misses(Box):
         self.assertEqual(self.misses(time="22:00"), TOLD)
         self.assertEqual(self.misses(time="22:00", now="2026-10-06T00:30", markers=["ran-alpha-2026-10-04"]), [])     # still open
         self.assertEqual(self.misses(time="22:00", now="2026-10-06T01:00"), TOLD)
+        late = snap(self.env(once=MON + "T22:00"), now="2026-10-26T08:00")
+        self.assertEqual((late["schedules"][0]["today"], late["misses"][0]["ds"]), ("missed", MON))
 
     def test_a_job_made_or_changed_after_the_window_missed_nothing(self):
         # made today: last night is before its first day (#2215), so there is no miss to list at all
@@ -50,8 +52,44 @@ class Misses(Box):
         self.assertEqual(self.misses(time="22:00", updated="2026-10-06T00:59:00"), TOLD)                             # it could still run
 
 
+class AnotherDayHere(Box):
+    """A one-shot with a zone whose moment falls on another day on this Mac's clock: the run key stays the date in `once`."""
+
+    WHENS = (("2026-10-08T19:00", "Pacific/Honolulu", "2026-10-07T09:00:00-10:00", "2026-10-09T01:00"),      # the key is the day before
+             ("2026-10-09T09:00", "Asia/Tokyo", "2026-10-09T01:00:00+09:00", "2026-10-08T20:00"))               # the key is the day after
+    # minutes from the moment -> today, is it due, is it listed as missed, does health say so
+    TABLE = ((-2 * 1440, "not_due", 0, 0, 0), (-10, "pending", 0, 0, 0), (0, "waiting", 1, 0, 0), (179, "waiting", 1, 0, 0),
+             (180, "missed", 0, 1, 1), (1440, "missed", 0, 1, 1), (20 * 1440, "missed", 0, 1, 0))
+
+    def test_it_waits_runs_once_or_is_missed_under_its_own_key(self):
+        for once, zone, created, here in self.WHENS:
+            ds, fire = once[:10], datetime.datetime.fromisoformat(here)
+            e = self.env(once=once, once_zone=zone, created=created, in_session=True, cfg={"session_runner": "talos"})
+            at = lambda minutes: (fire + datetime.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M")  # noqa: E731,B023
+            issues = lambda now: [i["code"] for i in api(e, ["health"], now=now)[0]["issues"]]            # noqa: E731,B023
+            for minutes, today, due, missed, news in self.TABLE:
+                now = at(minutes)
+                with self.subTest(zone=zone, now=now):
+                    s = snap(e, now=now)
+                    self.assertEqual((s["schedules"][0]["today"], s["schedules"][0]["ds"]), (today, ds))
+                    self.assertEqual(s["misses"], [{"id": "alpha", "ds": ds, "quiet": False}] * missed)
+                    self.assertEqual([d["ds"] for d in api(e, ["due", "--for", "session"], now=now)[0]["due"]], [ds] * due)
+                    self.assertEqual(e.due(now, TZ=NY)[1], ["alpha|" + ds] * due)
+                    self.assertEqual("missed_recently" in issues(now), bool(news))
+            with self.subTest(zone=zone, after="a stall, then a run"):
+                stall = e.touch(e.cfg["state_dir"], "stalled-alpha-" + ds)
+                self.assertIn({"code": "launch_stalled", "schedule_id": "alpha"}, api(e, ["health"], now=at(5))[0]["issues"])
+                os.remove(stall)
+                req = {"run_id": "r_" + "0" * 26, "ds": ds, "runner": "session"}
+                self.assertTrue(api(e, ["claim", "alpha"], req, now=at(5))[0]["ok"])
+                self.assertEqual(snap(e, now=at(6))["schedules"][0]["today"], "running")
+                self.assertTrue(api(e, ["finish", "alpha"], {"run_id": req["run_id"], "status": "ok", "report": "x"}, now=at(7))[0]["ok"])
+                s = snap(e, now=at(1440))
+                self.assertEqual((s["schedules"][0]["enabled"], s["misses"], e.due(at(8), TZ=NY)[1]), (False, [], []))
+
+
 class SeveralTimes(Box):
-    """The day of a job with `times` is told by its last slot, unless a slot that took it over (it started before the window closed) did run."""
+    """A later slot covers a miss only when it started before the earlier window closed."""
 
     def test_a_successor_that_ran_failed_stalled_or_is_running_covers_it(self):
         for kind in ("ran", "failed", "stalled", "usagelimit"):
@@ -62,6 +100,10 @@ class SeveralTimes(Box):
         e = self.env(times=["00:30", "22:00"], **TIMES)
         os.makedirs(C.claim_path(e.cfg, "alpha", "2026-10-06T0030"))
         self.assertEqual(self.read(e, "2026-10-06T04:00"), [])
+        e = self.env(times=["09:00", "17:00"], time=None, catchup_min=30)
+        self.assertEqual(self.read(e, MON + "T10:00"), [("alpha", MON + "T0900", False)])
+        e.touch(e.cfg["state_dir"], "ran-alpha-" + MON + "T1700")
+        self.assertEqual(self.read(e), [("alpha", MON + "T0900", False)])
 
 
 class Off(Box):

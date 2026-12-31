@@ -203,7 +203,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
   const changed = held || s.changed_outside
   // why it failed or was ended, from the very run the status speaks of (its time is last_run's too); the whole text is in Recent runs
   const last = s.last_run
-  const bad = st.word === 'Failed' || st.word === 'Interrupted'
+  const bad = st.word === 'Failed' || st.word === 'Interrupted' || st.word === 'Usage limit reached'
   const why = s.enabled && !held && bad && last && failedRun(last.status) ? last.summary : undefined
   const nextShown = !held && !s.paused && detail.next_runs.length > 0
   // `when_text` is on the Mac's clock: with no "Next:" line under it to say so, this one does

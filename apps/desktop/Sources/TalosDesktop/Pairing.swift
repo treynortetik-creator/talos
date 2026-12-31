@@ -54,7 +54,8 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   private(set) var renewing = false
   private var expiryWatch: Task<Void, Never>?
   private(set) var purpose: PairingPurpose = .thisMac
-  /// How the enroll program ended once the owner had said yes (0: it registered the device). nil until then.
+  /// How the enroll program ended once the owner had said yes (0: it wrote the yes down). For a phone: 0, and only once the phone is
+  /// connected. nil until then.
   @Published private(set) var confirmedExit: Int32?
   /// This run ended because the device was paired before and signed in again: no words were asked, and nothing waits for an answer.
   private(set) var signedInAgain = false
@@ -73,6 +74,14 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   /// "They don't match" was written to this run's program. Until it has exited it is never asked to end: that would read as a cancel.
   private var noWritten = false
   private var exitWatch: Task<Void, Never>?
+  /// After the yes to a phone: looks until the phone really is connected. After `connectWait` it says "not yet" and only looks on beside
+  /// everything else (`overdue`), until a new code or a close: the phone may still get through.
+  private var connecting: Task<Void, Never>?
+  private var overdue = false
+  private var waitingForPhone: Bool { connecting != nil && !overdue }
+  /// The four words the owner said yes to, and when.
+  private var saidYes: (words: [String], at: Date)?
+  var connectWait: TimeInterval = 60
   var panelForTest: PairingPanel? { panel }
   /// Starts the agent (the menu's Start): set by whoever opens the window. nil: only Try again is offered.
   var startAgent: ((_ asOwner: Bool) -> Void)?
@@ -103,13 +112,15 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
 
   var isRunning: Bool { terminal?.process.running ?? false }
   /// Anything of a pairing is under way, one that is only just being made included.
-  var isBusy: Bool { starting || isRunning || renewing || restartPending }
+  var isBusy: Bool { starting || isRunning || renewing || restartPending || waitingForPhone }
 
   func start(config: DesktopConfig, web: WebController, purpose: PairingPurpose = .thisMac, ownWindow: Bool = false) {
     // Connect this Mac is running: no other pairing starts beside it.
     guard !OwnWindowGate.active else { return }
+    leaveUnseenWait()
     // A sign-in is already open: bring its window forward, never a second enroll.
     guard !isBusy else { frontPanel(); return }
+    stopWaitingForPhone()
     phoneWindow = purpose == .phone && ownWindow
     // the purpose first: whoever listens for this run's phases reads it, so a failure said below is never taken for another run's
     self.purpose = purpose
@@ -210,6 +221,8 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     phase = .done("This device was already paired. It signed in again, so there is nothing to confirm.")
   }
 
+  private static let withdrawn = "That sign-in question was withdrawn (another device used the code, or it timed out). Nothing was signed in. Try again."
+
   private func ingest(screen text: String, session s: inout PairingSession) {
     let code = s.update(screen: text, now: now())
     if let code {
@@ -234,7 +247,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
       confirmEnabled = false
       if case .confirm = phase { phase = .waiting }  // withdrawn, or only part of the question is left
       if s.pin == .signedInAgain { markSignedInAgain() }
-      if s.pin == .withdrawn { phase = .failed("That sign-in question was withdrawn (another device used the code, or it timed out). Nothing was signed in. Try again.") }
+      if s.pin == .withdrawn { phase = .failed(Self.withdrawn) }
     }
   }
 
@@ -332,18 +345,70 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   }
 
   private func writeYes() -> Bool {
-    guard var s = session, isRunning, s.confirm(now: now()) else { return false }
+    guard var s = session, isRunning, let words = s.words(now: now()), s.confirm(now: now()) else { return false }
     session = s
     confirmEnabled = false
     pinTimer?.cancel()
+    saidYes = (words, now())
     write(PairingSession.yesBytes)
     phase = .done(
       purpose == .phone
-        ? "Confirmed. If your phone shows This device is ready, it's connected."
+        ? OnboardingCopy.pairConnecting
         : "Confirmed. If the Talos window shows This device is ready, you're signed in.")
     // From here the child is never ended early: it writes the owner's answer and exits by itself; only a stuck one is ended, after a grace.
     endChild(after: exitGrace)
     return true
+  }
+
+  /// The program only wrote the yes down. The phone is connected once the agent has put it on this Mac's list and, when the Talos window is
+  /// signed in, the server says so too (that is what the phone itself waits for).
+  private func waitForPhone(_ words: [String], since: Date, screen: String) {
+    switch PinPrompt.read(screen: screen, name: nil) {
+    case .signedInAgain:  // it was connected before the yes was taken
+      markSignedInAgain()
+      confirmedExit = 0
+      return
+    case .withdrawn:
+      phase = .failed(Self.withdrawn)
+      return
+    default: break
+    }
+    let home = SupervisorController.talosHome(cfg: lastConfig ?? .defaults, env: launchedEnv)
+    let page = web?.signedIn == true ? web : nil
+    let end = Date().addingTimeInterval(connectWait)
+    overdue = false
+    connecting = Task { @MainActor [weak self] in
+      var late = false
+      while !Task.isCancelled, self != nil {
+        if let id = PinnedDevices.pinned(words: words, since: since, home: home), await page?.serverHasPinned(id) ?? true { break }
+        if !late, Date() >= end {
+          guard !Task.isCancelled, let self else { return }
+          late = true
+          self.overdue = true
+          PlainFailure.log("pairing", "the phone was not connected in time")
+          self.phase = .failed(OnboardingCopy.pairNotYet)
+        }
+        try? await Task.sleep(nanoseconds: late ? 3_000_000_000 : 500_000_000)
+      }
+      guard !Task.isCancelled, let self else { return }
+      self.connecting = nil
+      self.phase = .done(OnboardingCopy.pairDone)
+      self.confirmedExit = 0
+    }
+  }
+
+  /// A new code takes the place of a yes that is still being waited on (the agent still acts on that yes).
+  func stopWaitingForPhone() {
+    connecting?.cancel()
+    connecting = nil
+  }
+
+  /// Another pairing is asked for while only the wait for a phone is left, with no window of ours to bring forward: the press goes on, and
+  /// the setup or phone page that waits is told, so it offers Try again.
+  private func leaveUnseenWait() {
+    guard waitingForPhone, !phoneWindow else { return }
+    stopWaitingForPhone()
+    phase = .failed(OnboardingCopy.pairNotYet)
   }
 
   /// Leaves the child to write the owner's answer and exit by itself; ends it only if it is still there after `grace`.
@@ -436,7 +501,9 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   /// already said yes to is left to finish; one that is being made right now is not made twice.
   func restart(config: DesktopConfig, web: WebController, purpose: PairingPurpose = .thisMac, ownWindow: Bool = false) {
     guard !starting else { return }
-    if isRunning, session?.answered == true { return frontPanel() }
+    leaveUnseenWait()
+    if waitingForPhone || (isRunning && session?.answered == true) { return frontPanel() }
+    stopWaitingForPhone()
     restarting?.cancel()
     restarting = nil
     renewing = false
@@ -489,10 +556,11 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     restarting = nil
     renewing = false
     // After the owner confirmed, nothing ends the child: it has the answer to write. The window just goes away; `exitWatch` ends a stuck one.
-    if session?.answered == true, isRunning {
+    if session?.answered == true, isRunning || waitingForPhone {
       panel?.orderOut(nil)
       return
     }
+    stopWaitingForPhone()
     if var s = session {
       _ = s.decline()
       session = s
@@ -517,6 +585,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     if renewing || restartPending { return cancel() }  // a pending code must not appear after a close
     if isRunning, session?.answered != true { return cancel() }
     if isRunning { panel?.orderOut(nil); return }
+    stopWaitingForPhone()
     panel?.close()
     panel = nil
     phase = .idle
@@ -580,6 +649,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     confirmEnabled = false
     // The child died while the question was open (or before it was asked): nothing can be confirmed any more.
     if var s = session, s.answered == nil { _ = s.decline(); session = s }
+    if purpose == .phone, session?.answered == true, let saidYes { return waitForPhone(saidYes.words, since: saidYes.at, screen: Self.screenText(term)) }
     if case .done = phase { confirmedExit = exitCode ?? -1 }
     switch phase {
     case .done, .failed, .idle, .mismatch, .blocked: return

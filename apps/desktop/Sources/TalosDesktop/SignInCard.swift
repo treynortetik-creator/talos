@@ -18,8 +18,11 @@ final class SignInCardController {
   private let ob = OnboardingModel()
   private var watcher: SignInDoneWatcher?
   fileprivate var startWhenReady = false
+  private var signedInAt: ContinuousClock.Instant?
 
   func show(config: DesktopConfig, startNow: Bool, needed: Bool, onSignedIn: @escaping @MainActor () -> Void) {
+    // The helper can say "signed out" for about 15 seconds after a sign-in that worked: until then only Claude's own answer counts.
+    let needed = needed && !(signedInAt.map { $0.duration(to: .now) < .seconds(20) } ?? false)
     startWhenReady = startWhenReady || startNow
     ob.signInNeeded = needed
     if needed { ClaudeSignInCoordinator.shared.reset() }  // an earlier success is not this sign-in (a running one is left alone)
@@ -43,6 +46,7 @@ final class SignInCardController {
     watcher = SignInDoneWatcher { [weak self] in
       Task { @MainActor in
         self?.startWhenReady = false
+        if ClaudeSignInCoordinator.shared.state == .finished(.signedIn) { self?.signedInAt = .now }
         self?.window?.close()
         onSignedIn()
       }

@@ -1119,7 +1119,7 @@ def way_back(drive, name, facts, missing, stayed):
         "The new Mac has a new key. On Railway, set BRIDGE_PUBKEY to the value after the =, set BRIDGE_PUBKEY_FORCE=1 and press "
         "Deploy. This shuts the old Mac out. (If your Talos server is someone else's, ask them to let your new Mac in.)\n"
         "You see: the deployment finishes without an error.",
-        "Start the agent (SETUP.md, step 4), then run: talos-app doctor\nYou see: no line says FAIL. If Talos asks "
+        "Start the agent (SETUP.md, step 6), then run: talos-app doctor\nYou see: no line says FAIL. If Talos asks "
         "\"Allow Talos to update itself?\", check that it names your copy of the code and press Allow updates.",
         "Run: talos-app devices\nRemove anything you had removed before (talos-app devices revoke <id>). In the Talos menu "
         "bar item choose \"Connect this Mac\", then pair your phone and every browser again. If the iPhone says \"This is not your "

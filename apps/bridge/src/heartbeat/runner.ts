@@ -453,7 +453,7 @@ export class HeartbeatRunner {
     else if (failedSrc.length || anyUnreadable || skipped > 0) outcome = 'partial'
     else if (capped) outcome = 'capped'
     else if (woke) outcome = 'woke'
-    else if (digest) outcome = 'fyi'
+    else if (digest) outcome = shadow && !dry ? 'recorded' : 'fyi'
     else outcome = 'silent'
 
     const sources = outs.map((o) => ({

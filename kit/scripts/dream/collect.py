@@ -369,6 +369,9 @@ def main(argv=None):
         print("talos: note-privacy rule missing (hooks/_talos_noteprivacy.py); private-note filtering failed closed; reinstall the kit", file=sys.stderr)
         return 3
     if os.path.exists(os.path.join(run, "applied.json")) and not a.force:
+        if os.environ.get("CHRONOS_DREAM_PREFLIGHT") == "1":        # this night is done: nothing new to review, and nothing failed
+            print("COLLECTED %s notes=0 shards=0" % date)
+            return 0
         print("dream collect %s: this night was already applied (applied.json exists); revert it or pass --force" % date)
         return 1
 
@@ -508,6 +511,11 @@ def main(argv=None):
     C.jdump({"date": date, "handed": handed, "searches": [{"id": g["id"], "query": g["query"]} for g in gap_searches]},
             os.path.join(run, "gaps.json"))   # the next run skips these ids; digest.py checks the judge's verdict on each search
     C.jdump(coll, os.path.join(run, "collect.json"))
+    if os.environ.get("CHRONOS_DREAM_PREFLIGHT") == "1":
+        for e in errors:
+            print("  note:", e, file=sys.stderr)
+        print("COLLECTED %s notes=%d shards=%d" % (date, len(notes), shards))
+        return 0
     print("dream collect %s: %d notes (%d rolled over), %d shards, %d link candidates, %d lint hits, "
           "%d personal paths and %d confidential or archived notes excluded, %d daily-log lines dropped, %d gap flags, %d weak-search leads, %d notes past their stale_after" %
           (date, len(notes), len(rolled), shards, len(pairs), len(lint), excluded_personal, excluded_private, dropped_lines,

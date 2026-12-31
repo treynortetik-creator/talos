@@ -226,6 +226,7 @@ export function createSocketConnection(c: SocketCtx) {
         for (const [eventId, patch] of c.inboxQueue) c.applyInboxPatch(eventId, patch) // the snapshot predates them
         doneOnReady(c) // Mark done made while the socket was down, before the next line sends it
         c.readsOnReady(frame) // and the read marks made while the socket was down
+        c.tellOpen() // a conversation opened since the hello
         startPing(frame.policy.ping_ms)
         void c.flushOutbox()
         c.flushInbox()

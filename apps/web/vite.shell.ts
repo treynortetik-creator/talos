@@ -21,6 +21,8 @@ export type BuiltFile = {
  * and src/ui/engine.ts (needed to start) would be named `engine` too if the bundler gave it a chunk of its own.
  */
 const HEAVY_MODULES = [
+  /\/src\/features\/threads\/pdfDocument\.ts$/,
+  /(?:^|\/)node_modules\/pdfjs-dist\//,
   /\/src\/features\/look\/engine\.ts$/,
   /\/node_modules\/@xterm\/xterm\//,
   /\/node_modules\/temml\//,
@@ -36,7 +38,7 @@ const DENY_PATHS = [
   // read by the browser when the app is installed, never by the app (talos-icon-512.png is on the launch screen: it stays)
   /^brand\/[^/]+\/talos-icon-maskable-512\.png$/,
   // font subsets for other scripts: the browser fetches one only when such a letter is on screen, and falls back without it
-  /^assets\/[a-z-]+-(?:cyrillic|greek|vietnamese)(?:-ext)?-wght-normal-[^/]+\.woff2$/,
+  /^assets\/[a-z-]+-(?:latin-ext|(?:cyrillic|greek|vietnamese)(?:-ext)?)-wght-normal-[^/]+\.woff2$/,
 ]
 
 /**

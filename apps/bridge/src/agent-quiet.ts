@@ -76,7 +76,7 @@ function ownerWordsInThread(store: HistoryStore, thread: string, now: number): n
 /** How recently the owner must have spoken (in any thread) for a per-thread outside-text refusal to become a warning: "asked just now", not "asked at some point". */
 export const OWNER_RECENT_MS = 5 * 60_000
 
-/** The CLI verdict: `refusal` stops the command; `warning` is printed and the command goes on (the owner spoke a moment ago). */
+/** A refusal stops the command. A warning is printed and the command goes on. */
 export type OutsideVerdict = {
   refusal?: string
   warning?: string /** With a warning: the thread whose outside text was let through. */
@@ -119,7 +119,7 @@ export function outsideRefusalForCli(
 }
 
 /**
- * `outsideRefusalForCli`, except that one refusal may become a warning: outside text in a session's thread that is OLDER than his
+ * For commands other than peer link, one refusal may become a warning: outside text in a session's thread that is OLDER than his
  * latest words (anywhere), when he spoke within OWNER_RECENT_MS. Main's rule passing is what proves that: it refuses outside text at
  * or after his latest words, a hand-off or the taint after them, and those are never downgraded. The recency is the bridge's own
  * record of his latest message (the one `outsideRefusal` trusts), never the text or the env.
@@ -128,7 +128,13 @@ export function outsideVerdictForCli(
   store: HistoryStore,
   now: number,
   sessions: ReadonlyArray<string> | 'all',
+  command: string,
 ): OutsideVerdict {
+  // Only asking for a one-use code is advisory. Accepting one and issuing manual credentials keep their checks.
+  if (command === 'peer link')
+    return outsideRefusalForCli(store, now, sessions)
+      ? { warning: 'Your agent asked for a link code after getting a message from outside this chat.' }
+      : {}
   const main = outsideRefusal(store, now)
   if (main) return { refusal: main }
   const found = threadRefusal(store, now, sessions)

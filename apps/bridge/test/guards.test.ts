@@ -109,6 +109,7 @@ describe('SDK secrets and runtime files', () => {
     'sdk-workers.json',
     'threads/trip.trace.jsonl',
     'sdk-host-requests/.main-permission',
+    'sdk-host-requests/.thread-permission',
     'desktop-settings-handoff.json',
     'supervisor-control',
     'supervisor.json',

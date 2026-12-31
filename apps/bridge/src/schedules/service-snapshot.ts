@@ -4,6 +4,7 @@
 import {
   dateOfRunKey,
   type HealthIssueT,
+  isUsageLimitRun,
   isWakeJobId,
   leadThreadFor,
   runsInSession,
@@ -25,14 +26,7 @@ import { withoutJobNames } from './health-issues.ts'
 import { syncBackgroundMemory } from './job-memory-background.ts'
 import { withoutSleptHung } from './run-sleep.ts'
 import type { ScheduleService } from './service.ts'
-import {
-  FAILURE_STATUSES,
-  FAILURE_WORDS,
-  failKeys,
-  isUsageLimitRun,
-  NOTICE_MAX_AGE_MS,
-  quietMissKey,
-} from './service-shared.ts'
+import { FAILURE_STATUSES, FAILURE_WORDS, failKeys, NOTICE_MAX_AGE_MS, quietMissKey } from './service-shared.ts'
 import { withMainMark } from './sidecar.ts'
 
 /** Never throws: a hung or unreadable scheduler is a snapshot with a health issue, from the last good one when we have it. */
@@ -169,6 +163,8 @@ export async function syncJobMemory(this: ScheduleService, snap: ScheduleSnapsho
   }
 }
 
+const STUCK_REPEAT_MS = 24 * 3600_000
+
 export function sendStatus(this: ScheduleService, snap: ScheduleSnapshotT) {
   this.statusHealth = snap.health
   const sig = new Map(snap.schedules.map((s) => [s.id, `${s.etag}|${s.state_rev}`]))
@@ -179,16 +175,25 @@ export function sendStatus(this: ScheduleService, snap: ScheduleSnapshotT) {
     snap.health.issues.map((i) => [i.code, i.schedule_id]),
   ])
   const stuck = snap.health.state === 'stuck'
-  if (stuck && !this.wasStuck) {
+  // A bad first read needs a second look. Remember the outage through restarts, until a good read. One that comes and goes is told
+  // once a day at most: a new outage inside that day waits for its end, so one that lasts is still told.
+  const toldAt = this.sidecar.all.notified['scheduler-stuck-last'] ?? Number.NEGATIVE_INFINITY
+  if (!stuck) {
+    this.wasStuck = false
+    this.sidecar.clearNotified('scheduler-stuck')
+  } else if (
+    this.statusSig !== null &&
+    !this.wasStuck &&
+    !this.sidecar.wasNotified('scheduler-stuck') &&
+    this.now() - toldAt >= STUCK_REPEAT_MS
+  ) {
     const code = snap.health.issues.find((i) => i.severity === 'error')?.code ?? 'stuck'
-    this.pendingAlerts.push({ kind: 'scheduler_stuck', key: `stuck:${code}`.slice(0, 80) })
+    this.pendingAlerts.unshift({ kind: 'scheduler_stuck', key: `stuck:${code}:${this.now()}` })
   }
-  this.wasStuck = stuck
   if (this.statusSig === null) {
     // the first look is a baseline: the app asks for the list itself when it opens the tab
     this.statusSig = sig
     this.healthSig = healthSig
-    this.pendingAlerts = this.pendingAlerts.filter((a) => a.kind === 'job_failed')
     if (!this.pendingAlerts.length) return
   }
   const changed: Array<{ id: string; etag: string; state_rev: string }> = []
@@ -200,7 +205,7 @@ export function sendStatus(this: ScheduleService, snap: ScheduleSnapshotT) {
   if (!changed.length && !removed.length && !alert && healthSig === this.healthSig) return
   this.statusSig = sig
   this.healthSig = healthSig
-  this.ctx.transport.sendEphemeral(
+  const sent = this.ctx.transport.sendEphemeral(
     scheduleStatusFrame(this.now(), {
       health: withoutJobNames(snap.health),
       changed: changed.slice(0, 200),
@@ -208,6 +213,10 @@ export function sendStatus(this: ScheduleService, snap: ScheduleSnapshotT) {
       alert,
     }),
   )
+  if (sent && alert?.kind === 'scheduler_stuck') {
+    this.wasStuck = true
+    this.markAll(['scheduler-stuck', 'scheduler-stuck-last'])
+  }
   if (this.pendingAlerts.length) void this.enqueue(async () => sendQueuedAlert.call(this))
 }
 
@@ -231,6 +240,38 @@ function sendQueuedAlert(this: ScheduleService) {
 export async function noticesFor(this: ScheduleService, snap: ScheduleSnapshotT) {
   const cutoff = noticeCutoff(this)
   const old: OldMiss[] = []
+  for (const { id, run_id, outcome } of this.chronos()?.unsent ?? []) {
+    const key = `unsent|${run_id}`
+    if (this.toldResults.has(key) || this.sidecar.wasNotified(key)) continue
+    const job = snap.schedules.find((s) => s.id === id)
+    if (!job || !this.gate()) continue
+    const name = `Scheduled job "${safeLine(job.name)}"`
+    let text = `${name} finished.`
+    if (outcome !== 'ok') {
+      text = `${name} didn't run because you reached your usage limit.`
+      // A newer run may already have done the work. Never suggest running it again in that case.
+      if (job.last_run?.run_id !== run_id) text += ' Open Schedules.'
+      else if (outcome === 'retry') text += ' It will run again by itself after the reset.'
+      else if (outcome === 'event') text += ' An event run is not repeated.'
+      else text += " It won't try again. Press Run now after the reset."
+    }
+    const told = () => {
+      this.toldResults.add(key)
+      if (!this.sidecar.wasNotified(key)) this.markAll([key])
+    }
+    try {
+      // marked once the notice is on file to go out: stopped between the two, it goes out again as the same message, never not at all
+      await postSystemNotice(this.ctx, text, {
+        thread: this.threadOfJob(id),
+        id: `m_${run_id.slice(2)}`,
+        throwIfUnsent: true,
+        onQueued: told,
+      })
+      told()
+    } catch {
+      // not on file, so not marked: told at the next look
+    }
+  }
   for (const s of snap.schedules) {
     const r = s.last_run
     // `ds` is a run key (a date, or a slot like 2026-10-05T0945): its DATE is what ages out, never the whole string
@@ -246,18 +287,21 @@ export async function noticesFor(this: ScheduleService, snap: ScheduleSnapshotT)
       // One notice per job per DAY: with several fire times, each slot a closed session misses would otherwise say it again.
       const ds = dateOfRunKey(slot)
       const keys = failKeys(s.id, undefined, ds, 'missed')
+      // The one-time job stays missed indefinitely, past the usual eight days of notice history. By its run key: `when.at` changes with the Mac's zone.
+      const at = s.when?.type === 'once' ? s.when.at : undefined
+      const once = at ? [`once-miss|${s.id}|${slot}`] : []
+      keys.push(...once)
       // a slot the plan's usage limit stopped (its own slot, not its day) is not one nobody was there for: an older Chronos still calls it missed once its window closes
       const limitedDay = !!r && isUsageLimitRun(r) && r.ds === slot
-      if (
-        !limitedDay &&
-        !keys.some((k) => this.sidecar.wasNotified(k)) &&
-        !this.sidecar.wasNotified(quietMissKey(s.id, slot))
-      ) {
+      if (limitedDay || keys.some((k) => this.sidecar.wasNotified(k))) {
+        // told under the day's key alone (before this Talos), or by the usage limit: kept past the eight days, so it is not told again
+        if (once[0] && !this.sidecar.wasNotified(once[0])) this.markAll(once)
+      } else if (!this.sidecar.wasNotified(quietMissKey(s.id, slot))) {
         // A quiet miss is marked as told, so it is not announced later, when the job is switched on or the session wakes. The
         // mark is of its slot alone: the day's key is for told misses, so a later slot the same day still gets its notice.
-        if (this.quietMiss(s, snap.health, slot)) this.markAll([quietMissKey(s.id, slot)])
+        if (this.quietMiss(s, snap.health, slot)) this.markAll([quietMissKey(s.id, slot), ...once])
         else if (ds >= cutoff) await this.reportFailure(s, 'missed', ds, keys, slot)
-        else old.push({ name: s.name, ds, keys })
+        else old.push({ name: s.name, ds: at ? dateOfRunKey(at) : ds, keys })
       }
     }
     if (s.today === 'held' && this.managed(snap)) await this.noticeHeld(s)
@@ -272,7 +316,7 @@ type OldMiss = { name: string; ds: string; keys: string[] }
 const OLD_MISSES_NAMED = 5
 
 /**
- * Misses first seen days later (the Mac was off): one line for all of them in the main chat, with no alert and no repair. They
+ * Misses first seen days later (the Mac was off): one line for all of them in the main chat, with no separate alert or repair. They
  * have the keys of a miss told at once, so none is told twice; asked again here, since another refresh may have told them meanwhile.
  */
 async function tellOldMisses(svc: ScheduleService, old: OldMiss[]) {
@@ -292,7 +336,7 @@ export function oldMissesText(old: ReadonlyArray<Pick<OldMiss, 'name' | 'ds'>>):
   const list = more
     ? `${named.join(', ')} and ${more} more`
     : `${named.slice(0, -1).join(', ')} and ${named.at(-1) as string}`
-  return `${old.length} scheduled jobs were missed in the last week: ${list}. Open Schedules.`
+  return `Scheduled jobs ${list} were missed. Open Schedules.`
 }
 
 /** The run key of the slot Chronos shows for a job (today's date when it showed none). */
@@ -301,8 +345,7 @@ export function missedSlot(this: ScheduleService, jobId: string): string {
 }
 
 /**
- * The run key of the job's last scheduled day before today when nothing ran it (Chronos says so), or undefined. Asked only when
- * `today` is not a miss itself. Never a wake_me timer: one the scheduler missed is sent late (wake-me/service.ts). Never a check-in
+ * The latest missed slot, including earlier today. Never a wake_me timer: one the scheduler missed is sent late (wake-me/service.ts). Never a check-in
  * either: a Mac closed in the evening misses the day's last check every time, and the next check covers it.
  */
 export function earlierMiss(this: ScheduleService, jobId: string): string | undefined {
@@ -315,7 +358,7 @@ export function earlierMiss(this: ScheduleService, jobId: string): string | unde
  * is already the next run.
  */
 const missOfJob = (svc: ScheduleService, s: ScheduleT): string | undefined =>
-  s.today === 'missed' ? svc.missedSlot(s.id) : svc.earlierMiss(s.id)
+  isWakeJobId(s.id) ? undefined : (svc.earlierMiss(s.id) ?? (s.today === 'missed' ? svc.missedSlot(s.id) : undefined))
 
 /**
  * Is the thread's own session at rest? Only a running supervisor's word counts: a dead one leaves `parked` in workers.json for
@@ -528,9 +571,10 @@ export function missedWhy(
   if (!last) {
     // These are already local clock readings. Match a multi-time slot only against the job's own times.
     let time = when && 'time' in when ? when.time : undefined
-    if (when?.type === 'once') time = when.at.slice(11)
     if (when?.type === 'times') time = when.times.find((t) => slot === `${day}T${t.replace(':', '')}`)
-    const due = day && time ? `It was set for ${shortWhen(`${day}T${time}Z`, 'UTC')}. ` : ''
+    // a one-time job's day can be another one here than in its run key
+    const at = when?.type === 'once' ? when.at : day && time ? `${day}T${time}` : undefined
+    const due = at ? `It was set for ${shortWhen(`${at}Z`, 'UTC')}. ` : ''
     return due + say({ mac: 'Your Mac may have been asleep.', linux: 'Your computer may have been asleep.' })
   }
   if (last.released)

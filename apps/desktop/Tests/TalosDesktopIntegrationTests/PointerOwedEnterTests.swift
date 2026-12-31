@@ -97,9 +97,7 @@ struct PointerOwedEnterTests {
     #expect(r.screen().components(separatedBy: "Talos:").count - 1 == 0, "the line is still in the box: \(r.screen())")
   }
 
-  /// A flagged Enter's hold outlives the app: `enter_uncertain` is in workers.json, and the copy that comes back holds the pointer too
-  /// (Needs you, never an Enter), and drops it at its deadline.
-  @Test func aFlaggedEnterIsStillHeldAfterARelaunch() throws {
+  @Test func anEnterThatLeftOurLineInTheBoxIsHeldQuietlyEvenAfterARelaunch() throws {
     let r = try WorkerRig(scenario: scenario)
     defer { r.teardown() }
     r.echoBox()
@@ -109,12 +107,12 @@ struct PointerOwedEnterTests {
     try r.fault("Enter", "swallow")
     m.startTicking()
     try r.wake("trip")
-    #expect(r.wait(20) { m.needsYou()["trip"] == WorkerNotice.enterUncertainKind }, "\(m.needsYou()) \(r.why("trip"))")
-    #expect(r.wait(10) { r.fileOnDisk?.threads["trip"]?.enter_uncertain == true }, "not in workers.json")
+    #expect(r.wait(20) { r.fileOnDisk?.threads["trip"]?.enter_line_pending == true }, "\(r.why("trip"))")
+    #expect(r.fileOnDisk?.threads["trip"]?.enter_uncertain == true && m.needsYou()["trip"] == nil)
     r.appGone()
     let back = r.comeBack(clock: c, tmux: shim)
-    #expect(r.wait(10) { back.needsYou()["trip"] == WorkerNotice.enterUncertainKind }, "\(back.needsYou())")
     r.ticksPass(5)
+    #expect(back.needsYou()["trip"] == nil && back.snapshot().threads["trip"]?.enter_line_pending == true)
     #expect(r.swallowed("Enter") == 1, "entered again after the relaunch: \(r.swallowed("Enter"))")
     c.jump(PointerTyper.claimDeadlineCold + 30)
     #expect(r.wait(10) { r.owed().until == nil }, "not dropped at the deadline: \(r.owed())")

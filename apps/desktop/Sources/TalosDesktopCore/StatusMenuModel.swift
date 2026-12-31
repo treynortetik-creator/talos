@@ -87,7 +87,8 @@ public enum StatusMenuModel {
     case .notAnswering: return Status("Your agent isn't answering", .seeAgent)
     case .up, .starting: break
     }
-    if f.signedOut { return Status("Your agent is signed out of Claude", .signIn) }
+    // A network block and an expired sign-in can look the same to the helper.
+    if f.signedOut { return Status("Your agent can’t access Claude", .signIn) }
     if f.notConnected { return Status("This Mac isn't connected", .connectMac) }
     if f.serverUnreachable { return Status("Talos can't reach its server", f.serverReasonKnown ? .seeAgent : .tryAgain) }
     // before the phone: this Mac's own connection is down then too, but the other copy may have the phone

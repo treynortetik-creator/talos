@@ -112,6 +112,7 @@ def main(argv):
             return 1
     elif cmd == "prune":
         C.prune_markers(cfg)
+        RL.settle_dead_runs(cfg)
     elif cmd == "run" and args:
         try:
             C.start_run(cfg, args[0], again="--again" in args)

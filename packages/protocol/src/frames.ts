@@ -103,7 +103,7 @@ import { Problem } from './problems.ts'
 import { NativeActWire } from './push-rich.ts'
 import { QuietLinesFrame } from './quiet-lines.ts'
 import { ReadinessRequestFrame, ReadinessResponseFrame } from './readiness.ts'
-import { ReplyPartialFrame } from './reply-partial.ts'
+import { OpenThreads, ReplyOpenFrame, ReplyPartialFrame } from './reply-partial.ts'
 import { RunBlockRef } from './run.ts'
 import {
   RunId,
@@ -223,6 +223,7 @@ export const HelloAppFrame = frame('hello', {
   /** The relay's run `last_seq` was counted in. */
   seq_run: SeqRun,
   visible: z.boolean(),
+  open: OpenThreads,
   client: z.object({
     version: z.string().max(40),
     standalone: z.boolean(),
@@ -295,7 +296,11 @@ export const ReadyFrame = frame('ready', {
   session_agents: CappedAgentsSnapshot.optional().catch(undefined),
 })
 
-export const PingFrame = frame('ping', { nonce: z.string().max(64) })
+export const PingFrame = frame('ping', {
+  nonce: z.string().max(64),
+  /** Relay to Mac only, when the count used for the thread limit changes between handshakes. */
+  legacy_threads: z.boolean().optional().catch(undefined),
+})
 export const PongFrame = frame('pong', {
   nonce: z.string().max(64),
   /** relay -> bridge: the relay's highest event number now, so the Mac also counts rows that are never sent to it. */
@@ -616,7 +621,7 @@ export const MediaFetchFrame = frame('media.fetch', {
 /** What the Mac answers to an unsigned `media.fetch`, so an old app can say why. */
 export const MEDIA_FETCH_UPDATE_APP_MESSAGE = 'Update the Talos app to load older files.'
 export const MediaReadyFrame = frame('media.ready', { media_id: MediaId })
-export const VisibilityFrame = frame('visibility', { state: z.enum(['visible', 'hidden']) })
+export const VisibilityFrame = frame('visibility', { state: z.enum(['visible', 'hidden']), open: OpenThreads })
 
 // ---- devices ----------------------------------------------------------------------------------------------------
 
@@ -1367,6 +1372,7 @@ export const frameSchemas = {
   'plugin.add.result': PluginAddResultFrame,
   'quiet.lines': QuietLinesFrame,
   'reply.partial': ReplyPartialFrame,
+  'reply.open': ReplyOpenFrame,
   'secret.give': SecretGiveFrame,
   'secret.result': SecretResultFrame,
   'secret.keys': SecretKeysFrame,

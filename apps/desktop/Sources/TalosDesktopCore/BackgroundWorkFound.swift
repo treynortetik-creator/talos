@@ -25,6 +25,18 @@ extension BackgroundWork {
     return Found(count: tasks.count, first: command(argv: argv(top.pid) ?? top.argv, name: top.name))
   }
 
+  /// The terminal's last end-of-turn list (hub/turn-end.ts). Helpers run inside the session,
+  /// so a process list cannot see them. Ignore a previous launch or a missing end after six hours.
+  public static func helpers(folder: String, started: String?, now: Double) -> Int {
+    guard case .data(let bytes) = SmallFile.read(path: folder + "/background-agents.json", maxBytes: 256),
+      let report = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any],
+      let count = JSONValue.int(report["count"]), (1...1000).contains(count),
+      let at = (report["at"] as? String).flatMap(ISOTime.parse), let start = started.flatMap(ISOTime.parse),
+      at >= start, at <= now, now - at < 6 * 3600
+    else { return 0 }
+    return count
+  }
+
   /// The command a task runs, as one line of at most `limit` characters. The Bash tool's shell runs `<shell> -c <script>` where the
   /// script sources a snapshot of the owner's shell and then runs the command through `eval '<command>'`: the command is what is
   /// shown. Any other shell's `-c` script is shown whole; anything else, its argv. Control characters become spaces.

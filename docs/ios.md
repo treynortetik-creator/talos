@@ -1,7 +1,7 @@
 # iPhone app: build, install, TestFlight
 
 **You do not need this to use Talos on an iPhone.** The default phone path is the web app added to the Home Screen (SETUP.md,
-step 7): it gets messages, notifications and passkeys, and updates itself. Build the native app only if you want what the web
+step 7): it gets messages and notifications, signs in with a passkey, and updates itself. Build the native app only if you want what the web
 app cannot do, such as the share sheet extension or native push. Everything below uses your own Apple ID, team and bundle id;
 nothing in this repository is signed for anyone else, and there is no shared build to download.
 
@@ -10,7 +10,7 @@ Pick one:
 | You have                         | Path                                                                            | What you get                                                                                                |
 | -------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | A free Apple ID                  | [Personal Team build](#build-and-install-on-your-own-iphone-free-personal-team) | The app on your own phone. It stops launching after 7 days: rebuild and install again. No push entitlement. |
-| The paid Apple Developer Program | [TestFlight](#testflight)                                                       | A build that stays installed, plus native push and passkeys in the app.                                     |
+| The paid Apple Developer Program | [TestFlight](#testflight)                                                       | A build that stays installed, plus native push. Both builds sign in with a setup code from your Mac.        |
 
 The iPhone app is a Capacitor shell around the Talos web app (`apps/mobile`). It connects to the Talos server you choose by scanning a code on your Mac. Only development builds can use a preset address before pairing. It ships no web assets of its own, except a "can't connect" page.
 
@@ -61,7 +61,7 @@ export ASC_ISSUER_ID=00000000-0000-0000-0000-000000000000
 export DEVELOPMENT_TEAM=YYYYYYYYYY
 export TALOS_BUNDLE_ID=com.you.talos
 export TALOS_RELAY_URL=https://your-relay
-export TALOS_APP_ENTITLEMENTS=App/AppPush.entitlements   # omit only with --allow-no-push to build without push notifications and passkeys
+export TALOS_APP_ENTITLEMENTS=App/AppPush.entitlements   # omit only with --allow-no-push to build without push notifications
 export TALOS_RELAY_HOST=your-relay                       # optional; taken from TALOS_RELAY_URL, and if you set it, it must match (the bare host, equal to the relay's RP_ID)
 scripts/testflight.sh --dry-run   # checks the environment and prints the commit and build number
 scripts/testflight.sh             # archive, export, upload

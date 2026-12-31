@@ -147,6 +147,10 @@ def day_status(job, d, today_dt):
             return "not-due"
         st = C.day_state(CFG, job, d, today_dt)
         return {"waiting": "pending", "not_due": "not-due"}.get(st, st)
+    if job.get("once") and job.get("once_zone"):
+        # its run key can be another date than the day its moment falls on here: only that day has a dot
+        st = C.day_state(CFG, job, d, today_dt) if d <= today and C.is_due_day(job, d) else "not_due"
+        return {"waiting": "pending", "not_due": "not-due"}.get(st, st)
     if os.path.exists(C.ran_path(CFG, jid, ds)):
         return "ran"
     if not C.clock_on(job) and C.event_ran(CFG, jid, ds):
@@ -259,11 +263,20 @@ def describe_job_safe(job):
                 "schedule_text": "Schedule unreadable", "error": str(e), "enabled": False, "running": False}
 
 
+def once_shown(job):
+    """The one-shot's time on this Mac's clock now (a job with `once_zone` keeps its moment)."""
+    try:
+        return C.when_obj(job)["at"] if job.get("once") and job.get("once_zone") else job.get("once")
+    except ValueError:
+        return job.get("once")
+
+
 def describe_job(job, detail=False):
     n = C.now()
     jid = job["id"]
     out = {k: job.get(k) for k in ("id", "name", "description", "time", "days", "catchup_min",
                                    "enabled", "in_session", "once", "created", "updated")}
+    out["once"] = once_shown(job)
     if C.is_times(job):
         out["times"] = job.get("times")
         if isinstance(job.get("times"), list) and job["times"]:
@@ -362,7 +375,7 @@ def snapshot_text(jid, text, label):
 
 HIST_RE = re.compile(r"^(\d{8}-\d{6})(?:-prompt(?:-\d+)?|-\d+-prompt)\.md\Z")
 JSNAP_RE = re.compile(r"^(\d{8}-\d{6})(-\d+)?\.json\Z")
-SCHEDULE_FIELDS = ("name", "description", "time", "times", "days", "once", "catchup_min", "enabled", "in_session", "notify")
+SCHEDULE_FIELDS = ("name", "description", "time", "times", "days", "once", "once_zone", "catchup_min", "enabled", "in_session", "notify")
 
 
 def ts_pretty(s):
@@ -489,6 +502,8 @@ def update_schedule(jid, body):
         was_clean = not C.changed_outside(CFG, job)
         if C.clock_on(job):
             merged = {k: body.get(k, job.get(k)) for k in ("time", "days", "once", "catchup_min")}
+            if merged["once"] and merged["once"] == once_shown(job) and "once_zone" not in body:
+                merged["once"] = job["once"]               # the form sent back the time it was shown: not an edit
             revert = "times" in body and body["times"] is None and C.is_times(job)
             if revert:
                 # an explicit `times: null` turns the job back into a plain single-time job (the form's `time`, else the first of the list)
@@ -510,6 +525,11 @@ def update_schedule(jid, body):
         new.update(clean)
         if clean and "times" not in clean:
             new.pop("times", None)                         # saved as a plain single time
+        if "once_zone" in body or ("once" in body and body["once"] != once_shown(job)):
+            new.pop("once_zone", None)                     # a new time typed here is on this Mac's clock
+            if new.get("once") and body.get("once_zone"):
+                new["once_zone"] = body["once_zone"]       # a restored snapshot names its own
+        C.note_rescheduled(new, job)
         for k in ("name", "description"):
             if k in body:
                 v = str(body[k]).strip().replace("\n", " ")
@@ -540,7 +560,7 @@ def update_schedule(jid, body):
         if not changed:
             return {"changed": False, "job": describe_job(job)}
         new["updated"] = C.iso(C.now())
-        old_once = job.get("once")
+        old_once = C.once_id(job)
         job.clear()
         job.update(new)
         with C.moving_once(CFG, jid, old_once, job):      # a one-shot moved within its date runs at its new time
@@ -562,6 +582,7 @@ def restore_schedule(jid, fname):
         raise ApiError(404, "that snapshot has no entry for this job")
     body = {k: ent.get(k) for k in SCHEDULE_FIELDS if k in ent}
     body["times"] = ent.get("times")            # a snapshot from before `times` restores to a plain job (null reverts), one with times restores the list
+    body["once_zone"] = ent.get("once_zone")    # the time of a one-shot goes back with the zone it was meant in, or with none
     return update_schedule(jid, body)
 
 

@@ -201,9 +201,10 @@ Rules as built:
   **Background work holds the park** (`WorkerBackground.swift`): when the
   park is due, the process table is read, and any live process under claude other than its MCP servers and its own helpers
   (caffeinate) keeps the session up. A table that can't be read holds the park too. A sub-agent runs
-  inside claude and can't be seen by itself, only while a command it started runs.
-- **Cap**: a start at `max_live` parks the longest-idle non-busy worker with no background work. A session with background work is never
-  stopped for it: when every quiet one has some, the new session starts over the limit and its thread gets one line. With all busy the wake is held up to 2 min and
+  inside claude, so the session's Stop hook reports how many still work (`workers/<id>/background-agents.json`, believed for 6 h).
+- **Cap**: a start at `max_live` parks the longest-idle non-busy worker with no background work; one used in the last ten minutes
+  stays open too while the memory allows more (six with 32 GB; a `max_live` under 3 is kept strictly). A session with background work is never
+  stopped for it: when every quiet one has some, the new session starts over the limit and its thread gets one line. With all busy the thread says it waits, and the wake is held up to 2 min and
   then dropped (the hub's deadline then offers the message). The SDK runner has the same rule for its own sessions (`cap-room.ts`).
 - **Every park is logged**, once, when it is decided: `worker_parked thread=<id> why=<idle|cap|crash|update|governor|control|
   switched_off|stop_limit|owner|restart|...> idle_s=<awake seconds since the last activity> bg=<n|unknown>`. A park that cut

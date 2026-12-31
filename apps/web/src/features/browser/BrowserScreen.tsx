@@ -114,19 +114,28 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
   useEffect(() => {
     if (superseded || view.phase === 'idle') retry.current = false
     else if (resumeOnReturn && (!online || helper !== openedOn.current)) retry.current = true
-    if (connection !== 'online' || unavailable) return
-    if (!autoOpened.current && view.phase === 'idle') {
-      autoOpened.current = true
-      return open()
+    const visibility = () => {
+      if (document.visibilityState !== 'visible') {
+        // Close only our view. The Mac stops this screencast and keeps the browser and its tabs. An install sends no
+        // pictures, and a new view could not join it: it goes on until its first picture.
+        if (session.id && view.phase !== 'installing') {
+          autoOpened.current = false
+          session.close()
+          // Release the pixels and keep the old page out of sight while the fresh view opens.
+          if (canvasRef.current) canvasRef.current.width = 0
+        }
+        return
+      }
+      if (connection !== 'online' || unavailable || superseded) return
+      if (!autoOpened.current && view.phase === 'idle') {
+        autoOpened.current = true
+        open()
+      } else if (view.phase === 'ended' && retry.current) open()
     }
-    if (view.phase !== 'ended' || !retry.current) return
-    const resume = () => {
-      if (document.visibilityState === 'visible' && mayAsk.current && retry.current) open()
-    }
-    resume()
-    document.addEventListener('visibilitychange', resume)
-    return () => document.removeEventListener('visibilitychange', resume)
-  }, [view.phase, resumeOnReturn, online, helper, superseded, open, connection, unavailable])
+    visibility()
+    document.addEventListener('visibilitychange', visibility)
+    return () => document.removeEventListener('visibilitychange', visibility)
+  }, [view.phase, resumeOnReturn, online, helper, superseded, open, connection, unavailable, session])
 
   const live = view.phase === 'watching' || view.phase === 'opening'
   // a view that opens by itself later does not bring the phone's keyboard up with it

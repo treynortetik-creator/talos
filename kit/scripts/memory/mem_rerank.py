@@ -95,7 +95,7 @@ def _score_pairs(query, docs):
 
 
 def _best_docs(query, paths):
-    """One 'heading\\ntext'[:1800] doc per path: that file's best chunk by cosine. READ-ONLY."""
+    """One 'heading\\ntext'[:1800] doc per path: that file's best chunk by cosine, of those the note still holds. READ-ONLY."""
     import apsw
     import numpy as np
     import sqlite_vec
@@ -111,7 +111,12 @@ def _best_docs(query, paths):
     try:
         for p in paths:
             rel = os.path.relpath(p, M.ROOT)
-            rows = list(db.execute("SELECT id, heading, text FROM chunks WHERE path=?", (rel,)))
+            try:
+                with open(p, encoding="utf-8", errors="replace") as fh:
+                    now = fh.read()
+            except OSError:
+                now = ""
+            rows = [r for r in db.execute("SELECT id, heading, text FROM chunks WHERE path=?", (rel,)) if M.corpus.chunk_is_current(now, r[1], r[2])]
             best = None
             if rows:
                 ids = [r[0] for r in rows]
@@ -123,12 +128,8 @@ def _best_docs(query, paths):
             if best:
                 _, heading, text = best
                 docs.append(((heading + "\n" + text) if heading else text)[:DOC_CHARS])
-            else:                          # unindexed or brand-new file: use its head
-                try:
-                    with open(p, encoding="utf-8", errors="replace") as fh:
-                        docs.append(fh.read(DOC_CHARS))
-                except Exception:
-                    docs.append("")
+            else:                          # unindexed, brand-new or rewritten file: use its head
+                docs.append(now[:DOC_CHARS])
     finally:
         db.close()
     return docs

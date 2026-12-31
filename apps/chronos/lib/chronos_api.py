@@ -73,6 +73,9 @@ def _last_run(cfg, jid, rows=None):
     mine = [r for r in all_rows if r.get("ds") == ds]
     if mine:
         out = RL.schedule_run(cfg, mine[-1])
+    elif status == "launch_stalled" and os.path.isfile(C.limited_day_path(cfg, jid, ds)):
+        # The hold marker can become visible just before the run row.
+        out["summary"] = RL.LIMIT_PREFIX
     return out
 
 
@@ -149,7 +152,7 @@ def describe(cfg, job, at, beat_age, rows=None):
     etag, chash = C.record_etag(job, pb, gb), C.record_content_hash(job, pb, gb)
     rec = W.backfill_tools(cfg, job)
     beat_bucket = "stale" if beat_age is None or beat_age > 180 else "fresh"
-    run_ds = slot_ds or C.day_str(d)
+    run_ds = slot_ds or (C.date_key(job, at) if job.get("once") and job.get("once_zone") else C.day_str(d))
     own = RL.read_owner(cfg, jid, run_ds) if state == "running" else None
     last = _last_run(cfg, jid, rows)
     state_rev = C.sha256_ref(C.canon([run_ds, state, (own or {}).get("run_id") or "", (last or {}).get("run_id") or "", paused, held, beat_bucket]))
@@ -179,6 +182,42 @@ def _under(path, rels):
     return any(os.path.realpath(path).startswith(os.path.join(home, r)) for r in rels)
 
 
+def _unsent(cfg, rows):
+    """All recent handoffs, even if a later run has replaced last_run. No log or report text."""
+    try:
+        names = os.listdir(cfg["state_dir"])
+    except OSError:
+        return []
+    pending = set()
+    for name in names:
+        if name.startswith("unsent-") and RL.RUN_ID_RE.fullmatch(name[7:]):
+            try:
+                if C.recent_notice(os.path.join(cfg["state_dir"], name)):
+                    pending.add(name[7:])
+            except OSError:
+                pass
+    if not pending:
+        return []
+    notices, limits = [], set()
+    for r in rows:
+        if r.get("runner") != "headless" or not isinstance(r.get("run_id"), str) or r["run_id"] not in pending:
+            continue
+        if not isinstance(r.get("job"), str) or not C.ID_RE.match(r["job"]):
+            continue
+        if r.get("reason") == "usage_limited":
+            outcome = r.get("retry") if str(r.get("retry")) in RL.LIMIT_SUMMARY else "manual"
+            told = (r["job"], r.get("ds"), outcome)
+            if outcome == "retry" and told in limits:
+                continue             # each try inside one window that meets the limit again says the same: once is enough
+            limits.add(told)
+        elif r.get("status") == "ok":
+            outcome = "ok"
+        else:
+            continue
+        notices.append({"id": r["job"], "run_id": r["run_id"], "outcome": outcome})
+    return notices
+
+
 def snapshot(cfg):
     at = C.now()
     try:
@@ -188,6 +227,7 @@ def snapshot(cfg):
     beat = C.session_beat_age_s(cfg, at)
     rows = RL.run_rows(cfg)
     out, misses = [], []
+    unsent = _unsent(cfg, rows)
     for j in jobs:
         if isinstance(j, dict) and C.ID_RE.match(str(j.get("id", ""))):
             try:
@@ -206,6 +246,7 @@ def snapshot(cfg):
         "registry_synced_folder": _under(cfg["jobs_file"], SYNC_FOLDERS) or _under(cfg["state_dir"], SYNC_FOLDERS),
         # beside the rows, not in them: a reader from before this key ignores it here and would refuse the row
         "misses": misses,
+        **({"unsent": unsent} if unsent else {}),
         "schedules": out,
     }
 
@@ -503,9 +544,12 @@ def _verb_finish(cfg, args, stdin):
     return RL.finish_run(cfg, _id_arg(args, stdin), _read_stdin(stdin))
 
 
+def _instance_arg(args):
+    return args[args.index("--bridge-instance") + 1] if "--bridge-instance" in args and args.index("--bridge-instance") + 1 < len(args) else None
+
+
 def _verb_orphans(cfg, args, stdin):
-    inst = args[args.index("--bridge-instance") + 1] if "--bridge-instance" in args and args.index("--bridge-instance") + 1 < len(args) else None
-    return RL.orphans(cfg, inst)
+    return RL.orphans(cfg, _instance_arg(args))
 
 
 def _verb_session_prompt(cfg, args, stdin):
@@ -514,7 +558,8 @@ def _verb_session_prompt(cfg, args, stdin):
 
 def _verb_start(cfg, args, stdin):
     req = _read_stdin(stdin)
-    return RL.start_headless(cfg, _id_arg(args, stdin), again=isinstance(req, dict) and req.get("again") is True)
+    req = req if isinstance(req, dict) else {}
+    return RL.start_headless(cfg, _id_arg(args, stdin), again=req.get("again") is True, ds=req.get("ds"))
 
 
 def _verb_health(cfg, args, stdin):
@@ -587,10 +632,10 @@ def dispatch(argv, cfg, stdin, stderr):
         return {"ok": True, "set": W.set_config(cfg, _parse_config_args(args, req))}
     if verb == "due":
         if args[:2] != ["--for", "session"]:
-            raise W.WriteError("bad_request", "usage: chronos api due --for session")
+            raise W.WriteError("bad_request", "usage: chronos api due --for session [--bridge-instance <id>]")
         beat = C.write_session_beat(cfg)
         try:
-            due = C.due_for_session(cfg)
+            due = C.due_for_session(cfg, instance=_instance_arg(args))
         except (ValueError, OSError) as e:
             raise W.WriteError("registry_unreadable", "jobs file unreadable (%s): %s" % (cfg["jobs_file"], e))
         return {"due": due, "beat": beat}

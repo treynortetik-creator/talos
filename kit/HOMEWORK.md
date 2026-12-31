@@ -9,9 +9,9 @@ agent, with a written playbook, used in production at least once.**
 
 ## Week 1 — feed it
 
-**Day 1 · Finish the interview.** Say "go on" to your agent. It goes on after the five questions from
-setup and never asks again what you already answered. Your people, and how you work and want your
-answers, matter most: your agent has nothing about them yet.
+**Day 1 · Finish the interview.** Say "go on" to your agent. It goes on after the three questions from
+setup and never asks again what you already answered. How to talk to you, your people and how you
+work matter most: your agent has nothing about them yet.
 
 **Day 2 · The continuity test.** Ask `Where did we leave off?` at the start, and
 `Update the handoff before I go` at the end. Do this every day this week until it

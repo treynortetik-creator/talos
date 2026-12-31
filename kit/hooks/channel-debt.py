@@ -14,6 +14,8 @@ ROLES (argv[1]):
   clear  PostToolUse.       A channel reply tool (or notify/talos.sh through Bash) succeeded: debt paid. Bound to
                             success only: a send that ERRORED did not reach the person, and discharging on a failure
                             would silence the guard in exactly the case it exists for.
+                            settings.json looks before it starts this: a call that names neither talos.sh nor an mcp__ tool ends there.
+                            So whatever `clear` is to notice must hold one of the two.
   check  Stop.              A debt is outstanding: block the turn and say so, at most MAX_BLOCKS times in a row, then
                             give up and let the turn end (a guard that can trap a session is worse than the failure).
 

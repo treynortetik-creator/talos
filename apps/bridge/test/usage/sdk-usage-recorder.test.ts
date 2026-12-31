@@ -1,58 +1,38 @@
-// An SDK thread's usage lands in the SAME `workers/<thread>/usage.json` a pane writes. Real recorder, readers, pool and governor; only the SDK is faked.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { workerUsagePath } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import type { SdkMessage, SdkQuery } from '../../src/sdk-thread/port.ts'
 import { SdkUsageRecorder } from '../../src/usage/sdk-usage-recorder.ts'
+import { testTempDir } from '../temp-dirs.ts'
 
 const SID = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
-// far ahead of any clock a test reads, so no window has "reset"
-const RESET_S = 4_000_000_000
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
-
-const flush = async () => {
-  for (let i = 0; i < 30; i++) await Promise.resolve()
-}
-const rateEvent = (type: string, utilization: number, sid = SID): SdkMessage => ({
+const rateEvent = (type: string, utilization: number): SdkMessage => ({
   type: 'rate_limit_event',
-  session_id: sid,
-  rate_limit_info: { status: 'allowed', rateLimitType: type, utilization, resetsAt: RESET_S },
+  session_id: SID,
+  rate_limit_info: { status: 'allowed', rateLimitType: type, utilization, resetsAt: 4_000_000_000 },
 })
-const initMsg = (sid = SID): SdkMessage => ({ type: 'system', subtype: 'init', session_id: sid })
-
-/** The SDK's query as far as the recorder uses it: only the probe. */
-const probeQuery = (answer: () => Promise<unknown>) =>
-  ({ usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: answer }) as unknown as SdkQuery
+const init: SdkMessage = { type: 'system', subtype: 'init', session_id: SID }
 
 function rig() {
-  const home = mkdtempSync(join(tmpdir(), 'sdk-usage-'))
-  dirs.push(home)
-  // the clock reads real time: the pane recorder it is compared with stamps its file with the real clock
+  const home = testTempDir('sdk-usage-')
   const clock = fakeClock(new Date().toISOString())
   const rec = new SdkUsageRecorder({ home, clock, audit: () => {} })
   const file = (thread = 'trip') => JSON.parse(readFileSync(workerUsagePath(home, thread), 'utf8'))
   return { clock, rec, file }
 }
 
-describe('rate_limit_event -> usage.json', () => {
-  test('one window per event updates only that kind: the other windows stay, a later figure replaces its own', () => {
-    const x = rig()
-    x.rec.onMessage('trip', SID, rateEvent('five_hour', 0.5), null)
-    x.rec.onMessage('trip', SID, rateEvent('seven_day', 0.2), null)
-    x.rec.onMessage('trip', SID, rateEvent('five_hour', 0.6), null)
-    const f = x.file()
-    expect(f.rate_limits.five_hour.used_percentage).toBeCloseTo(60, 6)
-    expect(f.rate_limits.seven_day.used_percentage).toBeCloseTo(20, 6)
-  })
+test('one window per event updates only that kind: the other windows stay, a later figure replaces its own', () => {
+  const x = rig()
+  x.rec.onMessage('trip', SID, rateEvent('five_hour', 0.5), null)
+  x.rec.onMessage('trip', SID, rateEvent('seven_day', 0.2), null)
+  x.rec.onMessage('trip', SID, rateEvent('five_hour', 0.6), null)
+  const f = x.file()
+  expect(f.rate_limits.five_hour.used_percentage).toBeCloseTo(60, 6)
+  expect(f.rate_limits.seven_day.used_percentage).toBeCloseTo(20, 6)
 })
 
-describe('the get_usage probe at a session’s start', () => {
+test('a late usage probe fills missing windows only for a live session', async () => {
   const answer = {
     rate_limits_available: true,
     rate_limits: {
@@ -63,18 +43,19 @@ describe('the get_usage probe at a session’s start', () => {
     },
   }
 
-  test('an event that arrives while the probe is out is newer than the probe: the late probe does not lower it, and adds the windows it knows', async () => {
-    const x = rig()
-    let release: (v: unknown) => void = () => {}
-    const q = probeQuery(() => new Promise((r) => (release = r)))
-    x.rec.onMessage('trip', SID, initMsg(), q)
-    x.clock.advance(1_000)
-    x.rec.onMessage('trip', SID, rateEvent('five_hour', 0.9), null)
-    release(answer)
-    await flush()
-    const f = x.file()
-    expect(f.rate_limits.five_hour.used_percentage).toBeCloseTo(90, 6)
-    expect(f.rate_limits.seven_day.used_percentage).toBe(18.4)
-    expect(f.rate_limits.seven_day_fable.used_percentage).toBe(73)
-  })
+  const x = rig()
+  const { promise, resolve } = Promise.withResolvers<unknown>()
+  const q = { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: () => promise } as unknown as SdkQuery
+  x.rec.onMessage('ended', SID, init, q)
+  x.rec.release('ended')
+  x.rec.onMessage('trip', SID, init, q)
+  x.clock.advance(1_000)
+  x.rec.onMessage('trip', SID, rateEvent('five_hour', 0.9), null)
+  resolve(answer)
+  await Bun.sleep(0)
+  expect(() => x.file('ended')).toThrow(/ENOENT/)
+  const f = x.file()
+  expect(f.rate_limits.five_hour.used_percentage).toBeCloseTo(90, 6)
+  expect(f.rate_limits.seven_day.used_percentage).toBe(18.4)
+  expect(f.rate_limits.seven_day_fable.used_percentage).toBe(73)
 })

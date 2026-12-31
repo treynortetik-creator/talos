@@ -1376,6 +1376,30 @@
         ],
         "additionalProperties": false
       }
+    },
+    "phone_question": {
+      "sample": {
+        "type": "phone_question",
+        "connect": true
+      },
+      "json_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "phone_question"
+          },
+          "connect": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "connect"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "native_to_web": {
@@ -1535,6 +1559,9 @@
             "additionalProperties": false
           },
           "offers_another_server": {
+            "type": "boolean"
+          },
+          "asks_about_phone": {
             "type": "boolean"
           }
         },
@@ -3917,6 +3944,14 @@
           "type": "mac_agent_now",
           "stopped": false,
           "offers_another_server": true
+        }
+      },
+      {
+        "direction": "native_to_web",
+        "message": {
+          "type": "mac_agent_now",
+          "stopped": false,
+          "asks_about_phone": true
         }
       },
       {

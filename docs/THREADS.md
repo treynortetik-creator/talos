@@ -248,11 +248,11 @@ owner's files and Claude Code's own session files are never touched. Someone who
 
 ## Limit and Delete
 
-At most 40 threads may exist (the inbox counts) and, for now, archived threads count too: an archived thread is deleted to make room
-(#1825 lifts that once web bundles from before #1816 are gone; they read at most 40 threads, so the Mac does not write more yet,
-though the schema already reads up to 500). `BRIDGE_TOTAL_CAP_ENFORCED` is the one switch. When the limit is hit the empty new
-thread says so ("You have 40 threads, including archived ones. Delete an archived thread to make room.") and Send keeps the words in
-the box; the + button's tooltip and the sheet say it too.
+You can have 40 active threads, including the inbox, and up to 500 threads in storage. Archiving frees a place.
+While a paired window running a version older than 0.1.36 is connected, archived threads count toward the 40 too.
+The Mac says it counts this way with `active_threads` in `workers.status`; the app keeps the old count for a Mac that does not, and the Mac keeps it for a
+relay that does not send `legacy_threads`. An older window that comes back to a longer list sees the active threads first and up to 40 in all.
+Reload it to see the full list before making changes.
 
 An ARCHIVED thread can be deleted from its settings, after a confirm card that names it. Delete is the owner-signed `config.patch`
 with the thread left out (the same path as archive). The Mac refuses, in words, a patch that leaves out the inbox, Main (`general`),

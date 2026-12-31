@@ -26,20 +26,20 @@ const PAIR = new RegExp(String.raw`(?<!${W}|\.)(?=((?:[A-Z]\.|${CAP})[ \t]+(${CA
 const PREV_CAP = new RegExp(String.raw`(?<!${W})${CAP}[ \t]+$`, 'u') // the text before an initial ends in a capitalised word
 const MIN_TYPO_LEN = 5
 
-/** True when the edit distance of a and b is exactly 1. */
+/** One substitution, insertion, deletion or adjacent swap. */
 export function edit1(x: string, y: string): boolean {
-  let a = x
-  let b = y
-  if (a === b || Math.abs(a.length - b.length) > 1) return false
-  if (a.length === b.length) {
-    let d = 0
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d++
-    return d === 1
-  }
+  if (x === y) return false
+  let a = [...x]
+  let b = [...y]
+  if (Math.abs(a.length - b.length) > 1) return false
   if (a.length > b.length) [a, b] = [b, a]
   let i = 0
   while (i < a.length && a[i] === b[i]) i++
-  return a.slice(i) === b.slice(i + 1)
+  if (a.length < b.length) return a.slice(i).join('') === b.slice(i + 1).join('')
+  return (
+    a.slice(i + 1).join('') === b.slice(i + 1).join('') ||
+    (a[i] === b[i + 1] && b[i] === a[i + 1] && a.slice(i + 2).join('') === b.slice(i + 2).join(''))
+  )
 }
 
 const bare = (t: string) => t.replace(/\s*[([].*$/s, '')
@@ -95,11 +95,11 @@ export function looseMatches(text: string, g: NamesGaz): LooseHit[] {
   for (const m of text.matchAll(PAIR)) {
     const first = ((m[1] as string).split(/\s+/)[0] as string).replace(/\.+$/, '')
     const last = norm(m[2] as string)
-    if (last.length < MIN_TYPO_LEN || sur.has(last) || last.includes(' ')) continue
+    if ([...last].length < MIN_TYPO_LEN || sur.has(last) || last.includes(' ')) continue
     const fn = norm(first)
     const cands: number[] = []
     for (const s of sur.keys()) {
-      if (s.length < MIN_TYPO_LEN || !edit1(last, s)) continue
+      if ([...s].length < MIN_TYPO_LEN || !edit1(last, s)) continue
       for (const i of persons(sur.get(s) as number[])) {
         const gv = given(g.notes[i] as { t: string })
         if (gv && ((fn.length === 1 && gv.startsWith(fn)) || (fn.length > 1 && gv === fn))) cands.push(i)

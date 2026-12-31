@@ -60,6 +60,7 @@ struct FollowRowModel: Identifiable {
     let id: String
     let name: String
     let tone: FollowCore.Tone
+    let link: URL?
 }
 
 struct FollowRows {
@@ -81,10 +82,11 @@ struct FollowRows {
             FollowRowModel(
                 id: row.r,
                 name: FollowCore.name(seal: row.n?.envelope, candidates: candidates),
-                tone: stale ? .noNews : FollowCore.tone(row.s))
+                tone: stale ? .noNews : FollowCore.tone(row.s),
+                link: FollowCore.link(mark: mark, ref: row.r))
         }
         more = state.more
-        link = state.rows.first.flatMap { FollowCore.link(mark: mark, ref: $0.r) }
+        link = rows.first?.link
         macName = (try? NativeKeyStore.relayStore()?.list()).flatMap { macs in
             FollowCore.pairing(seals: state.rows.map { $0.n?.envelope }, candidates: candidates).flatMap { MacNames.shown(forKeyId: $0, in: macs) }
         }
@@ -109,11 +111,17 @@ struct FollowList: View {
     var body: some View {
         VStack(spacing: 6) {
             ForEach(rows.rows) { row in
-                HStack {
+                let label = HStack {
                     Text(verbatim: row.name).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
                     Spacer(minLength: 8)
                     Text(verbatim: FollowCore.words(row.tone)).font(.subheadline)
                         .foregroundStyle(FollowStyle.color(row.tone)).lineLimit(1)
+                }
+                .contentShape(Rectangle())
+                if let link = row.link {
+                    Link(destination: link) { label }.buttonStyle(.plain)
+                } else {
+                    label
                 }
             }
             if rows.more > 0 {

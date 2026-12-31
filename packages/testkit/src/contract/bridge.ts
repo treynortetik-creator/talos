@@ -55,10 +55,20 @@ export function defineBridgeContract(name: string, harness: BridgeHarness) {
       },
     })
 
-    it('declares the channel capability and exposes all 12 tools of spec 4.4', async () => {
+    it('declares the channel and tools, rejects an unknown thread, then replies in a valid one', async () => {
       expect(bridge.claude.serverCapabilities?.experimental).toHaveProperty('claude/channel')
       const tools = (await bridge.claude.listTools()).map((t) => t.name)
       for (const t of SPEC_CORE_TOOLS) expect(tools, `tool ${t}`).toContain(t)
+
+      const res = await bridge.claude.callTool('reply', { thread_id: 'nope', text: 'x' })
+      expect(res.isError).toBe(true)
+      expect(res.content[0]?.text).toContain('general')
+
+      const valid = await bridge.claude.callTool('reply', { thread_id: 'general', text: 'from claude' })
+      expect(valid.isError).toBeFalsy()
+      const f = await relay.expectFrame('reply', (r) => r.message.text === 'from claude', { direction: 'from_bridge' })
+      expect(f.message.thread_id).toBe('general')
+      expect(parseFrame(f, { direction: 'bridge_to_relay' }).ok).toBe(true)
     })
 
     it('a signed message becomes a channel notification whose meta passes ChannelMeta', async () => {
@@ -69,19 +79,6 @@ export function defineBridgeContract(name: string, harness: BridgeHarness) {
       expect(meta.thread_id).toBe('general')
       expect(meta.chat_id).toBe('general')
       expect(meta.trust).toBe('owner')
-    })
-
-    it('reply tool -> reply frame in the same thread', async () => {
-      await bridge.claude.callTool('reply', { thread_id: 'general', text: 'from claude' })
-      const f = await relay.expectFrame('reply', (r) => r.message.text === 'from claude', { direction: 'from_bridge' })
-      expect(f.message.thread_id).toBe('general')
-      expect(parseFrame(f, { direction: 'bridge_to_relay' }).ok).toBe(true)
-    })
-
-    it('reply to an unknown thread is an error that lists valid ids', async () => {
-      const res = await bridge.claude.callTool('reply', { thread_id: 'nope', text: 'x' })
-      expect(res.isError).toBe(true)
-      expect(res.content[0]?.text).toContain('general')
     })
 
     it('a message from an unpinned device is not delivered: error, then acked consumed, no notification', async () => {

@@ -153,9 +153,7 @@ export const register: Register = (on) => {
           let link: BridgeLink | undefined
           const caps = new Set(report.capabilities)
           collector = caps.has('agents') ? new AgentsCollector(engine, tracker, caps.has('agent_stop')) : undefined
-          const run = new ControlRunner(engine, flags, events, new Set(report.capabilities), (r) =>
-            link?.reportResult(r),
-          )
+          const run = new ControlRunner(engine, flags, events, caps, (r) => link?.reportResult(r), tracker)
           runner = run
           link = new BridgeLink(
             engine,
@@ -203,6 +201,7 @@ export const register: Register = (on) => {
   // and the agents collector (a subagent's activity line; a background shell's or monitor's task id).
   on('tool.call', async (_$, e, next) => {
     const agentId = (e as WithToolUse).agentId
+    const turnId = flags.turnId // capture before the call, even if it outlasts the turn
     try {
       if (agentId !== undefined && !isModTool(e.tool)) tracker.toolCall(agentId, e.tool, e, time.now())
     } catch {
@@ -220,8 +219,8 @@ export const register: Register = (on) => {
       const res = (r as WithResult).result
       const i = e as { description?: unknown; command?: unknown }
       const title = typeof i.description === 'string' ? i.description : String(i.command ?? '').slice(0, 80)
-      if (e.tool === 'Bash') tracker.shellStarted(res?.backgroundTaskId, 'shell', title, time.now(), agentId)
-      else tracker.shellStarted(res?.taskId, 'monitor', title, time.now(), agentId)
+      if (e.tool === 'Bash') tracker.shellStarted(res?.backgroundTaskId, 'shell', title, time.now(), agentId, turnId)
+      else tracker.shellStarted(res?.taskId, 'monitor', title, time.now(), agentId, turnId)
     } catch {
       // bookkeeping only
     }

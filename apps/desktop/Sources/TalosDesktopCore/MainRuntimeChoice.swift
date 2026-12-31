@@ -9,7 +9,7 @@ public enum MainRuntime: String, Equatable, Sendable { case cli, sdk }
 ///
 ///   - `desktop.json` (the Mac's config), `main.runtime`: `"cli"` or `"sdk"`. Wins when present.
 ///   - `desktop.json`, `sdk_default` (top level): `true` makes an unset `main.runtime` read `sdk`. Anything else is `cli`.
-///   - `<talos home>/config.json` (the bridge's config), `threads[].session_opts.fleet_lead`: a Main that is a fleet lead stays `cli`.
+///   - `<talos home>/config.json` (the bridge's config), `threads[].session_opts.fleet_lead`: a Main that is a fleet lead stays `cli` unless `sdk_fleet_leads` is true.
 ///
 /// Differences from the bridge's rule, all on purpose:
 ///   - `main.runtime` lives in desktop.json here; on Linux it is supervisor.json's. The bridge reads supervisor.json only on Linux.
@@ -53,7 +53,7 @@ public enum MainRuntimeChoice {
     let explicit = chosen != nil
     let wanted = chosen ?? (SdkDefault.read(desktop) ? .sdk : .cli)
     // like the bridge, the config is only looked at when the answer would be sdk
-    if wanted == .sdk, isFleetLeadMain(bridgeConfig) { return .runtime(.cli, sdkRefusedForFleetLead: explicit) }
+    if wanted == .sdk, needsFleetPane(bridgeConfig) { return .runtime(.cli, sdkRefusedForFleetLead: explicit) }
     return .runtime(wanted, sdkRefusedForFleetLead: false)
   }
 
@@ -67,9 +67,9 @@ public enum MainRuntimeChoice {
 
   /// Some thread is marked `fleet_lead`, and no live thread with its own session carries the mark (`fleetLeadThread` in peer/fleet.ts):
   /// the lead is Main itself.
-  static func isFleetLeadMain(_ data: Data?) -> Bool {
+  static func needsFleetPane(_ data: Data?) -> Bool {
     guard let data, let config = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-      let threads = config["threads"] as? [Any]
+      !SdkDefault.fleetLeadsEnabled(config), let threads = config["threads"] as? [Any]
     else { return false }
     let entries = threads.compactMap { $0 as? [String: Any] }
     func marked(_ t: [String: Any]) -> Bool { JSONValue.bool((t["session_opts"] as? [String: Any])?["fleet_lead"]) == true }

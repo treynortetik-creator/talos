@@ -39,10 +39,12 @@ import {
   verifyConfigPayload,
 } from '@talos-app/protocol'
 import { alwaysAllowedNow, kindPlural } from '../always-allow.ts'
+import { desktopSwitches } from '../app-managed.ts'
 import { cardProblemForAgent, cardProblemLine } from '../card-problem-text.ts'
 import type { LedgerRow } from '../cards-ledger.ts'
 import { localClock } from '../clock-meta.ts'
 import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from '../context.ts'
+import { pendingDesktopSettings } from '../desktop-handoff.ts'
 import { emitConfigEvents } from '../events.ts'
 import {
   cardCreateFrame,
@@ -61,6 +63,7 @@ import { isSessionErrorCard } from '../router/session-error-cards.ts'
 import { isUpdateResendCard } from '../router/update-resend.ts'
 import { isRunNowCard } from '../schedules/run-card.ts'
 import { isScreenAllowCard } from '../screen-consent.ts'
+import { sdkDesktopPath } from '../sdk-thread/default-runtime.ts'
 import { isChannelPluginKey } from '../supervisor/worker-plugins.ts'
 import { assertFrameFits } from '../transport.ts'
 import { ownerAskedAt, quietSince, SETTINGS_LOCKED } from '../trust.ts'
@@ -140,6 +143,21 @@ export class ConfigProposals {
     return { roots: { home: r.home, talosHome: r.talosHome, claudeDir: r.claudeDir ?? `${r.home}/.claude` } }
   }
 
+  /**
+   * The config with the Mac app's own switches as they are now, for a card's old values and its stale check; never written or synced.
+   * A switch is left out when it cannot be read, and for a card that was drawn without its value.
+   */
+  private proposalConfig(changes: unknown): AgentConfigT {
+    const { config, folderRoots } = this.ctx.config
+    if (!Array.isArray(changes) || !changes.some((c) => isDesktopJsonKey(c?.path))) return config
+    const path = sdkDesktopPath(folderRoots.talosHome, folderRoots.home)
+    const saved = path && desktopSwitches(path)
+    if (!saved) return config
+    const mac = { ...saved, ...pendingDesktopSettings(folderRoots.talosHome) }
+    const unknown = changes.filter((c) => c?.old === null).map((c) => c.path)
+    return { ...config, ...Object.fromEntries(Object.entries(mac).filter(([k]) => !unknown.includes(k))) }
+  }
+
   /** The folder's on-disk rules for what `patch` would write, judged on the config as it is now. Null when fine. */
   private folderProblem(cur: AgentConfigT, patch: Record<string, unknown>, scoped: boolean): string | null {
     return folderIssue(cur, applyMergePatch(cur, patch) as AgentConfigT, this.ctx.config.folderRoots, scoped)
@@ -164,7 +182,8 @@ export class ConfigProposals {
         `This session belongs to thread "${opts.scope}" and can only propose into its own thread. Nothing was proposed.`,
       )
     ctx.config.refresh()
-    const resolved = resolveConfigChanges(args.changes, ctx.config.config, {
+    const current = this.proposalConfig(args.changes)
+    const resolved = resolveConfigChanges(args.changes, current, {
       ...(opts.scope !== undefined ? { thread: opts.scope } : {}),
       ...this.env(),
     })
@@ -379,7 +398,8 @@ export class ConfigProposals {
       config: cur,
       ...(scope !== undefined ? { scope } : {}),
     })
-    const v = verifyConfigPayload(candidate.payload, cur, new Date(ctx.clock.now()).toISOString(), this.env())
+    const current = this.proposalConfig(changes)
+    const v = verifyConfigPayload(candidate.payload, current, new Date(ctx.clock.now()).toISOString(), this.env())
     if (!v.ok) return { ok: false, text: `Nothing was changed: ${v.error}` }
     // the disk may have changed since the proposal was judged
     const onDisk = this.folderProblem(cur, v.patch, scope !== undefined)
@@ -563,7 +583,8 @@ export class ConfigProposals {
     if (!payload.success) return this.end(row, cardId, false, 'The card could not be read. Nothing was changed.')
     ctx.config.refresh()
     const cur: AgentConfigT = ctx.config.config
-    const v = verifyConfigPayload(approved.payload, cur, new Date(ctx.clock.now()).toISOString(), this.env())
+    const current = this.proposalConfig(payload.data.changes)
+    const v = verifyConfigPayload(approved.payload, current, new Date(ctx.clock.now()).toISOString(), this.env())
     if (!v.ok) {
       if (!v.stale) ctx.log.security('config card refused at apply', { card: cardId })
       return this.end(row, cardId, false, v.error)

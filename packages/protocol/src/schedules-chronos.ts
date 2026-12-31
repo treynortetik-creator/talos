@@ -34,6 +34,10 @@ import {
 
 const Fields = z.array(z.strictObject({ path: z.string(), message: z.string() }))
 
+/** Chronos keeps launch_stalled for older readers. Only the summary distinguishes a usage limit from a stuck launch. */
+export const isUsageLimitRun = (r: { status: string; summary?: string | undefined } | null | undefined): boolean =>
+  r?.status === 'launch_stalled' && r.summary?.startsWith("The plan's usage limit was reached") === true
+
 /** Every verb's failure shape: `{"error":{code, message, fields}}`, exit 1. Codes are Chronos's own (not_found, ...). */
 export const ChronosError = z.strictObject({
   error: z.strictObject({ code: z.string().min(1).max(64), message: z.string(), fields: Fields }),
@@ -111,8 +115,19 @@ const SnapshotHead = {
   jobs_file: z.string(),
   state_dir: z.string(),
   registry_synced_folder: z.boolean(),
+  /** Background runs whose own notification command was missing or failed. */
+  unsent: z
+    .array(
+      z.strictObject({
+        id: ScheduleId,
+        run_id: RunId,
+        outcome: z.enum(['ok', 'retry', 'late', 'late_once', 'manual', 'event']),
+      }),
+    )
+    .optional()
+    .catch(undefined),
   /**
-   * Each job's latest miss: today's, or that of its last scheduled day before today (Chronos after 0.5.1). `quiet`: nobody expected
+   * Each job's latest miss, including earlier slots and old one-time jobs. `quiet`: nobody expected
    * the run (the job was paused or held when the window closed, or changed since). Unreadable reads as "none".
    */
   misses: z

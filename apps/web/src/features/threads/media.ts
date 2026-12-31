@@ -1,6 +1,7 @@
 import { type AttachmentRefT, RELAY_STORAGE_LOW } from '@talos-app/protocol'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { type TalosClient, useTalosClient } from '../../lib/client.ts'
+import { netConnection } from '../../lib/socket-network.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
 
 export const mediaUrl = (id: string) => `/media/${id}`
@@ -30,8 +31,17 @@ export const MEDIA_FETCH_TIMEOUT_MS = 20_000
 /** The Mac may spend 15 s + 2 s per MB putting a file on the relay (bridge/relay-http.ts), so a big file waits longer. */
 export const fetchTimeoutFor = (size: number | undefined): number =>
   MEDIA_FETCH_TIMEOUT_MS + 2_000 * Math.ceil((size ?? 0) / 1_048_576)
-/** Files up to this size come back by themselves when the owner scrolls to them; bigger ones wait for a tap. */
+/** Up to this size a document preview loads by itself, and a file opened in Files is asked back from the Mac at once. */
 export const AUTO_REHYDRATE_MAX_BYTES = 5 * 1024 * 1024
+
+/** Only act on a data-saving preference the browser reports. The iPhone shell reports connectivity alone. */
+export function savingData(): boolean {
+  const connection = netConnection() as { saveData?: boolean } | undefined
+  return (
+    connection?.saveData === true ||
+    (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-data: reduce)').matches)
+  )
+}
 
 /**
  * The Mac (or the relay: it is offline) refused a `media.fetch` for this file. The socket client re-emits the `error` frame
@@ -95,14 +105,58 @@ export async function relayHolds(mediaId: string, signal?: AbortSignal): Promise
   return res === undefined ? undefined : res.ok
 }
 
-/** Asks the relay until it answers, and calls `onSilence` each time it does not. `undefined` only once `signal` aborts. */
-async function askRelay(url: string, signal: AbortSignal, onSilence: () => void): Promise<Response | undefined> {
-  while (!signal.aborted) {
-    const res = await relayAnswer(url, signal)
-    if (signal.aborted) return
-    if (res) return res
-    onSilence()
-    await new Promise((r) => setTimeout(r, RELAY_CHECK_MS))
+// One check per URL for both the preview and Share, including retries. Keep /page separate: its access rules differ.
+type Answer = (res: Response | undefined) => void
+const probes = new Map<string, ReturnType<typeof probeRelay>>()
+/** The pause between tries doubles up to this, so a file still comes back by itself after a long outage. */
+const RELAY_CHECK_MAX_MS = 60_000
+
+/** Asks until the relay answers: never while the page is hidden, and at once when it is shown again or the network is back. */
+function probeRelay(url: string) {
+  const listeners = new Set<Answer>()
+  const ac = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let busy = false
+  let misses = 0
+  async function run() {
+    if (busy || ac.signal.aborted) return
+    clearTimeout(timer)
+    // navigator.onLine is not asked: a server on this same Mac answers without internet
+    if (document.visibilityState === 'hidden') return
+    busy = true
+    const res = await relayAnswer(url, ac.signal)
+    busy = false
+    if (ac.signal.aborted) return
+    if (res) stop()
+    else timer = setTimeout(run, Math.min(RELAY_CHECK_MAX_MS, RELAY_CHECK_MS * 2 ** misses++))
+    for (const answer of [...listeners]) answer(res)
+  }
+  const again = () => {
+    misses = 0
+    void run()
+  }
+  function stop() {
+    if (ac.signal.aborted) return
+    probes.delete(url)
+    ac.abort()
+    clearTimeout(timer)
+    document.removeEventListener('visibilitychange', again)
+    window.removeEventListener('online', again)
+  }
+  document.addEventListener('visibilitychange', again)
+  window.addEventListener('online', again)
+  return { listeners, run, stop }
+}
+
+/** Every answer goes to `answer`: `undefined` for each miss, then the relay's word. Returns what stops listening. */
+function askRelay(url: string, answer: Answer) {
+  const probe = probes.get(url) ?? probeRelay(url)
+  probes.set(url, probe)
+  probe.listeners.add(answer)
+  void probe.run()
+  return () => {
+    probe.listeners.delete(answer)
+    if (!probe.listeners.size) probe.stop()
   }
 }
 
@@ -140,12 +194,12 @@ export function useMediaSrc(
   const sentBack = useRef(false)
   const reloaded = useRef(false)
   /** The question to the relay that is out, for the current URL. A new URL or a good load aborts it. */
-  const check = useRef<AbortController | undefined>(undefined)
+  const check = useRef<(() => void) | undefined>(undefined)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const clear = useCallback(() => {
     clearTimeout(timer.current)
     timer.current = undefined
-    check.current?.abort()
+    check.current?.()
     check.current = undefined
   }, [])
   const load = useCallback(() => {
@@ -182,15 +236,13 @@ export function useMediaSrc(
   }, [client, att.media_id, clear, load])
   const onError = useCallback(() => {
     if (check.current || (asked.current && !sentBack.current)) return // already finding out, or waiting for the Mac
-    const ac = new AbortController()
-    check.current = ac
-    void (async () => {
-      let answered = true
-      const res = await askRelay(bust(mediaUrl(att.media_id)), ac.signal, () => {
+    let answered = true
+    check.current = askRelay(bust(mediaUrl(att.media_id)), (res) => {
+      if (!res) {
         answered = false
         setState('unopened')
-      })
-      if (!res) return
+        return
+      }
       check.current = undefined
       if (res.ok) {
         if (answered && reloaded.current) return setState('unopened')
@@ -198,7 +250,7 @@ export function useMediaSrc(
         load()
       } else if (sentBack.current) setState('failed')
       else ask()
-    })()
+    })
   }, [ask, load, att.media_id])
   const onLoad = useCallback(() => {
     // A manual GET may recover before an earlier request to the Mac finishes.
@@ -241,8 +293,8 @@ export type GateState = 'checking' | 'ready' | 'gone' | 'fetching' | 'failed' | 
 /**
  * For attachments the browser loads without telling us how it went (a download link, a sandboxed page): probe the URL with
  * HEAD. A 410 (the relay dropped its copy) or a 404 (it dropped the row, which history kept forever outlives) means the
- * file may still be on the Mac: ask for it and probe again on `media.ready`. Small files are asked for at once; a big one
- * waits in `gone` until `load()`, so opening a thread never makes the Mac read hundreds of MB nobody asked for. Silence for
+ * file may still be on the Mac. Wait in `gone` until a tap calls `load()`, then probe again on `media.ready`. `autoAsk` is for
+ * a file the owner has just opened: that was the tap, so the Mac is asked at once. Silence for
  * `timeoutMs`, a second miss or the Mac's refusal is `failed`. A relay that gives no answer (no network, a server error) says
  * nothing about the file: `unopened`, and it is asked again until it answers. `retry` starts over. Never `ready` until the
  * file is there.
@@ -253,7 +305,7 @@ export function useMediaGate(
   att: Pick<AttachmentRefT, 'media_id' | 'size'>,
   path: string,
   timeoutMs: number = fetchTimeoutFor(att.size),
-  autoAsk: boolean = att.size <= AUTO_REHYDRATE_MAX_BYTES,
+  autoAsk = false,
 ): {
   state: GateState
   relayFull: boolean
@@ -314,14 +366,11 @@ export function useMediaGate(
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` re-runs the probe
   useEffect(() => {
     if (!seen) return
-    const ac = new AbortController()
-    void (async () => {
-      const res = await askRelay(url, ac.signal, () => {
+    return askRelay(url, (res) => {
+      if (!res) {
         clear()
         setState('unopened')
-      })
-      if (!res) return
-      if (res.ok) {
+      } else if (res.ok) {
         asked.current = false
         const length = Number(res.headers.get('content-length'))
         setBytes(Number.isFinite(length) && length > 0 ? length : undefined)
@@ -330,18 +379,18 @@ export function useMediaGate(
       } else if (asked.current) {
         clear()
         setState('failed')
-      } else if (autoAsk) startAsk()
+      } else if (autoAsk && !savingData()) startAsk()
       else setState('gone')
-    })()
-    return () => ac.abort()
+    })
   }, [seen, attempt, url, autoAsk, startAsk, clear])
   const retry = useCallback(() => {
+    if (asked.current && state === 'failed') return startAsk()
     asked.current = false
     clear()
     setRelayFull(false)
     setState('checking')
     setAttempt((a) => a + 1)
-  }, [clear])
+  }, [clear, startAsk, state])
   return { state, relayFull, retry, load: startAsk, url, bytes, name }
 }
 

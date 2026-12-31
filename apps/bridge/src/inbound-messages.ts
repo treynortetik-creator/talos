@@ -32,7 +32,6 @@ export function bumpLastOwnerTs(ctx: BridgeContext, ts: string): void {
     ctx.store.kvSet('last_owner_ts', ts)
     ctx.seen.onChange?.()
   }
-  ctx.browser?.wake() // the thread may need it: closed only to free memory (browser/view.ts)
 }
 
 /**
@@ -93,7 +92,7 @@ function openedProjectForm(ctx: BridgeContext, f: Of<'message'>): boolean {
   return true
 }
 
-// getMedia holds both the chunks and their joined copy. Limit extra downloads so each message can still make progress.
+// Each download reserves its signed size. Limit extra downloads so each message can still make progress.
 const PARALLEL_DOWNLOAD_BYTES = 16 * 1024 * 1024
 
 export const messagesFrames = {
@@ -297,6 +296,7 @@ export const messagesFrames = {
           thread,
           messageId: f.client_msg_id,
           at: f.ts,
+          local: localTime(f.ts, ctx.config.config.timezone),
           text: f.text,
           ...(replyTo ? { replyTo } : {}),
           // outside material: wrapped as data exactly as the single-message path does, file names included

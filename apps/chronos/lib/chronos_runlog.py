@@ -134,7 +134,7 @@ UNKNOWN_TYPE_CAP_S = 6 * 3600
 
 
 def usage_limit_evidence(cfg, a, ps, raw_text):
-    """A launch stall that is really the plan's usage limit -> {"reset": epoch or None, "type": "five_hour"|"seven_day"|None}; otherwise None
+    """A launch stopped by the plan's usage limit -> {"reset": epoch or None, "type": "five_hour"|"seven_day"|None}; otherwise None
     (never a guess). Evidence is only (1) a rate-limit event in this run's own stream, or a rate-limit record written since the run started,
     whose status says the limit was hit, or (2) Claude Code's own limit wording in the run's output or its error stream. A record that is old,
     or only a warning, is not evidence. The reset is that of the WINDOW that was rejected (rateLimitType); a record that names no window gets
@@ -159,8 +159,18 @@ def usage_limit_evidence(cfg, a, ps, raw_text):
         if isinstance(top, (int, float)) and not isinstance(top, bool) and top > a.end:
             nearest.append(float(top))
         return {"reset": min(nearest) if nearest else None, "type": None}
+    stalled = getattr(a, "launch_stalled", 0)
+    res = ps["result"] or {}
+    if not stalled:
+        # Replaying a run that already did work could repeat a side effect. A quick exit needs its OWN
+        # terminal error, never the shared rate file, a tool's output, a timeout or a killed process.
+        if (a.timed_out or getattr(a, "interrupted", "") or not 0 <= a.rc < 126 or ps["tool_uses"]
+                or res.get("num_turns") not in (None, 0, 1) or (res.get("usage") or {}).get("output_tokens")
+                or (res and not res.get("is_error")) or (not res and not a.rc)
+                or (ps["last_assistant"] and not LIMIT_TEXT_RE.match(ps["last_assistant"]))):
+            return None
     found = hit(ps["rate"])
-    if not found:
+    if not found and stalled:
         try:
             with open(cfg["rate_file"], encoding="utf-8") as fh:
                 rec = json.load(fh)
@@ -175,7 +185,12 @@ def usage_limit_evidence(cfg, a, ps, raw_text):
                 err = fh.read()
         except OSError:
             pass
-        if LIMIT_TEXT_RE.search(raw_text + "\n" + err):
+        if stalled:
+            matched = LIMIT_TEXT_RE.search(raw_text + "\n" + err)
+        else:
+            text = str(res.get("result") or "") if res else err or (raw_text if not ps["parsed"] else "")
+            matched = LIMIT_TEXT_RE.match(text.strip().removeprefix("Error: "))
+        if matched:
             found = {"reset": None, "type": None}
     return found
 
@@ -230,8 +245,10 @@ def retry_verdict(cfg, job, ds, kind, hold_s, at):
 
 # why a run was ended from outside (`interrupt_runs`), as its row's `reason` and as the words in the list of runs
 INTERRUPT_SUMMARY = {"moved": "Interrupted: your agent moved to another Mac during the run.",
-                     "removed": "Interrupted: Talos was removed from this Mac during the run."}
+                     "removed": "Interrupted: Talos was removed from this Mac during the run.",
+                     "crashed": "It was cut off before it was finished, for example by a crash or a restart."}
 
+LIMIT_PREFIX = "The plan's usage limit was reached, so it did not start."
 LIMIT_SUMMARY = {
     "retry": "It will run again by itself after the reset.",
     "late": "Its catch-up window ends before the reset, so it will not run by itself today; press Run now after the reset.",
@@ -323,7 +340,11 @@ def record(cfg, a):
             ok = False           # every tool call was refused: the run "finished" but did nothing; a failure, not a done job
     else:
         ok = bool(a.marker_path) and os.path.exists(a.marker_path)
-    a.usage_limited = usage_limit_evidence(cfg, a, ps, raw_text) if getattr(a, "launch_stalled", 0) and not getattr(a, "command", 0) else None
+    a.usage_limited = None
+    if not getattr(a, "command", 0) and (getattr(a, "launch_stalled", 0) or not ok):
+        a.usage_limited = usage_limit_evidence(cfg, a, ps, raw_text)
+        if a.usage_limited:
+            a.launch_stalled = 1    # retain the status older readers know
     if getattr(a, "launch_stalled", 0):
         ok = False
     signed_out = False
@@ -639,7 +660,7 @@ def claim_run(cfg, jid, req, at=None):
             return {"ok": False, "reason": "running_elsewhere"}
         C.sweep_stale_claim(cfg, cp, at)
         C.sweep_dead_claims(cfg, jid)
-        if C.other_run_live(cfg, job, ds, at):
+        if C.other_run_live(cfg, job, ds, at, inst):
             return {"ok": False, "reason": "running_elsewhere"}
         try:
             os.mkdir(cp)
@@ -660,7 +681,7 @@ def claim_run(cfg, jid, req, at=None):
                     pass
         try:
             write_owner(cfg, jid, ds, rid, runner, at, manual=manual, fire_at=fire_at, bridge_instance=inst, trigger="run_now" if manual else "clock",
-                        extra={"once": job.get("once")})      # the schedule this claim ran under (finish disables only that one-shot)
+                        extra={"once": _once_of(job, ds, at)})      # the schedule this claim ran under (finish disables only that one-shot)
         except Exception:
             C.remove_claim(cp)
             raise
@@ -714,7 +735,7 @@ def schedule_run(cfg, row, day_report=True):
     except (ValueError, TypeError, OverflowError, OSError):
         pass
     if row.get("reason") == "usage_limited":
-        out["summary"] = ("The plan's usage limit was reached, so it did not start. " + LIMIT_SUMMARY.get(row.get("retry"), LIMIT_SUMMARY["manual"]))[:280]
+        out["summary"] = (LIMIT_PREFIX + " " + LIMIT_SUMMARY.get(row.get("retry"), LIMIT_SUMMARY["manual"]))[:280]
     if row.get("reason") == "not_signed_in":
         out["summary"] = SIGN_IN_SUMMARY[:280]
     if row.get("reason") in INTERRUPT_SUMMARY:
@@ -879,8 +900,14 @@ def _refuse(code, message):
     return {"ok": False, "code": code, "message": message}
 
 
-def start_headless(cfg, jid, again=False, at=None):
+def _once_of(job, ds, at):
+    """The one-shot a manual run of the key `ds` is: none when the job was moved to another day since, so that the run ends nothing but itself."""
+    return C.once_id(job) if job.get("once") and C.date_key(job, at) == ds else None
+
+
+def start_headless(cfg, jid, again=False, at=None, ds=None):
     """Run now, in the background: take the claim (manual), write the owner file, spawn bin/chronos-run.sh detached.
+    `ds` (a date) runs that day of a plain job again, for a repair of its failed run: today's own run is not used up. None: `run_now_key`.
     -> {"ok": true, "run_id", "ds"} | {"ok": false, "code": already_running | headless_blocked | held | schedule_invalid, "message"}."""
     at = at or C.now()
     job = _job(cfg, jid)
@@ -896,7 +923,10 @@ def start_headless(cfg, jid, again=False, at=None):
         return _refuse("schedule_invalid", str(e))
     if os.path.exists(cfg["blocked_file"]) and not C.is_command(job):
         return _refuse("headless_blocked", "background runs are off until the launch problem is fixed")
-    ds = C.run_now_key(job, at, cfg)
+    if ds is None or C.is_times(job):
+        ds = C.run_now_key(job, at, cfg)
+    elif _check_ds(ds) > at.date() and not job.get("once"):
+        return _refuse("schedule_invalid", "%s is still to come" % ds)
     if os.path.exists(C.ran_path(cfg, jid, ds)) and not again:
         return _refuse("schedule_invalid", "this job already ran for %s; start it again with again=true" % ds)
     os.makedirs(cfg["state_dir"], exist_ok=True)
@@ -920,7 +950,7 @@ def start_headless(cfg, jid, again=False, at=None):
             pass
     rid = new_run_id()
     try:
-        write_owner(cfg, jid, ds, rid, "headless", at, manual=True, trigger="run_now", extra={"once": job.get("once")})
+        write_owner(cfg, jid, ds, rid, "headless", at, manual=True, trigger="run_now", extra={"once": _once_of(job, ds, at)})
         env = C.scrubbed_env(cfg, {"CHRONOS_RUN_ID": rid, "CHRONOS_TRIGGER": "run_now"})      # not the caller's tokens
         with open(os.path.join(cfg["logs_dir"], "chronos.log"), "a") as logf:
             logf.write("%s CLAIMED %s -> spawning run (api start)\n" % (time.strftime("%F %T"), jid))
@@ -998,7 +1028,7 @@ def open_run(cfg, jid, ds, trigger="clock", event_hash="", at=None, pid=None):
                 # (and so does, for a clock run, a time that has not come yet)
                 once = j.get("once")
                 mine = isinstance(once, str) and once[:10] == ds[:10] and (trigger != "clock" or C.fire_dt(j, None) <= at)
-                extra["once"] = once if mine else None
+                extra["once"] = C.once_id(j) if mine else None
         write_owner(cfg, jid, ds, rid, "headless", claimed, manual=trigger == "run_now", trigger=trigger, extra=extra)
     elif event_hash and pid and C.ID_RE.match(jid or "") and C.SLOT_RE.match(ds or "") and C.EVENT_HASH_RE.match(event_hash):
         # a trigger (event) run: its claim is claim-<id>-<date>-<hash>, and its owner file next to it carries the run script's pid, so a live run
@@ -1064,8 +1094,9 @@ def _is_run_script(own, procs):
     return C.proc_identity(pid) == ident
 
 
-def _record_interrupted(cfg, name, own, reason):
-    """What the ended run script would have written itself: its row and log, the day's marker, and the claim given back."""
+def _record_interrupted(cfg, name, own, reason, locked=False):
+    """What the ended run script would have written itself: its row and log, the day's marker, and the claim given back. `locked`: the caller
+    holds the job's claim lock."""
     jid, ds, ehash = own["id"], own["ds"], own.get("event_hash") or ""
     raws = []
     rx = re.compile(r"^\.(%s-%s-\d{4}%s\.log)\.raw\Z" % (re.escape(jid), re.escape(ds), "-" + re.escape(ehash) if ehash else ""))
@@ -1084,6 +1115,11 @@ def _record_interrupted(cfg, name, own, reason):
         start = int(C.localize(_aware_to_local(own["claimed_at"])).timestamp())
     except (KeyError, TypeError, ValueError):
         start = end
+    if reason == "crashed":     # it ended when it last wrote its status, not when that is noticed
+        try:
+            end = int(os.path.getmtime(os.path.join(cfg["state_dir"], "run-" + name[len("claim-"):] + ".json")))
+        except OSError:
+            end = start
     ran = C.ran_path(cfg, jid, ds)
     record(cfg, argparse.Namespace(
         raw=hidden + ".raw", log=log, err=hidden + ".err", id=jid, kind="event" if ehash else "schedule", start=start, end=max(start, end), rc=143, timed_out=0,
@@ -1096,7 +1132,43 @@ def _record_interrupted(cfg, name, own, reason):
         return C.remove_claim(os.path.join(cfg["state_dir"], name))
     if not os.path.exists(ran):
         _touch(C.failed_path(cfg, jid, ds))      # the day is over for the clock: only Run now starts it again
-    C.end_claim(cfg, jid, ds)
+    C.end_claim(cfg, jid, ds, locked=locked)
+
+
+def _tick_may_retry(cfg, job, ds, at):
+    """True while the tick can still take the run key `ds` of this job by itself: that claim sweeps a dead one and starts the run again."""
+    if job is None or job.get("enabled") is not True or job.get("headless") is False:
+        return False
+    d = C.fire_dt(job, None).date() if job.get("once") else datetime.date.fromisoformat(ds[:10])
+    return any(k == ds and C.window_open(f, at, job) for k, f in C.slots(job, d))
+
+
+def settle_dead_runs(cfg, at=None):
+    """Every tick: a background clock run or Run now that died with its claim (the Mac crashed) and that no tick will start again is written down as
+    interrupted and its claim given back, so the job does not read as running for good. A run that is alive, a session's run (the bridge ends
+    those) and a day the tick can still start again are left alone. -> the claims it ended."""
+    at = at or C.now()
+    jobs = {j["id"]: j for j in C.load_jobs(cfg) if isinstance(j, dict) and isinstance(j.get("id"), str)}
+    ended = []
+    for name in sorted(os.listdir(cfg["state_dir"])) if os.path.isdir(cfg["state_dir"]) else []:
+        m = re.match(r"^claim-([a-z0-9-]{2,40})-(\d{4}-\d{2}-\d{2}(?:T\d{4})?)\Z", name)
+        cp = os.path.join(cfg["state_dir"], name)
+        if not m or not os.path.isdir(cp) or C._session_claim(cp):
+            continue
+        jid, ds = m.groups()
+        try:
+            with C.claim_lock(cfg, jid):
+                if not (C.claim_gone(cp) or C.claim_stale(cfg, cp, at)) or _tick_may_retry(cfg, jobs.get(jid), ds, at):
+                    continue
+                own = _run_owner(cfg, name)
+                if own is None or os.path.exists(C.ran_path(cfg, jid, ds)) or closed_run(cfg, own.get("run_id")):
+                    C._drop_claim(cfg, cp)          # nothing to write down: it never began, or how it went is known already
+                else:
+                    _record_interrupted(cfg, name, own, "crashed", locked=True)
+            ended.append(name)
+        except (OSError, ValueError) as e:
+            sys.stderr.write("chronos: could not settle the ended run %s: %s\n" % (name, e))
+    return ended
 
 
 def interrupt_runs(cfg, reason):
@@ -1261,9 +1333,9 @@ def health(cfg, at=None):
                     add("missed_recently", j["id"])
             elif j.get("enabled") is True and C.clock_on(j):
                 born = str(j.get("created") or "")[:10]
-                for d in ([C.parse_once(j["once"]).date()] if j.get("once") else days):
-                    if born and C.day_str(d) < born:
-                        continue            # a day before the job existed was never missed
+                for d in ([C.once_dt(j).date()] if j.get("once") else days):
+                    if born and not j.get("once") and C.day_str(d) < born:
+                        continue            # a day before the job existed was never missed (day_state knows it of a one-shot, by the moment)
                     if C.day_state(cfg, j, d, at) == "missed" and at - C.window_end(C.fire_dt(j, d), j) <= datetime.timedelta(hours=24):
                         add("missed_recently", j["id"])
                         break
@@ -1411,12 +1483,12 @@ def wait_notices(cfg, at=None, prev_beat=""):
         try:
             if not C.session_eligible(cfg, j) or C.job_notify_mode(j) == "never" or C.is_paused(cfg, j["id"]) or C.is_held(cfg, j):
                 continue
-            days = [C.parse_once(j["once"]).date()] if j.get("once") else [at.date() - datetime.timedelta(days=1), at.date()]
+            days = [C.once_dt(j).date()] if j.get("once") else [at.date() - datetime.timedelta(days=1), at.date()]
             for d in days:
                 if C.is_times(j):
                     cand = [(k, f) for k, f in C.slots(j, d) if C.slot_state(cfg, j, d, k, f, at) == "waiting"]
                 else:
-                    cand = [(C.day_str(d), C.fire_dt(j, d))] if C.day_state(cfg, j, d, at) == "waiting" else []
+                    cand = [(C.date_key(j, at) if j.get("once") else C.day_str(d), C.fire_dt(j, d))] if C.day_state(cfg, j, d, at) == "waiting" else []
                 if not cand:
                     continue
                 ds, f = cand[0]

@@ -34,6 +34,7 @@ export class AppSpeaksWatch {
     this.due = undefined
     // a signed-out stop is the sign-in flow's, which the app does not fall back from: nobody else speaks for it
     if (state.needsYou?.kind === 'dialog' && state.needsYou.dialog === 'login') return false
+    if (state.accountUnread) return false // nor from one that could not read the account
     if (!d.macSdk || reason === 'model_changed' || !FALLBACK_REASONS.has(reason) || !appWillFallBack(home, d.wallMs()))
       return false
     if (d.appSpeaks && !(await d.appSpeaks())) return false

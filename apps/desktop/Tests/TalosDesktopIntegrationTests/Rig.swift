@@ -104,6 +104,7 @@ final class Rig: @unchecked Sendable {
   let trust = MemoryLaunchTrust(team: "TEAMAAAAAA")
   /// How many times the restore child or a phone post was handed to `Options.background`.
   let backgroundRuns = RunCounter()
+  let backgroundWork = DispatchGroup()
   /// Every `claude agents --json` call the current supervisor's probe made (see `RecordingProbe`).
   private(set) var agentsProbe: RecordingProbe!
   /// A wrapper to use instead of the real tmux binary (a fault or counting shim). Takes effect at the next `makeSupervisor()`.
@@ -242,10 +243,14 @@ final class Rig: @unchecked Sendable {
     let jump = clock
     o.wallClock = { jump.wallMs() }
     o.awake = { jump.awake() }
-    let runs = backgroundRuns
+    let runs = backgroundRuns, group = backgroundWork
     o.background = { work in
       runs.increment()
-      Thread.detachNewThread(work)
+      group.enter()
+      Thread.detachNewThread {
+        defer { group.leave() }
+        work()
+      }
     }
     o.guardsBunCandidates = [Rig.fixtures + "/fake-bun"]
     // The fake bun and the fake checkout sit in this repository. A repository cloned into a temp folder would have both refused as
@@ -335,9 +340,7 @@ final class Rig: @unchecked Sendable {
   func phase() -> Supervisor.Phase { sup.status.phase }
 
   /// Launches a helper this test owns (a lookalike, a fake poller, a fake other session). Killed in teardown by pid.
-  /// A fixture that renames itself (`exec -a NAME /bin/sleep`) is a plain `bash holder.sh` until its `exec` runs, which can take longer than
-  /// the fixed 150 ms below (OBSERVED on the self-hosted runner, 2026-11-01), and the takeover check looks at the command line once.
-  /// `commandLineHas` waits for the name the test relies on, and fails with what it saw if the name never shows.
+  /// A new name from `exec -a` signals readiness. A name already in the launch arguments (the Perl wrapper) cannot.
   func spawn(_ argv: [String], cwd: String? = nil, commandLineHas: String? = nil) throws -> Int32 {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: argv[0])
@@ -352,7 +355,8 @@ final class Rig: @unchecked Sendable {
       startedPids.append(p.processIdentifier)
       processes.append(p)
     }
-    usleep(150_000)
+    let waitsForRename = commandLineHas.map { needle in !argv.contains { $0.contains(needle) } } ?? false
+    if !waitsForRename { usleep(150_000) }
     if let needle = commandLineHas {
       let pid = p.processIdentifier
       let seen = wait(10) { ProcessInspect.snapshot(pid)?.commandLine.contains(needle) == true }

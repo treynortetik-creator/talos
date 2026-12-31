@@ -404,6 +404,7 @@ const BARE_STEMS = [
   'hub.sock', // The bridge signs and sends for whoever connects (R0754).
   '.main-terminal',
   '.main-permission',
+  '.thread-permission',
   '.main-control',
   'main-sdk-wake',
   'main-sdk-turn',

@@ -1,7 +1,8 @@
 import Foundation
 
 /// The new first-run screens as a state machine: Welcome, Getting Talos ready (with its Apple-tools and offline variants), Sign in,
-/// Starting Talos, this Mac's own chat window, Use Talos on your phone, Scan and check the words, then the app's own hello. Whether this Mac
+/// Starting Talos, then the app's own hello. With an invite three steps come before that: this Mac's own chat window, Use Talos on your phone,
+/// Scan and check the words. Without one the chat asks about the phone, after the first answer (`PhoneQuestion`). Whether this Mac
 /// stays awake is the agent's question after the first schedule. The old awake step still decodes for interrupted setups.
 /// Pure: it holds no process and no window; `apply` answers each event with the things the app must now do (`Effect`).
 ///
@@ -51,6 +52,9 @@ public struct OnboardingFlow: Equatable, Sendable {
     /// It did not come up (plain words, the supervisor's own reason when it gave one): Start again, or Report a bug.
     case failed(String)
   }
+
+  /// What the start waits for: the server inside this app (only without an invite), the agent, this app's window.
+  public enum StartStage: Equatable, Sendable { case server, agent, window }
 
   /// "I have a copy of my agent": the chosen file is read, shown, and brought back.
   public enum Copy: Equatable, Sendable {
@@ -136,9 +140,11 @@ public struct OnboardingFlow: Equatable, Sendable {
     case downloadDone
     /// What `talos-app ready --json` said (nil: it could not be read, which is no data, never ready).
     case readinessFacts(ReadyFacts?)
+    /// The facts left the saved sign-in unconfirmed (`accountUnproven`), and whether the internet answers.
+    case accountUnchecked(online: Bool)
     /// The check could not run for a long while (no answer at all): the row says so and offers Try again.
     case readinessFailed
-    /// "Try again" on that failure.
+    /// "Try again" on that failure, or while the account is being checked.
     case readinessRetry
     /// "Install Claude" / "Update Claude" on the Claude row.
     case installPressed
@@ -161,8 +167,9 @@ public struct OnboardingFlow: Equatable, Sendable {
     /// Talos runs, and with a server it is connected to it. `hasServer`: there is somewhere to connect through (a phone link can be made);
     /// `thisMacPinned`: this Mac's own chat window is already signed in.
     case agentUp(hasServer: Bool, thisMacPinned: Bool)
-    /// Without an invite: whether the server inside this app runs. Sent before `agentUp`.
-    case ownServer(Bool)
+    /// The start waits for this now, and it has waited longer than it should.
+    case startWaits(StartStage)
+    case startRunsLong
     /// Talos did not come up (the plain reason).
     case agentFailed(String)
     /// The start was refused because Claude is signed out (#1432): the readiness screen's own sign-in step, not a failed start.
@@ -262,6 +269,8 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// When the code on the phone step stops working.
   public private(set) var pairExpires: Date?
   public private(set) var start: Start = .idle
+  public private(set) var startStage: StartStage = .agent
+  public private(set) var startLong = false
   public private(set) var mac: Mac = .offer
   /// The try without the words ended: the step says the four words are needed this time.
   public private(set) var macNeedsWords = false
@@ -273,13 +282,18 @@ public struct OnboardingFlow: Equatable, Sendable {
   public private(set) var signInProven = false
   /// The person signs in again although a sign-in is saved: only a new login, or an answer of Claude's server, ends it.
   public private(set) var signInAgain = false
-  private var signedInKnown = false
+  /// How often Claude did not confirm the saved sign-in, also without internet: "online" only means that one site answered.
+  private var uncheckedLooks = 0
+  /// The last look at the account found no internet.
+  public private(set) var accountOffline = false
   /// The check could not run for a long while.
   public private(set) var readFailed = false
   /// The Claude account's plan, for the row's detail when it is Ready.
   public private(set) var planLabel: String?
   /// The refused-account sentence, for the row's detail when it needs attention.
   public private(set) var problem: String?
+  /// The account that is signed in has no paid plan.
+  private var needsPaidPlan = false
   /// A phone was connected in this run. "They don't match" and "Just this Mac" never set it.
   public private(set) var phoneConnected = false
   /// A phone link can be made on this Mac (nothing is asked of the owner for it). A fresh Mac has none: "Yes, on my phone too" then goes
@@ -293,8 +307,6 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// The owner chose to go on without a server ("Continue without an invite", or "Set up without a server"): nothing after that waits for or
   /// connects to one, whether or not an old one is still known.
   public private(set) var choseLocalSetup = false
-  /// Without an invite: the Talos server inside this app runs, so the phone page comes (it leads to a server of the person's own).
-  public private(set) var ownServer = false
 
   /// Talos's code and Claude load behind the invite and the sign-in.
   public private(set) var together: Bool
@@ -356,6 +368,7 @@ public struct OnboardingFlow: Equatable, Sendable {
     var f = OnboardingFlow(needsInviteChoice: saved.inviteChoice, choseLocalSetup: choseLocalSetup, restored: restored, together: together)
     f.joinedDuringSetup = saved.joined
     f.phoneConnected = saved.phoneConnected == true
+    if saved.step == .join, saved.joined { f.choseLocalSetup = false }  // joined late, in a setup that began without an invite
     if saved.stopped == true { (f.wasStopped, f.startedOnce) = (true, true) }  // the person's Stop outlives a quit
     if f.together, !configured, !saved.joined, [.ready, .join, .readiness].contains(saved.step) {
       // cut short while things loaded: they load on, behind the question that was open
@@ -651,21 +664,29 @@ public struct OnboardingFlow: Equatable, Sendable {
       if facts != nil { readFailed = false }
       planLabel = facts?.account?.planLabel
       problem = facts?.account?.problem
-      signedInKnown = facts?.account?.signedIn == true
+      needsPaidPlan = facts?.account?.needsPaidPlan == true
+      let signedInKnown = facts?.account?.signedIn == true
       if facts?.account?.checked == true { signInProven = true } else if facts?.account?.signedIn == false { signInProven = false }
       if signIn != .waiting, facts?.account?.signedIn == false { signInAgain = false }
       if signIn == .waiting {
         // a login in progress keeps its row (and its code box) through a read that knows nothing or only a problem; only "signed in"
         // says it is over. The facts are asked for again so a read that was already in flight cannot put the row back.
-        guard signedInKnown, !signInAgain || facts?.account?.checked == true else { return [] }
+        guard signedInKnown, !signInAgain || (facts?.account?.checked == true && !needsPaidPlan) else { return [] }
         signIn = .idle
         signInAgain = false
-        claude = ClaudeReadiness.state(facts)
+        if !takesOver { signInProven = true }  // it was signed out until now, or Claude's server answered
+        claude = ClaudeReadiness.state(facts, needsReport: takesOver)
         let held = showHeld()
         return [.cancelSignIn] + (step == .readiness ? [.checkReadiness] : held)
       }
-      claude = ClaudeReadiness.state(facts)
+      claude = ClaudeReadiness.state(facts, needsReport: takesOver)
       return claude == .signIn ? openSignIn() : []
+
+    case .accountUnchecked(let online):
+      guard accountUnproven else { return [] }
+      accountOffline = !online
+      uncheckedLooks += 1
+      return []
 
     case .readinessFailed:
       guard step == .readiness else { return [] }
@@ -673,9 +694,9 @@ public struct OnboardingFlow: Equatable, Sendable {
       return []
 
     case .readinessRetry:
-      guard step == .readiness, readFailed else { return [] }
+      guard step == .readiness, readFailed || checksAccount else { return [] }
+      if readFailed { claude = .checking }
       readFailed = false
-      claude = .checking
       return [.checkReadiness]
 
     case .installPressed:
@@ -684,8 +705,8 @@ public struct OnboardingFlow: Equatable, Sendable {
       return [.installClaude]
 
     case .signInPressed:
-      guard step == .readiness, claude == .signIn || offersSignInAgain, signIn != .waiting else { return [] }
-      signInAgain = signInAgain || claude == .ready
+      guard step == .readiness, claude == .signIn || offersSignInAgain || offersOtherAccount, signIn != .waiting else { return [] }
+      signInAgain = signInAgain || claude != .signIn
       claude = .signIn
       signIn = .waiting
       signInOpened = true
@@ -696,7 +717,7 @@ public struct OnboardingFlow: Equatable, Sendable {
       if ok {
         // the login ended well, but only the facts say Ready: Start stays dark until they do
         signIn = .idle
-        if signInAgain { signInProven = true }
+        if signInAgain || !takesOver { signInProven = true }
         signInAgain = false
         if loading {
           // Talos's own check of it needs Talos's code
@@ -707,7 +728,7 @@ public struct OnboardingFlow: Equatable, Sendable {
         let held = showHeld()
         return step == .readiness ? [.checkReadiness] : held
       } else {
-        signIn = .failed(message ?? "Claude isn't signed in yet. Press Sign in with Claude to try again.")
+        signIn = .failed(message ?? "Claude isn't signed in yet. Press Try sign-in again.")
       }
       return showHeld()
 
@@ -743,9 +764,9 @@ public struct OnboardingFlow: Equatable, Sendable {
       guard stopping else { return [] }
       stopping = false
       guard ok else { return [.startAgent] }  // it still runs or comes up: go on waiting for it
-      wasStopped = true
+      (wasStopped, startedOnce) = (true, true)  // a look at Claude that comes in now starts nothing
       start = .idle
-      return []
+      return signInProven ? [] : [.checkReadiness]
 
     case .back:
       switch step {
@@ -783,6 +804,8 @@ public struct OnboardingFlow: Equatable, Sendable {
         return [.cancelPairing]
       case .join:
         if together, needsInviteChoice { return [] }  // nothing is behind it
+        // a setup without an invite that was cut short while an invite was pasted late: it goes on to the chat
+        if choseLocalSetup, !needsInviteChoice { return [.checkReadiness] + enterStart() }
         step = needsInviteChoice ? .ready : .phone
         return []
       default: return []
@@ -792,8 +815,12 @@ public struct OnboardingFlow: Equatable, Sendable {
       phoneLinkAvailable = known
       return []
 
-    case .ownServer(let runs):
-      ownServer = runs
+    case .startWaits(let stage):
+      (startStage, startLong) = (stage, false)
+      return []
+
+    case .startRunsLong:
+      startLong = start == .starting
       return []
 
     case .agentUp(let hasServer, let pinned):
@@ -822,6 +849,7 @@ public struct OnboardingFlow: Equatable, Sendable {
       start = .idle
       signIn = .idle
       claude = .signIn
+      (signInAgain, signInProven) = (true, false)  // a saved sign-in that was refused does not count as one
       return []
 
     case .startAgainPressed:
@@ -903,7 +931,7 @@ public struct OnboardingFlow: Equatable, Sendable {
       }
       guard step == .join else { return [] }
       joinedDuringSetup = true
-      if ownServer { (ownServer, choseLocalSetup) = (false, false) }  // an invite after all, pasted on the phone page
+      choseLocalSetup = false  // an invite after all, in a setup that began without one
       if needsInviteChoice {
         needsInviteChoice = false
         return advanceFromReady()
@@ -944,7 +972,7 @@ public struct OnboardingFlow: Equatable, Sendable {
       return [.declineWords, .startPairing]
 
     case .pairConnected:
-      guard step == .pair, pair == .connecting else { return [] }
+      guard step == .pair, pair == .connecting || pair == .failed(OnboardingCopy.pairNotYet) else { return [] }  // it may come late
       phoneConnected = true
       return finishSetup()
 
@@ -1018,9 +1046,10 @@ public struct OnboardingFlow: Equatable, Sendable {
     return [.startDownload]
   }
 
-  /// Talos runs, and this Mac's window is connected or stays without a server: the phone is next, or what came back.
+  /// Talos runs, and this Mac's window is connected or stays without a server. Without an invite the chat opens now; else the phone is next, or
+  /// what came back.
   private mutating func afterStart() -> [Effect] {
-    if !restored, choseLocalSetup, !ownServer { return finishSetup() }
+    if !restored, choseLocalSetup { return finishSetup() }
     step = restored ? .broughtBack : .phone
     return []
   }
@@ -1112,16 +1141,25 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// A saved sign-in that nobody could check, right before the old Mac is cut off: Start waits, and the person signs in again or goes on anyway.
   public var signInDoubt: Bool { step == .readiness && claude == .ready && !signInProven && takesOver }
 
-  public var offersSignInAgain: Bool { claude == .ready && !signInProven && start == .idle }
+  /// A sign-in is saved, and Claude's server has not confirmed it yet.
+  public var accountUnproven: Bool { step == .readiness && claude == .ready && !signInProven && start == .idle }
 
-  /// Start is lit only when the Claude row is Ready (and it has not been pressed already).
+  /// The first looks at the account. No new sign-in is offered meanwhile; Start is lit, except before an old Mac is cut off.
+  public var checksAccount: Bool { accountUnproven && !takesOver && uncheckedLooks < 3 }
+
+  public var offersSignInAgain: Bool { accountUnproven && !checksAccount }
+
+  /// "Use another Claude account": a new sign-in, although one is saved.
+  public var offersOtherAccount: Bool { claude == .attention && needsPaidPlan }
+
+  /// Start is lit only when the Claude row is Ready, and before an old Mac is cut off its sign-in confirmed (and it has not been pressed already).
   public var startEnabled: Bool {
     step == .readiness && claude.allowsStart && !signInDoubt && !loading && !needsInviteChoice && start == .idle
   }
 
   /// Talos may start without a press: Claude's server confirmed the sign-in, and there is no choice left on the page. Never when this Mac takes
   /// an old one's place: that press cuts the old Mac off.
-  public var startsByItself: Bool { startEnabled && signInProven && !restored && !startedOnce && start == .idle }
+  public var startsByItself: Bool { startEnabled && signInProven && !restored && !startedOnce }
 
   public enum RowTone: Equatable, Sendable { case ok, warn, bad, idle }
   public struct ReadinessRow: Equatable, Sendable {
@@ -1139,6 +1177,23 @@ public struct OnboardingFlow: Equatable, Sendable {
     return false
   }
 
+  /// What the start does now, and once it runs long, what the person can do.
+  public var startLine: String {
+    switch startStage {
+    case .server: return OnboardingCopy.startServer
+    case .agent: return OnboardingCopy.startAgent
+    case .window: return OnboardingCopy.startWindow
+    }
+  }
+  public var startLongLine: String? {
+    guard startLong else { return nil }
+    switch startStage {
+    case .server: return OnboardingCopy.startServerLong
+    case .agent: return OnboardingCopy.startAgentLong
+    case .window: return OnboardingCopy.startWindowLong
+    }
+  }
+
   /// The one row of the readiness screen. Red only for something that went wrong: a Claude still to be installed or signed in to is
   /// simply the next step.
   public var claudeRow: ReadinessRow {
@@ -1153,11 +1208,13 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .update: return .init(label: l, tone: .idle, detail: OnboardingCopy.rowUpdate)
     case .signIn:
       if case .failed = signIn { return .init(label: l, tone: .bad, detail: OnboardingCopy.rowSignIn) }
-      return .init(label: l, tone: .idle, detail: OnboardingCopy.rowSignIn)
+      return .init(label: l, tone: .idle, detail: signInAgain && needsPaidPlan ? OnboardingCopy.rowOtherAccount : OnboardingCopy.rowSignIn)
+    case .attention where needsPaidPlan: return .init(label: l, tone: .warn, detail: OnboardingCopy.rowAttention)
     case .attention: return .init(label: l, tone: .warn, detail: problem ?? OnboardingCopy.rowAttention)
     case .ready where signInDoubt: return .init(label: l, tone: .warn, detail: OnboardingCopy.rowSignInDoubt)
-    case .ready where !signInProven:
-      return .init(label: l, tone: .idle, detail: signedInKnown ? OnboardingCopy.rowNotChecked : OnboardingCopy.rowSignInUnknown)
+    case .ready where checksAccount:
+      return .init(label: l, tone: .idle, detail: accountOffline ? OnboardingCopy.rowAccountOffline : OnboardingCopy.rowAccountCheck)
+    case .ready where offersSignInAgain: return .init(label: l, tone: .warn, detail: OnboardingCopy.rowNotConfirmed)
     case .ready:
       return .init(label: l, tone: .ok, detail: planLabel.map { OnboardingCopy.rowReadyPlan($0) } ?? OnboardingCopy.rowReady)
     }

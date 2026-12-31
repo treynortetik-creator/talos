@@ -7,6 +7,7 @@
 import {
   APNS_ENVS,
   type ApnsEnvT,
+  ApnsMark,
   ApnsToken,
   NativeNavigate,
   PHONE_PLAIN_REASONS,
@@ -14,6 +15,8 @@ import {
   RawP256,
 } from '@talos-app/protocol'
 import { reportCaught } from '../features/problems/controller.ts'
+import { choice, choiceGeneration } from '../features/pwa/nativeChoice.ts'
+import type { TalosClient } from './client.ts'
 import { createHttp } from './http.ts'
 import { isNativeShell, listenToPlugin, nativePlugin } from './native.ts'
 
@@ -82,7 +85,7 @@ export async function nativePermission(scope: unknown = globalThis): Promise<Nat
 export async function registerNative(
   opts: { prompt: boolean },
   scope: unknown = globalThis,
-): Promise<{ token: string; env: ApnsEnvT }> {
+): Promise<{ token: string; env: ApnsEnvT; mark?: string }> {
   const p = plugin(scope)
   if (!nativePushAvailable(scope) || !p?.register) throw new NativePushError('missing')
   let r: unknown
@@ -95,7 +98,8 @@ export async function registerNative(
   const token = ApnsToken.safeParse((r as { token?: unknown } | null)?.token)
   const env = (r as { env?: unknown } | null)?.env
   if (!token.success || !APNS_ENVS.includes(env as ApnsEnvT)) throw new NativePushError('invalid')
-  return { token: token.data, env: env as ApnsEnvT }
+  const mark = ApnsMark.safeParse((r as { mark?: unknown } | null)?.mark)
+  return { token: token.data, env: env as ApnsEnvT, ...(mark.success ? { mark: mark.data } : {}) }
 }
 
 export async function unregisterNative(scope: unknown = globalThis): Promise<void> {
@@ -171,30 +175,47 @@ export function setNativeBadge(count: number, scope: unknown = globalThis): void
 // other (`forApple`, relay push.ts). So everything the phone does with a delivered notification, silencing it on screen
 // or clearing it once read, is keyed on that ref, which the relay hands to a signed-in session.
 const APPLE_NAMED = new Set(['general', 'inbox'])
-const refs = new Map<string, string>()
+const lookingUp = new Map<string, Promise<string | null>>()
 const REF = /^r_[A-Za-z0-9_-]{16}$/
 
-type RefFetcher = (thread: string) => Promise<unknown>
-const fetchThreadRef: RefFetcher = async (thread) =>
-  createHttp().get(`/api/push/thread-ref/${encodeURIComponent(thread)}`)
+/** A plugin can be present even when the owner turned notifications off here or in iOS. Never prompt. */
+export async function nativeNotificationsOn(scope: unknown): Promise<boolean> {
+  if (!nativePushAvailable(scope) || choice() !== 'on') return false
+  const status = await nativeStatus(scope).catch(() => null)
+  return status?.permission === 'granted' && status.capable && choice() === 'on'
+}
 
 /**
  * The key Apple's notifications carry for a thread (`thread:<key>`): the id itself for General and Inbox, the relay's
  * opaque ref for any other thread, or null when it cannot be learned (signed out, offline, a thread the relay does not
  * know). Cached after the first answer; a failure is never cached, so the next call asks again.
  */
-export async function appleThreadKey(thread: string, fetchRef: RefFetcher = fetchThreadRef): Promise<string | null> {
+export async function appleThreadKey(thread: string, client: TalosClient): Promise<string | null> {
   if (APPLE_NAMED.has(thread)) return thread
-  const have = refs.get(thread)
-  if (have) return have
-  try {
-    const r = (await fetchRef(thread)) as { ref?: unknown } | null
-    if (typeof r?.ref !== 'string' || !REF.test(r.ref)) return null
-    refs.set(thread, r.ref)
+  const { deviceId } = client.store.getState()
+  if (!deviceId) return null
+  // Same-origin storage, per pairing. The cache goes with the chats on sign-out.
+  const storage = client.attachmentStorage
+  const key = `push-ref:${deviceId}:${thread}`
+  const pending = lookingUp.get(key)
+  if (pending) return pending
+  const generation = choiceGeneration()
+  const current = () =>
+    generation === choiceGeneration() && choice() === 'on' && deviceId === client.store.getState().deviceId
+  const lookup = async () => {
+    const saved = await storage?.get<unknown>('cache', key).catch(() => undefined)
+    if (!current()) return null
+    if (typeof saved === 'string' && REF.test(saved)) return saved
+    const r = await createHttp().get<{ ref?: unknown }>(`/api/push/thread-ref/${encodeURIComponent(thread)}`)
+    if (!current() || typeof r?.ref !== 'string' || !REF.test(r.ref)) return null
+    void storage?.put('cache', key, r.ref).catch(() => {})
     return r.ref
-  } catch {
-    return null
   }
+  const work = lookup()
+    .catch(() => null)
+    .finally(() => lookingUp.delete(key))
+  lookingUp.set(key, work)
+  return work
 }
 
 let viewingSeq = 0
@@ -206,11 +227,7 @@ let unresolvedViewing: string | null = null
  * A named thread is told to the shell by its ref (the only thing its notifications carry); until the ref is known nothing
  * is silenced, so the worst case is one banner, never a swallowed one.
  */
-export function setNativeViewing(
-  thread: string | null,
-  scope: unknown = globalThis,
-  fetchRef: RefFetcher = fetchThreadRef,
-): void {
+function setNativeViewing(thread: string | null, client: TalosClient, scope: unknown): void {
   const seq = ++viewingSeq
   try {
     const p = plugin(scope) as { setViewing?: Method } | null
@@ -223,7 +240,9 @@ export function setNativeViewing(
     }
     tell(null) // leaving the previous thread at once; the new one is told when its ref arrives
     unresolvedViewing = thread
-    void appleThreadKey(thread, fetchRef).then((key) => {
+    void nativeNotificationsOn(scope).then(async (on) => {
+      if (!on || seq !== viewingSeq) return
+      const key = await appleThreadKey(thread, client)
       if (seq !== viewingSeq) return // the owner has moved on since asking: drop it
       if (key) {
         unresolvedViewing = null
@@ -240,22 +259,26 @@ export function setNativeViewing(
  * `setNativeViewing` for as long as the thread is on screen, told again each time the page becomes visible: the shell
  * forgets the thread when the app goes to the background. Returns the cleanup, which says no thread is on screen.
  */
-export function watchNativeViewing(thread: string | null, scope: unknown = globalThis): () => void {
-  setNativeViewing(thread, scope)
+export function watchNativeViewing(
+  thread: string | null,
+  client: TalosClient,
+  scope: unknown = globalThis,
+): () => void {
+  setNativeViewing(thread, client, scope)
   const doc = (scope as { document?: Document }).document
   const again = () => {
-    if (doc?.visibilityState === 'visible') setNativeViewing(thread, scope)
+    if (doc?.visibilityState === 'visible') setNativeViewing(thread, client, scope)
   }
   doc?.addEventListener('visibilitychange', again)
   return () => {
     doc?.removeEventListener('visibilitychange', again)
-    setNativeViewing(null, scope)
+    setNativeViewing(null, client, scope)
   }
 }
 
 /** Asks again for the ref of a named thread on screen whose first lookup failed. A no-op when nothing is waiting. */
-export function retryNativeViewing(scope: unknown = globalThis, fetchRef: RefFetcher = fetchThreadRef): void {
-  if (unresolvedViewing !== null) setNativeViewing(unresolvedViewing, scope, fetchRef)
+export function retryNativeViewing(scope: unknown, client: TalosClient): void {
+  if (unresolvedViewing !== null) setNativeViewing(unresolvedViewing, client, scope)
 }
 
 /**

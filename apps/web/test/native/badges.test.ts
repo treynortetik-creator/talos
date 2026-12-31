@@ -1,8 +1,9 @@
-import { buildPushPayload, newId, type PushIntent } from '@talos-app/protocol'
+import { buildPushPayload, newId, type PushIntent, type WorkersStatusT } from '@talos-app/protocol'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { useSession } from '../../src/features/auth/session.ts'
 import { startNativeBadge } from '../../src/features/native/badge.ts'
+import { resetNativeChoicesForTests, setChoice } from '../../src/features/pwa/nativeChoice.ts'
 import { notificationForPush, safeNavigateTarget, viewingPushThread } from '../../src/features/pwa/pushLogic.ts'
 import { startReadSync } from '../../src/features/pwa/readSync.ts'
 import { initialClientState, type TalosClient } from '../../src/lib/client.ts'
@@ -77,66 +78,63 @@ describe('read sync waiting', () => {
   const waitingBanner = (thread_id = 'general') => banner({ template: 'session_waiting', thread_id })
 
   const needs = { kind: 'a prompt', since: '2026-12-16T10:00:00Z' }
-  const status = (p: { waiting?: boolean } = {}) => ({
+  const status: WorkersStatusT = {
     supported: true,
     supervisor_online: true,
-    threads: [{ thread_id: 'trip', state: 'live', ...(p.waiting ? { needs_you: needs } : {}) }],
+    threads: [{ thread_id: 'trip', state: 'live', needs_you: needs }],
     governor: { state: 'ok' },
     at: '2026-12-16T10:15:00Z',
-  })
+  }
 
   function world(tray: ReturnType<typeof banner>[]) {
     const scope = {
       Capacitor: {
         isNativePlatform: () => true,
         getPlatform: () => 'ios',
-        Plugins: { TalosPush: { clearDelivered: async () => {} } },
+        Plugins: { TalosPush: { getStatus: async () => ({ permission: 'granted' }), clearDelivered: async () => {} } },
       },
       navigator: { serviceWorker: { getRegistration: async () => ({ getNotifications: async () => tray }) } },
     }
-    const store = createStore(() => ({
-      ...initialClientState(),
-      connection: 'online' as const,
-      readySeq: 1,
-      unread: {} as Record<string, number>,
-    }))
-    const listeners = new Map<string, Array<(f: unknown) => void>>()
-    const emit = (type: string, frame: unknown) => {
-      for (const l of listeners.get(type) ?? []) l(frame)
-    }
-    const client = {
-      store,
-      onFrame(type: string, l: (f: unknown) => void) {
-        listeners.set(type, [...(listeners.get(type) ?? []), l])
-        return () => {}
-      },
-    } as unknown as TalosClient
-    startReadSync(
-      client,
-      scope,
-      Date.now,
-      async (t) => t,
-      () => {},
-    )
-    const push = async (s: unknown) => {
-      emit('workers.status', { type: 'workers.status', status: s })
-      await flush()
-    }
-    return { store, push }
+    const client = createFakeClient({ ready: true })
+    const lookups: string[] = []
+    const stop = startReadSync(client, scope, Date.now, async (thread) => {
+      lookups.push(thread)
+      return thread
+    })
+    return { client, store: client.store, lookups, stop }
   }
   const flush = () => new Promise((r) => setTimeout(r, 0))
 
   beforeEach(() => useSession.setState({ status: 'authed' }))
+
+  it('skips thread lookups when notifications are off even with iPhone permission', async () => {
+    const w = world([])
+    try {
+      setChoice('off')
+      w.store.setState({ readySeq: 2, unread: { trip: 0 } })
+      await flush()
+      expect(new Set(w.lookups)).toEqual(new Set(['general', 'inbox'])) // known without asking the server, so still cleared
+      setChoice('on')
+      w.store.setState({ readySeq: 3 })
+      await flush()
+      expect(w.lookups).toContain('trip')
+    } finally {
+      w.stop()
+      resetNativeChoicesForTests()
+    }
+  })
 
   describe('a waiting session keeps its banner through a reconnect', () => {
     it('reading the thread while its session waits leaves the waiting banner, and closes an ordinary reply', async () => {
       const wait = waitingBanner('trip')
       const reply = banner({ template: 'reply', thread_id: 'general' })
       const w = world([wait, reply])
-      await w.push(status({ waiting: true }))
+      w.client.emit('workers.status', { status })
+      await flush()
       w.store.setState({ unread: { trip: 1, general: 1 } })
       w.store.setState({ unread: { trip: 0, general: 0 } })
       await flush()
+      w.stop()
       expect(wait.closed).toBe(false)
       expect(reply.closed).toBe(true)
     })

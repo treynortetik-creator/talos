@@ -3,7 +3,7 @@
 import { join, resolve } from 'node:path'
 import type { AgentConfigT } from '@talos-app/protocol'
 import { desktopJsonPath, macAppHome, readDesktopSettings } from '../app-managed.ts'
-import { fleetLeadIsMain } from '../peer/fleet-lead.ts'
+import { mainNeedsFleetPane } from '../peer/fleet-lead.ts'
 import { superviseHost } from './host-platform.ts'
 import { modeOf } from './worker-policy.ts'
 
@@ -46,7 +46,7 @@ export function macMainArgs(
   })
   if (unreadable) return undefined
   if (!mac) return defaults
-  const sdk = (mac.runtime ?? (mac.sdkDefault ? 'sdk' : 'cli')) === 'sdk' && !fleetLeadIsMain(config, false)
+  const sdk = (mac.runtime ?? (mac.sdkDefault ? 'sdk' : 'cli')) === 'sdk' && !mainNeedsFleetPane(config, false)
   const same = sameAgentDir(mac.agentDir, agentDir, userHome)
   if (sdk) return same && mac.args ? [...carriedModeFlags(mac.args), ...defaults] : defaults
   if (!same) return undefined

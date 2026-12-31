@@ -1,7 +1,8 @@
-// A pick from the iPhone app's own pickers. The picker sheet closes at once, but the plugin answers only when every photo has
-// been read (one kept in iCloud is downloaded first). The call is on record in the store until then, under the thread it was
+// The iPhone picker sheet closes at once, but each photo may need to download from iCloud. Keep the selection on
+// record in the store until the last answer, under the thread it was
 // made in: that thread's box says a photo is coming and holds Send. What answers a call no longer on record (the owner
 // stopped waiting, or signed out) is dropped.
+import { MAX_MESSAGE_ATTACHMENTS } from '@talos-app/protocol'
 import { useRef } from 'react'
 import { type NativePickedFile, nativePicker } from '../../lib/native.ts'
 import { newChipKey, type PhonePick, useComposerStore } from './composerStore.ts'
@@ -17,6 +18,7 @@ const fromNative = (f: NativePickedFile) => {
 const STILL_READING = 'a picker is already open'
 const pickErrorWords = (e: unknown): string => {
   const msg = (e as { message?: string } | null)?.message
+  if (msg === 'Reconnect to your Mac and try again.') return msg
   if (msg === STILL_READING)
     return "Couldn't attach: your phone is still getting your last photo or file. Try again in a moment."
   return msg ? `Couldn't attach: ${msg}` : "Couldn't attach that"
@@ -32,21 +34,50 @@ export function useNativePick(o: {
   const { threadId, attach, pickerDone } = o
   const threadNow = useRef(threadId)
   threadNow.current = threadId
-  const choose = async (which: 'photos' | 'camera' | 'files') => {
+  const choose = async (which: 'photos' | 'camera' | 'files', limit = MAX_MESSAGE_ATTACHMENTS) => {
     const plugin = nativePicker()
     if (!plugin) return
     const { addPick, endPick, hasPick, setNotice } = useComposerStore.getState()
     const pick: PhonePick = { key: newChipKey(which), what: which === 'files' ? 'file' : 'photo' }
     addPick(threadId, pick)
+    const files: File[] = []
+    let failed = 0
+    let notice: string | undefined
     try {
-      const run = which === 'photos' ? plugin.pickPhotos : which === 'camera' ? plugin.takePhoto : plugin.pickFiles
-      const { files } = await run.call(plugin)
-      if (!hasPick(threadId, pick.key)) return
-      if (files.length > 0) attach(files.map(fromNative), which !== 'files')
+      // Older apps return the whole selection. New ones hand over one picture and a ticket for the next.
+      let next: string | undefined
+      for (let part = 0; part < limit; part++) {
+        const result =
+          which === 'photos'
+            ? await plugin.pickPhotos(next ? { next } : { limit })
+            : which === 'camera'
+              ? await plugin.takePhoto()
+              : await plugin.pickFiles()
+        if (!hasPick(threadId, pick.key)) return
+        failed += result.failed?.length ?? 0
+        for (const file of result.files) {
+          // An older picker ignores the limit. Skip decoding the excess.
+          if (which === 'photos' && files.length >= limit) {
+            failed++
+            continue
+          }
+          try {
+            files.push(fromNative(file))
+          } catch (e) {
+            if (which !== 'photos') throw e
+            failed++
+          }
+        }
+        next = result.next
+        if (which !== 'photos' || !next || files.length + failed >= limit) break
+      }
+      if (failed) notice = failed === 1 ? "Couldn't add 1 photo." : `Couldn't add ${failed} photos.`
     } catch (e) {
       if (!hasPick(threadId, pick.key)) return
-      setNotice(threadId, pickErrorWords(e)) // this thread's box shows it, now or when it is next opened
+      notice = pickErrorWords(e)
     }
+    if (files.length > 0) attach(files, which !== 'files')
+    if (notice) setNotice(threadId, notice)
     endPick(threadId, pick.key)
     if (threadNow.current === threadId) pickerDone() // never the focus or the menu of another thread's box
   }

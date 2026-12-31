@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { MOD_LIVE_WINDOW_MS, type ModEventT, type SessionStateT } from '@talos-app/protocol'
+import { MOD_LIVE_WINDOW_MS } from '@talos-app/protocol'
 import { type FakeClock, fakeClock } from '@talos-app/testkit'
-import type { EngineLike, UsageLike } from '../../../plugins/talos-app-mod/hooks/lib/engine.ts'
+import { AgentTracker } from '../../../plugins/talos-app-mod/hooks/lib/agents.ts'
+import { ControlRunner } from '../../../plugins/talos-app-mod/hooks/lib/controls.ts'
+import type { EngineLike } from '../../../plugins/talos-app-mod/hooks/lib/engine.ts'
 import { EventQueue, PromptTracker, SessionFlags, TimeSource } from '../../../plugins/talos-app-mod/hooks/lib/events.ts'
 import { shouldDenyModCall, shouldDenyModTool } from '../../../plugins/talos-app-mod/hooks/lib/guard.ts'
 import { BridgeLink } from '../../../plugins/talos-app-mod/hooks/lib/link.ts'
@@ -12,17 +14,10 @@ const SERVER = 'talos-app'
 const HELLO = `mcp__${SERVER}__talos_mod_hello`
 const SYNC = `mcp__${SERVER}__talos_mod_sync`
 
-type Sinks = {
-  states: SessionStateT[]
-  inventories: unknown[]
-  events: ModEventT[]
-  results: unknown[]
-  logs: string[]
-}
-
 function bridgeEnd(clock: FakeClock) {
-  const sinks: Sinks = { states: [], inventories: [], events: [], results: [], logs: [] }
-  const rec = (m: string, f?: object) => sinks.logs.push(JSON.stringify({ m, ...f }))
+  const sinks: unknown[] = []
+  const record = (value: unknown) => void sinks.push(value)
+  const rec = (m: string, f?: object) => record({ m, ...f })
   const log = { debug: rec, info: rec, warn: rec, error: rec, security: rec }
   const secret = { value: '' }
   const make = () =>
@@ -34,12 +29,7 @@ function bridgeEnd(clock: FakeClock) {
           secret.value = k
         },
       },
-      sink: {
-        state: (s) => sinks.states.push(s),
-        inventory: (i) => sinks.inventories.push(i),
-        event: (e) => sinks.events.push(e),
-        result: (r) => sinks.results.push(r),
-      },
+      sink: { state: record, inventory: record, event: record, result: record },
     })
   return { sinks, make, secret }
 }
@@ -50,16 +40,6 @@ function rig() {
   const bridge = bridgeEnd(clock)
   let link = bridge.make()
   const calls: Array<{ server: string; tool: string; args: Record<string, unknown> }> = []
-  const eng = {
-    toolNames: [HELLO, SYNC],
-    commands: [{ name: 'model', description: 'Switch model', source: 'builtin' }],
-    usage: {
-      context: { tokens: 50000, window: 200000, percent: 25 },
-      rateLimits: [],
-      cost: { usd: 1.25 },
-    } as UsageLike,
-    model: 'claude-opus-5-5',
-  }
   const engine: EngineLike = {
     plugin: { name: 'talos-app-mod' },
     // the bridge's key file, as the mod reads it with $.fs
@@ -74,8 +54,11 @@ function rig() {
         return handler.handler({ mod: link } as never, args)
       },
     },
-    tool: { list: async () => eng.toolNames.map((name) => ({ name, mcp: name.startsWith('mcp__') })) },
-    command: { list: async () => eng.commands, run: async () => ({}) },
+    tool: { list: async () => [HELLO, SYNC].map((name) => ({ name, mcp: name.startsWith('mcp__') })) },
+    command: {
+      list: async () => [{ name: 'model', description: 'Switch model', source: 'builtin' }],
+      run: async () => ({}),
+    },
     config: {
       list: async () => [
         { key: 'model', value: 'opus', options: ['default', 'opus', 'sonnet'], provider: { plugin: 'engine' } },
@@ -85,9 +68,13 @@ function rig() {
     },
     session: {
       id: async () => 'sess_1',
-      model: async () => eng.model,
+      model: async () => 'claude-opus-5-5',
       version: async () => ({ version: '2.1.312' }),
-      usage: async () => eng.usage,
+      usage: async () => ({
+        context: { tokens: 50000, window: 200000, percent: 25 },
+        rateLimits: [],
+        cost: { usd: 1.25 },
+      }),
       surfaces: async () => ['terminal'],
       compact: async () => ({}),
     },
@@ -99,6 +86,8 @@ function rig() {
   const client = () =>
     new BridgeLink(engine, flags, events, { capabilities: ['inventory', 'permission_close'], version: '2.1.312' }, time)
   return {
+    engine,
+    events,
     clock,
     bridge,
     calls,
@@ -145,15 +134,7 @@ describe('the key', () => {
     expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/)
     // not even in the arguments another plugin's mcp.call hook would see
     expect(JSON.stringify(r.calls)).not.toContain(key)
-    const everything = JSON.stringify([
-      r.bridge.sinks.states,
-      r.bridge.sinks.inventories,
-      r.bridge.sinks.events,
-      r.bridge.sinks.results,
-      r.bridge.sinks.logs,
-      r.link.snapshot(),
-    ])
-    expect(everything).not.toContain(key)
+    expect(JSON.stringify([r.bridge.sinks, r.link.snapshot()])).not.toContain(key)
   })
 })
 
@@ -176,4 +157,22 @@ describe('the guard', () => {
     // other tools on any server are none of its business
     expect(shouldDenyModCall('reply', 'other-plugin', self)).toBe(false)
   })
+})
+
+test('Stop ends only live commands from this turn, leaving helpers and other turns alone', async () => {
+  const { engine, flags, events } = rig()
+  const tracker = new AgentTracker()
+  const stopped: string[] = []
+  engine.tasks = { stop: async (id) => ({ result: stopped.push(id), isError: id === 'just-ended' }) }
+  tracker.shellStarted('old', 'shell', '', 1, undefined, 'earlier')
+  tracker.shellStarted('child', 'shell', '', 2, 'helper', 'now')
+  tracker.shellStarted('done', 'monitor', '', 3, undefined, 'now')
+  tracker.taskEnded('done', 'completed', 4)
+  tracker.shellStarted('sleep', 'shell', '', 5, undefined, 'now')
+  tracker.shellStarted('just-ended', 'shell', '', 6, undefined, 'now')
+  const answer = Promise.withResolvers<unknown>()
+  const run = new ControlRunner(engine, flags, events, new Set(['stop', 'agent_stop']), answer.resolve, tracker)
+  await run.handle([{ control_id: 'one', action: 'stop', turn_id: 'now' }])
+  expect(await answer.promise).toMatchObject({ ok: true, text: 'Stopped.' })
+  expect(stopped).toEqual(['sleep', 'just-ended'])
 })

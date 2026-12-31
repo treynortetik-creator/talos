@@ -70,7 +70,7 @@ public enum ProjectStart {
   public static func opening(_ id: String, stateFile: String, agentDir: String, _ p: Settings, locked: Bool = false) -> String {
     [
       "You are the session for the Talos project \"\(id)\". Work in its folder.",
-      "Keep \(stateFile) current (under 8,000 characters) and read it first after a restart. Use your file tools for it, not a command: most commands ask the owner first. What a switch lets you do is how it is today: don't note it as a rule.",
+      "Keep \(stateFile) current (under 8,000 characters). Use the supplied LIVE STATE first. Read the file only if that state is missing, cut short, has changed or lacks detail you need. Use your file tools for it, not a command: most commands ask the owner first. What a switch lets you do is how it is today: don't note it as a rule.",
       autoWrites,
       "If HANDOVER.md is in the folder, read it before your first answer: it says where things stand.",
       "Your own thread: `read_thread` gives what was written since it became a project. For what is older add `older: true`; the owner is asked first.",

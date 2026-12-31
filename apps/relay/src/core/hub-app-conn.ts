@@ -2,6 +2,7 @@
 // checks every frame passes before a handler sees it (session alive, device pinned, "last used" noted).
 // Handlers of the Hub class (hub.ts), which forwards to them. The frame-by-frame work is in hub-app-frames.ts.
 import {
+  appMeetsMin,
   CARD_CODE_FEATURE,
   CATCHUP_SNAPSHOT_FEATURE,
   type Frame,
@@ -13,6 +14,7 @@ import {
   parseFrameText,
   QUIET_LINES_FEATURE,
   REPLY_PARTIAL_FEATURE,
+  REPLY_PIECES_FEATURE,
   SECRET_CARD_FEATURE,
   SESSION_LISTS_HELD_FEATURE,
   SESSION_THREAD_COMMANDS_FEATURE,
@@ -61,6 +63,7 @@ export type AppConnCtx = {
   sendApp(a: AppConn, frame: Record<string, unknown>): void
   appError(a: AppConn, code: string, message: string, ref?: unknown): void
   refreshPairing(a: AppConn): boolean
+  checkThreadLimit(): void
   ready(forApp: boolean, readerFeatures?: readonly string[], pingMs?: number): Record<string, unknown>
   sendCatchup(a: AppConn, since: number): void
   onAppFrameBuiltin(a: AppConn, frame: Frame, raw: Record<string, unknown>): Promise<void>
@@ -85,6 +88,7 @@ function sendReady(ctx: AppConnCtx, a: AppConn): void {
   if (ahead) since = Number.MAX_SAFE_INTEGER
   // left out until the reset, so a link that drops in between leaves the phone with the run its number is from
   ctx.sendApp(a, ahead ? ready : { ...ready, seq_run: wentBack.run })
+  if (a.legacyThreads) ctx.checkThreadLimit()
   const lists = ctx.ephemeral.threadLists
   if (lists.mainTools) a.conn.send(lists.mainTools)
   try {
@@ -129,6 +133,8 @@ export const appConnFrames = {
       threadCommands: false,
       listsHeld: false,
       replyPartial: false,
+      replyPieces: false,
+      open: [],
       secretCard: false,
       messageFiles: false,
       catchupSnapshot: false,
@@ -142,10 +148,12 @@ export const appConnFrames = {
       onClose: () => {
         this.timers.cancel(a.handshake)
         this.apps.delete(a.id)
+        if (a.legacyThreads) this.checkThreadLimit()
         this.ephemeral.dropSocket(a.id)
         this.term.dropSocket(a.id)
         this.browser.dropSocket(a.id)
         this.appRouter.dropSocket(a.id)
+        this.ephemeral.replyOpen.tell(this.apps)
       },
     }
   },
@@ -208,7 +216,10 @@ export const appConnFrames = {
     }
     if (!sessionActive(a.session))
       return void a.conn.close(WS_CLOSE.UNAUTHORIZED, sessionEndReason(a.session) ?? undefined)
-    if (!a.limited && !sessionPinned(a.session)) a.limited = true
+    if (!a.limited && !sessionPinned(a.session)) {
+      a.limited = true
+      if (a.legacyThreads) this.checkThreadLimit()
+    }
     if (!this.refreshPairing(a)) return
     if (a.limited && !PAIRING_IN.has(frame.type)) {
       return this.appError(a, 'device_not_pinned', 'this device is not pinned by your Mac yet', raw.id)
@@ -238,6 +249,7 @@ export const appConnFrames = {
       if (attached && a.deviceId !== attached) {
         a.conn.close(WS_CLOSE.UNAUTHORIZED, 'device_changed')
         this.apps.delete(a.id)
+        if (a.legacyThreads) this.checkThreadLimit()
         return false
       }
       if (attached) a.session = { ...a.session, deviceId: attached }
@@ -245,6 +257,7 @@ export const appConnFrames = {
     if (!sessionPinned(a.session)) return true
     a.limited = false
     sendReady(this, a)
+    this.ephemeral.replyOpen.tell(this.apps, a.visible)
     return true
   },
 
@@ -269,14 +282,21 @@ export const appConnFrames = {
     a.wideFeatures = frame.client.features?.includes(WIDE_FEATURES_FEATURE) === true
     a.quietLines = frame.client.features?.includes(QUIET_LINES_FEATURE) === true
     a.threadSleep = frame.client.features?.includes(THREAD_SLEEP_FEATURE) === true
+    // A commit hash or the 0.0.0 placeholder gives no age. A later feature proves those readers can take long lists.
+    const version = /^v?(\d+\.\d+\.\d+)(?:[-+]|$)/.exec(frame.client.version)?.[1]
+    if (version && version !== '0.0.0') a.legacyThreads = !appMeetsMin(version, { min_app: '0.1.36' })
+    else if (a.threadSleep) a.legacyThreads = false
     a.cardCode = frame.client.features?.includes(CARD_CODE_FEATURE) === true
     a.threadCommands = frame.client.features?.includes(SESSION_THREAD_COMMANDS_FEATURE) === true
     a.listsHeld = frame.client.features?.includes(SESSION_LISTS_HELD_FEATURE) === true
     a.replyPartial = frame.client.features?.includes(REPLY_PARTIAL_FEATURE) === true
+    a.replyPieces = frame.client.features?.includes(REPLY_PIECES_FEATURE) === true
+    a.open = frame.open ?? []
     a.secretCard = frame.client.features?.includes(SECRET_CARD_FEATURE) === true
     a.messageFiles = frame.client.features?.includes(MESSAGE_FILES_FEATURE) === true
     a.catchupSnapshot = frame.client.features?.includes(CATCHUP_SNAPSHOT_FEATURE) === true
     sendReady(this, a)
+    this.ephemeral.replyOpen.tell(this.apps, a.visible && !a.limited)
   },
 }
 

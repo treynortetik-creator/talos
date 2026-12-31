@@ -1,47 +1,26 @@
 import { Database } from 'bun:sqlite'
-import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { describe, expect, test } from 'bun:test'
+import { loadExampleConfig } from '@talos-app/testkit'
 import type { BridgeContext } from '../src/context.ts'
 import { workerScheduleTool } from '../src/schedules/worker-scope.ts'
 import { callTool } from '../src/tools/index.ts'
 import { TOOL_RECORDS } from '../src/tools/table.ts'
 import { WorkerStore } from '../src/worker/store.ts'
+import { fleetConfig, thread } from './peer/fleet-helpers.ts'
+import { testTempDir } from './temp-dirs.ts'
 
-const thread = (id: string, extra: Record<string, unknown> = {}) => ({
-  id,
-  name: id.toUpperCase(),
-  kind: 'fixed',
-  order: 3,
-  notify: 'all',
-  archived: false,
-  created_at: '2026-10-28T00:00:00.000Z',
-  ...extra,
-})
-
-const home = mkdtempSync(join(tmpdir(), 'tool-lock-'))
-afterAll(() => rmSync(home, { recursive: true, force: true }))
+const home = testTempDir('tool-lock-')
 
 function fakeCtx() {
   const db = new Database(':memory:')
   const store = new WorkerStore(db)
-  const config = {
-    default_thread: 'general',
-    threads: [thread('general'), thread('trip', { session: 'dedicated' }), thread('garden', { session: 'dedicated' })],
-    dedicated: { enabled: true },
-  }
+  const config: ReturnType<typeof loadExampleConfig> = fleetConfig({ ...loadExampleConfig(), sdk_fleet_leads: true })
   const ctx = {
     env: { scheduler: 'on', workerThread: 'trip' },
     mode: 'live',
     paths: { home },
     log: { warn() {} },
-    worker: {
-      thread: 'trip',
-      hub: {
-        rpc: async () => ({ ok: true, text: 'forwarded' }),
-      },
-    },
+    worker: { thread: 'trip', hub: { rpc: async () => ({ ok: true, text: 'forwarded' }) } },
     config: { refresh() {}, config, thread: (id: string) => config.threads.find((t) => t.id === id) },
     ledger: { get: () => ({ thread_id: 'garden' }) },
     store: { db },
@@ -128,7 +107,7 @@ describe('every tool a worker is given is held to its own thread', () => {
     const threads = (ctx.config.config as unknown as { threads: Array<{ id: string; parent_id?: string }> }).threads
     const general = threads.find((t) => t.id === 'general')
     if (general) general.parent_id = 'trip' // the default thread, placed under the lead by a hand edit
-    threads.push(thread('visas', { parent_id: 'trip' }))
+    threads.push({ ...thread('visas', 'Visas'), parent_id: 'trip' })
     const r = JSON.parse(text(await callTool(ctx, 'list_threads', {})))
     expect(r.threads.map((t: { id: string }) => t.id).sort()).toEqual(['trip', 'visas'])
   })

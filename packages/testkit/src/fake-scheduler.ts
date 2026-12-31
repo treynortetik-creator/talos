@@ -672,7 +672,7 @@ export class FakeScheduler implements SchedulerAdapter {
   }
 
   /** Mirrors Chronos `start_headless`. The fake's "run" finishes at once, ok. */
-  async startHeadless(id: string, a: { again: boolean }) {
+  async startHeadless(id: string, a: { again: boolean; ds?: string | undefined }) {
     this.calls.push('startHeadless')
     const refuse = <C extends string>(code: C, message: string) => ({ ok: false as const, code, message })
     const j = this.jobs.get(id)
@@ -681,7 +681,7 @@ export class FakeScheduler implements SchedulerAdapter {
     if (j.rec.runner === 'session') return refuse('schedule_invalid', 'this job runs in your live session only')
     if (this.headlessBlocked)
       return refuse('headless_blocked', 'background runs are off until the launch problem is fixed')
-    const ds = this.dateKey(j)
+    const ds = a.ds ?? this.dateKey(j)
     const k = key(id, ds)
     if (this.markers.get(k) === 'ran' && !a.again)
       return refuse('schedule_invalid', `this job already ran for ${ds}; start it again with again=true`)

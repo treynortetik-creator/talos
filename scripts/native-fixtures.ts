@@ -100,6 +100,7 @@ const MAC_VALID: Array<[Direction, unknown]> = [
   ['native_to_web', macResult],
   ['native_to_web', { type: 'mac_agent_now', stopped: false }],
   ['native_to_web', { type: 'mac_agent_now', stopped: false, offers_another_server: true }],
+  ['native_to_web', { type: 'mac_agent_now', stopped: false, asks_about_phone: true }],
   ...MAC_SETTING_REASONS.map((reason): [Direction, unknown] => ['native_to_web', { ...macResult, ok: false, reason }]),
 ]
 const MAC_INVALID: Array<[Direction, string, unknown]> = [
@@ -240,6 +241,7 @@ const SAMPLES: Record<string, Record<string, unknown>> = {
   },
   capture_ack: { type: 'capture_ack', req: 'r12', ok: false, reason: 'not_signed_in' },
   new_pair_code: { type: 'new_pair_code' },
+  phone_question: { type: 'phone_question', connect: true },
   navigate: { type: 'navigate', path: '/t/general' },
   compose: { type: 'compose', thread_id: 'general', text: 'Hello from the shell.' },
   enroll_code: { type: 'enroll_code', code: '0123456789ABCDEFGHJKMNPQRS' },

@@ -234,8 +234,8 @@ describe('talos tool permission', () => {
 
   it('an arrow in a text is a word of it; only a change of a setting reads as one', () => {
     const face = (tool: string, input: unknown) => faceWords(words(tool, input) as TalosToolWords)
-    const sent = face('reply', { text: 'Rename A \u2192 B' })
-    expect(sent).toMatchObject({ lines: ['Message: \u201cRename A \u2192 B\u201d'], unsure: false })
+    expect(face('reply', { text: 'A \u2192 B' }).lines).toEqual(['Message: \u201cA \u2192 B\u201d'])
+    expect(face('read_thread', { message: 'm_01' }).lines.join()).not.toContain('m_01') // which one is in Details
     const changes = ['A \u2192 B', 'C'].map((value) => ({ path: 'agent.name', value }))
     expect(face('config_propose', { changes, reason: 'D \u2192 E' }).lines).toEqual([
       expect.stringMatching(/: \u201cA \u2192 B\u201d$/),

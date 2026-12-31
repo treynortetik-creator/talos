@@ -5,6 +5,7 @@ import {
   checkConfigPatch,
   type FrameOf,
   HELPER_RESTART_BUSY_TEXT,
+  MAX_THREADS,
   MacUpdateAction,
   RECOVER_NEEDS_MAC_TEXT,
 } from '@talos-app/protocol'
@@ -50,6 +51,14 @@ export const configFrames = {
     if (!this.ownerDeviceOk(a, frame.device_id, frame.id)) return
     const dup = store.seen(`of:${frame.id}`)
     if (dup !== undefined) return this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id, seq: dup }))
+    // A window shown only part of the list must not delete the hidden archives by omission.
+    if (a.legacyThreads !== false && 'threads' in frame.patch && (store.getConfig()?.threads.length ?? 0) > MAX_THREADS)
+      return this.appError(
+        a,
+        'config_field_forbidden',
+        'Reload this window to see all your chats before changing them.',
+        frame.id,
+      )
     const check = checkConfigPatch(frame.patch)
     if (!check.ok) return this.appError(a, 'config_field_forbidden', `field not allowed: ${check.path}`, frame.id)
     // where bug reports are sent: an address the webhook would refuse is refused here, in the same words, before it is saved

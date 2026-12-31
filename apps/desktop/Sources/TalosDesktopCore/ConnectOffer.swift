@@ -15,6 +15,20 @@ public enum PinnedDevices {
     return !mine.contains { $0["revoked_at"] != nil && !($0["revoked_at"] is NSNull) }
   }
 
+  /// The device with these four words, once the agent has put it on the list after the owner's yes (`since`). An entry from before that yes
+  /// says nothing about it, and a removed device is none.
+  public static func pinned(words: [String], since: Date, home: String) -> String? {
+    guard case .data(let d) = SmallFile.read(path: home + "/devices.json", maxBytes: 256 * 1024),
+      let devices = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["devices"] as? [[String: Any]]
+    else { return nil }
+    let mine = devices.first {
+      guard $0["fingerprint"] as? [String] == words, let at = ($0["pinned_at"] as? String).flatMap(EnrollOutput.date) else { return false }
+      return at >= since.addingTimeInterval(-1)
+    }
+    guard let id = mine?["id"] as? String, contains(id: id, devicesJson: d) == true else { return nil }
+    return id
+  }
+
   /// This Mac trusts no device yet, not even a removed one: the only time its own window may connect with nothing to compare.
   public static func none(home: String) -> Bool {
     switch SmallFile.read(path: home + "/devices.json", maxBytes: 256 * 1024) {

@@ -129,6 +129,14 @@ def main(argv=None):
     date = (argv if argv is not None else sys.argv[1:] or [C.today()])
     date = date[0] if date else C.today()
     run = C.run_dir(date)
+    if os.environ.get("CHRONOS_DREAM_FAILED") == "1":
+        # Never turn a prior collection into a quiet night, or replace an applied night's records.
+        line = "The overnight check couldn't gather your notes."
+        print(line)
+        if not os.path.exists(os.path.join(run, "applied.json")):
+            C.jdump({"note": "collect failed"}, os.path.join(run, "run.json"))
+            C.write(os.path.join(run, "digest.txt"), line + "\n")
+        return 1
     line = build(run)
     C.write(os.path.join(run, "digest.txt"), line + "\n")
     print(line)

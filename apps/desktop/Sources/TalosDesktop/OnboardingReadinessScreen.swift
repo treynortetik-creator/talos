@@ -41,8 +41,9 @@ struct ReadinessScreen: View {
           if flow.start == .starting {
             HStack(spacing: 10) {
               OBSpinner(size: 20)
-              Text(flow.stopping ? OnboardingCopy.stoppingStart : OnboardingCopy.startConnecting).font(OB.body(15, .medium))
+              Text(flow.stopping ? OnboardingCopy.stoppingStart : flow.startLine).font(OB.body(15, .medium)).accessibilityIdentifier("start-stage")
             }
+            if !flow.stopping, let line = flow.startLongLine { muted(line, size: 14).accessibilityIdentifier("start-long") }
             if extras.stopFailed { Text(MacAgentNowText.stopFailed).font(OB.body(14)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true) }
           }
         }
@@ -98,7 +99,7 @@ struct ReadinessScreen: View {
       // the spinner, the mark and the button each have a fixed box, so nothing shifts when one takes another's place
       HStack(alignment: .top, spacing: 12) {
         Group {
-          if (flow.claude == .checking && !flow.readFailed) || flow.claude == .installing {
+          if (flow.claude == .checking && !flow.readFailed) || flow.claude == .installing || flow.checksAccount {
             OBSpinner(size: 20)
           } else {
             Image(systemName: name).foregroundStyle(color).accessibilityHidden(true)
@@ -133,8 +134,12 @@ struct ReadinessScreen: View {
     case .update: Button(OnboardingCopy.updateButton, action: actions.installClaude).buttonStyle(PillStyle(kind: .outline, height: 36, padding: 16, size: 13))
     case .signIn:
       if flow.signIn != .waiting {
-        Button(OnboardingCopy.signInButton, action: actions.signIn).buttonStyle(PillStyle(height: 36, padding: 16, size: 13))
+        Button(flow.signIn == .idle ? OnboardingCopy.signInButton : OnboardingCopy.signInRetry, action: actions.signIn).buttonStyle(PillStyle(height: 36, padding: 16, size: 13))
       }
+    case .attention where flow.offersOtherAccount:
+      Button(OnboardingCopy.otherAccountButton, action: actions.signIn).buttonStyle(PillStyle(height: 36, padding: 16, size: 13))
+    case .ready where flow.checksAccount:
+      Button(OnboardingCopy.tryAgain, action: actions.retryReadiness).buttonStyle(PillStyle(kind: .outline, height: 36, padding: 16, size: 13))
     case .ready where flow.offersSignInAgain:
       Button(OnboardingCopy.signInAgainButton, action: actions.signIn)
         .buttonStyle(PillStyle(kind: flow.signInDoubt ? .primary : .outline, height: 36, padding: 16, size: 13))
@@ -161,6 +166,7 @@ struct ReadinessScreen: View {
       Text(OnboardingCopy.installFailed).font(OB.body(13)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true)
     }
     if [.checking, .installing, .install, .update].contains(flow.claude) { underRow }
+    if flow.offersOtherAccount { noPlan }
     if flow.claude == .signIn {
       switch flow.signIn {
       case .waiting:
@@ -168,7 +174,7 @@ struct ReadinessScreen: View {
           OBSpinner(size: 16)
           Text(OnboardingCopy.signInWaiting).font(OB.body(14, .medium))
         }
-        Button(OnboardingCopy.signInNoBrowser, action: actions.openSignInPage).buttonStyle(LinkStyle())
+        if extras.signInLink != nil { Button(OnboardingCopy.signInNoBrowser, action: actions.openSignInPage).buttonStyle(LinkStyle()) }
         if extras.signInWantsCode {
           HStack {
             SecureField(OnboardingText.signInCodeLabel, text: $code).textFieldStyle(.roundedBorder).frame(width: 260)

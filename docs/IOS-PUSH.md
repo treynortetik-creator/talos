@@ -73,9 +73,13 @@ the push's relay, and the extension believes nothing the push says about where i
 the active one shows its words with no Reply or Approve; a push no paired relay's key opens stays the fixed phrase. The
 extension also marks each push it opened with the key id of its pairing (`talos_from`), after dropping any mark the relay sent. The
 phone never tells a relay or a page that id. A tap opens its path only on the Mac the push is marked for; "this thread is on screen"
-and "read" act only on that Mac's notifications. A push with no mark (a fixed phrase) counts as the only paired Mac's; with several
-Macs paired nobody can say whose it is, because every relay calls its first threads General and Inbox, so the tap opens
-Your Macs, the list of paired Macs, and its path goes nowhere. With exactly one Mac paired an unmarked push is that Mac's, also after another Mac was removed or paired again. iOS holds one APNs registration for the whole app, so the phone gives it back only when no Mac is paired any more. Keys made
+and "read" act only on that Mac's notifications. For the fixed phrases the phone gives each relay an opaque route at registration (a
+hash made from that key id, signed with the token), and the relay puts it in every push to that phone (`talos_route`). A route opens
+the Mac it belongs to; with several Macs it never carries an Approve, only an extension-marked push does. A route of a Mac that is
+no longer paired opens Your Macs, the list of paired Macs, and goes nowhere. A push with neither (a relay that knows no route yet)
+counts as the only paired Mac's, unless a Mac was ever removed on this phone: the removed one may still send. Otherwise the tap opens
+Your Macs, and after a choice it goes on only to an address with a random id (`/open/<ref>`, a card), never to General or Inbox,
+which every relay has. iOS holds one APNs registration for the whole app, so the phone gives it back only when no Mac is paired any more. Keys made
 by the single-relay builds may be known to a relay the owner has left, so they are deleted at launch, not adopted: turn "Show message
 text" on again once per relay.
 

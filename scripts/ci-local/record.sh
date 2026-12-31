@@ -238,8 +238,10 @@ fp_off_why() { # why this run reuses nothing, or nothing
   fi
 }
 fp_log_ok() { # after fp_read: the log that record names is what the pass wrote
-  local log
-  log="$(reuse_val log)" && [ -f "$log" ] && [ ! -L "$log" ] && [ "$(reuse_val log_sha)" = "$(reuse_sha < "$log")" ]
+  local log sum
+  [ "$(reuse_val result)" = pass ] && [[ "$(reuse_val warned)" =~ ^[01]$ ]] &&
+    log="$(reuse_val log)" && [ -f "$log" ] && [ -s "$log" ] && [ ! -L "$log" ] &&
+    sum="$(reuse_sha < "$log")" && [ -n "$sum" ] && [ "$(reuse_val log_sha)" = "$sum" ]
 }
 # fp_start: the full pass runs the code of this checkout, so it must be exactly the commit it records (the scripts are hashed when
 # loaded and again at each record)
@@ -249,6 +251,9 @@ fp_start() {
   echo "ci-local: a full pass starts from a clean checkout at exactly ${SHA:0:7}: this one is not" >&2
   return 1
 }
+# Only the planning shell grants reuse. A file left by a build or another job cannot add a job to the list.
+FP_REUSED=""
+fp_reused() { [ -z "${SETUP_FAILED:-}" ] && [[ " $FP_REUSED " == *" $1 "* ]] && [ -s "$RESULTS/$1.fullpass" ]; }
 # fp_plan: once, in the main shell of a release run, before any job starts: what is not run is decided here and written into this
 # run's results (<job>.fullpass: "<time>\t<log>\t<warned>"; <job>.fpwhy for the job's log). The full pass itself reads nothing.
 fp_plan() {
@@ -267,7 +272,12 @@ fp_plan() {
       echo "ci-local: not reusing the full pass's result for job-check: parts of check run on other machines" >> "$RESULTS/$j.fpwhy"
     elif fp_read "$rec" "$j" "$inputs" "job_$j" "${!text:-none}" >> "$RESULTS/$j.fpwhy"; then
       if fp_log_ok; then
-        printf '%s\t%s\t%s\n' "$(reuse_time "$REUSE_AT")" "$(reuse_val log)" "$(reuse_val warned)" > "$RESULTS/$j.fullpass"
+        printf '%s\t%s\t%s\n' "$(reuse_time "$REUSE_AT")" "$(reuse_val log)" "$(reuse_val warned)" > "$RESULTS/$j.fullpass" || continue
+        FP_REUSED="$FP_REUSED $j"
+        # On a release fast has only typecheck and lint, both in check. It has no record of its own.
+        if [ "$j" = check ] && [ -z "$FAST_BASE" ] && wants fast; then
+          cp "$RESULTS/check.fullpass" "$RESULTS/fast.fullpass" && FP_REUSED="$FP_REUSED fast"
+        fi
       else echo "ci-local: not reusing the full pass's result for job-$j (job_$j): the log it names is gone or changed" >> "$RESULTS/$j.fpwhy"; fi
     fi
   done

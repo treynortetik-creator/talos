@@ -71,6 +71,13 @@ export class SdkUsageRecorder {
 
   constructor(private readonly d: UsageRecorderDeps) {}
 
+  /** A late probe no longer owns this thread, even if the next query resumes the same session. */
+  release(thread: string): void {
+    const t = this.tracks.get(thread)
+    if (t) t.q = null
+    this.tracks.delete(thread)
+  }
+
   /** One message of `thread`'s query. Never throws. */
   onMessage(thread: string, sessionId: string, m: SdkMessage, q: SdkQuery | null): void {
     try {
@@ -199,7 +206,10 @@ export class SdkUsageRecorder {
         else if (probe.limits.unavailable) this.tell('sdk_usage_probe_failed', thread, 'the probe gave no limits')
         this.write(thread, t)
       })
-      .catch((e: unknown) => this.tell('sdk_usage_probe_failed', thread, e instanceof Error ? e.message : 'unknown'))
+      .catch((e: unknown) => {
+        if (!this.d.closed?.aborted && this.tracks.get(thread) === t)
+          this.tell('sdk_usage_probe_failed', thread, e instanceof Error ? e.message : 'unknown')
+      })
       .finally(() => this.d.clock.clearTimeout(timer))
   }
 

@@ -8,17 +8,21 @@ from an iPhone Shortcut), and your agent reads it as something to look at, never
 | Device                                       | How                                                   | What you get                                                                                               |
 | -------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | Android (Chrome 76+), Chrome/Edge on desktop | Install Talos, then pick **Talos** in the share sheet | The `/share` page opens with the shared item in a box. Type what Talos should do, pick a thread, tap Send. |
-| iPhone and iPad                              | An iOS Shortcut (below)                               | Your agent answers in your main thread. The item itself is in Settings, Integrations, "What came in".      |
+| The Talos iPhone app                         | Its share sheet: turn it on once (below)              | Your agent answers in your main thread.                                                                    |
+| iPhone and iPad without the app              | An iOS Shortcut (below)                               | Your agent answers in your main thread. The item itself is in Settings, Integrations, "What came in".      |
 | Any browser                                  | The bookmarklet (below)                               | The `/share` page opens with the page's title and link.                                                    |
 
-**Why a Shortcut on iPhone:** iOS does not support the Web Share Target API, as of October 2026 (MDN has Safari and
+**In the iPhone app:** open **Settings, Privacy & sharing, Share from other apps** and turn on **Use the iPhone share sheet**. Then pick
+Talos in any app's share sheet. You need no Shortcut.
+
+**Why a Shortcut without the app:** iOS does not support the Web Share Target API, as of October 2026 (MDN has Safari and
 Safari on iOS as unsupported; WebKit bug 194593 is open). A web app on the home screen cannot appear in the share
 sheet, so an iOS Shortcut posts to your relay instead.
 
-## iPhone: build the Shortcut
+## iPhone without the app: build the Shortcut
 
-1. In Talos, open **Settings, Share from other apps**, type a name ("My iPhone"), choose whether to **Allow photos and
-   files** (off by default), and tap **Create a share link**.
+1. In Talos, open **Settings, Privacy & sharing, Share from other apps**, type a name ("My iPhone"), choose whether to **Allow photos and
+   files** (on by default), and tap **Create a share link**.
 2. **Copy the secret now.** It is shown once. Only a hash is kept on the relay.
 3. In the Shortcuts app, make a new shortcut and turn on **Show in Share Sheet**. Add these actions:
    1. **Receive** Text, URLs, Safari web pages (and Images and Files, if you allowed them) **from** Share Sheet.

@@ -31,11 +31,8 @@ export type OwedState = {
   revived: boolean
   /** When our line was typed (monotonic s), until a look shows text in the box: the screen may not have caught up yet. */
   unseenSince: number | null
-  /**
-   * An Enter that may have answered a prompt (enter-check.ts): the pointer stays owed but is never sent again, held and said
-   * once, until it drops at its deadline (the owner has been offered Main for the message).
-   */
-  enterUncertain?: boolean
+  /** Both reasons prevent a second Enter. Only a prompt warrants a warning. */
+  enterUncertain?: NonNullable<EnterCheck['why']>
   /** Past its deadline, and the box holds something that may include our line: held, not cleared. */
   leftover: boolean
   /** Backspace rounds sent to clear our own line. */
@@ -81,6 +78,7 @@ export function persisted(s: OwedState): {
   enter_owed?: true
   pointer_unseen?: true
   enter_uncertain?: true
+  enter_line_pending?: true
 } {
   if (!s.pending || s.until === null) return {}
   return {
@@ -89,6 +87,7 @@ export function persisted(s: OwedState): {
     // typed and not yet seen in the box: kept, so a supervisor started meanwhile never types it a second time (Fable R6-4)
     ...(s.enterOwed && s.unseenSince !== null ? { pointer_unseen: true as const } : {}),
     ...(s.enterUncertain ? { enter_uncertain: true as const } : {}),
+    ...(s.enterUncertain === 'line_still_in_box' ? { enter_line_pending: true as const } : {}),
   }
 }
 
@@ -98,6 +97,7 @@ export function restored(raw: {
   enter_owed?: unknown
   pointer_unseen?: unknown
   enter_uncertain?: unknown
+  enter_line_pending?: unknown
 }): OwedState {
   if (typeof raw.pointer_owed_until !== 'string') return NOTHING_OWED
   const t = Date.parse(raw.pointer_owed_until)
@@ -107,7 +107,9 @@ export function restored(raw: {
     enterOwed: raw.enter_owed === true,
     // typed by the last supervisor and never seen: its screen lag is long over (this clock is not that one's)
     unseenSince: raw.enter_owed === true && raw.pointer_unseen === true ? Number.NEGATIVE_INFINITY : null,
-    ...(raw.enter_uncertain === true ? { enterUncertain: true } : {}),
+    ...(raw.enter_uncertain === true
+      ? { enterUncertain: raw.enter_line_pending === true ? 'line_still_in_box' : 'prompt_appeared' }
+      : {}),
     until: Number.isFinite(t) ? t : 0,
     restored: true,
   }
@@ -269,8 +271,8 @@ export async function typeOwedPointer(o: {
     latest = await o.pane.visibleRowsEscaped()
   }
   const check = checkEnter(pre, after, later, latest)
-  if (enter === 'sent' && check.flagged) {
-    s = { ...s, enterUncertain: true }
+  if (enter === 'sent' && check.why) {
+    s = { ...s, enterUncertain: check.why }
     o.onEnter?.(s)
     return step(true, { wroteLine, held: 'enter_uncertain', enterCheck: check })
   }

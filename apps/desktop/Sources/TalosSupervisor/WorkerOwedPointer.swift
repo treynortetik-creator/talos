@@ -54,9 +54,9 @@ struct OwedState {
   var leftover = false
   /// Backspace rounds sent to clear our own line; three that did not clear it leave it alone.
   var clears = 0
-  /// Its Enter went and may have answered a prompt that opened as it went (`EnterDetection`): held, never entered again, dropped at its
-  /// claim deadline with no second line.
-  var enterUncertain = false
+  /// Both reasons prevent a second Enter. Only a prompt warrants a warning.
+  var enterIssue: EnterDetection.Why?
+  var enterUncertain: Bool { enterIssue != nil }
   /// Why the pointer is held back right now, one of `WorkersFile.PointerHold.reasons`, and the wall-clock time this hold began. The
   /// wall clock, read once when the reason first holds: the holds themselves run on the awake clock, which no file can carry, and a step
   /// of the wall clock or a sleep afterwards must not move it. A different reason is a new hold, with a new time. Written to
@@ -73,6 +73,7 @@ extension WorkerManager.Runtime {
     e.pointer_owed_until = pendingPointer ? owed.until.map(ISOTime.string) : nil
     e.enter_owed = pendingPointer && enterOwed ? true : nil
     e.enter_uncertain = pendingPointer && owed.enterUncertain ? true : nil
+    e.enter_line_pending = pendingPointer && owed.enterIssue == .lineStillInBox ? true : nil
     // only while a pointer is owed and the session has a pane (the hold is a fact about that pane)
     e.pointer_hold =
       pendingPointer && WorkerManager.offerStates.contains(entry.state)
@@ -124,7 +125,7 @@ extension WorkerManager.Runtime {
     pendingPointer = true
     enterOwed = entry.enter_owed == true
     owed = OwedState(until: ISOTime.parse(s) ?? 0, restored: true)  // a time we cannot read is a deadline long past
-    owed.enterUncertain = entry.enter_uncertain == true  // still held: never entered again after a relaunch either
+    if entry.enter_uncertain == true { owed.enterIssue = entry.enter_line_pending == true ? .lineStillInBox : .promptAppeared }
     // a hold that still stands after a relaunch goes on from the time the file has (`notePointerHold` keeps the time while the reason
     // is the same on the first look, and makes a new hold of it when it is not)
     if let h = entry.pointer_hold, let at = ISOTime.parse(h.since) {
@@ -135,6 +136,7 @@ extension WorkerManager.Runtime {
     entry.pointer_owed_until = nil
     entry.enter_owed = nil
     entry.enter_uncertain = nil
+    entry.enter_line_pending = nil
   }
 }
 
@@ -244,7 +246,9 @@ extension WorkerManager {
     if r.owed.enterUncertain {
       noteHeldPointer(id, .enterUncertain)
       // the one line, until it went (a post that failed is tried again on a later tick; one that went is never sent twice)
-      sendNotice(id, \.enterHold, kind: WorkerNotice.enterUncertainKind, text: WorkerNotice.enterUncertainLine())
+      if r.owed.enterIssue == .promptAppeared {
+        sendNotice(id, \.enterHold, kind: WorkerNotice.enterUncertainKind, text: WorkerNotice.enterUncertainLine())
+      }
       // before its deadline: held. After it: settled as a late pointer is (below, `settleLate`: our own line taken out of the box, or
       // left and said), never entered
       if !heldLate { return true }
@@ -450,10 +454,12 @@ extension WorkerManager {
       rt[id]?.pendingPointer = true
       rt[id]?.enterOwed = false
       rt[id]?.owed = OwedState(until: c.until)
-      rt[id]?.owed.enterUncertain = true
+      rt[id]?.owed.enterIssue = why
       noteHeldPointer(id, .enterUncertain)
     }
-    sendNotice(id, \.enterHold, kind: WorkerNotice.enterUncertainKind, text: WorkerNotice.enterUncertainLine())
+    if why == .promptAppeared {
+      sendNotice(id, \.enterHold, kind: WorkerNotice.enterUncertainKind, text: WorkerNotice.enterUncertainLine())
+    }
     dirty = true
     writeFile()  // this runs between ticks: a quit before the next tick's write would lose the hold, its notice and its cleanup at the deadline
   }

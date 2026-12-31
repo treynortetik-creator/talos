@@ -101,7 +101,7 @@ const tokenWrites = new Map<string, Promise<void>>()
 
 async function postSigned(
   d: Deps,
-  body: { op: 'register'; token: string; env: ApnsEnvT } | { op: 'unregister' },
+  body: { op: 'register'; token: string; env: ApnsEnvT; mark?: string } | { op: 'unregister' },
   current: () => boolean = () => true,
 ): Promise<void> {
   const frame = await d.client.signOwnerFrame({
@@ -384,9 +384,12 @@ export async function enableNativePush(d: Deps): Promise<void> {
     // otherwise the relay would go on sealing text for a row that says fixed phrase. A relay that cannot be reached leaves
     // `pendingRevoke` on the row and the next open asks again.
     await dropGrantForTurnOn(d)
-    const { token, env } = await registerNative({ prompt: true }, d.scope ?? globalThis)
+    const { token, env, mark } = await registerNative({ prompt: true }, d.scope ?? globalThis)
     capabilityMissing = false
-    await postSigned(d, { op: 'register', token, env })
+    // The registration is strict. Send the extra signed field only to a relay that knows it.
+    const accepts = mark && (await (d.http ?? defaultHttp).get<ApnsStatusT>('/api/push/apns')).accepts_mark
+    if (gen !== choiceGeneration()) return
+    await postSigned(d, { op: 'register', token, env, ...(accepts && mark ? { mark } : {}) })
     if (gen !== choiceGeneration()) return // signed out meanwhile: the page belongs to no one now
     setChoice('on')
     // Words and the Reply / Approve buttons: one tap, same busy span. A grant that cannot be made never fails Turn on (the
@@ -526,10 +529,12 @@ export async function refreshNativeOnOpen(d: Deps): Promise<void> {
     // The relay forgetting the token (Apple's 410 after a rotation) is not a reason to stay silent (M1).
     const chosen = choice()
     if (perm !== 'granted' || chosen === 'off' || (chosen === null && !st.registered)) return
-    const { token, env } = await registerNative({ prompt: false }, scope)
+    const { token, env, mark } = await registerNative({ prompt: false }, scope)
     // Turn off (or on) while iOS was thinking wins: do not post a token the owner just withdrew (L4).
     if (!stillOn()) return
-    await postSigned(d, { op: 'register', token, env }, stillOn)
+    await postSigned(d, { op: 'register', token, env, ...(st.accepts_mark && mark ? { mark } : {}) }, stillOn)
+    // an expired sign-in or cleared page storage forgot the choice, though this phone's notifications never went off
+    if (stillOn() && choice() === null) setChoice('on')
     if (stillOn()) await renewNativeGrant(d, stillOn)
   } catch {
     /* quiet by design: Settings shows the truth when the owner looks */

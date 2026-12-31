@@ -1,7 +1,7 @@
 import { type AttachmentRefT, newId } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AudioPlayer } from '../../src/features/threads/Attachments.tsx'
+import { AudioPlayer, VoiceOrderContext } from '../../src/features/threads/Attachments.tsx'
 import { __resetAudioForTests, audioPlayer, getAudioState } from '../../src/features/threads/audioPlayer.ts'
 import { createCapacitorPlatform } from '../../src/lib/capacitorPlatform.ts'
 import { ClientProvider, type TalosClient } from '../../src/lib/client.ts'
@@ -12,7 +12,9 @@ function RowAudioInterruption({ a, id }: { a: AttachmentRefT; id: string }) {
   const client = { ...createFakeClient(), fetchMedia: () => {} } as unknown as TalosClient
   return (
     <ClientProvider client={client}>
-      <AudioPlayer att={a} messageId={id} variant="voice_note" />
+      <VoiceOrderContext.Provider value={{ ids: ['earlier', id] }}>
+        <AudioPlayer att={a} messageId={id} variant="voice_note" />
+      </VoiceOrderContext.Provider>
     </ClientProvider>
   )
 }
@@ -136,7 +138,7 @@ describe('audio after interruptions', () => {
     const el = element()
     const a = att()
     render(<RowAudioInterruption a={a} id="m_1" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Play voice note 2' }))
     await el.run(3000)
     expect(getAudioState().playing).toBe(true)
     expect(el.s.plays).toBe(1)
@@ -161,7 +163,7 @@ describe('audio after interruptions', () => {
       const sh = shell()
       const el = element()
       render(<RowAudioInterruption a={att()} id="m_1" />)
-      fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Play voice note 2' }))
       await el.run(ms)
       await el.systemPause()
       await sh.raw(lost)
@@ -190,12 +192,14 @@ describe('audio after interruptions', () => {
       expect(getAudioState().playing).toBe(true)
       expect(el.s.t).toBeGreaterThanOrEqual(at) // never back to the top
       expect(sh.modes.at(-1)).toBe('playback') // the route is asked for again
-      expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Pause voice note 2' })).toBeTruthy()
+      expect(screen.getByRole('slider', { name: 'Seek in voice note 2' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Playback speed 1x for voice note 2' })).toBeTruthy()
     })
 
     it("the owner's pause (from the row) is never undone by the end of a call", async () => {
       const { sh, el } = await playing()
-      fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Pause voice note 2' }))
       await el.run(200)
       await sh.began()
       await sh.ended(true)

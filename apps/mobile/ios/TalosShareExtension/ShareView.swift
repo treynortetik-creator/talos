@@ -35,7 +35,9 @@ struct ShareView: View {
             .navigationTitle("Talos")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.onClose() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { model.cancel() }.disabled(!model.canCancel)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     switch model.phase {
                     case .ready, .failed: Button("Send") { model.send() }.bold()

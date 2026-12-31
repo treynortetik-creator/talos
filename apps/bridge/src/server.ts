@@ -16,7 +16,7 @@ import { z } from 'zod'
 import { recordLiveVersion } from './apps/live-version.ts'
 import { Bridge } from './bridge.ts'
 import { reportOldBun } from './bun-floor.ts'
-import { FIRST_REQUEST_META, MAIN_SESSION_META, progressNotify, runCall } from './call-note.ts'
+import { FIRST_REQUEST_META, MAIN_CHANGED_METHOD, MAIN_SESSION_META, progressNotify, runCall } from './call-note.ts'
 import { resolveClaude } from './claude-path.ts'
 import { loadEnv, paths } from './config.ts'
 import { readJsonFile } from './fsutil.ts'
@@ -209,6 +209,8 @@ async function main() {
       await mcp.notification({ method: PERMISSION_VERDICT_METHOD, params: v } as never)
     })
   }
+  if (env.mainSdk && process.argv.includes('--supervisor-host'))
+    mcp.setNotificationHandler(z.object({ method: z.literal(MAIN_CHANGED_METHOD) }), () => bridge.mainChanged())
   mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: listedTools(bridge.tools, worker ? 'worker' : 'main'),
   }))

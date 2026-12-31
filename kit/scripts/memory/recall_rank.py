@@ -3,7 +3,7 @@
   dating       event_time(): a note is dated by what it is ABOUT, never by when the file was last touched, in this order:
                1. a daily-log file name (YYYY-MM-DD.md)      basis "daily-filename"
                2. a date inside the file name                basis "filename"
-               3. frontmatter `updated:`, then `created:`    basis "frontmatter"
+               3. the later of `verified:` and `updated:`, else `created:`   basis "frontmatter"
                4. the file's modification time               basis "mtime"   (last resort: a bulk copy or sync touches many files at once)
                A future date in the file name (2) is a deadline and is skipped; any other date after today counts as today;
                an impossible date (month 13) is skipped.
@@ -33,8 +33,11 @@ DAILY_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})\.md$")
 NAME_RE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
-    from _notepriv import front_of  # noqa: E402  (the one frontmatter splitter: a BOM, CRLF or spaces after the fence still open the block)
+    from _notepriv import front_of, name_key  # noqa: E402
 except ImportError:       # a lone copy of this file: the same shapes, by pattern (ranking must keep working)
+    def name_key(text):
+        return re.sub(r"[\s_–—-]+", "-", os.path.basename(text).casefold().removesuffix(".md"))
+
     def front_of(text):
         m = re.match(r"^\ufeff?(?:[ \t]*\r?\n)*---[ \t]*\r?\n(.*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)", text or "", re.S)
         return m.group(1) if m else ""
@@ -87,11 +90,11 @@ def event_time(path, text, now=None):
             out = (d, "filename")
     if out is None:
         fm = front_of(text[:4000])
-        for field in (("updated", "created") if fm else ()):
-            m = re.search(r"(?m)^%s:[ \t]*[\"']?(\d{4})-(\d{2})-(\d{2})" % field, fm)
-            d = _date(*m.groups(), now) if m else None
-            if d:
-                out = (d, "frontmatter")
+        for fields in (("verified|updated", "created") if fm else ()):
+            found = re.findall(r"(?m)^(?:%s):[ \t]*[\"']?(\d{4})-(\d{2})-(\d{2})" % fields, fm)
+            days = [d for d in (_date(*m, now) for m in found) if d]
+            if days:
+                out = (max(days), "frontmatter")
                 break
     if out is None:
         try:
@@ -131,20 +134,71 @@ def _in_word(c):
     return unicodedata.category(c)[0] in "LNM"
 
 
-def holds(word, low):
-    """True when the folded text `low` holds the query word. A longer word matches anywhere (contract finds contracts); a
-    two-character one only as a whole word, or HR would be found in "three". A two-digit number is not matched inside a
-    hyphenated number, or 12 would be found in every note dated in December."""
-    if not is_short(word):
-        return word in low
+def variants(word):
+    """Regular English singular/plural alternatives. Only count these as whole words."""
+    if not re.fullmatch("[a-z]{3,}", word):
+        return []
+    if re.search("[^aeiou]ies$", word):
+        return [word[:-3] + "y", word[:-1]]
+    if re.search("(ch|sh|[sxz])es$", word):
+        return [word[:-2], word[:-1]]
+    if word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        return [word[:-1]]
+    if re.search("[^aeiou]y$", word):
+        return [word[:-1] + "ies"]
+    return [word + ("es" if word.endswith(("ch", "sh", "s", "x", "z")) else "s")]
+
+
+def whole_at(word, low):
+    """Keep short numbers out of dates, even though a dash normally ends a word."""
     i = low.find(word)
     while i >= 0:
         before, after = low[max(0, i - 2):i], low[i + len(word):i + len(word) + 2]
-        dated = word.isdigit() and (re.match(r"\d-", before) or re.match(r"-\d", after))
+        dated = is_short(word) and word.isdigit() and (re.match(r"\d-", before) or re.match(r"-\d", after))
         if not dated and not (before and _in_word(before[-1])) and not (after and _in_word(after[0])):
-            return True
+            return i
         i = low.find(word, i + 1)
-    return False
+    return -1
+
+
+def match(word, low):
+    """(quality, position). A part of a longer word still counts, but least; in a script without spaces it is the word itself."""
+    at = whole_at(word, low)
+    if at >= 0:
+        return 3, at
+    for v in variants(word):
+        at = whole_at(v, low)
+        if at >= 0:
+            return 2, at
+    at = -1 if is_short(word) else low.find(word)
+    return (0 if at < 0 else 3 if _NO_SPACES.search(word) else 1), at
+
+
+def holds(word, low):
+    return match(word, low)[0] > 0
+
+
+def title_of(low):
+    m = re.search(r"^title:[ \t]*(.+)$", low, re.M)
+    return m.group(1).strip("\"' ") if m else ""
+
+
+def status(text):
+    """Labels for direct searches only. An archived note remains a result."""
+    fm = front_of(text[:65536])
+    out = {}
+    if re.search(r"""(?im)^(?:status:[ \t]*["']?archived?|archived?:[ \t]*["']?(?:true|1|yes|on))\b""", fm):
+        out["archived"] = True
+    for field, value in re.findall(r"""(?m)^(verified|stale_after):[ \t]*["']?(\d{4}-\d\d-\d\d)""", fm):
+        try:
+            d = datetime.date.fromisoformat(value)
+        except ValueError:
+            continue
+        if field == "verified":
+            out[field] = value
+        elif d < today():
+            out["stale"] = True
+    return out
 
 
 def origin(rel):
@@ -200,7 +254,10 @@ def share_scale(query):
 
 
 def meta_line(row):
-    return "date: %s (%s) | origin: %s" % (row.get("event_date") or "unknown", row.get("date_basis") or "none", row.get("origin") or "notes")
+    flags = "".join("[%s] " % key.upper() for key in ("archived", "stale") if row.get(key))
+    date = "verified: " + row["verified"] if row.get("verified") else "date: %s (%s)" % (
+        row.get("event_date") or "unknown", row.get("date_basis") or "none")
+    return flags + date + " | origin: " + (row.get("origin") or "notes")
 
 
 def term_coverage(qterms, text):
@@ -220,7 +277,9 @@ def coverage(qterms, results, text_of, root, now=None):
                          "world: re-query before concluding it is not recorded."]}
     covered = set()
     for r in results:
-        blob = " ".join([os.path.splitext(str(r.get("file") or ""))[0]] + [str(r.get(x) or "") for x in ("heading", "chunk", "snippet")])
+        blob = " ".join(str(r.get(x) or "") for x in ("file", "heading", "chunk", "snippet"))
+        if r.get("corrected"):  # the corrected sentence need not repeat the subject of the original
+            blob += "\n" + text_of(os.path.join(root, r.get("_real", r["file"])))
         blob = fold(blob)
         covered |= set(t for t in qterms if holds(t, blob))
     missing = sorted(qterms - covered)
@@ -250,7 +309,7 @@ def coverage(qterms, results, text_of, root, now=None):
     if old:
         notes.append("Top hits older than 90 days: " + ", ".join(old))
     conf = "high" if both >= 2 else ("low" if both == 0 else "medium")
-    top_text = text_of(os.path.join(root, top.get("_real", top["file"])))
+    top_text = os.path.basename(top["file"]) + "\n" + text_of(os.path.join(root, top.get("_real", top["file"])))
     top_cov, full_cov = term_coverage(qterms, top_text), term_coverage(full, top_text)
     # Only with a real semantic score: keyword-only, coverage alone would call an answerable question whose words differ
     # from the note "not recorded" (it stays low through the keyword-only gap instead).

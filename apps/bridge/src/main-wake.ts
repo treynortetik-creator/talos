@@ -13,13 +13,20 @@ export * from './main-wake-files.ts'
 export const MAIN_POINTER = 'Talos: new message for the main session. Call read_inbound.'
 /** What stands before the owner's message when the supervisor starts the turn with it (supervisor/main-first-request.ts). */
 export const MAIN_FIRST_LINE =
-  'Talos: new message for the main session, already read for you: this is what read_inbound gave. Answer it; do not call read_inbound for it.'
+  'Talos: new message for the main session, already read for you: answer it without read_inbound.'
 /** The same for a thread's own session (sdk-thread/first-turn.ts). */
 export const THREAD_FIRST_LINE =
-  'Talos: new message in this thread, already read for you: this is what read_inbound gave. Answer it; do not call read_inbound for it.'
+  'Talos: new message in this thread, already read for you: answer it without read_inbound.'
+/** Up to 0.1.101 the two lines ended so: saved conversations hold them. */
+const oldLine = (line: string) =>
+  line.replace(
+    'answer it without read_inbound.',
+    'this is what read_inbound gave. Answer it; do not call read_inbound for it.',
+  )
 export const MAIN_REWOUND_LINE =
   'Talos: the chat was rewound to this message. Keep it as context only. Answer the next request.'
-export const FIRST_LINES = [MAIN_FIRST_LINE, THREAD_FIRST_LINE, MAIN_REWOUND_LINE]
+const MAIN_FIRST_LINES = [MAIN_FIRST_LINE, oldLine(MAIN_FIRST_LINE)]
+export const FIRST_LINES = [...MAIN_FIRST_LINES, THREAD_FIRST_LINE, oldLine(THREAD_FIRST_LINE), MAIN_REWOUND_LINE]
 /**
  * The whole first message: that line, then the result as `read_inbound` writes it, so nothing in the owner's words can pose as a field.
  * An `@` is written as JSON writes any character: Claude Code would otherwise open what `@name` names, which it does not do in a tool's result.
@@ -27,10 +34,12 @@ export const FIRST_LINES = [MAIN_FIRST_LINE, THREAD_FIRST_LINE, MAIN_REWOUND_LIN
 export const firstRequestText = (result: string, line = MAIN_FIRST_LINE) =>
   `${line}\n${result.replaceAll('@', '\\u0040')}`
 /** The result in such a message, or undefined for any other text. */
-export function firstRequestResult(text: string): string | undefined {
-  const line = FIRST_LINES.find((l) => text.startsWith(`${l}\n`))
+export function firstRequestResult(text: string, lines = FIRST_LINES): string | undefined {
+  const line = lines.find((l) => text.startsWith(`${l}\n`))
   return line === undefined ? undefined : text.slice(line.length + 1)
 }
+/** The same for a message to Main that was not rewound to. */
+export const mainFirstResult = (text: string) => firstRequestResult(text, MAIN_FIRST_LINES)
 /** The owner's own words in such a message, or undefined for any other text. */
 export function firstRequestWords(text: string): string | undefined {
   const result = firstRequestResult(text)
@@ -44,7 +53,7 @@ export function firstRequestWords(text: string): string | undefined {
 }
 /** In a reply's result: it confirmed what Main was handed, and Main's inbox is empty. */
 export const CONFIRMED_NOTE =
-  'Message confirmed, nothing else is waiting: no more read_inbound until Talos tells you of a new message. If you are done, end your turn now and write nothing.'
+  'Confirmed, nothing else is waiting: no read_inbound now. If you are done, end your turn and write nothing.'
 /** The cut-turn marker the SDK host leaves while a turn runs (supervisor/main-sdk.ts). */
 export const MAIN_TURN_FILE = 'run/main-sdk-turn'
 

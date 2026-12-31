@@ -2,7 +2,7 @@
 // are PROVISIONAL (the owner may change them): change them here and nowhere else. Nothing from a message is put in a line here except
 // through the card's own fields, which show the owner's own first words.
 import type { ErrorCodeT } from '@talos-app/protocol'
-import { clipUnits, QUEUED_AFTER_NAME, QUEUED_START } from '@talos-app/protocol'
+import { clipUnits, QUEUED_AFTER_NAME, QUEUED_START, THREAD_TERMINAL_UNAVAILABLE } from '@talos-app/protocol'
 import { REASON_TEXT } from './reasons.ts'
 
 /** The buttons. A card for a thread that can never answer (switched off, an attachment it cannot be given) offers Drop it instead of Keep waiting. */
@@ -19,6 +19,7 @@ export type OfferReason =
   | 'deadline_waiting'
   | 'deadline_refused'
   | 'switched_off'
+  | 'no_tmux'
   | 'files'
   | `code:${string}`
   | `folder:${string}`
@@ -69,6 +70,8 @@ export function reasonWords(reason: string): string {
       return "it couldn't take messages"
     case 'switched_off':
       return 'this thread is switched off'
+    case 'no_tmux':
+      return THREAD_TERMINAL_UNAVAILABLE
     case 'files':
       return "your attachment couldn't be given to it"
     default: {

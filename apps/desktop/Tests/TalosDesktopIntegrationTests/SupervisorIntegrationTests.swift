@@ -48,7 +48,7 @@ struct SupervisorIntegrationTests {
 
   @Test(arguments: bothHosts)
   func crashCleansTheGroupThenResumesAndAutoConfirmsOnce(kind: HostKind) throws {
-    var t = Supervisor.Timings()  // real 2 s backoff, real 10 s clean-up cap
+    var t = Supervisor.Timings()
     t.tick = 0.2
     t.agentsPoll = 0.5
     let r = try Rig(kind, scenario: "crash-after.sh", env: ["FAKE_CRASH_ON_FILE": "1"], timings: t)
@@ -61,16 +61,19 @@ struct SupervisorIntegrationTests {
     #expect(ProcessInspect.basic(holder)?.pgid == r.sup.status.childPid)
     FileManager.default.createFile(atPath: r.stateDir + "/crash-now", contents: Data())  // only now: on a loaded Mac a timed crash came first
 
-    // Real 2 s back-off and real 10 s clean-up cap, so the restart can take a while; the wait only caps a hang. What
-    // the clean-up promises is checked below: the group is gone and the restart resumes the same session.
-    #expect(r.wait(60) { r.starts.count >= 2 }, "restarted")
-    // What bounds the restart is pinned where it is set, not timed: the back-off it announced is the first step (2 s plus
-    // at most 20 % jitter), and the clean-up cap is the 10 s of the timings this rig runs with.
+    // Let real cleanup finish. If it lasted past the deadline the supervisor already restarted.
+    try #require(r.wait(60) { r.phase() == .waitingToRestart || r.starts.count >= 2 }, "cleanup finished")
     let delays = r.allEvents.compactMap { e -> Double? in
       if case .restarting(_, let d) = e { return d } else { return nil }
     }
-    #expect(delays.first.map { $0 <= 2.4 } == true, "the first restart's back-off was \(String(describing: delays.first)) s")
+    let delay = try #require(delays.first)
+    #expect(delay == 2)  // the rig supplies zero jitter
     #expect(t.cleanupWait <= 10)
+    if r.phase() == .waitingToRestart {
+      r.clock.advance(delay)
+      r.sup.tickNow()
+    }
+    try #require(r.wait(60) { r.starts.count >= 2 }, "restarted")
     #expect(!ProcessInspect.alive(holder), "the dead child's group is gone, including its sleep")
     #expect(ProcessInspect.alive(lookalike), "a lookalike outside the group survives")
     #expect(r.starts[1].contains("--resume=\(id)"))

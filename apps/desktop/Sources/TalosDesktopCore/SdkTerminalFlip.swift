@@ -29,7 +29,7 @@ public enum SdkTerminalFlip {
       var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], var list = root["threads"] as? [Any]
     else { return .failed("config.json cannot be read") }
     guard let at = list.firstIndex(where: { ($0 as? [String: Any])?["id"] as? String == thread }),
-      var entry = list[at] as? [String: Any], SdkDefault.runtimeIsSdk(entry, on: sdkDefault)
+      var entry = list[at] as? [String: Any], SdkDefault.runtimeIsSdk(entry, on: sdkDefault, config: root)
     else { return .notSdk }
     // the record first: a stop between the two writes leaves a record with the config unchanged, which the bridge's tick drops
     let recordPath = talosHome + "/" + fileName

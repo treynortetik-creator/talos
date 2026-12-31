@@ -1,8 +1,8 @@
 // @vitest-environment node
-import { type MessageT, newId, refusedMessageNote, refusedMessageNoteId } from '@talos-app/protocol'
+import { type MessageT, newId, newUlid, refusedMessageNote, refusedMessageNoteId } from '@talos-app/protocol'
 import { mkFrame, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { takeLanded, useLiveReply } from '../../src/features/threads/liveReply.ts'
+import { noteOpen, takeLanded, useLiveReply } from '../../src/features/threads/liveReply.ts'
 import { useQuietLines } from '../../src/features/threads/quietLines.ts'
 import { createSocketClient, type SocketClient } from '../../src/lib/socketClient.ts'
 import { createSocketWaiting } from '../../src/lib/socketWaiting.ts'
@@ -31,6 +31,17 @@ afterEach(() => client.close())
 
 // Exercise the real client parser without a listening relay.
 const deliver = (frame: unknown) => socket.onmessage?.({ data: JSON.stringify(frame) })
+const agentRow = (id: string, text: string) => ({
+  id,
+  thread_id: 'general',
+  author: 'agent',
+  kind: 'text',
+  text,
+  format: 'plain',
+  attachments: [],
+  via: 'app',
+  created_at: AT,
+})
 describe('socket frames cards', () => {
   const inboxItem = (id: string) => ({
     id,
@@ -66,18 +77,7 @@ describe('socket frames cards', () => {
 
 // The catch-up family (src/lib/socket-frames-catchup.ts): ready, batches, the reset and the summary still move the store and lastSeq the way they did inside createSocketClient.
 describe('socket frames catchup', () => {
-  const row = (id: string, seq?: number) => ({
-    id,
-    thread_id: 'general',
-    author: 'agent',
-    kind: 'text',
-    text: id,
-    format: 'plain',
-    attachments: [],
-    via: 'app',
-    created_at: AT,
-    ...(seq !== undefined ? { seq } : {}),
-  })
+  const row = (id: string, seq: number) => ({ ...agentRow(id, id), seq })
 
   describe('catch-up frames', () => {
     it('ready says what waits for a pairing: a row it names waits, also one that comes later; one it no longer names does not', async () => {
@@ -123,18 +123,6 @@ describe('socket frames catchup', () => {
 
 // The chat family (src/lib/socket-frames-chat.ts): a frame of each kind still reaches the store the way it did when the handlers lived inside createSocketClient.
 describe('socket frames chat', () => {
-  const agentRow = (id: string, text: string) => ({
-    id,
-    thread_id: 'general',
-    author: 'agent',
-    kind: 'text',
-    text,
-    format: 'plain',
-    attachments: [],
-    via: 'app',
-    created_at: AT,
-  })
-
   describe('chat frames', () => {
     it('a transcript fills in the voice note it names, and a not_delivered receipt marks the row', async () => {
       const id = newId('m')
@@ -267,28 +255,27 @@ describe('socket frames live reply', () => {
         2000,
         'two rows',
       )
-      deliver(
-        mkFrame('reply', {
-          ...STAMP(1),
-          message: {
-            id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2V9',
-            thread_id: 'general',
-            author: 'agent',
-            kind: 'text',
-            text: 'Half of an answer, whole.',
-            format: 'markdown',
-            attachments: [],
-            via: 'app',
-            created_at: AT,
-          },
-        } as never),
-      )
+      deliver(mkFrame('reply', { message: agentRow(newId('m'), 'Half of an answer, whole.'), ...STAMP(1) }))
       await waitFor(() => client.store.getState().messages.general?.length === 1, 2000, 'the message')
       expect(live()).toBeUndefined()
       expect(useLiveReply.getState().byThread.trip?.text).toBe('Elsewhere')
       expect(takeLanded('general')).toBe(true) // the timeline is told once that this message took over from a live row
       expect(takeLanded('general')).toBe(false)
       expect(takeLanded('trip')).toBe(false)
+    })
+
+    it('a piece is added only to the text it follows, and one that does not fit asks for the whole text', async () => {
+      const close = noteOpen('general')
+      const first = partial('One')
+      deliver(first)
+      deliver(partial(' wrong', { onto: newUlid() }))
+      deliver(partial(' other', { onto: first.id, key: 'toolu_2' }))
+      expect(live()?.text).toBe('One')
+      deliver(partial(' two', { onto: first.id }))
+      expect(live()?.text).toBe('One two')
+      await Promise.resolve()
+      expect(socket.of('visibility').map((f) => f.open)).toEqual([['general'], ['general']]) // opened, then asked once
+      close()
     })
   })
 })

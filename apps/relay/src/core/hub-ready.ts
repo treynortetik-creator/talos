@@ -10,6 +10,7 @@ import {
   FEATURES_IMPLIED_FEATURE,
   HEARTBEAT_FEATURE,
   MAX_FRAME_BYTES,
+  MAX_THREADS,
   MESSAGE_FILES_FEATURE,
   NEEDS_YOU_FEATURE,
   newUlid,
@@ -18,6 +19,7 @@ import {
   type PresenceT,
   QUIET_LINES_FEATURE,
   REPLY_PARTIAL_FEATURE,
+  REPLY_PIECES_FEATURE,
   RESTART_SCHEDULER_FEATURE,
   readyFeaturesFor,
   SCHEDULES_FEATURE,
@@ -47,6 +49,16 @@ export type ReadyCtx = {
   threads(): ThreadT[]
 }
 
+/** For a window that reconnects after the list grew. Only the display copy is shortened, never the stored config. */
+export function shortThreadList(frame: Record<string, unknown>): Record<string, unknown> {
+  const key = frame.type === 'ready' ? 'agent_config' : 'config'
+  const config = frame[key] as AgentConfigT | undefined
+  if (!config || config.threads.length <= MAX_THREADS) return frame
+  const active = config.threads.filter((t) => !t.archived)
+  const threads = [...active, ...config.threads.filter((t) => t.archived)].slice(0, MAX_THREADS)
+  return { ...frame, [key]: { ...config, threads }, ...(key === 'agent_config' ? { threads } : {}) }
+}
+
 /** An app's hello features, as `ready` reads them: only whether it lists features-64/1. */
 export const appReader = (a: { wideFeatures: boolean }): string[] => (a.wideFeatures ? [WIDE_FEATURES_FEATURE] : [])
 
@@ -63,6 +75,7 @@ export function uncappedReadyFeatures(): string[] {
       CUSTOM_THEMES_FEATURE,
       NEEDS_YOU_FEATURE, // knows kind:'dialog'; the web build it ships draws it
       REPLY_PARTIAL_FEATURE, // takes a bridge's `reply.partial` frame and sends it to the visible apps that listed it
+      REPLY_PIECES_FEATURE, // also one that holds only what was added, and tells the bridge which conversations are open
       SECRET_CARD_FEATURE, // passes an owner's sealed `secret.give` to the Mac and its answer back, and keeps nothing of either
       SECRET_NEW_FEATURE, // passes `secret.keys` op `new`: an older relay refuses the whole frame
       QUIET_LINES_FEATURE, // takes a bridge's `quiet.lines` frame and sends it to the apps that listed it

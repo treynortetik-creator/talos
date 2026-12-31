@@ -163,11 +163,11 @@ converts naive times. `LocalDateTime` is used only for `once.at`.
 
 **Hashes (computed by Chronos; Talos treats them as opaque):**
 
-| Hash           | Definition                                                                                                                                                                                                                                     | Moves when                                                                                                                                                             |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `etag`         | `sha256(canon(record − {created, updated}) ‖ 0x00 ‖ prompt bytes ‖ 0x00 ‖ guard bytes)`, where `canon` = `json.dumps(obj, sort_keys=True, separators=(',',':'), ensure_ascii=False).encode('utf-8')` and a missing file contributes zero bytes | any config change. Used for `base_etag`. The one the bridge shows also covers the result thread                                                                        |
-| `content_hash` | the same construction over only `{kind, command, permissions-relevant fields (restricted, allowed_tools), model, in_session, headless}`, plus `triggers` and `meta` when present, plus the prompt and guard bytes                              | only what the agent will be told and how it may act. `disable_once`, `enabled`, `name`, time and notify edits leave it alone. Drives `changed_outside` and hold (S8.2) |
-| `state_rev`    | `sha256` over (`ds`, day state, claim owner run id, last run id, paused, held, `session_beat_age_s` bucket: under 3 min or over) plus, added by the adapter, `wait_reason`                                                                     | runs, pauses, stalls, holds, session coming or going. Drives re-fetch                                                                                                  |
+| Hash           | Definition                                                                                                                                                                                                                                                  | Moves when                                                                                                                                                             |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `etag`         | `sha256(canon(record − {created, updated, rescheduled}) ‖ 0x00 ‖ prompt bytes ‖ 0x00 ‖ guard bytes)`, where `canon` = `json.dumps(obj, sort_keys=True, separators=(',',':'), ensure_ascii=False).encode('utf-8')` and a missing file contributes zero bytes | any config change. Used for `base_etag`. The one the bridge shows also covers the result thread                                                                        |
+| `content_hash` | the same construction over only `{kind, command, permissions-relevant fields (restricted, allowed_tools), model, in_session, headless}`, plus `triggers` and `meta` when present, plus the prompt and guard bytes                                           | only what the agent will be told and how it may act. `disable_once`, `enabled`, `name`, time and notify edits leave it alone. Drives `changed_outside` and hold (S8.2) |
+| `state_rev`    | `sha256` over (`ds`, day state, claim owner run id, last run id, paused, held, `session_beat_age_s` bucket: under 3 min or over) plus, added by the adapter, `wait_reason`                                                                                  | runs, pauses, stalls, holds, session coming or going. Drives re-fetch                                                                                                  |
 
 **The approved record (N1; Chronos-owned, the only source of truth for "what the owner approved").** It lives at
 `<state_dir>/approved/<id>.json` with mode 0600: `{content_hash, prompt, guard, permissions, allowed_tools, triggers_count, approved_at, via}`, where `via` is one
@@ -365,7 +365,7 @@ gated bridge.
   - posts a `system` message in the job's thread through the pin-notice path (SPEC 4.10), for example "Scheduled job
     "<name>" didn't finish: the session restarted mid-run. Open Schedules.";
   - sets `alert` on the next `schedule.status`. The first `failed` or `timed_out` run of a job in a day wakes Main instead
-    (`kind=job_failed`), which may fix the cause and call `schedule_rerun` once; the alert goes out when that fails too, or after
+    (`kind=job_failed`), which may fix the cause and call `schedule_rerun` once (for the day that failed, and never once the owner has paused the job or turned it off since then); the alert goes out when that fails too, or after
     two hours without a good run (`service-repair.ts`).
 
   `notify` only governs Chronos's own outside notification command.
@@ -537,7 +537,7 @@ for: when another problem takes over the banner it does not change. A scheduler 
 
 | Tool                 | Where                | What                                                                                                                                                 |
 | -------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schedules_list`     | also headless        | Every job and the health issues; `id` for one job with its full prompt and recent runs. Read-only.                                                   |
+| `schedules_list`     | also headless        | Every job and the health issues; `id` for one job's state and recent runs, `full` for its prompt and rules too. Read-only.                           |
 | `schedule_propose`   | live                 | Create, update or delete: validates, then mints a card (`actor='bridge'`). It never writes the registry.                                             |
 | `schedule_run_start` | live                 | Claims the job for the `ds` it was offered on (S3.3) → `GO`, or `SKIP: <reason>`.                                                                    |
 | `schedule_run_done`  | live                 | Finishes the run (owner-checked) → `recorded`, `not yours: …` or `late: noted on the closed run`. `notepad` only for a job with memory (S3.8).       |
@@ -572,7 +572,7 @@ the hub socket, scoped to the thread the connection proved:
 
 **The time of a one-time job.** The scheduler reads `once.at` in its own zone, which follows the Mac. `local_time` is in the
 zone of Settings, which doesn't. So `schedule_propose` also takes an `at` with an offset or `Z` and turns it into the
-scheduler's local time. It refuses an `at` without an offset when the two zones would make it different moments, a time that
+scheduler's local time. Such a job stays at that moment when the Mac changes zone (`once_zone` in the scheduler). It refuses an `at` without an offset when the two zones would make it different moments, a time that
 has passed (also when a finished one-time job is turned back on with no new time), and a time in the second pass of a
 fall-back hour. It also refuses
 a one-time job the scheduler has no run ahead for (it runs one once per date). A card drawn before the Mac changed zone is not saved if the job would now run at another moment, and neither is
@@ -646,6 +646,9 @@ succeeds; `headless.blocked.notified` holds the `since` of the block that was to
 first `since`, so one block is one line. A stall is not a block when it is really the plan's usage limit: a rate-limit record written
 since the run began with status `rejected`, or Claude Code's own limit wording in the run's output or error stream. The run keeps the
 status `launch_stalled` (its summary says why), nothing is blocked, and the job rests until the rejected window resets, so Run now still works.
+A run that ended with Claude Code's own limit error before it did any work counts the same way. When the `notify` command is missing or
+fails, the run script leaves `unsent-<run id>` in the state folder for a finished (`notify: always`) or limited run; `snapshot` lists it as
+`unsent`, and the bridge posts it once.
 
 **Restart scheduler** (`restart_scheduler`) is offered in the fix sheet of `tick_missing` and `run_hung`. The bridge runs `launchctl kickstart -k gui/<uid>/io.github.chronos.tick` (bootstrapping the plist first only when launchd says the tick is not loaded; any other kickstart failure is shown as it is; a timer that "Remove Talos from this Mac" took out is first put back by `apps/chronos/install.sh`, with config and jobs kept; `tick_missing` then has no `fix`, is said at once, and the app shows one button, **Turn on**, for the same action. The Mac app asks once at its next start, by `talos-app schedules on`, while the note `ask-schedules-on` is in the Talos home; `~/.chronos/timer-removed` keeps every install and update from putting the timer back), each tool call with a 6 s limit, and answers in the same request. A relay without the `schedule-restart/1` feature is told to update, in plain words, and the frame is not sent. Silence past `RESTART_SCHEDULER_ANSWER_MS` (40 s) is a different case: the restart may still land, and the sheet says so.
 
@@ -689,7 +692,7 @@ per-job opt-in, off by default, never a silent fallback.**
    next comes up, and Run now is the recovery path. The row says why from what the bridge did that day: "no session was
    running in its window" only when the job was never offered; "it was skipped at its time (paused) and did not come due
    again in its window" when the session answered the offer with SKIP; "the session was asked to run it and never started
-   it" when an offer went out and no `schedule_run_start` claimed it. A window that closes past midnight is told the next day, looking back seven days; a miss older than two days shares
+   it" when an offer went out and no `schedule_run_start` claimed it. A window that closes past midnight is told the next day, looking back seven days (a one-time job: however long ago); a miss older than two days shares
    one line in the main chat, without an alert or a repair.
    **No row** (and nothing for the heartbeat's schedule failures) when nobody expected the run: the job is off or paused
    (the app's row switch is a pause) or everything is paused. What counts is the close of the window (`quiet` in `misses`). Nor when the owner stopped the thread's own session and it was not

@@ -15,8 +15,12 @@ export interface Transport {
    * Frames the relay stores (reply, card.*, transcript, thread.*, config.sync, inbox.update, device.pinned).
    * `record` writes what goes with the frame (its history row). Only the live bridge's transport runs it, in the transaction
    * that queues the frame, so both are kept or neither is; use `sendRecorded` (recorded-send.ts) instead of passing it.
+   * `queuedAfterMs` (the live bridge's transport): answers `queued` when the relay has not taken the frame by then. The send goes
+   * on, and a refusal after that is told like that of any queued frame (outbox-drop.ts).
+   * On a full disk the live bridge sends a reply at once and keeps it in memory until it is saved, unless `hold` is false or the
+   * relay is away. It is `queued` only while the link is up; when the link goes first, the sender hears that it may not have gone.
    */
-  sendDurable(frame: Frame, record?: () => void): Promise<DurableResult>
+  sendDurable(frame: Frame, record?: () => void, queuedAfterMs?: number, hold?: boolean): Promise<DurableResult>
   /** ack, error, receipt, status, history.page. Dropped when there is no socket, except a `seen` receipt (held-seen.ts). */
   sendEphemeral(frame: Frame): boolean
   /**
@@ -30,6 +34,8 @@ export interface Transport {
 export type Wire = { readonly connected: boolean; send(frame: Record<string, unknown>): boolean }
 
 export const ACK_WAIT_MS = 8000
+/** The agent's own reply waits this long for the relay, then it is `queued`: saved, still going out, and its turn goes on. */
+export const REPLY_QUEUED_AFTER_MS = 1500
 /**
  * A durable row the relay still has not acked after this long is given up on, and the agent is told. The age is wall-clock
  * time, so a Mac that slept counts: the window is the relay's own week, not a day. Reconnect count alone never drops a
@@ -176,6 +182,10 @@ const rowRef = (row: { card_id?: string | null }) => ({ ...(row.card_id ? { card
 
 type Settled = { seq: number | undefined } | { rejected: RelayRejectedError }
 
+/** A disk that fills up again is told about again only after this long. */
+const DISK_FULL_AGAIN_MS = 24 * 3_600_000
+export const isDiskFull = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === 'SQLITE_FULL'
+
 export class LiveTransport implements Transport {
   readonly live = true
   /** Whether the relay socket is up and signed in. */
@@ -183,6 +193,8 @@ export class LiveTransport implements Transport {
     return this.client.connected
   }
   private waiters = new Map<string, (r: Settled) => void>()
+  /** Frames still being sent whose sender was already told `queued`, each with the end of its send (never rejects). */
+  private readonly toldQueued = new Map<string, Promise<unknown>>()
   private readonly seen = new HeldSeen((f) => this.client.send(f as unknown as Record<string, unknown>))
 
   constructor(
@@ -205,14 +217,49 @@ export class LiveTransport implements Transport {
       ageMs?: number
       attempts?: number
     }) => void = () => {},
+    /** What the owner reads when the disk is full. */
+    private readonly diskFullNotice?: () => Frame,
   ) {}
+
+  /** Rows the relay took that a full disk would not let go: not sent again, only deleted, at the next flush. */
+  private readonly taken = new Map<string, number | undefined>()
+  /** Replies a full disk could not queue, until it can. */
+  private readonly held = new Map<string, { frame: Extract<Frame, { type: 'reply' }>; taken?: true; seq?: number }>()
+  private diskFull?: { frame: Frame; at: number; told: boolean; over: boolean }
+
+  /** The disk is full: the owner hears it once. Not queued (nothing can be): sent again at every flush until the relay has it. */
+  private noteStoreError(e: unknown) {
+    if (!isDiskFull(e) || !this.diskFullNotice) return
+    const now = this.clock.now()
+    const last = this.diskFull
+    if (!last || (last.over && Math.abs(now - last.at) > DISK_FULL_AGAIN_MS))
+      this.diskFull = { frame: this.diskFullNotice(), at: now, told: false, over: false }
+    else last.over = false
+    this.tellDiskFull()
+  }
+
+  private tellDiskFull() {
+    const d = this.diskFull
+    if (d && !d.told && !d.over) this.client.send(d.frame as unknown as Record<string, unknown>)
+  }
 
   /** The relay's `ack{ref, seq}` for something we sent. */
   onAck(ref: string, seq: number | undefined) {
+    if (this.diskFull?.frame.id === ref) this.diskFull.told = true
+    const held = this.held.get(ref)
+    if (held) Object.assign(held, { taken: true, seq })
     const row = this.store.outboxGet(ref)
     // before the row goes: a crash in between sends the frame once more, and never leaves a waiting card with no copy
     if (row) this.keepCreate(row)
-    this.store.outboxDelete(ref)
+    try {
+      this.store.outboxDelete(ref)
+      this.taken.delete(ref)
+      if (row && this.diskFull) this.diskFull.over = true
+    } catch (e) {
+      if (row) this.taken.set(ref, seq)
+      this.log.warn('outbox row not deleted', { type: row?.type, id: ref, error: (e as Error).message })
+      this.noteStoreError(e)
+    }
     if (seq !== undefined && row?.type === 'reply') {
       try {
         this.store.setSeq((JSON.parse(row.json) as { message: { id: string } }).message.id, seq)
@@ -286,10 +333,12 @@ export class LiveTransport implements Transport {
 
   /** The relay's `error{ref}` for a frame we sent: a durable frame it refused is dropped from the outbox for good. */
   onError(ref: string, code: string, message: string): boolean {
-    const row = this.store.outboxGet(ref)
+    const held = this.held.get(ref)?.frame
+    const row =
+      this.store.outboxGet(ref) ?? (held && { id: ref, type: held.type, json: JSON.stringify(held), card_id: null })
     const w = this.waiters.get(ref)
     if (!row && !w) return false
-    this.store.outboxDelete(ref)
+    if (!this.held.delete(ref)) this.store.outboxDelete(ref)
     const kind = refusedCardKind(row?.type, row?.json, code, message)
     this.log.warn('relay rejected a durable frame; dropped from the outbox', {
       type: row?.type,
@@ -301,8 +350,9 @@ export class LiveTransport implements Transport {
       this.waiters.delete(ref)
       const why = kind ? `${message}. The relay does not know the card kind "${kind}". Update the relay.` : message
       w({ rejected: new RelayRejectedError(code, why) })
-    } else if (row) {
-      // nobody is waiting on it (a row resent after a reconnect): the agent was told "queued", so it must hear this
+    }
+    if (row && (!w || this.toldQueued.has(ref))) {
+      // nobody is waiting on it (a slow send, a row resent after a reconnect): the agent was told "queued", so it must hear this
       this.onDrop({
         id: row.id,
         type: row.type,
@@ -324,11 +374,14 @@ export class LiveTransport implements Transport {
     this.seen.flush()
   }
 
-  async sendDurable(frame: Frame, record?: () => void): Promise<DurableResult> {
+  async sendDurable(frame: Frame, record?: () => void, queuedAfterMs?: number, hold = true): Promise<DurableResult> {
     assertFrameFits(frame)
     const queue = () =>
       this.store.outboxAdd(frame.id, frame.type, JSON.stringify(frame), this.clock.now(), createdCard(frame))
+    const full = this.saveHeld() // the ones before it first, so a resend keeps their order
+    let onLine = false
     try {
+      if (isDiskFull(full) && hold && frame.type === 'reply' && this.client.connected) throw full
       if (record) {
         // committed before the frame goes out, so the relay's ack finds the history row
         this.store.db
@@ -339,24 +392,63 @@ export class LiveTransport implements Transport {
           .immediate()
       } else queue()
     } catch (e) {
-      throw new OutboxEnqueueError((e as Error).message, { cause: e })
+      this.noteStoreError(e)
+      // no link either: it would be in memory only, so the agent hears that it failed
+      const held = hold && frame.type === 'reply' && isDiskFull(e) ? frame : undefined
+      onLine = !!held && this.client.send(held as unknown as Record<string, unknown>)
+      if (!held || !onLine) throw new OutboxEnqueueError((e as Error).message, { cause: e })
+      this.held.set(held.id, { frame: held })
     }
     this.keepExplain(frame)
-    if (this.client.connected) {
-      const acked = new Promise<Settled>((resolve) => this.waiters.set(frame.id, resolve))
+    const sent = this.deliver(frame, onLine)
+    return queuedAfterMs === undefined ? sent : this.sentOrQueued(frame, sent, queuedAfterMs)
+  }
+
+  private async sentOrQueued(frame: Frame, sent: Promise<DurableResult>, afterMs: number): Promise<DurableResult> {
+    let timer: unknown
+    const late = new Promise<'late'>((resolve) => {
+      timer = this.clock.setTimeout(() => resolve('late'), afterMs)
+    })
+    try {
+      const r = await Promise.race([sent, late])
+      if (r !== 'late') return r
+    } finally {
+      this.clock.clearTimeout(timer)
+    }
+    // never called queued when nothing holds it, or only memory does and the link is away
+    if (!this.store.outboxGet(frame.id) && !(this.held.has(frame.id) && this.client.connected)) return sent
+    const over = sent
+      .catch((e) => this.log.warn('a queued send failed', { type: frame.type, error: (e as Error).message }))
+      .finally(() => this.toldQueued.delete(frame.id))
+    this.toldQueued.set(frame.id, over)
+    return { state: 'queued' }
+  }
+
+  /**
+   * Offers a queued frame to the relay: over the socket, then over HTTP. Over HTTP it goes behind the sends already called `queued`:
+   * their senders went on, and the relay numbers what it gets first as the earlier one. A socket that comes back meanwhile may take it.
+   * `onLine`: the socket has it already (a reply a full disk could not queue).
+   */
+  private async deliver(frame: Frame, onLine: boolean): Promise<DurableResult> {
+    const earlier = [...this.toldQueued.values()]
+    const acked = new Promise<Settled>((resolve) => this.waiters.set(frame.id, resolve))
+    let r: Settled | 'timeout' = 'timeout'
+    if (onLine || this.client.connected) {
       let timer: unknown
       const timeout = new Promise<'timeout'>((resolve) => {
         timer = this.clock.setTimeout(() => resolve('timeout'), ACK_WAIT_MS)
       })
-      this.client.send(frame as unknown as Record<string, unknown>)
-      const r = await Promise.race([acked, timeout])
+      if (!onLine) this.client.send(frame as unknown as Record<string, unknown>)
+      r = await Promise.race([acked, timeout])
       this.clock.clearTimeout(timer)
-      if (r !== 'timeout') {
-        if ('rejected' in r) throw r.rejected
-        return { state: 'acked', ...(r.seq !== undefined ? { seq: r.seq } : {}) }
-      }
-      this.waiters.delete(frame.id)
     }
+    if (r === 'timeout' && earlier.length && HTTP_POSTABLE.has(frame.type))
+      r = await Promise.race([acked, Promise.all(earlier).then(() => 'timeout' as const)])
+    if (r !== 'timeout') {
+      if ('rejected' in r) throw r.rejected
+      return { state: 'acked', ...(r.seq !== undefined ? { seq: r.seq } : {}) }
+    }
+    this.waiters.delete(frame.id)
     if (HTTP_POSTABLE.has(frame.type)) {
       try {
         const res = await this.http.post(frame as BridgeToRelayFrame)
@@ -365,6 +457,13 @@ export class LiveTransport implements Transport {
       } catch (e) {
         this.log.warn('http post fallback failed', { type: frame.type, error: (e as Error).message })
       }
+    }
+    const held = this.held.get(frame.id)
+    if (held?.taken) return { state: 'acked', ...(held.seq !== undefined ? { seq: held.seq } : {}) }
+    if (held && !this.toldQueued.has(frame.id) && !this.client.connected) {
+      // in memory only, and the link is away: its sender decides, so nothing here sends it again
+      this.held.delete(frame.id)
+      throw new AnswerLostError()
     }
     return { state: 'queued' }
   }
@@ -383,41 +482,74 @@ export class LiveTransport implements Transport {
    * `idleOnly` (a periodic retry on a link that stayed up) skips a row whose own send is still waiting for its ack.
    */
   flushOutbox(opts: { idleOnly?: boolean } = {}) {
+    this.tellDiskFull()
+    this.saveHeld()
     for (const row of this.store.outboxList()) {
-      if (opts.idleOnly && this.waiters.has(row.id)) continue
-      // a row the relay cannot take (too big) would make it hang up on every `ready`; one older than the retention
-      // window is given up on, unless it is a reply or a card. A plain missing ack is retried on every `ready`.
-      const reason = Buffer.byteLength(row.json) > MAX_FRAME_BYTES ? 'too_large' : this.expired(row)
-      if (reason) {
-        this.log.warn('dropping an undeliverable outbox row', { type: row.type, id: row.id, reason })
-        this.store.outboxDelete(row.id)
-        this.onDrop({
-          id: row.id,
-          type: row.type,
-          json: row.json,
-          reason,
-          ...rowRef(row),
-          ...(reason === 'expired' ? { ageMs: this.clock.now() - row.created_at, attempts: row.attempts } : {}),
-        })
-        continue
-      }
-      const frame = readRow(row)
-      if (!frame) {
-        // a row that is not its frame can never be delivered: say so, like every other row given up on
-        this.log.warn('dropping an unreadable outbox row', { type: row.type, id: row.id })
-        this.store.outboxDelete(row.id)
-        this.onDrop({ id: row.id, type: row.type, json: row.json, reason: 'unreadable', ...rowRef(row) })
-        continue
-      }
       try {
-        if (opts.idleOnly && !this.client.connected) continue
-        this.store.outboxAttempt(row.id)
-        this.client.send(frame)
+        this.flushRow(row, opts)
       } catch (e) {
-        // a store or socket error is not the row's fault: it stays queued for the next pass
-        this.log.warn('outbox row not sent this pass', { type: row.type, id: row.id, error: (e as Error).message })
+        // a store or socket error is not the row's fault: it stays queued for the next pass, and the rows after it still go
+        this.log.warn('outbox row not settled this pass', { type: row.type, id: row.id, error: (e as Error).message })
+        this.noteStoreError(e)
       }
     }
+    for (const [id, h] of this.held)
+      if (!h.taken && !(opts.idleOnly && this.waiters.has(id)))
+        this.client.send(h.frame as unknown as Record<string, unknown>)
+  }
+
+  /** Saves the replies a full disk kept in memory, oldest first, like any other. Answers the error when there is still no room. */
+  private saveHeld(): unknown {
+    for (const [id, h] of this.held) {
+      try {
+        this.store.db
+          .transaction(() => {
+            this.store.addMessage({ ...h.frame.message, ...(h.seq !== undefined ? { seq: h.seq } : {}) })
+            if (!h.taken) this.store.outboxAdd(id, h.frame.type, JSON.stringify(h.frame), this.clock.now())
+          })
+          .immediate()
+        this.held.delete(id)
+      } catch (e) {
+        this.log.warn('reply still not saved', { id, error: (e as Error).message })
+        this.noteStoreError(e)
+        return e
+      }
+    }
+    return undefined
+  }
+
+  private flushRow(row: ReturnType<HistoryStore['outboxList']>[number], opts: { idleOnly?: boolean }) {
+    if (this.taken.has(row.id)) return this.onAck(row.id, this.taken.get(row.id))
+    if (opts.idleOnly && this.waiters.has(row.id)) return
+    // a row the relay cannot take (too big) would make it hang up on every `ready`; one older than the retention
+    // window is given up on, unless it is a reply or a card. A plain missing ack is retried on every `ready`.
+    const reason = Buffer.byteLength(row.json) > MAX_FRAME_BYTES ? 'too_large' : this.expired(row)
+    if (reason) {
+      this.log.warn('dropping an undeliverable outbox row', { type: row.type, id: row.id, reason })
+      this.store.outboxDelete(row.id)
+      this.onDrop({
+        id: row.id,
+        type: row.type,
+        json: row.json,
+        reason,
+        ...rowRef(row),
+        ...(reason === 'expired' ? { ageMs: this.clock.now() - row.created_at, attempts: row.attempts } : {}),
+      })
+      return
+    }
+    const frame = readRow(row)
+    if (!frame) {
+      // a row that is not its frame can never be delivered: say so, like every other row given up on
+      this.log.warn('dropping an unreadable outbox row', { type: row.type, id: row.id })
+      this.store.outboxDelete(row.id)
+      this.onDrop({ id: row.id, type: row.type, json: row.json, reason: 'unreadable', ...rowRef(row) })
+      return
+    }
+    if (opts.idleOnly && !this.client.connected) return
+    // sent before it is counted: a full disk must not keep it from the owner
+    this.client.send(frame)
+    this.store.outboxAttempt(row.id)
+    if (this.diskFull) this.diskFull.over = true
   }
 }
 

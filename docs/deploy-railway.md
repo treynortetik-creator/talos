@@ -41,7 +41,7 @@ Railway side.
     app writes `relay-connect.json` itself with `via: "app"` and no token. The bridge asks it to redeploy through two files in the Talos home;
     their shapes are in `packages/protocol/src/relay-redeploy.ts`. `relay disconnect` for such a relay only clears the bridge's files; the
     app's Railway login is removed in the app.
-- **One volume** mounted at `/data` (SQLite database and uploaded media). Make it 5 GB: the default limits allow 1.4 GB of uploads in 7 days (`docs/SETUP.md`, step 2). There is brief
+- **One volume** mounted at `/data` (SQLite database and uploaded media). Make it 5 GB: the default limits allow 1.4 GB of uploads in 7 days (`docs/SETUP.md`, "Railway settings"). There is brief
   downtime on each deploy while the old container stops; the app and the bridge reconnect with backoff.
 - **Which branch a relay deploys from.** A relay service deploys on a push to its trigger branch, which is set in Railway (Service,
   Settings, Source), not in this repository. A beta relay's trigger branch is `green`: main's newest commit that CI passed on all five
@@ -63,17 +63,17 @@ Railway side.
   source (deploy that commit from the service in Railway), never with `railway up`: an upload by the CLI probably creates no GitHub
   deployment, so the check cannot see it.
 - **Deploys only for relay changes.** The service's watch paths (the list under "Dashboard settings") name what the image
-  is built from (the relay, the web app, `packages/`, the workspace manifests and lockfile); a push touching nothing there
+  is built from (the relay, the web app, `packages/`, `kit/`, the workspace manifests and lockfile); a push touching nothing there
   does not redeploy. No test checks the list any more: when the Dockerfile copies something new, add it there.
 - **Daily backups** of the volume: switch them on in the volume's **Backups** tab. They hold the passkey registration, the
-  device list and the integration connections. Messages, files and connection secrets in them can't be read without `DATA_KEY`,
-  which you must keep separately. Page titles, device names, thread ids and the agent's one-line summaries of Inbox items can.
+  device list and the integration connections. Messages, files and connection secrets in them can't be read without a `DATA_KEY`
+  you set yourself and keep separately. A server from the one-click template keeps its key on the volume, so a backup of it can be read by whoever has it. Page titles, device names, thread ids and the agent's one-line summaries of Inbox items can.
 - **Domain.** Use the generated `*.up.railway.app` address. **Moving to a custom domain later voids every passkey and
   every enrolled device**: set `PUBLIC_ORIGIN` and `RP_ID` to the new host, redeploy, then enroll each device again (`talos-app enroll`)
   and revoke the old ones (`talos-app devices revoke <id>`).
 - **Variables.** `.env.example` lists every variable the relay reads, with its default and a one-line explanation. The
   relay validates them at start and names the ones that are wrong.
-- **Order of operations.** Create the project and volume, set the variables except `BRIDGE_PUBKEY`, deploy, run
+- **Order of operations.** Create the project and the address, set the variables except `BRIDGE_PUBKEY`, deploy, add the volume, deploy, run
   `talos-app init` on the Mac, set `BRIDGE_PUBKEY`, redeploy, run `talos-app enroll`, add the phone.
 - **Update order.** Deploy the relay before updating the Mac. A new Mac behind an old relay refuses the old app's unsigned `media.fetch`, and the old relay turns each refusal into a row in the default thread.
 - **Rollback.** Redeploy the previous build in Railway. To stay on it, also run `talos-app relay auto off`: otherwise Talos moves the relay to the next new release by itself. The database only gains columns, so older code mostly still runs. One exception: inbox and webhook events are stored sealed from the release that encrypts them (`hooks_events.event_enc`). Rolling back to the release just before that one is safe, because it already reads sealed rows. Rolling back to a build older than that cannot read them: the inbox fails to load and webhook delivery stops until you redeploy a newer build.
@@ -116,6 +116,7 @@ Watch paths (keep them equal to the Dockerfile's `COPY` lines):
 /apps/bridge/package.json
 /e2e/package.json
 /scripts/version.mjs
+/kit/**
 /THIRD_PARTY_NOTICES.md
 /.dockerignore
 ```

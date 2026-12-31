@@ -1,10 +1,21 @@
 // What the supervisor hands the thread-session manager (P3d2, part 4): the dedicated threads from config.json, and each start's plan from worker-spec.ts. Temp folders; nothing is launched.
 
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mcpEntry } from '../../src/mcp-config.ts'
+import { folderRecordPath } from '../../src/supervisor/folder-record.ts'
 import { PYTHON_RULES } from '../../src/supervisor/worker-hook.ts'
 import { fsProbe } from '../../src/supervisor/worker-policy.ts'
 import {
@@ -83,32 +94,8 @@ describe('the dedicated threads', () => {
 
 describe('the developer thread fence (owner ruling 2026-11-15)', () => {
   it('with the fence off, editing skills needs approval and editing settings stays forbidden', () => {
-    const root = tmp()
-    const userHome = join(root, 'home')
-    const agentDir = join(userHome, 'agent')
-    const talosHome = join(userHome, '.talos')
-    const trip = join(userHome, 'trip')
-    for (const d of [agentDir, talosHome, trip, join(userHome, '.claude')]) mkdirSync(d, { recursive: true })
-    writeFileSync(join(agentDir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': {} } }))
-    const planner = workerPlanner({
-      threadFolders: () => [],
-      kitVendor: sealedRelease(),
-      talosHome,
-      userHome,
-      agentDir,
-      claudeDir: join(userHome, '.claude'),
-      resolveClaude: () => '/usr/bin/claude',
-      mainArgs: () => ['--permission-mode=default'],
-      managedDir: NO_MANAGED,
-      threadFence: () => false,
-    })
-    const p = planner({
-      thread: { id: 'trip', cwd: trip, model: 'inherit', effort: null, parentCwd: null },
-      sessionId: '11111111-2222-3333-4444-555555555555',
-      resume: false,
-      nonce: 'ab'.repeat(16),
-      baseEnv: { PATH: '/usr/bin', HOME: userHome, TALOS_APP_BRIDGE: '1' },
-    })
+    const { userHome, trip, plan } = world({ threadFence: () => false })
+    const p = plan(trip)
     if ('refused' in p) throw new Error(p.refused.detail)
     const { ask, deny } = JSON.parse(p.settingsJSON).permissions
     const c = `/${join(userHome, '.claude')}`
@@ -119,44 +106,46 @@ describe('the developer thread fence (owner ruling 2026-11-15)', () => {
   })
 })
 
-describe('a start’s plan', () => {
-  function world() {
-    const root = tmp()
-    const userHome = join(root, 'home')
-    const agentDir = join(userHome, 'agent')
-    const talosHome = join(userHome, '.talos')
-    const trip = join(userHome, 'trip')
-    for (const d of [agentDir, talosHome, trip, join(userHome, '.claude')]) mkdirSync(d, { recursive: true })
-    writeFileSync(join(agentDir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': {} } }))
-    const planner = workerPlanner({
-      threadFolders: () => [],
-      kitVendor: sealedRelease(),
-      talosHome,
-      userHome,
-      agentDir,
-      claudeDir: join(userHome, '.claude'),
-      resolveClaude: () => '/usr/bin/claude',
-      mainArgs: () => ['--permission-mode=default'],
-      managedDir: NO_MANAGED,
+function world(more: Partial<Parameters<typeof workerPlanner>[0]> = {}) {
+  const root = tmp()
+  const userHome = join(root, 'home')
+  const agentDir = join(userHome, 'agent')
+  const talosHome = join(userHome, '.talos')
+  const trip = join(userHome, 'trip')
+  for (const d of [agentDir, talosHome, trip, join(userHome, '.claude')]) mkdirSync(d, { recursive: true })
+  writeFileSync(join(agentDir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': {} } }))
+  const planner = workerPlanner({
+    threadFolders: () => [],
+    kitVendor: sealedRelease(),
+    talosHome,
+    userHome,
+    agentDir,
+    claudeDir: join(userHome, '.claude'),
+    resolveClaude: () => '/usr/bin/claude',
+    mainArgs: () => ['--permission-mode=default'],
+    managedDir: NO_MANAGED,
+    ...more,
+  })
+  const plan = (cwd: string, model = 'inherit') =>
+    planner({
+      thread: { id: 'trip', cwd, model, effort: null, parentCwd: null },
+      sessionId: '11111111-2222-3333-4444-555555555555',
+      resume: false,
+      nonce: 'ab'.repeat(16),
+      baseEnv: { PATH: '/usr/bin', HOME: userHome, TALOS_APP_BRIDGE: '1' },
     })
-    const plan = (cwd: string, model = 'inherit') =>
-      planner({
-        thread: { id: 'trip', cwd, model, effort: null, parentCwd: null },
-        sessionId: '11111111-2222-3333-4444-555555555555',
-        resume: false,
-        nonce: 'ab'.repeat(16),
-        baseEnv: { PATH: '/usr/bin', HOME: userHome, TALOS_APP_BRIDGE: '1' },
-      })
-    const planSub = (thread: WorkerThread) =>
-      planner({
-        thread,
-        sessionId: '11111111-2222-3333-4444-555555555555',
-        resume: false,
-        nonce: 'ab'.repeat(16),
-        baseEnv: { PATH: '/usr/bin', HOME: userHome, TALOS_APP_BRIDGE: '1' },
-      })
-    return { root, userHome, agentDir, talosHome, trip, plan, planSub, planner }
-  }
+  const planSub = (thread: WorkerThread) =>
+    planner({
+      thread,
+      sessionId: '11111111-2222-3333-4444-555555555555',
+      resume: false,
+      nonce: 'ab'.repeat(16),
+      baseEnv: { PATH: '/usr/bin', HOME: userHome, TALOS_APP_BRIDGE: '1' },
+    })
+  return { root, userHome, agentDir, talosHome, trip, plan, planSub, planner }
+}
+
+describe('a start’s plan', () => {
   const subOf = (cwd: string, parentCwd: string): WorkerThread => ({
     id: 'trip',
     cwd,
@@ -195,55 +184,55 @@ describe('a start’s plan', () => {
 })
 
 describe('folder settings at launch', () => {
-  function world(o: { root: string; cwd: string }) {
-    const userHome = join(o.root, 'home')
-    const agentDir = join(userHome, 'agent')
-    const talosHome = join(userHome, '.talos')
-    for (const d of [agentDir, talosHome, join(userHome, '.claude')]) mkdirSync(d, { recursive: true })
-    mkdirSync(join(userHome, o.cwd), { recursive: true })
-    writeFileSync(join(agentDir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': {} } }))
-    const planner = workerPlanner({
-      threadFolders: () => [],
-      kitVendor: sealedRelease(),
-      talosHome,
-      userHome,
-      agentDir,
-      claudeDir: join(userHome, '.claude'),
-      resolveClaude: () => '/usr/bin/claude',
-      mainArgs: () => ['--permission-mode=default'],
-      managedDir: NO_MANAGED,
-      audit: () => {},
-    })
-    const plan = planner({
-      thread: { id: 'trip', cwd: join(userHome, o.cwd), model: 'inherit', effort: null, parentCwd: null },
-      sessionId: '11111111-2222-3333-4444-555555555555',
-      resume: false,
-      nonce: 'ab'.repeat(16),
-      baseEnv: { PATH: '/usr/bin', HOME: userHome },
-    })
-    return { plan }
+  const rules = (plan: ReturnType<ReturnType<typeof world>['plan']>): { deny: string[]; ask: string[] } => {
+    if (!('launch' in plan)) throw new Error(JSON.stringify(plan))
+    return JSON.parse(plan.settingsJSON).permissions
+  }
+  const settle = (folder: string, permissions: unknown) => {
+    mkdirSync(join(folder, '.claude'), { recursive: true })
+    writeFileSync(join(folder, '.claude', 'settings.json'), JSON.stringify({ permissions }))
   }
   it('a thread folder’s own deny and ask rules still hold (copied in, made absolute): it does not load its settings', () => {
-    const root = tmp()
-    const folder = join(root, 'home', 'proj')
-    mkdirSync(join(folder, '.claude'), { recursive: true })
-    writeFileSync(
-      join(folder, '.claude', 'settings.json'),
-      JSON.stringify({ permissions: { deny: ['Read(./secrets/**)', 'Bash(rm:*)'], ask: ['Bash(git push:*)'] } }),
-    )
-    const w = world({ root, cwd: 'proj' })
-    if (!('launch' in w.plan)) throw new Error(JSON.stringify(w.plan))
-    const perms = JSON.parse(w.plan.settingsJSON).permissions
-    expect(perms.deny).toContain(`Read(/${folder}/secrets/**)`)
+    const w = world()
+    settle(w.trip, { deny: ['Read(./secrets/**)', 'Bash(rm:*)'], ask: ['Bash(git push:*)'] })
+    const perms = rules(w.plan(w.trip))
+    expect(perms.deny).toContain(`Read(/${w.trip}/secrets/**)`)
     expect(perms.deny).toContain('Bash(rm:*)')
     expect(perms.ask).toContain('Bash(git push:*)')
   })
   it('a malformed deny rule blocks startup', () => {
-    const root = tmp()
-    const folder = join(root, 'home', 'proj', '.claude')
-    mkdirSync(folder, { recursive: true })
-    writeFileSync(join(folder, 'settings.json'), JSON.stringify({ permissions: { deny: 'Bash(rm:*)' } }))
-    expect(world({ root, cwd: 'proj' }).plan).toHaveProperty('refused')
+    const w = world()
+    settle(w.trip, { deny: 'Bash(rm:*)' })
+    expect(w.plan(w.trip)).toHaveProperty('refused')
+  })
+  it('a thread keeps its folder’s rules after a restart; a repo inside another keeps only its own', () => {
+    const w = world()
+    const [sub, own] = [join(w.trip, 'sub'), join(w.trip, 'own')]
+    for (const d of [join(w.trip, '.git'), sub, join(own, '.git')]) mkdirSync(d, { recursive: true })
+    settle(w.trip, { deny: ['Edit(/sub/private/**)'], ask: ['Bash(git push:*)'] })
+    const held = (plan: ReturnType<typeof w.plan>) => {
+      expect(rules(plan).deny).toContain(`Edit(/${w.trip}/sub/private/**)`)
+      expect(rules(plan).deny).toContain(`Edit(/${w.trip}/.claude/**)`)
+      expect(rules(plan).ask).toContain('Bash(git push:*)')
+    }
+    held(w.plan(sub))
+    writeFileSync(join(w.trip, '.claude', 'settings.json'), '{') // not readable: the last good rules hold, and it starts
+    held(w.plan(sub))
+    mkdirSync(join(sub, '.git'))
+    held(w.plan(sub))
+    rmSync(folderRecordPath(w.talosHome))
+    held(w.plan(sub))
+    expect(readFileSync(folderRecordPath(w.talosHome), 'utf8')).toContain('Bash(git push:*)')
+    held(w.plan(sub))
+    expect(rules(w.plan(own)).ask ?? []).not.toContain('Bash(git push:*)')
+  })
+  it('a thread keeps its folder’s rules after a restart: the record', () => {
+    const w = world()
+    for (const d of ['.git', 'sub']) mkdirSync(join(w.trip, d))
+    mkdirSync(join(w.talosHome, 'workers', '_folders'), { recursive: true })
+    writeFileSync(folderRecordPath(w.talosHome), '{')
+    rules(w.plan(join(w.trip, 'sub')))
+    expect(readFileSync(folderRecordPath(w.talosHome), 'utf8')).toBe('{')
   })
 })
 

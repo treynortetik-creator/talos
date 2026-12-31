@@ -1,5 +1,5 @@
 {
-  "about": "After the pointer's Enter (apps/bridge/src/supervisor/enter-check.ts; the Mac mirrors it): captures before the Enter (pre), at once after it (after) about 300 ms later (later) and, only when later still shows our line, about 1000 ms after the Enter (latest; absent: not taken), as plain rows (null: unreadable), with the verdict both sides must give: flagged, why (line_still_in_box at the last look taken first, then prompt_appeared: a select the pre-send capture did not have, at once after the Enter, or later unless the box was empty at once after it) and each capture's class. Classes are words, never screen text.",
+  "about": "After the pointer's Enter (apps/bridge/src/supervisor/enter-check.ts; the Mac mirrors it): captures before the Enter (pre), at once after it (after) about 300 ms later (later) and, only when later still shows our line, about 1000 ms after the Enter (latest; absent: not taken), as plain rows (null: unreadable), with the verdict both sides must give: flagged, why (prompt_appeared takes precedence over line_still_in_box) and each capture's class. Classes are words, never screen text.",
   "vectors": [
     {
       "name": "a clean submit",
@@ -144,7 +144,7 @@
         "  ⏸ manual mode on · ? for shortcuts"
       ],
       "flagged": true,
-      "why": "line_still_in_box",
+      "why": "prompt_appeared",
       "classes": {
         "pre": "box_ours",
         "after": "prompt",

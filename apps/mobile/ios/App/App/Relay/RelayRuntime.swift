@@ -81,6 +81,8 @@ struct RelayRuntime {
     /// Holds the data stores whose removal failed (a web view still used them), so a later launch tries again.
     var defaults: UserDefaults = .standard
     private static let pendingKey = "talos.relay.pendingStoreRemovals"
+    /// Set for good once a Mac was removed here: that Mac may still send this phone notifications.
+    private static let removedKey = "talos.relay.removedOne"
 
     private var pendingRemovals: [UUID] {
         get { (defaults.stringArray(forKey: Self.pendingKey) ?? []).compactMap(UUID.init(uuidString:)) }
@@ -91,7 +93,7 @@ struct RelayRuntime {
     func pairings() -> PushCore.Pairings? {
         guard let store = store() else { return PushCore.Pairings(keyIds: []) }
         guard let profiles = try? store.list() else { return nil }
-        return PushCore.Pairings(keyIds: profiles.map(\.keyId))
+        return PushCore.Pairings(keyIds: profiles.map(\.keyId), removedOne: defaults.bool(forKey: Self.removedKey))
     }
 
     static func clearRelayBoundNativeState() {
@@ -161,6 +163,7 @@ struct RelayRuntime {
         let profile = try store()?.list().first { $0.id == id }
         let own = profile?.dataStoreId
         try store()?.remove(id: id)
+        if profile != nil { defaults.set(true, forKey: Self.removedKey) }
         if let profile { clearKeys(profile.keyId) }
         if let own, await !dataStores.remove(own) { pendingRemovals = pendingRemovals + [own] }
         _ = await sweepOrphans()

@@ -2,7 +2,7 @@
 // HTML pages and file chips. `/media/*` responses carry their own sandbox CSP (5.4); HTML pages only ever load in an opaque-origin
 // iframe: sandbox="allow-scripts" and never allow-same-origin.
 
-import { type AttachmentRefT, type MessageT, PAGE_LIMITS } from '@talos-app/protocol'
+import { type AttachmentRefT, type MessageAttachmentT, type MessageT, PAGE_LIMITS } from '@talos-app/protocol'
 import {
   type CSSProperties,
   createContext,
@@ -23,12 +23,21 @@ import { HtmlFrameCard } from '../pages/HtmlFrameCard.tsx'
 import { PageLinkButton } from '../pages/PageLinks.tsx'
 import { AudioLine, useAudioLine } from './AudioLines.tsx'
 import { type AudioItem, audioPlayer, savedPosition, useAudio } from './audioPlayer.ts'
-import { CopyFile } from './CopyFile.tsx'
+import { CopyFile, fileDrag } from './CopyFile.tsx'
 import { rememberOpener } from './ImageViewer.tsx'
 import { MarkdownFileCard } from './MarkdownFileCard.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
 import { isMarkdownAtt, isTextAtt } from './markdownDoc.ts'
-import { mediaHref, mediaPageUrl, mediaUrl, NearContext, removedAfterDays, useMediaGate, useMediaSrc } from './media.ts'
+import {
+  mediaHref,
+  mediaPageUrl,
+  mediaUrl,
+  NearContext,
+  removedAfterDays,
+  savingData,
+  useMediaGate,
+  useMediaSrc,
+} from './media.ts'
 import { PdfPreview } from './PdfPreview.tsx'
 import { pictureSize, rememberPicture } from './pictureSizes.ts'
 import { DeliveryNoteView, ShareButton } from './ShareButton.tsx'
@@ -90,9 +99,12 @@ function placeOf(att: AttachmentRefT): CSSProperties | undefined {
   return { width: `min(${w}px, ${(18 * w) / h}rem)`, aspectRatio: `${w} / ${h}` }
 }
 
-export function ImageAttachment({ att, onOpen }: { att: AttachmentRefT; onOpen: (att: AttachmentRefT) => void }) {
+export function ImageAttachment({ att, onOpen }: { att: MessageAttachmentT; onOpen: (att: AttachmentRefT) => void }) {
   const { src, onError, state, relayFull, retry } = useMediaSrc(att)
   const [place, setPlace] = useState(() => placeOf(att))
+  // A preview can expire independently. Only the original has a copy on the Mac and goes through media.fetch.
+  const [miss, setMiss] = useState<string>()
+  const thumb = att.thumbnail_id !== miss ? att.thumbnail_id : undefined
   if (state !== 'ok')
     return (
       <div className="block max-w-full rounded-card border border-line bg-surface-2 p-4 text-sm text-text-2">
@@ -115,18 +127,24 @@ export function ImageAttachment({ att, onOpen }: { att: AttachmentRefT; onOpen: 
       aria-label={`Open image ${att.name}`}
       className="block max-w-full overflow-hidden rounded-card border border-line bg-surface-2"
     >
-      <img
-        src={src}
-        alt={att.name}
-        onError={onError}
-        onLoad={({ currentTarget: img }) => {
-          rememberPicture(att, img.naturalWidth, img.naturalHeight)
-          setPlace(undefined)
-        }}
-        style={place}
-        className="max-h-72 max-w-full object-contain"
-        loading="lazy"
-      />
+      {savingData() && !thumb && src.startsWith('/media/') ? (
+        <span className="block min-h-11 px-3 py-3 text-sm text-accent-text">
+          Open image {att.name} · {formatBytes(att.size)}
+        </span>
+      ) : (
+        <img
+          src={thumb ? mediaHref(mediaUrl(thumb)) : src}
+          alt={att.name}
+          onError={thumb ? () => setMiss(thumb) : onError}
+          onLoad={({ currentTarget: img }) => {
+            rememberPicture(att, img.naturalWidth, img.naturalHeight)
+            setPlace(undefined)
+          }}
+          style={place}
+          className="max-h-72 max-w-full object-contain"
+          loading="lazy"
+        />
+      )}
     </button>
   )
 }
@@ -172,12 +190,14 @@ export function useAudioPlayer(att: AudioFile, key: string, probeS = 0) {
 }
 
 function Waveform({
+  recording,
   bars,
   progress,
   duration,
   cur,
   onSeek,
 }: {
+  recording: string
   bars: number[]
   progress: number
   duration: number
@@ -195,7 +215,7 @@ function Waveform({
       <div
         role="slider"
         tabIndex={0}
-        aria-label="Seek"
+        aria-label={`Seek in ${recording}`}
         aria-valuemin={0}
         aria-valuemax={Math.round(duration)}
         aria-valuenow={Math.round(cur)}
@@ -273,6 +293,7 @@ export function DraftAudio({ file, src, onError }: { file: File; src: string; on
       messageId={key}
       variant="audio"
       media={{ src, onError, state: 'ok', relayFull: false, retry: onError }}
+      onProbeError={onError}
     />
   )
 }
@@ -283,15 +304,21 @@ function AudioRow({
   variant,
   transcript,
   media,
+  onProbeError,
 }: {
   att: AudioFile
   messageId: string
   variant: 'voice_note' | 'audio'
   transcript?: MessageT['transcript']
   media: Pick<ReturnType<typeof useMediaSrc>, 'src' | 'onError' | 'state' | 'relayFull' | 'retry'>
+  /** A draft's own file: one that will not load says so before anyone taps play. */
+  onProbeError?: () => void
 }) {
   const { src, onError, state: mediaState, relayFull, retry: retryMedia } = media
   const order = useContext(VoiceOrderContext)
+  // Recorded notes often share one file name. Use their place in the conversation instead.
+  const position = useMemo(() => order.ids.indexOf(messageId), [order.ids, messageId])
+  const recording = variant === 'audio' || position < 0 ? att.name : `voice note ${position + 1}`
   const { seen } = useContext(NearContext)
   // Agent audio has no `duration_ms` (the bridge never sends one): the probe element's own metadata supplies the length.
   const [probeS, setProbeS] = useState(0)
@@ -316,10 +343,9 @@ function AudioRow({
   )
   /** The voice notes after this one, captured now: the player keeps going with them when this row has scrolled out of view. */
   const following = useCallback((): AudioItem[] => {
-    const i = order.ids.indexOf(messageId)
-    if (i < 0) return []
-    return order.ids.slice(i + 1).flatMap((id) => order.items?.get(id) ?? [])
-  }, [order, messageId])
+    if (position < 0) return []
+    return order.ids.slice(position + 1).flatMap((id) => order.items?.get(id) ?? [])
+  }, [order, position])
 
   // The player reaches back to this row for a load error (the rehydrate) and takes the new URL when the Mac sends the file.
   const live = useRef({ src, onError })
@@ -354,12 +380,11 @@ function AudioRow({
   return (
     <div className="flex max-w-full flex-col gap-1" data-testid={variant === 'voice_note' ? 'voice-note' : 'audio'}>
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-3 rounded-bubble border border-line bg-surface px-2.5 py-2">
-        {/* Not the player: it only probes the file. A clip past the relay buffer errors here as the thread opens, which starts the
-            rehydrate from the Mac (D4) before anyone taps play. Playback is the player's single element. */}
+        {/* Only playback asks the Mac for a missing clip. A failed duration probe just leaves the time blank. */}
         {/* The probe lives only until it has answered (metadata or an error) and then lets go of the file: a thread of voice
             notes would otherwise hold one media element each, and iOS runs out of them. A new URL (the Mac sent the file)
             probes again. */}
-        {seen && probed !== src && (
+        {seen && probed !== src && (!src.startsWith('/media/') || !savingData()) && (
           // biome-ignore lint/a11y/useMediaCaption: a hidden probe that is never played
           <audio
             data-probe=""
@@ -368,7 +393,7 @@ function AudioRow({
             onError={(e) => {
               releaseMedia(e.currentTarget)
               setProbed(src)
-              onError()
+              onProbeError?.()
             }}
             onLoadedMetadata={(e) => {
               const d = e.currentTarget.duration
@@ -381,18 +406,18 @@ function AudioRow({
         )}
         <button
           type="button"
-          aria-label={playing ? 'Pause' : 'Play'}
+          aria-label={`${playing ? 'Pause' : 'Play'} ${recording}`}
           onClick={() => (playing ? audioPlayer.pause() : play())}
           className="col-start-1 row-start-1 grid size-11 shrink-0 place-items-center rounded-pill bg-accent text-on-accent shadow-[inset_0_0_0_1.5px_var(--talos-black)]"
         >
           {playing ? <IconPause /> : <IconPlay />}
         </button>
-        <Waveform bars={bars} progress={progress} duration={duration} cur={cur} onSeek={seek} />
+        <Waveform recording={recording} bars={bars} progress={progress} duration={duration} cur={cur} onSeek={seek} />
         <span className="col-start-3 row-start-1 font-mono text-xs text-text-2">{dur ? formatDuration(dur) : ''}</span>
         <button
           type="button"
           onClick={cycle}
-          aria-label={`Playback speed ${formatSpeed(speed)}`}
+          aria-label={`Playback speed ${formatSpeed(speed)} for ${recording}`}
           className="col-start-4 row-start-1 min-h-11 min-w-11 rounded-pill border border-line px-2 font-mono text-xs"
         >
           {String(speed)}×
@@ -443,6 +468,7 @@ export function HtmlPageCard({ att }: { att: AttachmentRefT }) {
   return (
     <HtmlFrameCard
       name={att.name}
+      drag={fileDrag(att)}
       action={<CopyFile att={att} />}
       pin={fileTarget(att)}
       frameSrc={url}
@@ -505,10 +531,12 @@ export function FileChip({ att, preview }: { att: AttachmentRefT; preview?: (url
     <>
       {preview?.(url)}
       <a
+        {...fileDrag(att)}
         href={url}
         download={d.download}
         onClick={d.onClick}
         onPointerDown={d.onPointerDown}
+        onPointerCancel={d.onPointerCancel}
         aria-label={`${d.verb} ${att.name}`}
         aria-busy={d.preparing}
         data-testid="attachment-share"
@@ -533,7 +561,7 @@ function AttachmentBody({
   message,
   onOpenImage,
 }: {
-  att: AttachmentRefT
+  att: MessageAttachmentT
   message: MessageT
   onOpenImage: (a: AttachmentRefT) => void
 }) {
@@ -573,7 +601,7 @@ const hasOwnControl = (att: AttachmentRefT) =>
 
 /** Every attachment, with a Share / Download action under it (the viewer has its own). An HTML or text card has its own Download, so it keeps only Share (phone). */
 export function AttachmentView(props: {
-  att: AttachmentRefT
+  att: MessageAttachmentT
   message: MessageT
   onOpenImage: (a: AttachmentRefT) => void
 }) {

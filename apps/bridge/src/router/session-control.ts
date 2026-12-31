@@ -4,6 +4,7 @@
 // the usage governor) and write the same file. The desktop supervisor does the work.
 import {
   supervisorFresh,
+  THREAD_TERMINAL_UNAVAILABLE,
   threadSessionMode,
   trustOn,
   WAKE_CAPPED_ACTIONS,
@@ -16,6 +17,7 @@ import type { BridgeContext } from '../context.ts'
 import { say } from '../owner-words.ts'
 import { type WorkersReader, wakeCapTimes, writeControl } from '../worker/files.ts'
 import { allowsStart, governorNow } from './governor.ts'
+import { missingTerminal } from './reach.ts'
 import { noteTurnEnded } from './update-resend.ts'
 
 type SessionControlAction = 'park' | 'resume' | 'restart' | 'fresh'
@@ -50,8 +52,13 @@ export function controlThreadSession(
     return {
       ok: false,
       code: 'worker_unavailable',
-      text: say({ mac: 'The Talos app on your Mac isn’t running.', linux: 'Talos on your computer isn’t running.' }),
+      text: say({
+        mac: 'Thread agents aren’t available on your Mac right now.',
+        linux: 'Talos on your computer isn’t running.',
+      }),
     }
+  if (missingTerminal(ctx, file, req.thread_id))
+    return { ok: false, code: 'worker_unavailable', text: `${THREAD_TERMINAL_UNAVAILABLE}.` }
   if (file.unavailable.includes(req.thread_id))
     return {
       ok: false,

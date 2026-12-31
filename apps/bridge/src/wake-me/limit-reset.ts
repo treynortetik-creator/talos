@@ -36,9 +36,12 @@ export function keepMainReset(home: string, reset: string | undefined): void {
   }
 }
 
+/** Main stopped at a limit and no turn has run since, also before a restart. */
+export const mainResetKept = (home: string): boolean => existsSync(mainFile(home))
+
 /** Main's Stop: the kept reset goes. True: there was one. */
 export function dropMainReset(home: string): boolean {
-  const had = existsSync(mainFile(home))
+  const had = mainResetKept(home)
   keepMainReset(home, undefined)
   return had
 }

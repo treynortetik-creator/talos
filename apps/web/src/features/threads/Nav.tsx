@@ -25,6 +25,8 @@ import { BUG_LABEL, bugPlacement } from '../bugreport/BugButton.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import { touchOnly, useNoStrayFileDrop } from '../composer/fileDrag.ts'
 import { useMacMascotState } from '../health/useMacMascotState.ts'
+import { PhoneChrome } from '../phone/PhoneChrome.tsx'
+import { usePhonePanel } from '../phone/phoneStore.ts'
 import { useSchedulesDot, useSchedulesSync } from '../schedules/sync.ts'
 import { useListSearchReturn } from '../search/listSearch.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
@@ -41,7 +43,7 @@ import { groupSubThreads, rolledUpUnread, type ThreadGroup, useOpenSubThreads } 
 import { ThreadFileDrop } from './ThreadFileDrop.tsx'
 import { ThreadRowWithSettings } from './ThreadMoreButton.tsx'
 import { ThreadName } from './ThreadName.tsx'
-import { ThreadSearchResults, ThreadTools, useThreadSearch } from './ThreadSearch.tsx'
+import { type ThreadSearch, ThreadSearchResults, ThreadTools, useThreadSearch } from './ThreadSearch.tsx'
 import { UtilityMenu } from './UtilityMenu.tsx'
 import { useAgentName, useVisibleThreads } from './useThreads.ts'
 import { atWork, useWorkingThreads, WorkingIcon } from './workingThreads.tsx'
@@ -142,6 +144,18 @@ export function BottomBar() {
 }
 
 export function Sidebar() {
+  // One search survives rotation. Only the visible list mounts the box and asks for results.
+  const search = useThreadSearch()
+  const phone = useMediaQuery(PHONE_QUERY)
+  return (
+    <>
+      <WideSidebar phone={phone} search={search} />
+      <PhoneChrome phone={phone} search={search} />
+    </>
+  )
+}
+
+function WideSidebar({ phone, search }: { phone: boolean; search: ThreadSearch }) {
   const { keymap } = useDeviceKeymap()
   const mac = isMacPlatform()
   const sidebarChord = chordLabel(keymap.find((e) => e.id === 'sidebar')?.chord ?? null, mac)
@@ -165,9 +179,7 @@ export function Sidebar() {
   const mood = useMacMascotState(working)
 
   const collapsed = useSidebarCollapsed()
-  const search = useThreadSearch()
   // Back from a hit shows its results again; on a phone the menu does this, and a folded sidebar stays folded
-  const phone = useMediaQuery(PHONE_QUERY)
   useListSearchReturn(!phone && !collapsed, search.start)
   const [editingRaw, setEditing] = useState(false)
   // Managing threads needs the full panel; folding it away ends the mode.
@@ -223,6 +235,7 @@ export function Sidebar() {
     if (focusWasInside.current && !asideRef.current?.contains(document.activeElement)) toggleRef.current?.focus()
     focusWasInside.current = false
   }, [collapsed])
+  if (phone) return null
   return (
     <aside
       ref={asideRef}
@@ -292,7 +305,14 @@ export function Sidebar() {
           )}
         </div>
         {search.searching && !collapsed && (
-          <ThreadSearchResults search={search} onHit={search.park} onPick={search.stop} />
+          <ThreadSearchResults
+            search={search}
+            onHit={search.park}
+            onPick={() => {
+              search.stop()
+              usePhonePanel.getState().set(null) // turned back upright, the phone shows what was picked, not its menu
+            }}
+          />
         )}
         {editing && !search.searching && <ThreadManageList tone="chrome" />}
         {!editing &&

@@ -40,15 +40,30 @@ F="$SB/bench-interplay"; mkbench "$F" "$KIT"
 o="$( cd "$F" && python3 scripts/recall.py "ember quartz ledger" --json 2>&1 )"
 [ "$(jget 'd["results"][0]["file"]' <<<"$o")" = "wiki/concepts/ember-full.md" ] && ok "keyword share on: the old full match stays first" || no "share did not protect the full match"
 
+note "$F" wiki/concepts/dock-old.md 'updated: 2026-06-12\nstatus: archived' "Dockside opens at noon."
+note "$F" wiki/concepts/dock-new.md 'updated: 2025-01-01' "Dockside opens at four. Docksiders planned it."
+note "$F" wiki/concepts/part.md 'updated: 2026-06-12' "Dockstone planned."
+o="$(for q in dockside plan dock-old.md; do ( cd "$F" && python3 scripts/recall.py "$q" --json 2>&1 ) | jget '[r["file"][14:-3] for r in d["results"]]'; done)"
+[ "$o" = "['dock-new', 'dock-old']
+['part', 'dock-new']
+['dock-old']" ] && ok "an archived note comes after the current one, and is found by its file name" || no "archived order" "$o"
+
+note "$F" wiki/people/robin-smith.md 'updated: 2026-06-12' $'# Robin Smith\nRuns the flower shop.'
+o="$( cd "$F" && python3 scripts/recall.py "robin-smith" --json 2>&1 | jget '[r["snippet"] for r in d["results"]]'; python3 scripts/recall.py --batch "Robin Smith" dockside 2>&1 | jget 'str(d).count("Runs the flower shop."), "dock-new" in str(d)' )"
+[ "$o" = "['Runs the flower shop.']
+(1, True)" ] && ok "a note whose name is only in its title is found by it, alone and in a batch" || no "search by exact title" "$o"
+
 # ================================================================================ confidence (G16, G18) with a fake semantic arm
 V="$XDG_DATA_HOME/talos/venv/bin"; mkdir -p "$V"; touch "$V/../.talos-memory-ok"
 cat > "$V/python" <<'FAKE'
 #!/bin/bash
-# stands in for mem_search.py: every query gets one hit, the note named by FAKE_PATH, scored FAKE_SCORE
+# stands in for mem_search.py: every query gets one hit, the note named by FAKE_PATH, scored FAKE_SCORE, with the note's
+# whole text as its chunk (no heading), as mem_index.py stores a note this short
 python3 -c '
 import json, os, sys
 qs = json.load(sys.stdin)
-hit = {"path": os.environ["FAKE_PATH"], "heading": "H", "score": float(os.environ["FAKE_SCORE"]), "distance": 0.5, "snippet": "x"}
+text = open(os.environ["FAKE_PATH"], encoding="utf-8").read().strip()
+hit = {"path": os.environ["FAKE_PATH"], "heading": "", "score": float(os.environ["FAKE_SCORE"]), "distance": 0.5, "snippet": text[:300]}
 print(json.dumps({"model": "fake", "batch": {q: [hit] for q in qs}}))'
 FAKE
 chmod +x "$V/python"

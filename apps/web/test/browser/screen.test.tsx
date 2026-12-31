@@ -78,6 +78,34 @@ describe('the states, in words', () => {
 })
 
 describe('the page', () => {
+  it('stops the hidden view and opens a fresh one on return', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    mount()
+    expect(client.fakeBrowser.sent).toHaveLength(0)
+    for (const state of ['visible', 'hidden', 'visible'] as const) {
+      visibility.mockReturnValue(state)
+      fireEvent(document, new Event('visibilitychange'))
+      await settle()
+    }
+    const views = client.fakeBrowser.sent.filter((f) => f.type !== 'browser.ack')
+    expect(views.map((f) => f.type)).toEqual(['browser.open', 'browser.close', 'browser.open'])
+    expect(views[2]?.view_id).not.toBe(views[0]?.view_id)
+  })
+
+  it('an install goes on while the page is hidden, until its first picture', async () => {
+    const open = vi.spyOn(client.fakeBrowser, 'open').mockResolvedValue(undefined)
+    const close = vi.spyOn(client.fakeBrowser, 'close')
+    mount()
+    const view_id = open.mock.calls[0]?.[0].viewId as string
+    act(() => client.emit('browser.install', { view_id, pct: 10 }))
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    fireEvent(document, new Event('visibilitychange'))
+    expect(close).not.toHaveBeenCalled()
+    act(() => client.emit('browser.tabs', { view_id, tabs: [] }))
+    await settle()
+    expect(close).toHaveBeenCalledWith(view_id)
+  })
+
   it('a click is sent in frame pixels through the letterbox, and a click on a bar is not sent', async () => {
     await live()
     const stage = screen.getByTestId('browser-stage')

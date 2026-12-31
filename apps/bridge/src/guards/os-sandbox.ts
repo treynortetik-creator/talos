@@ -97,6 +97,8 @@ const WORKER_CONTROL_NAMES = [
   'system-prompt.md',
   // the hand-over between the runtimes (worker-lifecycle/switch.ts HANDOFF_FILE): a forged one would adopt a planted transcript
   'session-handoff',
+  // workers/_folders/: what earlier starts knew of the threads' folders (supervisor/folder-record.ts)
+  'roots.json',
 ]
 
 /** The launch is refused: a path cannot be resolved, so nothing is emitted for it. */

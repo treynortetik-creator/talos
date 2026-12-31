@@ -525,6 +525,8 @@ export const WorkersFile = z.object({
     heartbeat_at: IsoTs,
     /** This supervisor can host workers (OC3 and later). The app shows the switch only when it is true. */
     workers_supported: z.boolean().default(false).catch(false),
+    /** This Mac can host SDK threads, but cannot start a pane. */
+    sdk_only: z.literal(true).optional().catch(undefined),
     /** This Mac app checks a sub-thread's folder is inside its parent's before every start; until it says so, no thread gets a parent. */
     subthreads_supported: z.boolean().default(false).catch(false),
     /** This Mac app also starts a dedicated sub-thread in an existing folder outside its parent's; without it that is refused. */
@@ -880,11 +882,14 @@ export function sharedRewinds(shared: z.infer<typeof MainRewind>['shared'], afte
   return shared.filter((thread) => thread.through > after)
 }
 
+export const THREAD_TERMINAL_UNAVAILABLE = 'Talos can’t open a terminal on your Mac'
+
 /** The thread-session picture for the app (`workers.status`, and `ready.workers_status`). */
 export const WorkersStatus = z.object({
   /** The bridge routes dedicated threads AND a supervisor that can host workers is running. The switch needs both. */
   supported: z.boolean(),
   supervisor_online: z.boolean(),
+  sdk_only: z.literal(true).optional().catch(undefined),
   threads: z.array(WorkerStatusItem).max(40),
   governor: z.object({ state: GovernorState, resets_at: IsoTs.optional().catch(undefined) }),
   at: IsoTs,
@@ -902,6 +907,8 @@ export const WorkersStatus = z.object({
    */
   rewind: z.literal(true).optional().catch(undefined),
   main_rewind: MainRewind.optional().catch(undefined),
+  /** Archived threads do not count toward MAX_THREADS here. An older bridge refuses at 40 in all. Here for the same reason. */
+  active_threads: z.literal(true).optional().catch(undefined),
   /** This bridge saves a key the owner pasted (`secret.keys` op `new`; SECRET_NEW_FEATURE is the relay's half). Here for the same reason. */
   save_key: z.literal(true).optional().catch(undefined),
   /** This Mac counts and copies a dropped folder (`files.folder`). Here for the same reason as `rewind`. */

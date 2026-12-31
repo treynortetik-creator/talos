@@ -1,4 +1,4 @@
-// `permission_mode` (tools/permission-mode.ts): the agent, asked by the owner, changes how Main asks permission. This file is the
+// `permission_mode` (tools/permission-mode.ts): only Main can request a change for itself or a running SDK thread. This file is the
 // rest of it: the request file the Mac app acts on, and the consent card the owner answers when the change is looser than he
 // has said yes to.
 //
@@ -27,6 +27,7 @@ import {
   newId,
   newUlid,
   payloadHash,
+  ThreadId,
   validateCard,
 } from '@talos-app/protocol'
 import type { LedgerRow } from './cards-ledger.ts'
@@ -34,6 +35,9 @@ import type { BridgeContext } from './context.ts'
 import { cardCreateFrame, cardUpdateFrame } from './frames-out.ts'
 import { writeJsonAtomic } from './fsutil.ts'
 import { machineName } from './owner-words.ts'
+import { configuredRuntime } from './sdk-thread/default-runtime.ts'
+import { hostedSdkWorker } from './sdk-thread/live-worker.ts'
+import { autoRefusal, type ThreadTarget, threadPermissionPath } from './sdk-thread/permission-change.ts'
 import { mainPermissionPath } from './supervisor/main-sdk-control.ts'
 import { assertFrameFits } from './transport.ts'
 import { SETTINGS_LOCKED } from './trust.ts'
@@ -103,8 +107,26 @@ export const sdkBypassRefusal = (ctx: BridgeContext, mode: PermissionModeName) =
     ? 'Bypass all needs Main started with bypass allowed.'
     : undefined
 
-export const livePermissionRequest = (mode: PermissionModeName) =>
-  `Asked Main to switch this session to ${PERMISSION_MODE_LABEL[mode]}. Main will report whether it changed.`
+/** Looked at before the owner gets a card: an Allow that can change nothing is not asked for. */
+export const threadModeRefusal = (ctx: BridgeContext, mode: PermissionModeName, target?: ThreadTarget) =>
+  target && mode === 'auto' ? autoRefusal(ctx.paths.home) : undefined
+
+// Bind a thread approval to the query the owner saw, even if the same conversation restarts.
+export function permissionTarget(ctx: BridgeContext, id: unknown): ThreadTarget | undefined {
+  if (ctx.worker || ctx.mode !== 'live' || ctx.superseded || typeof id !== 'string' || !ThreadId.safeParse(id).success)
+    return
+  const t = ctx.config.thread(id)
+  if (!t || ctx.config.anotherAgents(id) || configuredRuntime(ctx.config.config, t, ctx.config.sdkDefault) !== 'sdk')
+    return
+  const { entry } = hostedSdkWorker(ctx.paths.home, id, ctx.clock.now())
+  if (entry?.session_id && entry.started_at && (entry.state === 'live' || entry.state === 'busy'))
+    return { thread: id, session: entry.session_id, started: entry.started_at }
+}
+
+export const livePermissionRequest = (mode: PermissionModeName, target?: ThreadTarget) =>
+  target
+    ? 'That chat will tell you whether its permissions changed.'
+    : `Asked Main to switch this session to ${PERMISSION_MODE_LABEL[mode]}. Main will report whether it changed.`
 const livePermissionSummary = (mode: PermissionModeName) =>
   mode === 'bypass'
     ? 'Main could take actions without asking you first. Permission cards would stop.'
@@ -122,12 +144,30 @@ function waitWords(ms: number): string {
 export function writePermissionModeRequest(
   ctx: BridgeContext,
   mode: PermissionModeName,
+  target?: ThreadTarget,
 ): { ok: true } | { ok: false; text: string } {
-  const sdk = ctx.env.mainSdk
-  const path = sdk ? mainPermissionPath(ctx.paths.home) : join(ctx.paths.home, PERMISSION_MODE_REQUEST_FILE)
+  if (ctx.worker || ctx.mode !== 'live' || ctx.superseded) return { ok: false, text: PERMISSION_MODE_TEXT.noService }
+  if (target) {
+    const current = permissionTarget(ctx, target.thread)
+    if (!current || current.session !== target.session || current.started !== target.started)
+      return { ok: false, text: 'That chat stopped or restarted. Ask again.' }
+  }
+  const sdk = ctx.env.mainSdk || !!target
+  const path = target
+    ? threadPermissionPath(ctx.paths.home)
+    : sdk
+      ? mainPermissionPath(ctx.paths.home)
+      : join(ctx.paths.home, PERMISSION_MODE_REQUEST_FILE)
   try {
     lstatSync(path)
-    return { ok: false, text: sdk ? 'Main still has a permission request to read.' : PERMISSION_MODE_TEXT.pending }
+    return {
+      ok: false,
+      text: target
+        ? 'Another chat is still changing its permissions.'
+        : sdk
+          ? 'Main still has a permission request to read.'
+          : PERMISSION_MODE_TEXT.pending,
+    }
   } catch {
     // nothing there: the way is clear
   }
@@ -141,9 +181,16 @@ export function writePermissionModeRequest(
         : PERMISSION_MODE_TEXT.tooSoon(waitWords(AGENT_REQUEST_MIN_GAP_MS - (now - last))),
     }
   try {
-    writeJsonAtomic(path, { v: 1, action: 'set_permission_mode', mode, control_id: newUlid(), ts: now })
+    writeJsonAtomic(path, { v: 1, action: 'set_permission_mode', mode, control_id: newUlid(), ts: now, target })
   } catch {
-    return { ok: false, text: sdk ? 'The request could not be sent to Main.' : PERMISSION_MODE_TEXT.notWritten }
+    return {
+      ok: false,
+      text: target
+        ? 'The request could not reach that chat.'
+        : sdk
+          ? 'The request could not be sent to Main.'
+          : PERMISSION_MODE_TEXT.notWritten,
+    }
   }
   ctx.store.kvSet(LAST_KEY, String(now))
   return { ok: true }
@@ -196,7 +243,11 @@ export class PermissionModeConsent {
    * The agent asked for a change the owner has not said yes to. Answers the agent's sentence at once and never waits on the owner.
    * At most one card per mode at a time. Nothing between the ledger check and its write awaits: two calls at once make one card.
    */
-  async ask(mode: PermissionModeName, threadId: string): Promise<{ ok: boolean; posted: boolean; text: string }> {
+  async ask(
+    mode: PermissionModeName,
+    threadId: string,
+    target?: ThreadTarget,
+  ): Promise<{ ok: boolean; posted: boolean; text: string }> {
     const { ctx } = this
     const cant = (why: string) => ({ ok: false, posted: false, text: PERMISSION_MODE_TEXT.cantAsk(why) })
     if (ctx.worker || ctx.mode !== 'live') return cant(PERMISSION_MODE_TEXT.noService)
@@ -206,11 +257,16 @@ export class PermissionModeConsent {
     const rec = this.rec(key)
     if (rec?.not_now_until !== undefined && rec.not_now_until > now)
       return { ok: false, posted: false, text: PERMISSION_MODE_TEXT.notNow(mode) }
-    if (rec?.card_id && ctx.ledger.get(rec.card_id)?.state === 'pending')
+    const pending = rec?.card_id && ctx.ledger.get(rec.card_id)
+    if (pending && pending.state === 'pending') {
+      const sent = (pending.binding.payload as { permission_mode?: { target?: ThreadTarget } }).permission_mode?.target
+      if (sent?.thread !== target?.thread || sent?.session !== target?.session || sent?.started !== target?.started)
+        return cant('another chat is waiting for your answer')
       return { ok: false, posted: true, text: PERMISSION_MODE_TEXT.asked(mode) }
+    }
     const made = this.madeLastHour(now)
     if (made.length >= PERMISSION_MAX_PER_HOUR) return cant(PERMISSION_MODE_TEXT.busy)
-    const card = this.card(mode, threadId, now)
+    const card = this.card(mode, threadId, now, target)
     if (typeof card === 'string') return cant(card)
     try {
       assertFrameFits(cardCreateFrame(now, card))
@@ -255,29 +311,43 @@ export class PermissionModeConsent {
     return { ok: false, posted: true, text: PERMISSION_MODE_TEXT.asked(mode) }
   }
 
-  private card(mode: PermissionModeName, threadId: string, now: number): CardT | string {
+  private card(mode: PermissionModeName, threadId: string, now: number, target?: ThreadTarget): CardT | string {
     const { ctx } = this
+    const name = target && clipUnits(ctx.config.thread(target.thread)?.name ?? target.thread, 60)
     const candidate = {
       id: newId('c'),
       thread_id: threadId,
       kind: 'config' as const,
-      title: clipUnits(PERMISSION_MODE_TEXT.title(mode), 120),
-      summary: ctx.env.mainSdk ? livePermissionSummary(mode) : PERMISSION_MODE_TEXT.summary(mode),
+      title: target
+        ? `Allow “${name}” to switch to ${PERMISSION_MODE_LABEL[mode]}?`
+        : clipUnits(PERMISSION_MODE_TEXT.title(mode), 120),
+      summary: target
+        ? mode === 'bypass'
+          ? 'This chat could act without asking you first. Permission cards would stop.'
+          : 'This chat would handle routine steps and ask you about the rest.'
+        : ctx.env.mainSdk
+          ? livePermissionSummary(mode)
+          : PERMISSION_MODE_TEXT.summary(mode),
       destination: [{ label: ctx.env.mainSdk ? 'Computer' : 'Mac', value: clipUnits(machineName(), 80) }],
       body: `New permission mode: ${PERMISSION_MODE_LABEL[mode]}`,
       body_format: 'plain' as const,
       fields: [],
       attachments: [],
-      warning: ctx.env.mainSdk
-        ? 'This applies to this and later turns. When Main restarts the same conversation, it uses the stricter of this mode and its configured mode.'
-        : PERMISSION_MODE_TEXT.warning(mode),
+      warning: target
+        ? 'This applies only to this chat, until it stops or restarts.'
+        : ctx.env.mainSdk
+          ? 'This applies to this and later turns. When Main restarts the same conversation, it uses the stricter of this mode and its configured mode.'
+          : PERMISSION_MODE_TEXT.warning(mode),
       primary_label: 'Allow',
       kill_label: 'Not now',
       allow_edit: false,
       allow_revise: false,
       risk: 'low' as const,
       origin: 'background' as const,
-      payload: { v: 1, permission_mode: { mode, ...(ctx.env.mainSdk ? { runtime: 'sdk' } : {}) } },
+      payload: {
+        v: 1,
+        permission_mode: { mode, ...(target ? { target } : {}), ...(ctx.env.mainSdk ? { runtime: 'sdk' } : {}) },
+      },
       payload_hash: `sha256:${'0'.repeat(64)}`,
       state: 'pending' as const,
       created_at: new Date(now).toISOString(),
@@ -311,17 +381,23 @@ export class PermissionModeConsent {
       return
     }
     ctx.store.kvDelete(NOT_NOW_KEY(mode))
-    const source = (row.binding.payload as { permission_mode?: { runtime?: string } })?.permission_mode?.runtime
+    const { runtime: source, target } = (
+      row.binding.payload as { permission_mode: { runtime?: string; target?: ThreadTarget } }
+    ).permission_mode
     if ((source === 'sdk') !== !!ctx.env.mainSdk)
       return this.end(row, false, 'Main changed runtimes before approval. Ask Main again.')
     ctx.config.refresh()
     if (ctx.config.config.settings_lock === true) return this.end(row, false, PERMISSION_MODE_TEXT.lockedAtApproval)
     const refusal = sdkBypassRefusal(ctx, mode)
     if (refusal) return this.end(row, false, refusal)
-    const w = writePermissionModeRequest(ctx, mode)
+    const w = writePermissionModeRequest(ctx, mode, target)
     if (!w.ok) return this.end(row, false, w.text)
     ctx.log.security('permission mode change approved by the owner', { card: row.id, mode })
-    return this.end(row, true, ctx.env.mainSdk ? livePermissionRequest(mode) : PERMISSION_MODE_TEXT.allowed(mode))
+    return this.end(
+      row,
+      true,
+      target || ctx.env.mainSdk ? livePermissionRequest(mode, target) : PERMISSION_MODE_TEXT.allowed(mode),
+    )
   }
 
   /** Once per process: an Allow that was in flight when the bridge stopped is ended in words, never written again. */

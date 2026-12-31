@@ -410,6 +410,8 @@ export const APNS_ENVS = ['sandbox', 'production'] as const
 export type ApnsEnvT = (typeof APNS_ENVS)[number]
 /** A device token as the shell reports it: lowercase hex, 32 bytes today (Apple may lengthen it). */
 export const ApnsToken = z.string().regex(/^[0-9a-f]{64,200}$/)
+/** An opaque return address for this pairing. Never a device id, relay id or permission to act. */
+export const ApnsMark = z.string().regex(/^[A-Za-z0-9_-]{22}$/)
 /** A signed registration may be at most this far from the relay's clock (its nonce is remembered twice as long: `burnNonce` in the relay). */
 export const APNS_REGISTRATION_SKEW_MS = 120_000
 
@@ -426,6 +428,7 @@ export const ApnsRegistration = z
     device_id: DeviceId,
     token: ApnsToken.optional(),
     env: z.enum(APNS_ENVS).optional(),
+    mark: ApnsMark.optional(),
     ts: IsoTs,
     nonce: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
     osig: z.string().length(86),
@@ -471,6 +474,8 @@ export const PushLast = z.object({
 
 /** `GET /api/push/apns`: the truth about native push, for Settings. Never a token, key or id of the key. */
 export const ApnsStatus = z.object({
+  /** Older relays accept only the original signed fields. */
+  accepts_mark: z.literal(true).optional(),
   /** The relay has a working APNs sender (all APNS_* variables present and the key parsed). */
   configured: z.boolean(),
   /** This session's device has a token registered. */

@@ -118,7 +118,7 @@ describe('the owner answers', () => {
     expect(c.cookies).toEqual([])
   })
 
-  test('a tap that is not a button of the card is refused and the card stays open', async () => {
+  test('a tap that is not a button of the card is refused and the card stays open; a good one counts once', async () => {
     const { x, cdp: c, asked } = await start()
     const card = await offer(x)
     // one at a time, each waiting for the Mac's refusal
@@ -138,20 +138,9 @@ describe('the owner answers', () => {
     // a good tap last: once it is done, the refused ones before it were handled
     await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0 })
     await eventually(() => expect(updates(x, card.id).map((u) => u.state)).toContain('done'))
-    expect(asked.n).toBe(1)
-    expect(c.of('Storage.setCookies')).toHaveLength(1)
-  })
-
-  test('a second tap on an answered card imports nothing more', async () => {
-    const { x, cdp: c, asked } = await start()
-    const card = await offer(x)
-    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0 })
-    await eventually(() => expect(updates(x, card.id).map((u) => u.state)).toContain('done'))
-    for (let n = 1; n <= 2; n++) {
-      // past the relay, which refuses a tap on a done card itself: the Mac's own ledger is what is tested
-      await pushCardResolvePastRelay(x, card, card.payload_hash, 'primary', { choice: 0 })
-      await eventually(() => expect(refusals(x)).toBe(n))
-    }
+    // a second tap on the answered card imports nothing more
+    await pushCardResolvePastRelay(x, card, card.payload_hash, 'primary', { choice: 0 })
+    await eventually(() => expect(refusals(x)).toBe(5))
     expect(asked.n).toBe(1)
     expect(c.of('Storage.setCookies')).toHaveLength(1)
   })

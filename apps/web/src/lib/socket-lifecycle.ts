@@ -1,8 +1,15 @@
 // The page coming and going: online/offline, the app back in front or focused (the socket probe), and the activity report.
 import { newId, newUlid } from '@talos-app/protocol'
+import { openThreads } from '../features/threads/liveReply.ts'
 import { NoAnswerError } from './client.ts'
-import { armRace, discardCandidate, linkLooksAlive } from './socket-candidate.ts'
-import { ACTIVITY_REPORT_MS, EAGER_DIAL_MS, RESUME_RACE_AFTER_MS, SEND_PROBE_FRESH_MS } from './socket-constants.ts'
+import { armRace, discardCandidate, linkLooksAlive, openOn } from './socket-candidate.ts'
+import {
+  ACTIVITY_REPORT_MS,
+  ASK_WHOLE_MS,
+  EAGER_DIAL_MS,
+  RESUME_RACE_AFTER_MS,
+  SEND_PROBE_FRESH_MS,
+} from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import { netKey } from './socket-network.ts'
 
@@ -64,9 +71,26 @@ export function createSocketLifecycle(c: SocketCtx) {
     c.lastReportAt = now()
     c.lastPointer = null // the first pointermove after coming back only records where the cursor is
     c.send({ type: 'visibility', state: isVisible() ? 'visible' : 'hidden' })
+    tellOpen()
     if (!isVisible()) c.hiddenAt ??= now()
     if (!isVisible() || c.closed) return
     probeSocket('back', awayMs())
+  }
+  /** Hidden, it waits: the relay sends a hidden page nothing, and coming back calls this again. */
+  function tellOpen() {
+    if (!c.ws || !c.ready || !isVisible()) return
+    const open = openOn(c.ws)
+    if (open.join() === c.toldOpen.get(c.ws)) return
+    c.toldOpen.set(c.ws, open.join())
+    c.send({ type: 'visibility', state: 'visible', open })
+  }
+  let askedWholeAt = Number.NEGATIVE_INFINITY
+  /** The same list again is the ask (relay core/hub-app-frames.ts): the Mac sends the whole text next. */
+  function askWhole(thread: string) {
+    if (!c.ws || !c.ready || !isVisible() || !openThreads().includes(thread)) return
+    if (now() - askedWholeAt < ASK_WHOLE_MS) return
+    askedWholeAt = now()
+    c.send({ type: 'visibility', state: 'visible', open: openOn(c.ws) })
   }
   function onFocus() {
     if (isVisible()) probeSocket('back', awayMs())
@@ -186,6 +210,8 @@ export function createSocketLifecycle(c: SocketCtx) {
   }
 
   c.onActivity = onActivity
+  c.tellOpen = tellOpen
+  c.askWhole = askWhole
   c.onNetworkChange = onNetworkChange
   c.onResume = onResume
   c.noteOwnerSend = noteOwnerSend

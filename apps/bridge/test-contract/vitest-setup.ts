@@ -18,6 +18,8 @@ process.env.TALOS_APP_CHRONOS_AUTODISCOVER = 'off'
 import { tmpdir } from 'node:os'
 import { afterAll } from 'vitest'
 import { installFakeClaude } from '../test/fake-claude.ts'
+import { removeTestTempDirs } from '../test/temp-dirs.ts'
 
 const restorePath = installFakeClaude()
 afterAll(restorePath)
+afterAll(removeTestTempDirs)

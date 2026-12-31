@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createDeviceKey, MCP_ADDED_WORDING, type McpAddedServerT, newUlid, signOwnerFrame } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
+import { connectedByHand } from '../src/browser/tool.ts'
 import { holdBrowser, lockedAnswer, lockedRequest } from '../src/browser/tool-server.ts'
 import { offLimits, sweep } from '../src/browser/tool-sweep.ts'
 import { parseClaudeJson } from '../src/mcp-added/import.ts'
@@ -53,6 +54,14 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 describe('the browser tools', () => {
+  test('a tool connected by hand is told from our own', () => {
+    const uses = (args: string[]) => {
+      writeFileSync(join(userHome, '.claude.json'), JSON.stringify({ mcpServers: { web: { command: 'x', args } } }))
+      return connectedByHand({ home, agentDir: userHome, userHome, env: { HOME: userHome } })
+    }
+    expect(uses(['--cdp-endpoint', 'http://127.0.0.1:9333'])).toBe(true)
+    expect(uses(['/talos/src/browser/tool-server.ts', 'http://127.0.0.1:9333'])).toBe(false)
+  })
   test('running code is refused by the server itself (no permission mode reaches it); named files stay in one folder', () => {
     const call = (name: string, args = {}) =>
       lockedRequest({ id: 1, method: 'tools/call', params: { name, arguments: args } }, '/home/alex/out')

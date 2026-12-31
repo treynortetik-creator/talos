@@ -13,7 +13,11 @@ extension WorkerManager {
   func backgroundWork(_ id: String) -> BackgroundWork.Found? {
     guard let r = rt[id], r.pgid > 0 else { return BackgroundWork.Found.none }
     guard let table = procTable() else { return nil }
-    return BackgroundWork.found(table, pane: r.pgid, argv: procArgv)
+    var found = BackgroundWork.found(table, pane: r.pgid, argv: procArgv)
+    if folderIsReal(id) {
+      found.count += BackgroundWork.helpers(folder: dir(id), started: r.entry.started_at, now: now())
+    }
+    return found
   }
 
   /// The idle park's last check: true when nothing runs in the background. Held by background work (or by a table that could not be

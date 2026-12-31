@@ -2,7 +2,7 @@
 import { existsSync } from 'node:fs'
 import type { AccountInfo, Options, SDKControlGetUsageResponse, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { BILLING_ENV } from './claude-env.ts'
-import { accountProblemSentence } from './sdk-thread/checks.ts'
+import { accountProblem, accountSentence } from './sdk-thread/checks.ts'
 import { CLAUDE_KEEP_DAYS } from './supervisor/worker-quiet-settings.ts'
 
 function toTitleCaseWords(value: string): string {
@@ -73,6 +73,7 @@ function claudeAuthStatus(capabilities: AccountInfo): 'authenticated' | 'unauthe
 
 /** Authentication and the subscription label are separate facts. Never return account identifiers. */
 export function accountReport(account?: AccountInfo, o: { fileToken?: boolean } = {}) {
+  const code = accountProblem(account, o)
   return {
     signedIn: account ? claudeAuthStatus(account) === 'authenticated' : null,
     planLabel:
@@ -85,7 +86,9 @@ export function accountReport(account?: AccountInfo, o: { fileToken?: boolean } 
     apiProvider: account?.apiProvider ?? null,
     apiKeySource: account?.apiKeySource ?? null,
     /** Why Talos won't start on this account, as one plain sentence; null when it is the owner's own login on a paid plan (Pro, Max, Team or Enterprise). */
-    problem: accountProblemSentence(account, o),
+    problem: code && accountSentence(code),
+    /** The same as a code: the Mac app's setup offers another account, or asks again, by it. */
+    problemCode: code as string | null,
   }
 }
 

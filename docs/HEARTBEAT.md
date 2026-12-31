@@ -36,19 +36,20 @@ When an item is `act`, the bridge wakes the agent with a run pack (see "The wake
 | `fyi`    | joins ONE digest row (72 words, then "+N more"), posted with no push (a "Heartbeat" row) |
 | `act`    | wakes the agent with a run pack. At the wake cap it rolls into the digest instead        |
 
-| Outcome   | Meaning                                                                                            |
-| --------- | -------------------------------------------------------------------------------------------------- |
-| `silent`  | nothing new: nothing is posted, nothing is sent to the agent                                       |
-| `fyi`     | a row was posted                                                                                   |
-| `woke`    | the wake took the act items                                                                        |
-| `capped`  | `wake_cap_per_day` was reached; the items went into the digest                                     |
-| `quiet`   | quiet hours, no source ran                                                                         |
-| `partial` | some sources failed, an item could not be read, or a source kind from a newer Talos was skipped    |
-| `failed`  | every source failed, no source is turned on, the post was refused, or the state could not be saved |
+| Outcome    | Meaning                                                                                            |
+| ---------- | -------------------------------------------------------------------------------------------------- |
+| `silent`   | nothing new: nothing is posted, nothing is sent to the agent                                       |
+| `fyi`      | a row was posted                                                                                   |
+| `recorded` | shadow only: there was something new, it was saved and nothing was posted                          |
+| `woke`     | the wake took the act items                                                                        |
+| `capped`   | `wake_cap_per_day` was reached; the items went into the digest                                     |
+| `quiet`    | quiet hours, no source ran                                                                         |
+| `partial`  | some sources failed, an item could not be read, or a source kind from a newer Talos was skipped    |
+| `failed`   | every source failed, no source is turned on, the post was refused, or the state could not be saved |
 
 A failure outranks a quiet word: `failed` and `partial` win over `capped`, `woke`, `fyi` and `silent`. The run still
 delivers what it found. A run that closes `failed` says why in the thread, once. A source that has failed three checks in
-a row is said once more; recovery resets the count. If the heartbeat itself has been off longer than its own schedule
+a row is said once, with a push; recovery resets the count. If the heartbeat itself has been off longer than its own schedule
 allows, every source starts over with no cursor instead of flooding you with a backlog (see "A big or cold wake").
 
 The wake cap counts per local day (your time zone).

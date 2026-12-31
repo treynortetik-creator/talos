@@ -4,12 +4,18 @@
 import type { MessageT } from './models.ts'
 
 export const START_QUESTION = 'How do you want to start?'
+/** What works at once: the screen's main choices, sent as an answer. Not in START_CHOICES, or an app and a Mac of different versions miss the screen. */
+export const START_TASKS = ['Write a message', 'Plan my day', 'Make a checklist'] as const
 export const START_OWN_AGENT = 'Set up my own agent'
 export const START_PROJECT = 'Start a project'
+/** Only an older app still shows this one. */
 export const START_BOTH = 'Both'
 export const START_CHOICES = [START_OWN_AGENT, START_PROJECT, START_BOTH]
-/** What closing the question answers: today's greeting follows. Never one of its choices. */
+/** What closing the question answers: the greeting follows. Never one of its choices. */
 export const START_LATER = 'Not now'
+
+/** The three small tasks under the greeting that follows. */
+export const HELLO_CHOICES = ['Write a message', 'Plan my day', 'Make a checklist']
 
 /** Under every question of the interview, always the last choice. */
 export const STOP_HERE = 'Stop here'
@@ -23,6 +29,10 @@ const sameChoices = (m: Asked, choices: readonly string[]) =>
 
 export const isStartQuestion = (m: Asked): boolean =>
   m.author === 'agent' && m.text === START_QUESTION && sameChoices(m, START_CHOICES)
+
+/** A press on one of setup's own buttons: what the agent says to it is the next question, not an answer yet. */
+export const isStartPress = (text: string | undefined): boolean =>
+  text !== undefined && [...START_CHOICES, START_LATER, ...HELLO_CHOICES].includes(text)
 
 /** The button that ends the interview of someone who chose Both. */
 export const isProjectOffer = (m: Asked): boolean => sameChoices(m, [START_PROJECT])

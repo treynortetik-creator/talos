@@ -129,11 +129,6 @@ struct OnboardingRootView: View {
       case .appleTools: AppleToolsScreen(flow: flow, actions: actions)
       case .readiness: ReadinessScreen(flow: flow, extras: extras, actions: actions)
       case .thisMac: ThisMacScreen(flow: flow, extras: extras, actions: actions)
-      case .phone where flow.ownServer:
-        PhoneServerPage(
-          model: .shared, flow: flow, pasteInvite: actions.chooseJoin, done: actions.chooseThisMacOnly, leave: OnboardingCopy.phoneNo)
-          .onAppear { if let m = SupervisorController.current { PhoneServerModel.shared.opened(.live(model: m)) } }
-          .onDisappear { PhoneServerModel.shared.closed() }
       case .phone: PhoneScreen(flow: flow, actions: actions)
       case .pair: PairScreen(flow: flow, actions: actions)
       case .join:
@@ -174,6 +169,15 @@ private struct WelcomeScreen: View {
   /// What an earlier choice was: it stays. Without one it is Auto, and Settings changes it.
   var saved: PermissionMode?
   var actions: OnboardingActions
+  @State private var askFirst: Bool
+
+  init(saved: PermissionMode?, actions: OnboardingActions) {
+    self.saved = saved
+    self.actions = actions
+    _askFirst = State(initialValue: saved == .ask)
+  }
+
+  private var mode: PermissionMode { askFirst ? .ask : saved == .bypass ? .bypass : .auto }
 
   var body: some View {
     OBFrame(flow: nil) {
@@ -197,9 +201,14 @@ private struct WelcomeScreen: View {
       }
       .padding(.horizontal, 64)
     } footer: {
-      Button(AgentRestore.haveCopy) { actions.haveCopy(saved ?? .auto) }.buttonStyle(LinkStyle())
+      Button(AgentRestore.haveCopy) { actions.haveCopy(mode) }.buttonStyle(LinkStyle())
       Spacer()
-      Button(OnboardingCopy.getStarted) { actions.getStarted(saved ?? .auto) }.buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
+      VStack(alignment: .leading, spacing: 4) {
+        muted(OnboardingCopy.mayDo(mode), size: 13).accessibilityIdentifier("may-do")
+        Toggle(OnboardingCopy.askFirst, isOn: $askFirst).toggleStyle(.checkbox).font(OB.body(13)).accessibilityIdentifier("ask-first")
+      }
+      .frame(width: 280, alignment: .leading)
+      Button(OnboardingCopy.getStarted) { actions.getStarted(mode) }.buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
     }
   }
 }
@@ -526,7 +535,7 @@ struct JoinStepScreen: View {
 
   private var mayGoBack: Bool {
     if flow.needsInviteChoice, flow.together { return false }  // the first page after Welcome
-    if flow.needsInviteChoice, case .joined = model.screen.phase { return false }
+    if flow.needsInviteChoice || flow.choseLocalSetup, case .joined = model.screen.phase { return false }
     return true
   }
 

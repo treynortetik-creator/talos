@@ -10,6 +10,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { createConnection } from '@playwright/mcp'
 import { SIGN_IN_FILE } from '../guards/key-files.ts'
 import { sweep } from './tool-sweep.ts'
+import { hubSockBeside, wakeForTool } from './tool-wake.ts'
 
 export const BROWSER_TOOLS = new Set(
   [
@@ -169,6 +170,10 @@ async function serve(cdpEndpoint: string, out: string): Promise<void> {
         }
         if (m.method !== 'tools/call') return void pass()
         turn = turn.then(async () => {
+          if (stopped.delete(m.id)) return
+          // Before the hold: a slow start must not use up the time a call may keep the others out. No answer (the bridge is
+          // restarting) is no reason to refuse: the look below says whether the browser is there.
+          const browser = await wakeForTool(hubSockBeside(dirname(out)), process.env.TALOS_APP_WORKER_THREAD)
           const release = await holdBrowser(join(dirname(out), 'calls.lock'))
           try {
             if (stopped.delete(m.id)) return
@@ -185,6 +190,7 @@ async function serve(cdpEndpoint: string, out: string): Promise<void> {
                   : before === 'busy' && m.params?.name !== 'browser_handle_dialog'
                     ? ANSWER_THE_BOX
                     : null
+            if (stopped.delete(m.id)) return
             if (why) return stdio.send(refusal(m.id, why) as typeof raw)
             await new Promise<void>((done) => {
               running.set(m.id, { since: Date.now() - 20, done })
@@ -192,6 +198,7 @@ async function serve(cdpEndpoint: string, out: string): Promise<void> {
             })
             running.delete(m.id)
           } finally {
+            browser?.destroy()
             release()
           }
         })

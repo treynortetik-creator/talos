@@ -121,7 +121,7 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
             fromConfig: model.workers.flatMap { FileManager.default.contents(atPath: $0.options.talosHome + "/config.json") })
         },
         attach: { e in
-          guard let o = model.workers?.options else { return nil }
+          guard let o = model.workers?.options, !o.sdkOnly else { return nil }
           return SessionSwitcher.attachArgv(for: e, tmux: o.tmux, socket: o.socket, configPath: o.tmuxConf)
         },
         resume: { model.workers?.requestResume($0) ?? .failed })
@@ -502,7 +502,7 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
 
   /// The "Thread sessions" tab exists while this Mac runs the worker manager (tmux host). Tab 0 stays the agent.
   private func refreshThreadsTab(_ model: SupervisorController) {
-    guard let tabs, model.workers != nil else { return }
+    guard let tabs, let w = model.workers, !w.options.sdkOnly else { return }
     if threadsItem == nil {
       let pane = ThreadSessionsPane()
       let item = NSTabViewItem(identifier: "threads")
@@ -601,7 +601,7 @@ final class ThreadSessionsPane: NSObject, LocalProcessTerminalViewDelegate {
       Source(
         rows: { ThreadSessions.rows(from: model.workers?.snapshot()) },
         attachArgv: { row in
-          guard let o = model.workers?.options else { return nil }
+          guard let o = model.workers?.options, !o.sdkOnly else { return nil }
           return TmuxCommands(tmux: o.tmux, socket: o.socket, configPath: o.tmuxConf, session: row.tmuxSession).attach()
         },
         claudePath: { model.workers?.options.claudePath },

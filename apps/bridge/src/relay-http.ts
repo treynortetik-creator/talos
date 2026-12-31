@@ -284,27 +284,22 @@ export class RelayHttp {
       }
       if (!res.body) return new Uint8Array(0)
       const reader = res.body.getReader()
-      const chunks: Uint8Array[] = []
+      // The caller has already capped the signed size at the file limit. Never allocate from a relay header.
+      const out = new Uint8Array(maxBytes)
       let total = 0
       for (;;) {
         const { done, value } = await reader.read()
         if (done) break
         arm()
-        total += value.length
-        if (total > maxBytes) {
+        if (total + value.length > maxBytes) {
           void reader.cancel().catch(() => {})
           ctl.abort()
           throw tooBig()
         }
-        chunks.push(value)
+        out.set(value, total)
+        total += value.length
       }
-      const out = new Uint8Array(total)
-      let at = 0
-      for (const c of chunks) {
-        out.set(c, at)
-        at += c.length
-      }
-      return out
+      return out.subarray(0, total) // a short read still fails the caller's size check
     } finally {
       if (idle) clearTimeout(idle)
     }

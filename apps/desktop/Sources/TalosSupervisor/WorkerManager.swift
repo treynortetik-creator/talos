@@ -50,6 +50,8 @@ public final class WorkerManager: @unchecked Sendable {
     public var tmux: String
     public var socket: String = TmuxCommands.defaultSocket
     public var tmuxConf: String
+    /// No usable terminal. The helper still runs SDK threads and needs this manager's heartbeat.
+    public var sdkOnly: Bool { tmux.isEmpty || tmuxConf.isEmpty }
     /// The owner's home folder, for the folder re-check before each start.
     public var home: String = NSHomeDirectory()
     /// Why a thread start with this environment is held (it names no ready app python and this Mac has no developer tools), or nil.
@@ -181,6 +183,7 @@ public final class WorkerManager: @unchecked Sendable {
     var bgCutLine: String?
     var bgCutNote = NoticeState()
     var controlHold = ControlHold()  // an owner's Restart held for a slot, and the line when it was dropped (WorkerHeldStart.swift)
+    var slotNote = NoticeState()
     var busyNote = NoticeState()  // the "computer is busy" line of a start over the limit, and its text until sent (WorkerBusy.swift)
     var busyLine: String?
     var bgHeld = false
@@ -494,8 +497,13 @@ public final class WorkerManager: @unchecked Sendable {
     if !adopted {
       guard adopt(now: t) else { return }  // a file that cannot be read: nothing runs, and nothing is saved over it
       adopted = true
-    } else {
+    } else if !options.sdkOnly {
       for (id, r) in rt where r.adoptPending { adoptOne(id, now: t) }
+    }
+    if options.sdkOnly {
+      if let settings { handOverToSdk(settings, now: t) }
+      heartbeatIfDue(t)
+      return
     }
     lookAfterAdopt(settings, now: t)  // WorkerLook.swift
     // a thread switched back to shared, or the master switch off: park after the current turn
@@ -522,6 +530,10 @@ public final class WorkerManager: @unchecked Sendable {
       publish()  // a long tick shows its progress
     }
     wakesRound(settings: settings, fresh: fresh, now: t)
+    heartbeatIfDue(t)
+  }
+
+  private func heartbeatIfDue(_ t: Double) {
     // abs: after the clock goes back, a heartbeat must not wait for it to catch up
     if abs(t - lastHeartbeat) >= options.heartbeat || dirty || activityUnsaved || Self.withoutTimes(fileModel()) != written {
       writeFile()
@@ -554,13 +566,15 @@ public final class WorkerManager: @unchecked Sendable {
     var threads: [String: WorkersFile.Entry] = [:]
     for (id, r) in rt { threads[id] = r.persisted }
     hideLoginOffers(&threads)  // while the phone can take the code, the sign-in card is the card
-    return WorkersFile(
+    var file = WorkersFile(
       supervisor: .init(
         pid: getpid(), heartbeat_at: ISOTime.string(now()), workers_supported: true, main_pane_pid: mainPanePid(),
         main_dialog: mainDialog?(), subthreads_supported: true, subthreads_own_folder: true,
         subthreads_shared_folder: true, subthreads_folderless_parent: true, nyx_agents: true,
         app_features: WebPolicy.shellFeatures + [WebPolicy.macSettings], projects: true, takes_switching_messages: true),
       threads: threads)
+    file.supervisor.sdk_only = options.sdkOnly
+    return file
   }
 
   /// A quiet thread is active again: saved in this tick, or an app that goes away now would come back, take it for idle and park it. While it
@@ -619,10 +633,15 @@ public final class WorkerManager: @unchecked Sendable {
       return
     }
     guard let own = mainSettingsOrRefuse(id) else { return }  // main's own --settings cannot be read: refused before it takes a slot
-    var plan = WorkerPolicy.planStart(live: liveList(now: t, except: id, maxLive: settings.maxLive), maxLive: settings.maxLive)
+    func startPlan() -> WorkerPolicy.StartPlan {
+      let live = liveList(now: t, except: id, maxLive: settings.maxLive)
+      let limit = WorkerPolicy.liveLimit(live, maxLive: settings.maxLive, awake: awake(), memory: ProcessInfo.processInfo.physicalMemory, starting: true)
+      return WorkerPolicy.planStart(live: live, maxLive: limit)
+    }
+    var plan = startPlan()
     if case .parkThenStart = plan {
       dropTickReads()  // the victim is chosen on a fresh read (WorkerPanes.swift)
-      plan = WorkerPolicy.planStart(live: liveList(now: t, except: id, maxLive: settings.maxLive), maxLive: settings.maxLive)
+      plan = startPlan()
     }
     switch plan {
     case .start:
@@ -663,7 +682,8 @@ public final class WorkerManager: @unchecked Sendable {
   func enforceCap(settings: DedicatedSettings, now t: Double) {
     func choose() -> (staying: [WorkerPolicy.Live], excess: Int) {
       let staying = liveList(now: t, maxLive: settings.maxLive).filter { WorkersFile.liveStates.contains(rt[$0.threadId]?.entry.state ?? "") }
-      return (staying, WorkerPolicy.capExcess(staying, maxLive: settings.maxLive))
+      let limit = WorkerPolicy.liveLimit(staying, maxLive: settings.maxLive, awake: awake(), memory: ProcessInfo.processInfo.physicalMemory, starting: false)
+      return (staying, WorkerPolicy.capExcess(staying, maxLive: limit))
     }
     var (staying, excess) = choose()
     guard excess > 0 else { return }
@@ -763,6 +783,7 @@ public final class WorkerManager: @unchecked Sendable {
       if let plan { try writeMcpPlan(plan, id) }
       try writeProjectLock(spec.projectLock)
       try AtomicFile.write(Data(spec.settingsJSON.utf8), to: WorkerSpec.settingsPath(talosHome: options.talosHome, threadId: id))
+      if let why = FolderRecord.note(talosHome: options.talosHome, folder: cwd) { audit("\(why) thread=\(id)") }
       try AtomicFile.write(Data(nonce.utf8), to: d + "/nonce", mode: 0o600)
       unlink(launch)  // one an interrupted start left
       try LaunchFile.create(at: launch, script: spec.launchScript())
@@ -854,6 +875,7 @@ public final class WorkerManager: @unchecked Sendable {
     tellControlDropped(id)
     tellBackgroundCut(id)
     tellComputerBusy(id)
+    tellSlotWait(id)
     switch r.entry.state {
     case "starting", "live", "busy", "stopping":
       var ps: TmuxCommands.PaneState

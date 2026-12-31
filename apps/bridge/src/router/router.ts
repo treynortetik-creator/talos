@@ -70,6 +70,9 @@ import { workersStatus } from './workers-status.ts'
 
 export type Emit = (n: Notification) => Promise<void>
 
+const forSession = (n: Notification) =>
+  n.meta.kind === 'system' && n.meta.trust === 'system' && n.meta.for_session === 'thread'
+
 export class ThreadRouter {
   private readonly gone = new GoneWatch(this.reach.bind(this), this.wake.bind(this), (thread) => this.switching(thread))
   readonly store: WorkerStore
@@ -324,10 +327,9 @@ export class ThreadRouter {
       if (!ctx.schedules?.sessionOnly(n.meta.schedule_id ?? '')) return { to: 'main' }
       // a job is Claude's: it never runs in another agent's thread, and Main's result goes elsewhere (tools/common.ts postThreadArg)
       if (ctx.config.anotherAgents(thread)) return { to: 'main' }
-    } else if (kind === 'wake') {
-      // A wake_me timer goes back to the session that set it (starting it if parked); main's is main's. Only the bridge's own wake (trust=agent) is routed to a thread.
-      if (n.meta.trust !== 'agent' || n.meta.wake_for !== 'thread') return { to: 'main' }
-      // never main's to take: a session that can't have it any more drops it (fallback -> dropWake)
+    } else if (kind === 'wake' || forSession(n)) {
+      // A timer or late approval goes only to the session that asked, starting it if parked.
+      if (kind === 'wake' && (n.meta.trust !== 'agent' || n.meta.wake_for !== 'thread')) return { to: 'main' }
       const t = ctx.config.thread(thread)
       if (
         !t ||
@@ -335,7 +337,7 @@ export class ThreadRouter {
         ctx.config.anotherAgents(thread) ||
         threadSessionMode(ctx.config.config, thread) !== 'dedicated'
       )
-        return fallbackFor(thread, 'wake_no_session')
+        return fallbackFor(thread, kind === 'wake' ? 'wake_no_session' : 'no_asking_session')
       return this.reach(thread)
     } else if (kind === 'fleet') {
       // to the fleet lead's own session (wakes it if parked); Main only when that thread has none
@@ -385,7 +387,8 @@ export class ThreadRouter {
   async route(n: Notification, supersedes?: string): Promise<void> {
     refuseWhenStopping(this.ctx)
     const messageId = n.meta.message_id ?? ''
-    if ((n.meta.kind === 'wake' || isShareAnswer(n)) && messageId && this.store.route(messageId)) return
+    if ((n.meta.kind === 'wake' || isShareAnswer(n) || forSession(n)) && messageId && this.store.route(messageId))
+      return
     let d = this.decide(n)
     // the owner wrote again to a thread that did not start: a new message starts it once more (a replayed or a sent-again one does not)
     const fresh = messageId !== '' && supersedes === undefined && !this.store.route(messageId)
@@ -431,7 +434,7 @@ export class ThreadRouter {
     // now: its point is taken only when the one recorded is of another folder (main may already have run it, and a point of its folder now
     // could hold that turn's edits)
     if (!this.store.addRoute(row, supersedes)) {
-      if (n.meta.kind === 'wake') return undefined // a wake already held for its own session stays there
+      if (n.meta.kind === 'wake' || forSession(n)) return undefined // already held for its own session
       return parkable(n) ? this.replaySeen(n, messageId) : this.mainLate(held, messageId, d.thread)
     }
     if (parkable(n) && n.meta.kind !== 'card_action') this.ctx.config.noteFirstMessage(d.thread, n.meta.ts, now)
@@ -612,6 +615,7 @@ export class ThreadRouter {
     why?: OfferReason,
     supersedes?: string,
   ) {
+    if (forSession(n)) return this.fallback(n, lead, reason)
     // an owner message the thread cannot take now is stored as a route (unclaimed) and parked for the owner: Main is not told
     // (an older build's leftover, a main claim with no route row and no emit, is still emitted below: its frame was never done)
     if (messageId && parkable(n) && !(this.store.claimedBy(messageId) === 'main' && !this.store.route(messageId)))
@@ -698,7 +702,8 @@ export class ThreadRouter {
       this.handing.delete(claimed) // main has it: what fails after this is not the hand-over
     }
     try {
-      this.handOverLate(claimed) // the hand-over begins: the claim stays
+      if (forSession(n)) this.claiming.delete(claimed)
+      else this.handOverLate(claimed)
       await this.fallback(n, thread, reason, delivered, asked)
     } catch (e) {
       if (isStopping(e)) throw e // not delivered, and no failure to tell the owner of: `close()` gave the claim back
@@ -728,6 +733,10 @@ export class ThreadRouter {
     // a thread session's wake is only ever that session's: dropped with a report, never main's own words
     if (n.meta.kind === 'wake') {
       await dropWake(ctx, n, wakeDropReason(ctx, n.meta.thread_id ?? '', reason), (m) => this.mainEmit(m))
+      return delivered?.()
+    }
+    if (forSession(n)) {
+      ctx.log.warn('late approval notice dropped', { thread: lead, reason })
       return delivered?.()
     }
     // its session can't be reached: never main's to read. That session gets it with the owner's next message in the thread

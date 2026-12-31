@@ -228,15 +228,37 @@ export function historyLine(ctx: BridgeContext, m: MessageT, hit?: Pick<SearchHi
   return `${m.id} ${m.created_at} ${m.author}: ${text}${offered}${shared}${files}`
 }
 
+/** What `short` shows of a message's text. */
+const SHORT_CHARS = 200
+
+/** `historyLine` with a long text cut to its start and how much is left out, for a look through a thread. Cut before outside text is wrapped, so its marks stay whole. */
+function shortLine(ctx: BridgeContext, m: MessageT): string {
+  let left = 0
+  const cut = (s: string): string => {
+    const all = [...s]
+    if (all.length <= SHORT_CHARS + 40) return s // the note would take what the cut saves
+    left += all.length - SHORT_CHARS
+    return `${all.slice(0, SHORT_CHARS).join('')}…`
+  }
+  const share = m.share_content
+  const line = historyLine(ctx, {
+    ...m,
+    ...(m.text ? { text: cut(m.text) } : {}),
+    ...(m.transcript?.text ? { transcript: { ...m.transcript, text: cut(m.transcript.text) } } : {}),
+    ...(share?.text ? { share_content: { ...share, text: cut(share.text) } } : {}),
+  })
+  return left > 0 ? `${line} [cut, ${left} more characters: \`message\` gives it whole]` : line
+}
+
 export const readThread: ToolRecord = {
   name: 'read_thread',
   group: 'core',
   headless: true,
   ...WORKER_READS_OWN_THREAD,
   description: say({
-    mac: 'Read recent messages of a thread from the Mac history, oldest first. Useful after compaction. Page back with `before`.',
+    mac: 'Read recent messages of a thread from the Mac history, oldest first. Useful after compaction. Page back with `before`. Looking for one thing? `search_messages`, or `short` here first.',
     linux:
-      'Read recent messages of a thread from the history on this computer, oldest first. Useful after compaction. Page back with `before`.',
+      'Read recent messages of a thread from the history on this computer, oldest first. Useful after compaction. Page back with `before`. Looking for one thing? `search_messages`, or `short` here first.',
   }),
   inputSchema: {
     type: 'object',
@@ -244,6 +266,8 @@ export const readThread: ToolRecord = {
       thread_id: threadProps.thread_id,
       limit: { type: 'number', description: 'Up to 50, default 20.' },
       before: { type: 'string', description: 'A message id: return messages older than it.' },
+      short: { type: 'boolean', description: 'Only the start of each long message.' },
+      message: { type: 'string', description: 'A message id: only that message, whole.' },
       older: { type: 'boolean', description: 'For a project: also what is from before it became one.' },
     },
     required: ['thread_id'],
@@ -254,13 +278,19 @@ export const readThread: ToolRecord = {
     const before = str(args.before)
     if (before !== undefined && !/^m_[0-9A-HJKMNP-TV-Z]{26}$/.test(before))
       throw new ToolError('before must be a message id (m_...)')
-    const page = ctx.store.page({ thread_id: id, limit, timeline: true, ...(before ? { beforeId: before } : {}) })
+    const one = str(args.message)
+    const found = one === undefined ? undefined : ctx.store.getMessage(one)
+    if (one !== undefined && found?.thread_id !== id) throw new ToolError(`No message ${one} in thread "${id}".`)
+    const page = found
+      ? { messages: [found], hasMore: false }
+      : ctx.store.page({ thread_id: id, limit, timeline: true, ...(before ? { beforeId: before } : {}) })
+    const lineOf = args.short === true && !found ? shortLine : historyLine
     const own = ctx.worker?.thread
     const since = id === own && args.older !== true ? projectOf(ctx.config.thread(id))?.since : undefined
     if (since !== undefined) {
       const kept = page.messages.filter((m) => Date.parse(m.created_at) >= Date.parse(since))
       if (kept.length < page.messages.length) {
-        const rows = kept.map((m) => `${historyLine(ctx, m)}\n`).join('')
+        const rows = kept.map((m) => `${lineOf(ctx, m)}\n`).join('')
         return ok(
           neutralizeControlTags(
             `${rows}(older messages are left out: call again with older=true and the owner is asked)`,
@@ -270,7 +300,7 @@ export const readThread: ToolRecord = {
     }
     if (!page.messages.length) return ok('(no messages)')
     if (own && !leadReadThreads(ctx.config.config, own).includes(id)) noteLinkedRead(ctx, own, page.messages)
-    const lines = page.messages.map((m) => historyLine(ctx, m))
+    const lines = page.messages.map((m) => lineOf(ctx, m))
     const more = page.hasMore ? `\n(more: call again with before=${(page.messages[0] as { id: string }).id})` : ''
     // a row's text is anyone's words: a forged channel or other control tag in it stays words (bridge.ts setEmit)
     return ok(neutralizeControlTags(lines.join('\n') + more))

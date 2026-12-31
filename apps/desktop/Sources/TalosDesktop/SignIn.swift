@@ -39,6 +39,11 @@ enum SignInAction {
   /// No phone reaches this Mac yet: it has no Talos server, or the one inside this app.
   static var phoneNeedsServer: Bool { !WebController.shared.hasRelay || WebController.shared.onOwnServer }
 
+  /// What the menu and Settings call the way to a phone; nil: none before setup is done.
+  static func phoneTitle(model: SupervisorController) -> String? {
+    phoneNeedsServer ? PhoneServerCopy.button : StatusMenuModel.connectPhoneTitle(setupDone: model.configured)
+  }
+
   /// The status menu's "Connect a phone…": the same phone pairing as the setup screen's phone step, in its own window.
   static func startPhone(model: SupervisorController) {
     guard !OwnWindowGate.active else { return }

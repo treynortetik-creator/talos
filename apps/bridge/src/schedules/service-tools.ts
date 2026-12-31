@@ -21,6 +21,7 @@ import type { ClosedAdapter } from './closed-adapter.ts'
 import { detailText, listText } from './format.ts'
 import { rememberRun } from './job-memory-run.ts'
 import type { ScheduleService } from './service.ts'
+import { repairStands, stoppedSince } from './service-repair.ts'
 import { SEND_FAILED_WHY } from './service-runner.ts'
 import {
   excerptOf,
@@ -84,6 +85,7 @@ export function toolRunStart(this: ScheduleService, runId: string): Promise<Tool
           offer.trigger,
           offer.again,
           progress,
+          offer.repair,
         )
       } catch (e) {
         // Thrown before anything could reach the session (the scheduler did not answer): a retry may offer it. Past that
@@ -108,10 +110,18 @@ export function toolRunStart(this: ScheduleService, runId: string): Promise<Tool
       }
       return yes(`${changed}; a new run was offered with the approved text`)
     }
+    // A repair is the agent's rerun, not the owner's Run now: a pause that came after the offer still stops it.
+    const snap = offer?.repair ? await this.safeSnapshot() : undefined
+    const now = snap?.schedules.find((s) => s.id === job.id)
+    if (snap && offer) {
+      if (!repairStands.call(this, job.id, offer.at)) return skip(SKIP_WORDS.already_done as string)
+      if (stoppedSince(this.sidecar, snap, job.id)) return skip(SKIP_WORDS.paused as string)
+    }
     const r = await d.adapter.claim(job.id, {
       runId,
-      // Run now: Chronos picks the job's own date_key (ds: null); the offer's ds is only what the notification showed
-      ds: offer && offer.trigger !== 'run_now' && offer.ds ? offer.ds : null,
+      // Run now: Chronos picks the job's own date_key (ds: null); the offer's ds is only what the notification showed. A repair names its day
+      // (a job with several times has none: a run now never takes one of its times).
+      ds: offer?.ds && (offer.trigger !== 'run_now' || (now && now.when.type !== 'times')) ? offer.ds : null,
       fireAt: offer?.fire_at ?? null,
       manual: offer?.trigger === 'run_now',
       again: offer?.again ?? false,
@@ -378,8 +388,8 @@ export function heartbeatPlainLine(this: ScheduleService, jobId: string, title: 
   )
 }
 
-/** With `scope` (a thread's own session, via the hub): only that thread's jobs, never a heartbeat, and no issues about other jobs. */
-export function toolList(this: ScheduleService, id?: string, scope?: WorkerScope): Promise<ToolOut> {
+/** With `scope` (a thread's own session, via the hub): only that thread's jobs, never a heartbeat, and no issues about other jobs. `full`: a job's prompt and rules too. */
+export function toolList(this: ScheduleService, id?: string, scope?: WorkerScope, full = false): Promise<ToolOut> {
   return this.enqueue(async () => {
     const d = await this.ensure()
     if (d.state !== 'ready') return fail((d.adapter as ClosedAdapter).agentText())
@@ -387,7 +397,7 @@ export function toolList(this: ScheduleService, id?: string, scope?: WorkerScope
       const x = await d.adapter.detail(id, null)
       // the same words for "no such job" and "someone else's job": a thread session learns nothing about other lanes
       if (!x || (scope && !this.inScope(scope, x.detail.schedule))) return fail(`no scheduled job "${id}"`)
-      return yes(detailText(this.withRuns(x.detail)))
+      return yes(detailText(this.withRuns(x.detail), full))
     }
     const snap = await this.safeSnapshot()
     const table = listText(scope ? scopedSnapshot(snap, (j) => this.inScope(scope, j)) : snap)

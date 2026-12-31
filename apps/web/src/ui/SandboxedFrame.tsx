@@ -218,6 +218,7 @@ export function useFrameOverlay({
  * A full-viewport preview. An optional link opens the preview in its top-level viewer.
  */
 export function FrameOverlay({
+  active = true,
   action,
   title,
   onClose,
@@ -227,6 +228,8 @@ export function FrameOverlay({
   style,
   children,
 }: {
+  /** Keep the same frame mounted inline when collapsed, so expansion never reloads it. */
+  active?: boolean
   title: string
   onClose: () => void
   link?: string
@@ -240,17 +243,17 @@ export function FrameOverlay({
   const bar = useRef<HTMLDivElement>(null)
   const end = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    if (!includePage) return
+    if (!active || !includePage) return
     // Key events in the sandbox stay in its document. Contain focus if the browser resumes outside the preview.
     const contain = (event: FocusEvent) => {
       if (event.target instanceof Node && !box.current?.contains(event.target)) end.current?.focus()
     }
     document.addEventListener('focusin', contain)
     return () => document.removeEventListener('focusin', contain)
-  }, [includePage])
+  }, [active, includePage])
   const closeBtn = useRef<HTMLButtonElement>(null)
   const onKeyDown = useFrameOverlay({
-    active: true,
+    active,
     onClose,
     boxRef: box,
     barRef: includePage ? box : bar,
@@ -259,45 +262,43 @@ export function FrameOverlay({
   return (
     <div
       ref={box}
-      role="dialog"
-      {...ESCAPE_BOX}
-      aria-modal="true"
-      aria-label={title}
-      onKeyDown={onKeyDown}
+      {...(active && { ...ESCAPE_BOX, role: 'dialog', 'aria-modal': true, 'aria-label': title, onKeyDown })}
       style={style}
-      className={OVERLAY_BOX_CLASS}
+      className={active ? OVERLAY_BOX_CLASS : undefined}
     >
-      <div
-        ref={bar}
-        className="flex items-center gap-2 border-b border-line bg-surface-2 px-3 py-1 font-mono text-xs text-text-2"
-      >
-        <span className="min-w-0 flex-1 truncate">{title}</span>
-        {action}
-        {link && (
-          <a
-            href={link}
-            target={linkTarget}
-            rel="noopener noreferrer"
-            className="flex min-h-11 items-center gap-1.5 px-2 underline"
-          >
-            <IconLink width={16} height={16} />
-            Open in new tab
-          </a>
-        )}
-        <button
-          ref={closeBtn}
-          data-document-close=""
-          type="button"
-          aria-label="Close"
-          title="Close"
-          onClick={onClose}
-          className="grid size-11 shrink-0 place-items-center rounded-pill text-text hover:bg-surface"
+      {active && (
+        <div
+          ref={bar}
+          className="flex items-center gap-2 border-b border-line bg-surface-2 px-3 py-1 font-mono text-xs text-text-2"
         >
-          <IconClose width={22} height={22} />
-        </button>
-      </div>
+          <span className="min-w-0 flex-1 truncate">{title}</span>
+          {action}
+          {link && (
+            <a
+              href={link}
+              target={linkTarget}
+              rel="noopener noreferrer"
+              className="flex min-h-11 items-center gap-1.5 px-2 underline"
+            >
+              <IconLink width={16} height={16} />
+              Open in new tab
+            </a>
+          )}
+          <button
+            ref={closeBtn}
+            data-document-close=""
+            type="button"
+            aria-label="Close"
+            title="Close"
+            onClick={onClose}
+            className="grid size-11 shrink-0 place-items-center rounded-pill text-text hover:bg-surface"
+          >
+            <IconClose width={22} height={22} />
+          </button>
+        </div>
+      )}
       {children}
-      {includePage && (
+      {active && includePage && (
         // Tab from inside the sandbox does not bubble here. A trailing control brings focus back into the dialog.
         <button ref={end} type="button" onClick={onClose} className="sr-only focus:not-sr-only">
           Close preview

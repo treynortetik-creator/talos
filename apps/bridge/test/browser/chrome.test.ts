@@ -1,24 +1,20 @@
 // The process, lock and version answer are made up. The real browser is in chrome-real.test.ts.
 import { describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock, t, waitFor } from '@talos-app/testkit'
 import { ChromeKeeper, type ChromeKeeperDeps, type ChromeProcess } from '../../src/browser/chrome.ts'
 import { createLogger } from '../../src/log.ts'
+import { testTempDir } from '../temp-dirs.ts'
 
 setDefaultTimeout(t(60_000))
 const URL_A = 'ws://127.0.0.1:9333/devtools/browser/aaaa-1111'
 class FakeProc implements ChromeProcess {
-  signals: string[] = []
   private exits: Array<() => void> = []
   private errs: Array<(s: string) => void> = []
   exited = false
   constructor(readonly pid: number) {}
-  kill(signal: 'SIGTERM' | 'SIGKILL') {
-    this.signals.push(signal)
-    this.exit()
-  }
+  kill = () => this.exit()
   onExit = (fn: () => void) => this.exits.push(fn)
   onStderr = (fn: (s: string) => void) => this.errs.push(fn)
   announce(url = URL_A) {
@@ -31,9 +27,7 @@ class FakeProc implements ChromeProcess {
   }
 }
 function box(over: Partial<ChromeKeeperDeps> = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'talos-chrome-'))
-  const profileDir = join(dir, 'profile')
-  mkdirSync(profileDir)
+  const profileDir = testTempDir('talos-chrome-')
   const clock = fakeClock()
   const launches: Array<{ bin: string; args: string[]; env: Record<string, string>; proc: FakeProc }> = []
   const world = {
@@ -59,12 +53,7 @@ function box(over: Partial<ChromeKeeperDeps> = {}) {
       return proc
     },
     fetchVersion: async () => world.version,
-    connect: async () => ({
-      async send<T>() {
-        return {} as T
-      },
-      close() {},
-    }),
+    connect: async () => ({ send: async <T>() => ({}) as T, close() {} }),
     hostname: () => 'owner-mac',
     pidAlive: (pid) => world.alive.has(pid),
     pidCommand: async (pid) => world.commands.get(pid) ?? null,
@@ -79,7 +68,6 @@ function box(over: Partial<ChromeKeeperDeps> = {}) {
     rmSync(join(profileDir, 'SingletonLock'), { force: true })
     symlinkSync(`${host}-${pid}`, join(profileDir, 'SingletonLock'))
   }
-  /** The keeper's work is real promises on a fake clock: waits for what a step should lead to. */
   const until = (cond: () => boolean, what: string) => waitFor(cond, t(3000), what)
   const settle = async () => {
     for (let i = 0; i < 20; i++) await new Promise<void>((res) => setImmediate(res))
@@ -92,13 +80,12 @@ function box(over: Partial<ChromeKeeperDeps> = {}) {
   const done = async () => {
     for (const l of launches) l.proc.exit()
     await keeper.stop()
-    rmSync(dir, { recursive: true, force: true })
   }
   const up = async () => {
     await start()
     await until(() => keeper.reachable, 'reachable')
   }
-  return { keeper, clock, launches, world, profileDir, lock, until, settle, start, up, done }
+  return { keeper, deps, clock, launches, world, profileDir, lock, until, settle, start, up, done }
 }
 describe('launching', () => {
   test('headless, loopback only, on the given port and profile, with none of the bridge’s environment', async () => {
@@ -112,8 +99,14 @@ describe('launching', () => {
     expect(l.args).toContain('--deny-permission-prompts')
     expect(l.env).toEqual({ HOME: '/home/alex', PATH: '/usr/bin' })
     expect(b.keeper.wsUrl).toBe(URL_A)
-
+    const closing = b.keeper.close(true)
+    l.proc.exit()
+    await closing
+    const next = new ChromeKeeper(b.deps)
+    next.start()
+    expect(b.launches[1]?.args).toContain('--restore-last-session')
     await b.done()
+    await next.stop()
   })
   test('a different browser on the port, or an address elsewhere, is never taken for its own', async () => {
     const elsewhere = 'ws://203.0.113.5:9333/devtools/browser/x'

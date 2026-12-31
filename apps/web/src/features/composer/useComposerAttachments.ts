@@ -1,7 +1,7 @@
 // Attachments: the + menu and its file inputs, files dropped on the chat, pasted files, and the over-the-cap text sent as
 // a .txt file.
 
-import { messageFilesFit, ownValue } from '@talos-app/protocol'
+import { MAX_MESSAGE_ATTACHMENTS, messageFilesFit, ownValue } from '@talos-app/protocol'
 import {
   type ChangeEvent,
   type Dispatch,
@@ -302,8 +302,21 @@ export function useComposerAttachments(o: {
   const choosePicker = (which: keyof typeof pickers) => {
     choseOnce.current = menuOpen
     // The picker opens FIRST, inside the tap: closing the menu first can cost iOS the gesture, and the first tap did nothing.
-    if (nativePicker()) void native.choose(which)
-    else pickers[which].current?.click()
+    if (!nativePicker()) pickers[which].current?.click()
+    else if (which === 'photos') {
+      const free = limit() - slotsTaken()
+      const pictures = reserved().filter((f) => f.kind === 'image' || f.mime.toLowerCase().startsWith('image/')).length
+      const room = Math.min(free, MAX_MESSAGE_ATTACHMENTS - pictures)
+      if (room > 0) void native.choose(which, room)
+      else {
+        setError(
+          free <= 0
+            ? `Only ${limit()} files fit in one message.`
+            : `Only ${MAX_MESSAGE_ATTACHMENTS} pictures fit in one message.`,
+        )
+        pickerDone()
+      }
+    } else void native.choose(which)
     setMenuOpen(false)
   }
   // `cancel` fires on a dismissed picker (Safari 16.4+, Chromium); nothing else reports it. The listener goes on

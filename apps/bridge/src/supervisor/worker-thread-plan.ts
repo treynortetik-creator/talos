@@ -76,7 +76,6 @@ export function threadSystemPrompt(
   p: PlanRequest,
   folder: string,
   loaded: { folder: string }[],
-  promptToken: string,
   sharedOk = true,
   fence?: string | null,
   /** A project's commands run in the lock (project-lock.ts). */
@@ -87,7 +86,6 @@ export function threadSystemPrompt(
     // a project's start at its own folder, never at those above it
     p.thread.project ? null : (realOrNull(i.userHome) ?? i.userHome),
     INSTRUCTION_FILES_MODE,
-    promptToken,
     // what Claude Code loads itself as user memory, from Main's config folder and the owner's ~/.claude
     [...new Set([join(i.userHome, '.claude'), i.claudeDir].map((d) => realOrNull(d)).filter((d): d is string => !!d))],
     // the owner's claudeMdExcludes, from the user settings and the folder's own (as Claude Code would honour them)
@@ -112,7 +110,8 @@ export function threadSystemPrompt(
       locked,
       p.thread.agent !== undefined,
     ) ?? ''
-  const systemPrompt = [preamble, instructions.text].filter((x) => x !== '').join('\n\n')
-  if (!p.dry) writeFileAtomic(workerSystemPromptPath(i.talosHome, p.thread.id), systemPrompt, 0o600)
-  return systemPrompt
+  const prompt = (body: string) => [preamble, body].filter(Boolean).join('\n\n')
+  if (!p.dry) writeFileAtomic(workerSystemPromptPath(i.talosHome, p.thread.id), prompt(instructions.text), 0o600)
+  // Keep the launch spec comparable with earlier starts, which used a random marker.
+  return prompt(instructions.token ? instructions.text.replaceAll(instructions.token, 'TOKEN') : instructions.text)
 }

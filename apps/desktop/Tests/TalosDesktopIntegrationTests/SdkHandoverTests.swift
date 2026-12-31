@@ -69,6 +69,17 @@ struct SdkHandoverTests {
     #expect(r.liveCount("trip") == 1, "no second start")
   }
 
+  @Test func withoutATerminalAPaneFromBeforeARestartIsHandedOver() throws {
+    let r = try WorkerRig()
+    defer { r.teardown() }
+    try config(r, trip: ",\"runtime\":\"sdk\"")
+    try #"{"v":1,"supervisor":{"pid":1,"heartbeat_at":""},"threads":{"trip":{"state":"live","session_id":"6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41","tmux":"t-trip","pane_pid":99999,"cwd":"/w","restarts":[]}}}"#.write(toFile: r.talosHome + "/workers.json", atomically: true, encoding: .utf8)
+    try r.wake("trip")
+    r.mgr.tune { $0.tmux = "" }
+    r.mgr.tickOnce()
+    #expect(SdkHandoff.peek(talosHome: r.talosHome, thread: "trip")?.sessionId == "6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41" && r.fileOnDisk?.supervisor.sdk_only == true)
+  }
+
   @Test func aRegistryThatCannotBeReadHoldsEveryStart() throws {
     let r = try WorkerRig(scenario: "review-worker.sh")
     defer { r.teardown() }

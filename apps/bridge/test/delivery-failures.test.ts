@@ -408,6 +408,15 @@ describe('an outbox row the relay has not taken yet', () => {
     expect(JSON.stringify(h.notes.slice(before))).not.toContain('dropped')
   })
 
+  test('a status failure on reconnect does not hold a reply back', async () => {
+    h = await startHarness()
+    Object.assign(h.bridge.router as object, { status: () => expect.unreachable('disk busy') }) // throws
+    const { frame } = queuedReply('general', 'Done.', 0)
+    h.relay.dropBridge()
+    await waitFor(() => h.bridge.ctx.store.outboxGet(frame.id) === undefined, 15_000, 'the held reply acked')
+    expect(h.relay.frames.some((f) => f.direction === 'from_bridge' && f.frame.id === frame.id)).toBe(true)
+  })
+
   test('a reply the relay refuses for good is taken out of the history, and its own thread says which one, to the owner and the agent', async () => {
     h = await startHarness({
       relay: {

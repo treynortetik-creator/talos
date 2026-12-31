@@ -18,7 +18,7 @@ export type Conn = {
   permAck?: (taken: boolean) => void
   /** A Notification hook's connection: one `notify` line per connection (a second is ignored). */
   notified?: boolean
-  /** A `talos-app` command's connection: one `cli` line per connection. The relay call may outlast the hello wait. */
+  /** A `talos-app` command's connection (or a browser call's): one line per connection. The relay call may outlast the hello wait. */
   cli?: boolean
   /** What the session's hello showed, kept to prove it again before a thread-session op that signs for it (hub/worker-files.ts). */
   proof?: { pid: number; nonce: string }

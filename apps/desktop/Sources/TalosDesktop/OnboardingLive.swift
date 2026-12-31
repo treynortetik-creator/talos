@@ -138,6 +138,7 @@ enum OnboardingLive {
       HelloDelivery.save(HelloDelivery.Pending(phoneConnected: phone), home: home)
       HelloDeliveryTimer.shared.start(model: model)
     }
+    deps.askAboutPhone = { PhoneQuestion.ask() }
     return OnboardingCoordinator(deps: deps)
   }
 
@@ -500,7 +501,7 @@ final class LivePhonePairing: PhonePairing {
     case .blocked(.notRunning), .blocked(.starting): onEvent?(.pairFailed(OnboardingCopy.pairNoAgent))
     case .blocked(.claudeSignedOut): onEvent?(.pairFailed(SignInHelp.signedOutTitle))
     case .blocked: break
-    case .failed: onEvent?(.pairFailed(OnboardingCopy.pairFailed))
+    case .failed(let m): onEvent?(.pairFailed(m == OnboardingCopy.pairNotYet ? m : OnboardingCopy.pairFailed))
     default: break
     }
   }
@@ -529,6 +530,7 @@ final class LivePhonePairing: PhonePairing {
         for _ in 0..<20 where self.controller.isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
         guard !Task.isCancelled else { return }
       }
+      if self.controller.purpose == .phone { self.controller.stopWaitingForPhone() }
       // A Mac sign-in may still be waiting for startup. Give setup its retry without disturbing that run.
       guard !OwnWindowGate.active, !self.controller.isBusy else {
         self.onEvent?(.pairFailed(OnboardingCopy.pairFailed))

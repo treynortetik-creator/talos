@@ -27,13 +27,12 @@ describe.concurrent('ci-local.sh: several machines answer for one commit', () =>
   })
 })
 
-// The run's own shell holds the token (statuses): the commit's install and build scripts and its tests never do.
 describe.concurrent('ci-local.sh: secrets stay in the run', () => {
   it('install, build, a job and a job under the suites mutex never see the token or the runner settings; the run itself uses them', async () => {
     const r = repo(
-      'job_check() { env | sort > "$HOME/jobenv"; ci_mutex "$LOCKS" suites sh -c \'env | sort > "$HOME/suitesenv"\'; }',
+      'suites_then_audit() { env | sort > "$HOME/jobenv"; ci_mutex "$LOCKS" suites sh -c \'env | sort > "$HOME/suitesenv"\'; }',
       {
-        pnpm: 'env | sort > "$HOME/pnpmenv.$1"; exit 0',
+        pnpm: 'echo "$1" >> "$HOME/steps"; env | sort > "$HOME/pnpmenv.$1"; exit 0',
         gh: 't=none; [ -n "$GH_TOKEN" ] && t=$GH_TOKEN; case "$1" in repo) exit 1 ;; api) echo "$* token=$t" >> "$GH_LOG" ;; esac',
       },
     )
@@ -49,9 +48,10 @@ describe.concurrent('ci-local.sh: secrets stay in the run', () => {
       GITHUB_TOKEN: 'a-token',
     })
     expect(await run.done, run.out()).toBe(0)
+    expect(readFileSync(r.at('steps'), 'utf8').match(/^(typecheck|lint)$/gm)).toEqual(['typecheck', 'lint'])
+    expect(r.finals('report-ci/fast')).toEqual([expect.stringContaining('state=success ')])
     for (const f of ['pnpmenv.install', 'pnpmenv.build', 'jobenv', 'suitesenv'])
       expect(readFileSync(r.at(f), 'utf8'), f).not.toMatch(/^(GH_TOKEN|GITHUB_TOKEN)=/m)
-    // a test that starts its own ci-local.sh would otherwise post to this commit or write this run's sha file
     expect(readFileSync(r.at('jobenv'), 'utf8')).not.toMatch(
       /^(CI_REPO|CI_STATUS_WHERE|CI_STATUS_URL|CI_SHA_FILE|CI_WT_BASE|CI_SLEEP_GUARD)=/m,
     )

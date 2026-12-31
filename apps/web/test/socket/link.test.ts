@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { noteOpen } from '../../src/features/threads/liveReply.ts'
 import { reloadHolds, resetReloadHolds } from '../../src/lib/reloadHold.ts'
-import { WAKE_PROBE_MS } from '../../src/lib/socket-constants.ts'
+import { RESUME_RACE_GRACE_MS, WAKE_PROBE_MS } from '../../src/lib/socket-constants.ts'
 import { createSocketClient, type SocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { FakeWs, resetFakeSockets } from '../helpers/fake-ws.ts'
@@ -216,51 +217,25 @@ describe('socket phone probe', () => {
       await vi.waitFor(() => expect(last().of('message')).toHaveLength(1))
     })
   })
-})
 
-// #2054: a late pong alone never replaces a socket: it is kept while bytes wait to leave it, an upload runs, or anything has arrived
-// since the probe began. Timers are vitest's fake ones.
-describe('socket probe busy', () => {
-  const win = new EventTarget()
-  const doc = new EventTarget()
-  const g = globalThis as Record<string, unknown>
-  beforeAll(() => {
-    g.window = win
-    g.document = doc
-  })
-  afterAll(() => {
-    g.window = undefined
-    g.document = undefined
-  })
-
-  let sockets: FakeWs[]
-  let client: SocketClient
-
-  beforeEach(async () => {
-    sockets = resetFakeSockets()
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
-    client = createSocketClient({
-      storage: createMemoryStorage(),
-      wsUrl: 'ws://fake.invalid/ws',
-      WebSocketImpl: FakeWs as unknown as typeof WebSocket,
-      backoff: { baseMs: 1000, maxMs: 30_000, random: () => 0.5 },
-      isOnline: () => true,
-      isVisible: () => true,
-      now: () => Date.now(),
-    })
-    await client.ensureDevice()
-    await client.start({ pinned: true })
-    sockets[0]?.up()
-  })
-  afterEach(() => {
-    client.close()
-    vi.useRealTimers()
+  it('a second connection that takes over is told what was opened or left since its hello', async () => {
+    const leave = noteOpen('general')
+    win.dispatchEvent(new Event('online'))
+    advance(RESUME_RACE_GRACE_MS) // no pong: a second one is dialled
+    last().open()
+    expect(last().of('hello')[0]?.open).toEqual(['general'])
+    leave()
+    await Promise.resolve()
+    last().ready()
+    expect(
+      last()
+        .of('visibility')
+        .map((f) => f.open),
+    ).toEqual([[]])
   })
 
-  const last = () => sockets.at(-1) as FakeWs
-  const advance = (ms: number) => vi.advanceTimersByTime(ms)
-  const quietFor = (ms: number) => vi.setSystemTime(Date.now() + ms)
-
+  // #2054: a late pong alone never replaces a socket: it is kept while bytes wait to leave it, an upload runs, or anything has arrived
+  // since the probe began.
   describe('a probe that finds the link busy or answering keeps it', () => {
     it('a large send crawling up a slow uplink: still buffered past the wait, the pong comes at 12 s: one socket, sent once', async () => {
       quietFor(10_000)

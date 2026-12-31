@@ -72,7 +72,8 @@
   "e3b44e9ef443fdaade52983d74499fbae92366237fca496515ac383ad9334e74",
   "f1d22cd2624307ac95fde25c26ac0e4201e839538741fd2e10c2e2ae22c466f0",
   "fb771229f1b4595be69f6ae30d515331dd51862f5a2bcfc767d0602f77c94e5d",
-  "feb9ed8b40537da8a920d7105534839e465608b0c125b53fed0dd58c69e0f3ab"
+  "feb9ed8b40537da8a920d7105534839e465608b0c125b53fed0dd58c69e0f3ab",
+  "d35f70e439dd8760edcae52866d8c6dff6b3258f36a3bac21e7f80d0a53ba557"
  ],
  "statusLine": [
   "d=\"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}\"; f=\"$d/hooks/statusline.py\"; [ -f \"$f\" ] || exit 0; command -v python3 >/dev/null 2>&1 || exit 0; python3 \"$f\""

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+- 1.2.48-cli: the version is raised so an install that sealed 1.2.47-cli takes the kit changes made since.
+
+- State Sweep and an overnight check with nothing to review use no plan time. A job whose instructions you changed runs as before.
+- The setup interview asks three questions instead of five; after the second it makes something useful at once, then offers the reminder. Tone and pushing back come with "go on", and picking setup up again goes on with the next question.
+- `talos-memory.md` and the recall skill: the agent says "remembered" after saving, and searches the chat before "not recorded". `session-start.py` shows up to three recent corrections at a start; `memory-reflex.py` points to a note again once it has changed.
+- `recall.py` finds exact file names, titles and singular or plural forms, shows corrections first, labels archived and expired notes, ignores passages a note no longer holds, names notes changed since the last index and starts its refresh. Names in other alphabets are recognized.
+- After a shell command, `hooks/channel-debt.py` starts only when the call names `talos.sh` or an `mcp__` tool.
+- The check for hidden marks in text is stricter and the same on every Mac.
+
 ## 1.2.1-cli to 1.2.47-cli
 
 - 1.2.47-cli: showing a page (`publish_page`) and `share_page` no longer ask a second time; `share_page` has its own card.

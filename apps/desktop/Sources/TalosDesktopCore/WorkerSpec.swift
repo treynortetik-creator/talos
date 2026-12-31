@@ -369,11 +369,10 @@ public struct WorkerSpec: Equatable, Sendable {
     // a project's start at its own folder, never at those above it
     // the instruction files the session no longer loads itself, after the thread's own preamble (WorkerInstructions.swift)
     // the whole argument stays under `appendCap` (R1-7): the files get what the preamble leaves
-    let token = WorkerInstructions.newToken()
     let projectText = ownFolder ? WorkerInstructions.collect(
-      folder: cwd, home: i.project == nil ? home : cwd, configDir: WorkerMcp.claudeDir(home: home, env: i.baseEnv), mode: Self.instructionMode, token: token,
-      budget: Self.appendCap - (i.preamble?.utf8.count ?? 0) - 2).text : nil
-    let appended = [i.preamble, projectText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+      folder: cwd, home: i.project == nil ? home : cwd, configDir: WorkerMcp.claudeDir(home: home, env: i.baseEnv), mode: Self.instructionMode,
+      budget: Self.appendCap - (i.preamble?.utf8.count ?? 0) - 2) : nil
+    let appended = [i.preamble, projectText?.text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     if !appended.isEmpty { args += ["--append-system-prompt", promptValue(appended)] }
     if let plan = i.mcp {
       // only the servers in the generated file; with a list, Chrome off too (the locked, list-less plan is the file alone)
@@ -421,7 +420,8 @@ public struct WorkerSpec: Equatable, Sendable {
     // come with it, so a worker is never wider than main on that axis.
     let settingsDeny = WorkerFence.settingsDeny(
       // and the folders above each up to its git root, and its git roots, whose Claude Code files a session there reads too
-      projectFolders: ([cwd, i.agentDir] + i.otherFolders).flatMap { [$0] + WorkerHook.configFolders($0).folders },
+      projectFolders: ([cwd, i.agentDir] + i.otherFolders).flatMap { [$0] + WorkerHook.configFolders($0).folders }
+        + FolderRecord.roots(talosHome: i.talosHome, folder: cwd),  // and the roots an earlier start found
       configDirs: Array(Set([home + "/.claude", WorkerMcp.claudeDir(home: home, env: i.baseEnv)])).sorted(),
       // the global config, which holds the owner's user-scope MCP servers (and CLAUDE_CONFIG_DIR's own)
       files: WorkerMcp.globalConfigFiles(home: home, claudeDir: WorkerMcp.claudeDir(home: home, env: i.baseEnv), configDirSet: WorkerMcp.configDirSet(env: i.baseEnv))
@@ -513,7 +513,7 @@ public struct WorkerSpec: Equatable, Sendable {
       threadId: i.threadId, program: i.claudePath, args: args, env: env, cwd: cwd,
       settingsJSON: String(decoding: data, as: UTF8.self), mcpAllowed: i.mcp?.allowed ?? [],
       mcpOwnFolder: i.mcp.map { Array($0.ownFolder.keys) } ?? [], main: main, foldersSettingsOff: ownFolder, mainSources: mainSources,
-      promptToken: projectText == nil ? nil : token)
+      promptToken: projectText?.token)
     spec.projectLock = lock
     try spec.validate(threadFence: i.threadFence, osSandbox: i.osSandbox, allow: allow, stateBoard: board)
     return spec

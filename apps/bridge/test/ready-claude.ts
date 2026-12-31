@@ -8,6 +8,7 @@ export const readyClaude = async () => ({
     apiProvider: 'firstParty' as const,
     apiKeySource: null,
     problem: null,
+    problemCode: null,
   },
   mainRuntime: 'sdk' as const,
   tmux: { found: false, optional: true },

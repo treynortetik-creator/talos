@@ -18,7 +18,7 @@ extension WorkerManager {
   /// A wake already waiting is never replaced; one that starts the session stands for this ask, a park does not.
   @discardableResult
   public func requestResume(_ id: String) -> ResumeRequest {
-    guard WorkerSpec.isThreadId(id) else { return .failed }
+    guard !options.sdkOnly, WorkerSpec.isThreadId(id) else { return .failed }
     let d = dir(id)
     let wake = WakeFile(thread_id: id, message_ids: [], at: ISOTime.string(now()), reason: "control", action: "resume")
     guard (try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)) != nil,
@@ -63,7 +63,7 @@ extension WorkerManager {
   private func defaultPreamble(_ id: String) -> String {
     return """
       You are the session for the Talos thread "\(id)".
-      Keep threads/\(id).state.md current (under 8,000 characters) and read it first after a restart.
+      Keep threads/\(id).state.md current (under 8,000 characters). Use the supplied LIVE STATE first. Read the file only if that state is missing, cut short, has changed or lacks detail you need.
       No git commands in the agent folder.
       """
   }

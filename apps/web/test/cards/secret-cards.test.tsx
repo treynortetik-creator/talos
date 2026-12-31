@@ -1,5 +1,5 @@
 import { SECRET_FIELD_IDLE_MS, SECRET_VALUE_MAX_BYTES, SECRET_WORDING } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
@@ -198,25 +198,18 @@ describe('secret multiline', () => {
   })
 })
 
-describe('secret states', () => {
-  afterEach(() => cleanup())
-
-  async function ask(client: FakeClient = setup()) {
-    const card = await client.secret.raise()
-    renderWith(<LiveCard id={card.id} />, client)
-    return { client, card }
-  }
-
-  describe('No thanks', () => {
-    it('while the Mac is away it shows Not given at once, and Save can no longer be sent', async () => {
-      const { client } = await ask()
-      act(() => client.setMacOnline(false))
-      client.resolveCard = async () => {} // taken by the relay, the card itself has not changed yet
-      await userEvent.click(screen.getByTestId('secret-second'))
-      expect((await screen.findByTestId('secret-ended')).textContent).toContain('Not given')
-      expect(screen.queryByTestId('secret-save')).toBeNull()
-      expect(screen.queryByTestId('secret-field')).toBeNull()
-      expect(client.secret.calls.filter((c) => c.startsWith('give'))).toEqual([])
-    })
-  })
+it('keeps Not given after reopening the thread while the Mac is away', async () => {
+  const client = setup({ macOffline: true })
+  const card = await client.secret.raise()
+  client.resolveCard = async () => {} // an older relay acknowledged the tap without sending a card update
+  const show = () => renderWith(<LiveCard id={card.id} />, client)
+  const view = show()
+  await userEvent.click(screen.getByTestId('secret-second'))
+  expect((await screen.findByTestId('secret-ended')).textContent).toContain('Not given')
+  view.unmount()
+  show()
+  expect(screen.getByTestId('secret-ended').textContent).toContain('Not given')
+  expect(screen.queryByTestId('secret-save')).toBeNull()
+  expect(screen.queryByTestId('secret-field')).toBeNull()
+  expect(client.secret.calls.filter((c) => c.startsWith('give'))).toEqual([])
 })

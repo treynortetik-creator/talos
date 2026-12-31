@@ -19,7 +19,7 @@ public enum EnterDetection {
     case unreadable
   }
 
-  /// Why an Enter was flagged, the first that holds in this order.
+  /// Why an Enter was flagged. A prompt takes precedence over a line that stayed in the box.
   public enum Why: String, Sendable {
     case lineStillInBox = "line_still_in_box"
     case promptAppeared = "prompt_appeared"
@@ -61,9 +61,8 @@ public enum EnterDetection {
   /// A select counts only when the read before the Enter showed none, and one that shows only later counts only when the read right
   /// after the Enter did not show the box empty (the Enter went into the box; a select after that is the turn's own). As enter-check.ts.
   public static func judge(pre: Class, after: Class, later: Class, latest: Class? = nil) -> Why? {
-    if (latest ?? later) == .boxOurs { return .lineStillInBox }
     let laterSelect = selects(later) || (latest.map(selects) ?? false)
     if !selects(pre), selects(after) || (laterSelect && after != .boxEmpty) { return .promptAppeared }
-    return nil
+    return (latest ?? later) == .boxOurs ? .lineStillInBox : nil
   }
 }

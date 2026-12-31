@@ -8,8 +8,8 @@ approves anything.
 ## Set up (your agent, or you in a terminal)
 
 Your agent can do this itself with `talos-app peer ...` unless "Lock Talos settings" is on (then it says so and you do it, or unlock).
-It does not link while outside text (a message from a linked agent, a hook, a shared page, in any thread) or another session's hand-off
-has reached it since you last spoke; ask again in your own words. `peers` in config.json is still refused to the agent's config tools and hidden from phones.
+If a message comes in from outside your chat, your agent can still make a link code. You get a warning when it asks for the code.
+To accept a code after another message comes in, ask your agent again. `peers` in config.json is still refused to the agent's config tools and hidden from phones.
 
 ### One paste (the way to link)
 
@@ -76,6 +76,10 @@ marks them at the computer; neither the agent nor a phone can turn either mark o
   session (`session: "dedicated"`). The first such thread is the lead.
 - `peers[].fleet: true` in config.json, on BOTH machines: a **fleet link**. Fleet text goes over no other link: the sender refuses it,
   and a machine drops a fleet message that comes in over a link it did not mark.
+
+To let leads follow the usual SDK setting, set `sdk_fleet_leads` to `true` at the top of config.json on that computer.
+This also applies when the main agent leads. A thread’s own runtime choice still wins. The lead still refuses a job
+if the sender allows less than the lead can do.
 
 **Marking a fleet link.** At the computer, on BOTH machines, run `talos-app peer fleet <name> on` (`<name>` is what that machine calls the
 other one); `talos-app peer fleet <name> off` takes the mark away. It changes only that link's `fleet` and says the other machine needs the

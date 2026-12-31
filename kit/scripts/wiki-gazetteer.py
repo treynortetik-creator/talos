@@ -45,7 +45,6 @@ import os
 import re
 import sys
 import time
-import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CODE_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))   # hooks/ come from here
@@ -93,20 +92,10 @@ ENTITY_DIRS = {"people", "partners", "orgs", "accounts", "vendors", "competitors
 SKIP_STATUS = {"superseded", "archived"}
 IGNORE = {"claude", "claude code", "talos", "me"}     # the owner's name and the agent's name are added from the wiki / config
 # NEVER_SINGLE (words that must never be a one-word name) lives in hooks/_talos_names.py: the hook's alias rule reads the same list
-from _talos_names import NEVER_SINGLE   # noqa: E402
+from _talos_names import NEVER_SINGLE, norm, uncased   # noqa: E402
 HEAD_SPLIT = re.compile(r"\s+[—–-]\s+|:\s+|\s+\|\s+")
 PAREN_TAIL = re.compile(r"\s*[\(\[].*?[\)\]]\s*$")
 CONNECTORS = {"of", "the", "and", "vs", "for", "de", "van", "von", "la", "di", "da", "le", "du"}
-
-
-def norm(s: str) -> str:
-    """Lowercase, ASCII-folded, punctuation -> space, possessive stripped. The hook uses the same."""
-    s = unicodedata.normalize("NFKD", s)
-    s = "".join(c for c in s if not unicodedata.combining(c))
-    s = s.lower().replace("’", "'")
-    s = re.sub(r"'s\b", "", s)
-    s = re.sub(r"[^a-z0-9]+", " ", s)
-    return " ".join(s.split())
 
 
 def read_front(path: str):
@@ -289,7 +278,7 @@ def build(verbose=False):
     def prune(table, single_ok, minlen=3):
         for k in list(table):
             toks = k.split()
-            if not toks or len(k) < minlen or k in ignore:
+            if not toks or len(k) < (2 if table is tit and uncased(k) else minlen) or k in ignore:
                 del table[k]
             elif len(toks) == 1 and (k in NEVER_SINGLE or k.isdigit()):
                 del table[k]
@@ -325,6 +314,7 @@ def build(verbose=False):
     return {
         "version": 1,                    # the reader (memory-reflex) accepts only 1; the exclusion format is the separate key below
         "format": FORMAT_VERSION,
+        "unicode_names": True,
         "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "notes": notes,
         "alias": alias,
@@ -468,6 +458,8 @@ def stored_file_ok(path: str) -> bool:
         if any(has_personal_segment(str(n.get("p", ""))) for n in rows):
             return False
         if g.get("source") != "bridge":
+            if not g.get("unicode_names"):  # rebuild once even if no notes changed
+                return False
             # a listed note that is gone (deleted, or renamed: a rename keeps its mtime, so no note looks newer) makes the file stale (#761)
             return all(os.path.isfile(os.path.join(REPO, str(n.get("p", "")))) for n in rows)
         return True

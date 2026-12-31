@@ -32,6 +32,7 @@ denied_stream() {  # denied_stream <tool_uses> <denials>: a stream whose tool ca
 case "${FAKE_MODE:-ok}" in
   alldenied) denied_stream 2 2; exit 0 ;;
   hang) exec sleep 120 ;;
+  limited) echo '{"type":"result","is_error":true,"result":"Session limit reached"}'; exit 1 ;;
   # a stall with the plan's limit hit: a fresh rate-limit record is written (status rejected, resets in $FAKE_RESETS_IN seconds), no output
   hang_limited) now=$(date +%s)
     printf '{"captured_ts": %s, "job": "other", "status": "rejected", "seven_day": null, "five_hour": {"utilization": 1.0, "resetsAt": %s}}' \
