@@ -444,6 +444,14 @@ export class MainSdkHost {
       const sources = options.settingSources ?? []
       const folder = { agentDir: cfg.agentDir, talosHome: bridgeHome, home, claudeDir, env }
       const trusting = trustMainFolder(sources, folder)
+      // The company-rule check runs in a process of its own and needs only these two: it goes beside the bridge's start and is still awaited
+      // before Claude starts (below). A start that ends early leaves it to finish alone; its answer is then not read.
+      const ruleLook = (this.d.companyRule ?? companyRule)({
+        env: options.env ?? {},
+        cwd: cfg.agentDir,
+        how: { via: 'inside' },
+      })
+      ruleLook.catch(() => {})
       stage = 'bridge'
       await this.bridge.attach(options, bridgeHome, this.pendingStops > 0) // a Stop may have come during the checks above
       stage = 'launch settings'
@@ -464,11 +472,7 @@ export class MainSdkHost {
       }
       // A company rule that turns off Talos's protection: Main waits and never runs without it. Not a failed start: the Mac app would
       // answer that one with the pane, under the same rule. The bridge stays, so the phone can show why.
-      const rule = await (this.d.companyRule ?? companyRule)({
-        env: options.env ?? {},
-        cwd: cfg.agentDir,
-        how: { via: 'inside' },
-      })
+      const rule = await ruleLook
       if (this.halted) return this.bridge.close()
       if (rule && !this.pendingStops) {
         this.bridge.endSession()

@@ -103,7 +103,7 @@ extension AutoUpdater {
     guard (try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil
     else { return .failure(.failed(.install)) }
     if let why = fetchSource(sha256: sum, tag: tag, folder: folder) { return .failure(why == .noSpace ? .lowSpace : .failed(why)) }
-    let plan = ArchivePlan(tarball: folder + "/source.tar.gz", sha256: sum, tag: tag)
+    let plan = ArchivePlan(tarball: folder + "/source.tar.gz", sha256: sum, tag: tag, checkedZip: "")  // the app is in place: no zip
     let (out, res) = unpackBeside(run.checkout, plan, commit: run.commit, version: version)
     guard out.ok, res?.ok == true, let tree = res?.tree_sha256 else {
       return .failure(.failed(res?.why.flatMap(AutoUpdate.Failure.init(rawValue:)) ?? (out.timedOut ? .deps : .checkout)))

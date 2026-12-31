@@ -182,6 +182,9 @@ owner switches it on.
   install by hand; the update window then has **Download Talos for Mac**.
 - The zip is downloaded into `$TALOS_APP_HOME/auto-update/`, its size and sha256 must be the manifest's, and then
   `install.sh --from-release <zip> --sha256 <sha> --team <team> --check-only` runs every check of an install and stops. The bridge checkout must have no changes of its own. Nothing moves yet.
+- For a code folder without git the new code is then built beside it (`<folder>.next`), at low priority and for two minutes at most, before the
+  update is offered. It is not built early with less than 2 GB free, when memory is short, when you pressed **Install this update** and wait for it, or when this Mac runs its own server from that folder. When it was not, or is not the same any more, it is built after the press. Nobody is
+  told about an early build that failed. Until the update goes in it takes the room of a second code folder; it goes when updates are switched off, and at the first check after Talos was restarted.
 - Then it looks for a quiet moment. This look sees only sessions that run in a terminal: Main and every thread session quiet (no turn, nothing asking you, nothing typed in a box, no key
   in an attached terminal for 2 minutes), and no background work under any of their panes (a shell that claude started, a
   command still running, or anything else that is not claude or one of its MCP servers). Quiet must hold for two looks 30 seconds
@@ -217,6 +220,7 @@ owner switches it on.
   back. Two cases stay as they are and say so: a code folder with settings Talos doesn't trust stays on the new version, and a way back that can't be checked waits
   for **Try again** in the update window. The default thread gets one line: "Updated to 1.5.0, your agent restarted."
   ("Talos updated to 1.5.0." when Main did not have to restart) or "Talos couldn't update to 1.5.0: <why>. It's still on 1.4.0." A failure is said once per version and reason, and that version is not tried again for a day. Every step is a row in the Mac app's log (`auto_update ...`).
+  To see where the time goes: `prepared_early`, `update_now`, `prepared` (`early=1`: nothing was built again), `applying` (the swap starts), then from the new app `app_opened`, `helper_kick` (the background helper restarts), `bridge_up`, `healthy`.
   Once the new app is healthy, every agent folder the app knows gets that release's Talos files and hook list; a folder that fails keeps what it had, and the owner gets a second plain line.
 - The first change to `kit/` after a release raises `kit/VERSION` once; later ones ride along (`scripts/kit-version-check.py`, red in CI and at publishing otherwise).
 - **Check for Updates.** The Talos menu (under About) has "Check for Updates..."; it runs the check now

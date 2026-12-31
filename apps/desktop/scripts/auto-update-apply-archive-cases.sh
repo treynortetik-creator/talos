@@ -4,7 +4,7 @@
 # its archive section and shares afresh/aprep/aswap/arestore and ok/bad. The installed release here is B, the next one A.
 echo "the archive route: changes of its own, the way back, the guard"
 inst() { afresh; aprep "$GOOD" "$GOODSHA" && aswap && rm -rf "$ACO.previous" "$T/previous-folder"; }   # DIR is release B, with its list
-nextrel() { aprep "$GOOD" "$GOODSHA" --commit "$A"; }
+nextrel() { aprep "$GOOD" "$GOODSHA" --commit "$A" "$@"; }
 nswap() { aswap --commit "$A" "$@"; }
 apre() { abash "$APPLY_A" --preflight --archive --checkout "$ACO" --result "$T/result.json" >"$T/out.log" 2>&1; }
 at() { sed -n 's/.*"gitSha":"\([0-9a-f]*\)".*/\1/p' "$1/.talos-source.json" 2>/dev/null; }
@@ -22,6 +22,18 @@ echo 1 > "$ACO/node_modules/p/i.js"; echo page > "$ACO/apps/web/dist/index.html"
 echo MINE=1 > "$ACO/.env"; : > "$ACO/.DS_Store"; apre; rc1=$?; nswap; rc=$?
 [ "$rc1" = 0 ] && [ "$rc" = 0 ] && [ "$(cat "$ACO/.env")" = MINE=1 ] && [ "$(cat "$ACO/apps/web/dist/index.html")" = page ] && [ ! -e "$ACO/node_modules/p" ] && [ ! -e "$ACO/kit/__pycache__" ] \
   && ok "what builds, installs and macOS write is no change; .env and a built page are carried into the new release" || bad "generated files: pre $rc1, swap $rc, $(res), $(cat "$T/out.log")"
+
+# the next release built before anybody waits for it: a second prepare that names its tree keeps it only while nothing in it changed
+inst; nextrel; early="$TREE"; : > "$STUBLOG"; nextrel --tree-sha256 "$early" --list-sha256 "$LIST"; rc=$?
+[ "$rc" = 0 ] && [ "$(res)" = "{\"v\":1,\"ok\":true,\"step\":\"prepare-archive\",\"tree_sha256\":\"$early\",\"list_sha256\":\"$LIST\",\"reused\":true}" ] && ! grep -q pnpm "$STUBLOG" && [ "$(at "$ACO.next")" = "$A" ] \
+  && ok "prepare-archive --tree-sha256: the tree built before is used, nothing is installed again" || bad "reuse: exit $rc, $(res), $(cat "$STUBLOG")"
+for change in 'echo x >> "$ACO.next/README.md"' 'echo x > "$ACO.next/node_modules.js"' 'rm -rf "$ACO.next"' 'rm "$T/code-files/$A"' 'sed -i.b 1d "$T/code-files/$A"' 'mkdir -p "$ACO/apps/relay/dist"; : > "$ACO/apps/relay/dist/index.js"'; do
+  inst; nextrel; early="$TREE"; eval "$change"; : > "$STUBLOG"; nextrel --tree-sha256 "$early" --list-sha256 "$LIST"; rc=$?
+  [ "$rc" = 0 ] && ! grep -q reused "$T/result.json" && grep -q pnpm "$STUBLOG" && [ ! -e "$ACO.next/node_modules.js" ] && ! grep -qx x "$ACO.next/README.md" && [ -s "$T/code-files/$A" ] \
+    && ok "prepared before, then ($change): built again from the tarball" || bad "stale tree ($change): exit $rc, $(res)"
+done
+inst; aprep "$GOOD" "$GOODSHA"; early="$TREE"; nextrel --tree-sha256 "$early" --list-sha256 "$LIST"; rc=$?
+[ "$rc" = 0 ] && ! grep -q reused "$T/result.json" && [ "$(at "$ACO.next")" = "$A" ] && ok "a tree built for another release is not used" || bad "tree of another release: exit $rc, $(res)"
 
 # the folder before: gone only after the healthy report, and only when it is the updater's own and had a list
 inst; nextrel; : > "$STUBLOG"; export HEALTH_OUT="$T/healthy-9.9.9.json"; HEALTH_AFTER=1 nswap --health-file "$HEALTH_OUT" --health-wait 5; rc=$?

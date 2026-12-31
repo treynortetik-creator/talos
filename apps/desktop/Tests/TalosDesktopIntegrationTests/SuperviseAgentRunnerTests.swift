@@ -71,4 +71,9 @@ struct SuperviseAgentRunnerTests {
     #expect(calls.list == [["/bin/launchctl", "kickstart", "-k", "gui/501/com.talos.supervise"]], "nothing was remembered from the wait")
     #expect(failures == 0)
   }
+
+  @Test func theHoldOutlastsTheInstallsOwnLongestWait() {  // the install waits up to 30 s for the old job (GONE_WAIT_MS), then loads the new one
+    let t = AutoUpdaterTests.Box(0.0), hold = HelperInstallHold(now: { t.get() })
+    hold.begin(); t.set(35); #expect(hold.holds); t.set(60); #expect(!hold.holds)
+  }
 }

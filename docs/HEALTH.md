@@ -15,7 +15,7 @@ Settings → Help & updates → Connection details shows the same facts at any t
 
 Rules that apply to all of them:
 
-- **The watchdog is the relay.** The Mac's bridge only reports (a `health.beat` every 60 seconds, and within 2 seconds
+- **The watchdog is the relay.** The Mac's bridge only reports (a `health.beat` every 60 seconds, and within 5 seconds
   of a change). A Mac that sleeps cannot be the thing that notices it slept.
 - **The quiet window holds Mac-side alarms.** One that falls inside it is re-checked when the window ends, and sent only
   if the problem is still there.

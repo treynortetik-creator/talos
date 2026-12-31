@@ -159,6 +159,79 @@ struct AutoUpdaterArchiveTests {
     #expect(zipDownloads == (failure == "same" ? 1 : 2))
   }
 
+  /// The next release is built during the check, and the press names that tree. A newer release that came instead never gets the older one's.
+  /// The apply script is a stand-in here: whether a named tree is still good is the script's own check (auto-update-apply-archive-cases.sh).
+  @Test(arguments: [false, true]) func theTreeBuiltEarlyIsUsedForItsOwnReleaseOnly(newer: Bool) throws {
+    let d = try Download(), next = d.dl + ".next", home = d.r.home
+    let builds = AutoUpdaterTests.Box<[[String]]>([]), fails = AutoUpdaterTests.Box(false)
+    let run: @Sendable ([String], [String: String], Double) -> RunResult = { argv, env, limit in
+      guard argv.contains(where: { $0.hasSuffix("/auto-update-apply.sh") }) else { return ProcessRunner.run(argv, env: env, timeout: limit) }
+      var said = #"{"v":1,"ok":true}"#
+      if argv.contains("--prepare-archive") {
+        builds.edit { $0.append(argv) }
+        if fails.get() { return RunResult(status: 20, stdout: Data(), stderr: Data(), timedOut: false) }
+        try? FileManager.default.createDirectory(atPath: next, withIntermediateDirectories: true)
+        try? Self.noteNext(home, next)
+        said = #"{"v":1,"ok":true,"tree_sha256":"tree\#(builds.get().count)","list_sha256":"list"}"#
+      }
+      try? Data(said.utf8).write(to: URL(fileURLWithPath: argv[argv.firstIndex(of: "--result")! + 1]))
+      return RunResult(status: 0, stdout: Data(), stderr: Data(), timedOut: false)
+    }
+    try d.r.publish()
+    let made = try d.updater()
+    var h = made.hooks
+    (h.run, h.runGroup) = (run, run)
+    h.spawn = { [spawns = d.r.spawns] argv, _, _ in spawns.edit { $0.append(argv) }; return 999_999 }
+    let u = AutoUpdater(options: made.options, hooks: h)
+    u.tick()
+    #expect(u.status == .ready(version: "1.5.0") && builds.get().count == 1 && builds.get()[0].starts(with: ["/usr/bin/nice"]), "\(d.r.audit())")
+    if newer {
+      d.r.on.set(false)
+      u.tick()
+      #expect(!d.exists(next), "it goes with its release")
+      _ = try d.tarball(version: "1.6.0")
+      let info = d.r.root + "/app-info.plist", sum = AutoUpdater.sha256(d.releases + "/mac-v1.6.0/talos-source-mac-v1.6.0.tar.gz")!
+      try d.r.write(info, Self.plistText(["CFBundleShortVersionString": "1.6.0", "TalosSourceCommit": Self.new, "TalosSourceSHA256": sum]))
+      try d.r.publish(version: "1.6.0")
+      fails.set(true)  // the early build of the newer one fails: the press builds it, and says nothing before
+      d.r.on.set(true)
+      u.tick()
+      #expect(u.status == .ready(version: "1.6.0") && d.r.posts.get().isEmpty, "\(d.r.audit())")
+      fails.set(false)
+    }
+    d.r.driveToSwap(u)
+    let press = try #require(builds.get().last), swap = try #require(d.r.spawns.get().first, "\(d.r.audit())")
+    #expect(press[0] == "/bin/bash" && press.contains("tree1") == !newer && press.contains("--tree-sha256") == !newer)
+    #expect(swap.contains("tree\(builds.get().count)") && swap.contains(newer ? "1.6.0" : "1.5.0") && swap.contains("--checked-sha256"))
+  }
+
+  /// What the script writes when it makes `.next`: the folder's inode.
+  static func noteNext(_ home: String, _ next: String) throws {
+    let made = try #require(try FileManager.default.attributesOfItem(atPath: next)[.systemFileNumber] as? Int)
+    try FileManager.default.createDirectory(atPath: home + "/auto-update", withIntermediateDirectories: true)
+    try Data("\(made)\n".utf8).write(to: URL(fileURLWithPath: home + "/auto-update/next-folder"))
+  }
+
+  /// A check removes what an earlier run of the app left, also half deleted (no stamp). Never somebody's own folder, nor one a script still fills.
+  @Test(arguments: ["left", "own", "filling"]) func aCheckRemovesOnlyTheUpdatersOwnIdleNextFolder(_ kind: String) throws {
+    let d = try Download(), next = d.dl + ".next"
+    try d.r.publish(version: "1.4.0")
+    try FileManager.default.createDirectory(atPath: next, withIntermediateDirectories: true)
+    try d.r.write(next + (kind == "own" ? "/.talos-source.json" : "/half"), "{}")
+    if kind != "own" { try Self.noteNext(d.r.home, next) }
+    let script = Process()
+    (script.executableURL, script.arguments) = (URL(fileURLWithPath: "/bin/bash"), ["-c", "read -r _", "auto-update-apply.sh"])
+    let hold = Pipe()
+    script.standardInput = hold
+    if kind == "filling" {
+      try script.run()
+      try d.r.write(d.r.home + "/auto-update/apply.lock", "\(script.processIdentifier)\n")
+    }
+    defer { try? hold.fileHandleForWriting.close() }
+    try d.updater().tick()
+    #expect(d.exists(next) == (kind != "left"), "\(d.r.audit())")
+  }
+
   @Test func firstSetupWithGitUpdatesFromTheArchiveWithoutGitOrPython() throws {
     let d = try Download(listed: true)
     try d.r.publish()

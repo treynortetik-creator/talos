@@ -49,6 +49,7 @@ import { takeLockRecorded } from './helper-record.ts'
 import { buildLaunchEnv, dropTokenEnv, processEnv } from './launch-env.ts'
 import { holdsLock, lockHeldAtStart, lockHolder, lockWatch, releaseLock, SUPERVISOR_FILES } from './lock.ts'
 import { ENV_MARKER, LoginEnvCache, loginShellEnvAsync, parseLoginEnv } from './login-env.ts'
+import { LOGIN_ENV_FILE, loginEnvIn, sdkHostDir } from './login-env-file.ts'
 import { isMacAppHome } from './mac-main.ts'
 import { readSupervisorConfig } from './main-config.ts'
 import { macMainWiring } from './main-mac-wiring.ts'
@@ -457,7 +458,11 @@ async function tmuxForSupervisor(
   release: () => void,
   home: string,
 ): Promise<{ tmux: string | null; noTmuxLine: string | undefined } | null> {
-  const found = resolveOnPath('tmux', loginShellEnv() ?? processEnv())
+  // a Mac: the login environment the app wrote for the bridge is the same PATH the shell would print, read from a file; the shell (seconds, with
+  // the profile) is the fallback for a Mac whose app has written none yet, and what Linux and WSL always use
+  const written = mac ? loginEnvIn(join(sdkHostDir(home), LOGIN_ENV_FILE)) : null
+  const appEnv = written?.PATH ? written : null
+  const found = resolveOnPath('tmux', appEnv ?? loginShellEnv() ?? processEnv())
   // a Mac runs no tmux at all here (its panes are the app's): the binary is only named, never started
   const marker = join(home, NO_PANES_FILE)
   if (mac || (found !== null && (await TmuxPtyHost.usable(found)))) {

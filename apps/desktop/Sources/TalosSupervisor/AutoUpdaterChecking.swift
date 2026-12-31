@@ -51,7 +51,13 @@ extension AutoUpdater {
   public func holdForRemoval() -> Bool {
     let held = queue.sync { () -> Bool in
       if case .applying = phase { return false }
-      if case .final(let ready, _, _, let ref) = phase { restore(ready, ref: ref) }
+      switch phase {
+      case .final(let ready, _, _, let ref):
+        restore(ready, ref: ref)
+        if ready.archive != nil { discardNext(ready.checkout) }
+      case .waiting(let ready, _, _), .notice(let ready, _, _): if ready.archive != nil { discardNext(ready.checkout) }  // built early
+      default: break
+      }
       checkLock.withLock { checkState = .retired }
       return true
     }

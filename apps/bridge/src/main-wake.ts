@@ -44,7 +44,7 @@ export function firstRequestWords(text: string): string | undefined {
 }
 /** In a reply's result: it confirmed what Main was handed, and Main's inbox is empty. */
 export const CONFIRMED_NOTE =
-  'Message confirmed, nothing else is waiting: no more read_inbound until Talos tells you of a new message.'
+  'Message confirmed, nothing else is waiting: no more read_inbound until Talos tells you of a new message. If you are done, end your turn now and write nothing.'
 /** The cut-turn marker the SDK host leaves while a turn runs (supervisor/main-sdk.ts). */
 export const MAIN_TURN_FILE = 'run/main-sdk-turn'
 

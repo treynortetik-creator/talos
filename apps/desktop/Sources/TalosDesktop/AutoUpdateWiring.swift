@@ -214,6 +214,9 @@ extension SupervisorController {
     let helper = SdkHelperRestarter(via: hostRun)
     let hold = SuperviseAgentHost.shared.launchInstall  // #2428: no kickstart while this launch's install may be moving the job
     helper.installing = { hold.holds }
+    hooks.restartWaiting = { sup.status.mainRuntime == .sdk && helper.waiting }
+    // the first look comes once the launch's install has ended and the runtime reads sdk (only that look restarts the helper); 5 s is the fallback
+    hooks.firstLookReady = { hold.ended && sup.status.mainRuntime == .sdk }
     hooks.restartMainOnto = { head in sup.status.mainRuntime == .sdk ? helper.restart(for: head) : sup.restartMain(onto: head) }
     hooks.startFailedMain = { sup.startFailedMain() }
     // CLI mode: the launchd helper (thread sessions) is kickstarted too and proved by its own start time; on the SDK restartMainOnto is that kickstart
@@ -278,7 +281,10 @@ extension SupervisorController {
     sup.setSdkSwitchPrep { [weak u] in u?.prepareSdkSwitch() ?? .ready }
     sup.setUpdateGate { [weak u] in u?.healthGateOpen() ?? false }
     // every kickstart of the SDK helper is a new start attempt: only its own give-up counts (R1-2), so the ask is stamped at the kick
-    helper.beforeKick = { sup.noteSdkStartAsked(startId: SdkMainStop.anyStartId(of: FileManager.default.contents(atPath: home + "/" + SdkMainStop.statusFile))) }
+    helper.beforeKick = { [weak u] in
+      u?.noteHelperKick()
+      sup.noteSdkStartAsked(startId: SdkMainStop.anyStartId(of: FileManager.default.contents(atPath: home + "/" + SdkMainStop.statusFile)))
+    }
     Task { @MainActor in
       UpdateController.shared.updater = u
       DraftNoticeCenter.shared.path = { sup.draftNotePath }

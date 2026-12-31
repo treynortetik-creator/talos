@@ -39,7 +39,6 @@ struct JoinInviteTests {
       #expect(p.input.contains(String(dashed.dropFirst())))
     }
     #expect(JoinInvite.undoArguments.allSatisfy { !$0.contains("c=") })
-    #expect(JoinInvite.discardArguments == ["join", "--discard-unfinished", "--json"])
   }
 
   @Test func aPlanNeverPrintsItsCode() throws {

@@ -157,10 +157,8 @@ extension AutoUpdater {
 
   /// The checkout back where it was (`--restore`), its packages installed again.
   func restore(_ r: Ready, ref: String) {
-    if r.archive != nil {  // nothing of a downloaded folder moved yet: only the unpacked next release goes
-      discardNext(r.checkout)
-      return removePending()
-    }
+    // nothing of a downloaded folder moved yet, and the next release beside it stays for the next try, which looks whether it is still the same
+    if r.archive != nil { return removePending() }
     let out = runApply(
       ["--restore", "--checkout", r.checkout, "--commit", r.manifest.gitSha, "--to", ref, "--repo-url", options.repoURL, "--release-version", r.manifest.version, "--result", dir + "/restore.json"], deps: true,
       timeout: options.prepareTimeout)

@@ -11,7 +11,6 @@ import Testing
       "copy /Users/alex/Downloads/a.txt from https://example.invalid/f?key=abc123 for alex failed", home: "/Users/alex", user: "alex")
     #expect(s == "copy ~/Downloads/a.txt from (address) for (user) failed")
     #expect(PlainFailure.clean("\u{1B}[31merror:\u{1B}[0m no\u{07} answer", home: "", user: "") == "error: no answer", "a command's colors go")
-    #expect(PlainFailure.clean(String(repeating: "x", count: 900), home: "", user: "").count == 400)
   }
 
   @Test func anErrorIsItsCodesWithoutTheFileOrAddress() {

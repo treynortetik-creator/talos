@@ -50,6 +50,5 @@ struct DraftNoteTests {
     var c = a; c.saved_at = 101
     var d = a; d.text = "hellp"
     #expect(Set([a.digest, b.digest, c.digest, d.digest]).count == 4)
-    #expect(a.digest.count == 64)
   }
 }

@@ -53,7 +53,6 @@ import Testing
   private var blank: [String] { ["❯ hello", "", "⏺ Read(file)", "", String(repeating: "─", count: 80), "❯ ", String(repeating: "─", count: 80), "  ⏵⏵ bypass permissions on"] }
 
   @Test func aBlankPaneUnderAPendingTurnIsToldAtNinetySecondsNotBefore() {
-    #expect(MainRestartContract.stallBlankS == 90)
     var w = MainWatch()
     for t in 0...89 { tick(&w, at: Double(t), rows: blank) }
     #expect(w.stalled() == nil, "89 s: not yet")

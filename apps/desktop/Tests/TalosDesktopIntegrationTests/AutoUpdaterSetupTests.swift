@@ -84,4 +84,14 @@ struct AutoUpdaterSetupTests {
     next.tick()
     #expect(r.posts.get().contains(AutoUpdate.updatedLine("1.5.0", restarted: false)))
   }
+
+  /// A restart that said "not yet" is asked again soon, not at the next quiet look.
+  @Test func aRestartThatSaidNotYetIsAskedAgainSoon() throws {
+    let r = try Rig(); _ = try Self.unfinishedSwap(r); r.setupDone.set(true)
+    let looks = AutoUpdaterTests.Box(0)
+    let app = r.updater(
+      version: "1.5.0", healthy: false, realSwap: true, options: { $0.restartRetryAfter = 0.05 }, hooks: { $0.restartWaiting = { true } })
+    _ = waitUntil(timeout: 30, poll: 0.2) { looks.edit { $0 += 1 }; app.tick(); return !r.swapRunning }
+    #expect(r.mainRestarts.get().count > looks.get() + 2, "asked again between the looks")
+  }
 }

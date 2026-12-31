@@ -147,7 +147,7 @@ stamp_ok() {
 # Where this update's own notes are (the app's auto-update folder, beside --result): the list of each installed release's files, which
 # .previous folder the updater itself made, and the lock that keeps a second run out.
 STATE_DIR="$("$DIRNAME" "$RESULT")"
-LISTS="$STATE_DIR/code-files" PREV_RECORD="$STATE_DIR/previous-folder" LOCKFILE="$STATE_DIR/apply.lock" MADE="$STATE_DIR/made-folders"
+LISTS="$STATE_DIR/code-files" PREV_RECORD="$STATE_DIR/previous-folder" LOCKFILE="$STATE_DIR/apply.lock" MADE="$STATE_DIR/made-folders" NEXT_RECORD="$STATE_DIR/next-folder"
 SYNC="$(tool sync)" CMP="$(tool cmp)"
 # False only while another run of this script holds the lock. A holder that died (crash, power loss) is taken over; a disk too full to
 # write the lock does not stop a run that only renames.
@@ -161,6 +161,19 @@ take_lock() {
   ( set -C; echo "$$" > "$LOCKFILE" ) 2>/dev/null || [ ! -e "$LOCKFILE" ]
 }
 inode_of() { "$STAT" -c %i "$1" 2>/dev/null || "$STAT" -f %i "$1" 2>/dev/null; }
+# DIR.next is the updater's own only when it is the very folder (by inode) the last prepare made; the app reads the same record (nextIsOurs).
+# Anything else of that name is somebody's, whatever is in it: never deleted.
+next_ours() {
+  local ino
+  [ -d "$NEXT" ] && [ ! -L "$NEXT" ] && [ -f "$NEXT_RECORD" ] && [ ! -L "$NEXT_RECORD" ] || return 1
+  ino="$("$HEAD" -n 1 "$NEXT_RECORD")"
+  [[ "$ino" =~ ^[0-9]+$ ]] && [ "$ino" = "$(inode_of "$NEXT")" ]
+}
+# The record goes after the folder, so what a cut leaves of it can still be removed.
+drop_next() {
+  if [ -e "$NEXT" ] || [ -L "$NEXT" ]; then next_ours && rm_tree "$NEXT" || return 1; fi
+  "$RM" -f "$NEXT_RECORD"
+}
 # The release commit a folder says it holds: the stamp of an unpacked release, else the marker a first setup without git leaves.
 folder_commit() {
   local f="$1/.talos-source.json" line
@@ -328,6 +341,7 @@ code_back() {
 code_forward() {
   [ ! -e "$CHECKOUT" ] && [ ! -L "$CHECKOUT" ] && [ ! -L "$NEXT" ] && stamp_ok "$NEXT" && [ "$(tree_digest "$NEXT")" = "$TREE" ] || return 1
   "$MV" "$NEXT" "$CHECKOUT" || return 1
+  "$RM" -f "$NEXT_RECORD"
   ! previous_ours || carry_over "$PREV" "$CHECKOUT"
 }
 low_space() { local k; k="$("$DF" -Pk "$("$DIRNAME" "$CHECKOUT")" 2>/dev/null | "$AWK" 'NR == 2 { print $4 }')"; [[ "$k" =~ ^[0-9]+$ ]] && [ "$k" -lt 1048576 ]; }
@@ -384,6 +398,7 @@ archive_move_in() {
   STAGE=1
   "$MV" "$NEXT" "$CHECKOUT" || return 2
   STAGE=2
+  "$RM" -f "$NEXT_RECORD"   # that inode is DIR now, and must never be taken for a DIR.next again
   [ ! -e "$NEXT" ] && stamp_ok "$CHECKOUT" && [ ! -e "$CHECKOUT/${NEXT##*/}" ] || return 2
   [ "$HAD_OLD" = 0 ] || carry_over "$PREV" "$CHECKOUT" || return 2
   return 0
@@ -416,10 +431,10 @@ if [ "$MODE" = prepare-archive ]; then
   prep_exit() {
     [ -z "$SNAPDIR" ] || "$RM" -rf -- "$SNAPDIR"
     [ "$DONE" = 1 ] && return 0
-    rm_tree "$NEXT"; result false stopped; exit 21
+    drop_next; result false stopped; exit 21
   }
   # refuse <why> <text>: DIR is never touched; DIR.next is removed again when this came after it was made
-  refuse() { DONE=1; rm_tree "$NEXT"; result false "$1"; say "$2; nothing was changed" >&2; exit 20; }
+  refuse() { DONE=1; drop_next; result false "$1"; say "$2; nothing was changed" >&2; exit 20; }
   early() { DONE=1; result false "$1"; say "$2; nothing was changed" >&2; exit 20; }
   trap prep_exit EXIT
   trap 'exit 143' TERM
@@ -432,6 +447,15 @@ if [ "$MODE" = prepare-archive ]; then
   for leftover in "$("$DIRNAME" "$CHECKOUT")"/.apply-tar.*; do
     if [ -d "$leftover" ] && [ ! -L "$leftover" ] && [ -O "$leftover" ]; then rm_tree "$leftover" || true; fi
   done
+  # Built before (the app does it as soon as it has the release) and still exactly that tree: the digest over every entry, which the swap takes once
+  # more, the stamp of this release, and its list of files by its own digest (the update after this one compares the folder with it). Anything else is built from the tarball below, as if nothing were there. Not with a built
+  # relay in DIR: it may have come since, and wants packages the tree has not (BUN_ONLY).
+  if [ -n "$TREE" ] && [ -n "$BUN_ONLY" ] && next_ours && stamp_ok "$NEXT" && [ -f "$LISTS/$COMMIT" ] && [ ! -L "$LISTS/$COMMIT" ] \
+    && [ -n "$LIST_SHA" ] && [ "$(sha256_of "$LISTS/$COMMIT")" = "$LIST_SHA" ] && [ "$(tree_digest "$NEXT")" = "$TREE" ]; then
+    DONE=1
+    RESULT_EXTRA=",\"tree_sha256\":\"$TREE\",\"list_sha256\":\"$LIST_SHA\",\"reused\":true"
+    result true; say "$NEXT is the prepared release already"; exit 0
+  fi
   # A private copy, in a 0700 folder beside the checkout (nobody else can write there): hashed, listed and unpacked from THAT file only,
   # so the file the app downloaded can not be swapped between the check and the unpacking.
   SNAPDIR="$("$MKTEMP" -d "$("$DIRNAME" "$CHECKOUT")/.apply-tar.XXXXXX")" || early checkout "could not make a private folder beside $CHECKOUT"
@@ -443,8 +467,12 @@ if [ "$MODE" = prepare-archive ]; then
   [ "${USIZE:-0}" -le "$MAX_BYTES" ] || early archive "the archive unpacks to more than $MAX_BYTES bytes"
   if why="$(archive_unsafe "$SNAP")"; then early archive "the archive is refused: $why"; fi
   [ "$(sha256_of "$SNAP")" = "$PIN" ] || early sha256 "the private copy of $TARBALL changed; nothing was unpacked"
-  rm_tree "$NEXT" || refuse checkout "could not clear $NEXT"
+  if [ -e "$NEXT" ] && ! next_ours; then keep_aside "$NEXT" kept || early checkout "$NEXT is not the updater's, and could not be set aside"; fi
+  drop_next || early checkout "could not clear $NEXT"
   "$MKDIR" -m 700 "$NEXT" || early checkout "could not make $NEXT"
+  if ! ( umask 077; inode_of "$NEXT" > "$NEXT_RECORD" ) 2>/dev/null || ! next_ours; then
+    rm_tree "$NEXT"; low_space && early no_space "there is not enough free space"; early checkout "could not note $NEXT as the updater's"
+  fi
   ( umask 022; "$TAR" -xzf "$SNAP" -C "$NEXT" --strip-components 1 --no-same-owner </dev/null ) >/dev/null 2>&1 || { low_space && refuse no_space "there is not enough free space"; refuse archive "the archive could not be unpacked"; }
   "$CHMOD" -R u+rwX,go-w,u-s,g-s "$NEXT" 2>/dev/null
   "$CHMOD" 755 "$NEXT"
@@ -459,8 +487,9 @@ if [ "$MODE" = prepare-archive ]; then
   say "unpacked $TAG into $NEXT"
   net archive_deps || { low_space && refuse no_space "there is not enough free space"; refuse deps "the packages could not be installed"; }
   TREE_NOW="$(tree_digest "$NEXT")" && [[ "$TREE_NOW" =~ ^[0-9a-f]{64}$ ]] || refuse archive "could not digest the tree"
+  LIST_NOW="$(sha256_of "$LISTS/$COMMIT")" && [[ "$LIST_NOW" =~ ^[0-9a-f]{64}$ ]] || refuse archive "could not digest the list of the release's files"
   DONE=1
-  RESULT_EXTRA=",\"tree_sha256\":\"$TREE_NOW\""
+  RESULT_EXTRA=",\"tree_sha256\":\"$TREE_NOW\",\"list_sha256\":\"$LIST_NOW\""
   result true
   exit 0
 fi

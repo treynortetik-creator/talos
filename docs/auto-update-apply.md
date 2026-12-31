@@ -69,7 +69,7 @@ old folder is kept as DIR.before-update-<time> instead of being deleted.
       why "tarball"). It is refused before anything is unpacked (why "archive") when it unpacks to more than 2 GB or has more than
       200000 entries, or holds an absolute path, a . or .. component, anything outside its single top folder, a device, fifo or socket,
       or ANY link (the repo has none; soft and hard links are refused outright, in the listing and again on the unpacked files).
-      It is unpacked into a fresh DIR.next (a stale one is removed first) without the top folder, owner or setuid bits (the top folder
+      It is unpacked into a fresh DIR.next (an earlier one of its own is removed first) without the top folder, owner or setuid bits (the top folder
       0755, group and other can not write), DIR.next/.talos-source.json is written ({"v":1,"tag":TAG,"version":VER,"gitSha":SHA},
       0644), and the packages are installed there, LOCKED DOWN: pnpm install --frozen-lockfile --ignore-scripts (no lifecycle script
       of anything runs: not the root `prepare`, which would run git, and not a workspace package's), with --config.ignore-pnpmfile=true (the flag --ignore-pnpmfile does not exist for rebuild; a
@@ -82,6 +82,12 @@ old folder is kept as DIR.before-update-<time> instead of being deleted.
       esbuild's postinstall, which only checks its binary), and both bring only the bridge's packages. A DIR with a built relay
       (apps/relay/dist/index.js) gets every package.
       A packages failure removes DIR.next, why "deps". DIR is never touched.
+      The inode of the DIR.next it makes is written to `next-folder` beside FILE of --result. Only that folder is ever deleted; another one of that name is
+      set aside as DIR.kept-<time>. The app deletes by the same record, and never while a run holds apply.lock.
+      --tree-sha256 HEX --list-sha256 HEX (optional): what an earlier run of this mode answered. When DIR.next is still exactly that tree (the digest over
+      every entry, the stamp of this commit and version, the digest of its list of files) nothing is built and the answer has "reused":true. In any other
+      case, and when DIR has a built relay, it is built from FILE as above. The app builds it once while it checks a release, before it offers it, at low priority
+      and for two minutes at most, and runs this mode again at the press. The swap digests the tree once more, as ever.
       Failures: {"v":1,"ok":false,"step":"prepare-archive","why":W} with W: tarball (FILE missing or unreadable), sha256, archive,
       deps, checkout (DIR.next is a link, DIR is a git checkout, or the private folder or DIR.next could not be made), stopped (another run
       holds apply.lock), no_space. Exit 0 ok; 20 refused (nothing
@@ -96,6 +102,9 @@ old folder is kept as DIR.before-update-<time> instead of being deleted.
       fails, or the new app is not healthy, or the swap is stopped, the new tree is removed and DIR.previous is DIR again, undone by how
       far the swap got ("restored":true|false, as in the git swap). DIR.previous is deleted only after the new app's healthy report. Exits as the git swap: 0, 21 failed (restored or not), 22 not
       healthy or rollback_failed.
+      --checked-sha256 HEX (optional): the zip that passed `install.sh --check-only` in the app that started this swap. When it is --sha256, and
+      the new tree's install.sh knows the flag, it is passed on: install.sh then hashes and unpacks its private copy as ever, but runs codesign, Gatekeeper and
+      the team requirement only on the staged copy, inside its lock, before Talos quits. That round is never left out.
   auto-update-apply.sh --restore --archive --checkout DIR --result FILE
       puts DIR.previous back as DIR (a release tree in the way is removed, or kept when somebody changed a file in it; anything else is set aside): the app's way back after a
       crash. Refused (why "checkout", exit 20) unless DIR.previous is the folder a swap recorded and has a stamp, a `.talos-commit` or

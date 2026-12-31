@@ -16,8 +16,13 @@ extension AutoUpdater {
     /// The sha256 the new app's sealed Info.plist names, and the only one the tarball is ever held to.
     var sha256: String
     var tag: String
-    /// What `--prepare-archive` digested; the swap moves in only that tree.
+    /// What `--prepare-archive` digested; the swap moves in only that tree. Set early (`preparedEarly`) or at the press.
     var tree = ""
+    /// The digest of the list of files that was written with it.
+    var list = ""
+    /// The sha256 of the zip that passed `--check-only` in this run of the app. The swap tells install.sh, which then makes the checks once, on
+    /// the copy it moves in, and not on the unpacked one as well.
+    var checkedZip: String
   }
 
   /// `.clone`: a git checkout (or anything that is not a download), moved by git as ever. `.archive`: an unpacked download, which
@@ -55,9 +60,10 @@ extension AutoUpdater {
     return out
   }
 
-  /// One run of an archive mode. `-p`: the script refuses these modes without it.
-  func runArchive(_ args: [String], timeout: Double) -> RunResult {
-    hooks.run(["/bin/bash", "-p", applyScriptNow()] + args, archiveEnv(download: args.first == "--prepare-archive"), timeout)
+  /// One run of an archive mode. `-p`: the script refuses these modes without it. `early`: at low priority, and ended as a group at its limit.
+  func runArchive(_ args: [String], timeout: Double, early: Bool = false) -> RunResult {
+    let argv = ["/bin/bash", "-p", applyScriptNow()] + args, env = archiveEnv(download: args.first == "--prepare-archive")
+    return early ? hooks.runGroup(["/usr/bin/nice", "-n", "10"] + argv, env, timeout) : hooks.run(argv, env, timeout)
   }
 
   /// nil: the folder is a download with no changes of its own. Otherwise why not, as `preflight` says it for a git checkout.
@@ -75,7 +81,7 @@ extension AutoUpdater {
   }
 
   /// The check of a release for a downloaded copy, after the zip's size and sha256 passed. nil: refused or put off, and said.
-  func archivePlan(_ m: ReleaseManifest, zip: String, folder: String, quiet: Bool) -> ArchivePlan? {
+  func archivePlan(_ m: ReleaseManifest, _ co: String, zip: String, folder: String, quiet: Bool) -> ArchivePlan? {
     func no(_ why: AutoUpdate.Failure, space: String? = nil) -> ArchivePlan? {
       refuse(m, why, space: space)
       return nil
@@ -104,7 +110,7 @@ extension AutoUpdater {
     guard let sum = plist["TalosSourceSHA256"] as? String, CloneProvisioner.isSha256(sum), let tag = CloneProvisioner.tag(forVersion: m.version)
     else { return no(.noSource) }
     switch fetchSource(sha256: sum, tag: tag, folder: folder) {
-    case nil: return ArchivePlan(tarball: folder + "/source.tar.gz", sha256: sum, tag: tag)
+    case nil: return preparedEarly(m, co, ArchivePlan(tarball: folder + "/source.tar.gz", sha256: sum, tag: tag, checkedZip: m.zipSha256))
     case .fetch?:
       audit("download_failed", ["version": m.version, "what": "source"])
       if quiet { clearAndRetrySoon() } else { fail(AutoUpdate.downloadFailedLine) }
@@ -126,14 +132,55 @@ extension AutoUpdater {
   }
 
   /// `--prepare-archive`: the release's code, built beside the folder. Nothing of the folder moves.
-  func unpackBeside(_ co: String, _ plan: ArchivePlan, commit: String, version: String) -> (out: RunResult, res: AutoUpdate.Result?) {
+  /// A plan that has a tree already names it: the script keeps DIR.next only when it still is exactly that tree with that list, and builds it again otherwise.
+  func unpackBeside(
+    _ co: String, _ plan: ArchivePlan, commit: String, version: String, early: Bool = false
+  ) -> (out: RunResult, res: AutoUpdate.Result?) {
     try? FileManager.default.removeItem(atPath: preparePath)
     let out = runArchive(
       [
         "--prepare-archive", "--checkout", co, "--tarball", plan.tarball, "--sha256", plan.sha256, "--commit", commit,
         "--tag", plan.tag, "--version", version, "--result", preparePath,
-      ] + packageTools(archiveEnv()["PATH"] ?? ""), timeout: options.prepareTimeout)
+      ] + (plan.tree.isEmpty ? [] : ["--tree-sha256", plan.tree, "--list-sha256", plan.list]) + packageTools(archiveEnv()["PATH"] ?? ""),
+      timeout: early ? min(options.prepareTimeout, Self.earlyLimit) : options.prepareTimeout, early: early)
     return (out, readResult(preparePath))
+  }
+
+  /// How long the early build may take: the release is offered only after it. A Mac that needs longer (a slow network) builds at the press.
+  static let earlyLimit: Double = 120
+
+  /// The slow half of the prepare before anybody waits for it: `.next` is built as part of the check, before the release is offered, so a press
+  /// never finds the updater's queue taken by it. The press runs the same prepare as ever and names this tree. Nothing depends on this run: when
+  /// it cannot be made, or fails, the log has it and the press builds the folder.
+  private func preparedEarly(_ m: ReleaseManifest, _ co: String, _ plan: ArchivePlan) -> ArchivePlan {
+    func skip(_ why: String) -> ArchivePlan {
+      audit("prepare_early_skipped", ["version": m.version, "why": why])
+      return plan
+    }
+    guard catchup == nil, catchupOffer == nil, catchupBackoff == nil else { return skip("catchup") }  // its own `.next` may be waiting
+    guard !once else { return skip("pressed") }  // somebody pressed Install this update and waits: a build that runs into its limit would cost them that time
+    var st = stat()
+    guard lstat(co + ".next", &st) != 0 || nextIsOurs(co) else { return skip("not_ours") }  // the press sets such a folder aside; a check moves nothing
+    guard !FileManager.default.fileExists(atPath: co + "/apps/relay/dist/index.js") else { return skip("own_relay") }  // the script reuses none there
+    if let free = hooks.freeMemory(), free < UpdateMemory.floor { return skip("memory") }
+    if let free = diskFree(), free < options.minFreeForSource { return skip("no_space") }
+    let (out, res) = unpackBeside(co, plan, commit: m.gitSha, version: m.version, early: true)
+    try? FileManager.default.removeItem(atPath: preparePath)
+    guard out.ok, res?.ok == true, let tree = res?.tree_sha256, let list = res?.list_sha256 else {
+      discardFailed(co, out, res)
+      audit("prepare_early_failed", ["version": m.version, "why": out.timedOut ? "time" : res?.why ?? "exit_\(out.status)"])
+      return plan
+    }
+    audit("prepared_early", ["version": m.version])
+    var done = plan
+    (done.tree, done.list) = (tree, list)
+    return done
+  }
+
+  /// A `.next` no waiting release needs: built before a restart of the app, or updates are off. Never one of a catch-up.
+  func discardUnusedNext() {
+    guard catchup == nil, catchupOffer == nil, catchupBackoff == nil, let co = hooks.checkout(), Self.route(for: co) != .clone else { return }
+    discardNext(co)
   }
 
   // MARK: the prepare, the swap and the way back
@@ -142,12 +189,17 @@ extension AutoUpdater {
   func prepareArchive(_ r: Ready, owner: String?) {
     let m = r.manifest
     guard var plan = r.archive else { return refuseApply(m, .install) }
+    func refused(_ why: AutoUpdate.Failure) {
+      discardNext(r.checkout)  // built early, and nothing moves it in now
+      refuseApply(m, why)
+    }
     guard stageScript(for: r.checkout) else {
+      discardNext(r.checkout)
       keepZipForRetry(m)
       return refuseWrite(m, r.checkout)
     }
-    if let why = archivePreflight(r.checkout) { return refuseApply(m, why) }
-    guard let head = AgentFolderSetup.downloadCommit(r.checkout) else { return refuseApply(m, .checkout) }
+    if let why = archivePreflight(r.checkout) { return refused(why) }
+    guard let head = AgentFolderSetup.downloadCommit(r.checkout) else { return refused(.checkout) }
     for f in [resultPath, preparePath] { try? FileManager.default.removeItem(atPath: f) }
     var p = AutoUpdate.Pending(
       version: m.version, old_version: options.appVersion ?? "", checkout: r.checkout, old_ref: head, old_head: head, helper_pid: 0,
@@ -155,20 +207,20 @@ extension AutoUpdater {
     p.commit = m.gitSha
     p.archive = true
     if skipsMainGates { p.setup_unfinished = true }
-    guard writePending(p) else { return refuseApply(m, .install) }
+    guard writePending(p) else { return refused(.install) }
     phase = .final(r, QuietWait(), owner: owner, ref: head)
     let (out, res) = unpackBeside(r.checkout, plan, commit: m.gitSha, version: m.version)
     guard out.ok, res?.ok == true, let tree = res?.tree_sha256 else {
-      discardNext(r.checkout)
+      discardFailed(r.checkout, out, res)
       removePending()
       phase = .idle(next: nextCheck(r.checkedAt))
       return refuseApply(m, res?.why.flatMap(AutoUpdate.Failure.init(rawValue:)) ?? (out.timedOut ? .deps : .checkout))
     }
-    plan.tree = tree
+    (plan.tree, plan.list) = (tree, res?.list_sha256 ?? "")
     var ready = r
     ready.archive = plan
     phase = .final(ready, QuietWait(), owner: owner, ref: head)
-    audit("prepared", ["version": m.version, "commit": String(m.gitSha.prefix(12)), "route": "archive"])
+    audit("prepared", ["version": m.version, "commit": String(m.gitSha.prefix(12)), "route": "archive", "early": res?.reused == true ? "1" : "0"])
     startFinalLooks()  // an Update now does not wait a whole quiet poll for its last look (AutoUpdaterLooks.swift)
   }
 
@@ -176,19 +228,41 @@ extension AutoUpdater {
     let m = r.manifest
     return [
       "/bin/bash", "-p", scriptPath, "--swap", "--archive", "--checkout", r.checkout, "--commit", m.gitSha, "--version", m.version,
-      "--tree-sha256", plan.tree, "--zip", r.zip, "--sha256", m.zipSha256, "--team", m.teamId, "--dest", r.dest, "--result", resultPath,
+      "--tree-sha256", plan.tree, "--zip", r.zip, "--sha256", m.zipSha256, "--checked-sha256", plan.checkedZip, "--team", m.teamId, "--dest", r.dest, "--result", resultPath,
       "--health-file", healthPath(m.version), "--health-wait", String(Int(options.healthWait)),
     ]
   }
 
-  /// The unpacked next release, when nothing is going to move it in: only a real folder stamped by an unpacking.
-  func discardNext(_ co: String) {
-    let next = co + ".next"
+  /// The inode of the `.next` the script made last (it writes this before it unpacks, and removes it once the folder has moved in).
+  var nextRecordPath: String { dir + "/next-folder" }
+
+  /// `.next` is the very folder the script made, whole or half deleted. Any other folder of that name is somebody's own.
+  func nextIsOurs(_ co: String) -> Bool {
     var st = stat()
-    guard lstat(next, &st) == 0, st.st_mode & S_IFMT == S_IFDIR, st.st_uid == getuid(),
-      FileManager.default.fileExists(atPath: next + "/.talos-source.json")
-    else { return }
-    try? FileManager.default.removeItem(atPath: next)
+    guard lstat(co + ".next", &st) == 0, st.st_mode & S_IFMT == S_IFDIR, st.st_uid == getuid(),
+      let d = FileManager.default.contents(atPath: nextRecordPath), d.count < 32
+    else { return false }
+    return String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "\(st.st_ino)"
+  }
+
+  /// A run of the script holds the lock now: one can outlive the app that started it. Read as the script reads it (`take_lock`).
+  var applyAtWork: Bool {
+    guard let d = FileManager.default.contents(atPath: dir + "/apply.lock"), d.count < 32,
+      let pid = Int32(String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1
+    else { return false }
+    return ProcessInspect.snapshot(pid)?.argv.contains { $0.contains("auto-update-apply.sh") } == true
+  }
+
+  /// The unpacked next release, when nothing is going to move it in: only the updater's own, and never under a run that may be filling it.
+  func discardNext(_ co: String) {
+    guard nextIsOurs(co), !applyAtWork else { return }
+    guard (try? FileManager.default.removeItem(atPath: co + ".next")) != nil else { return }  // half deleted: the record stays, so the rest can go later
+    try? FileManager.default.removeItem(atPath: nextRecordPath)
+  }
+
+  /// After a prepare that failed. `stopped`: another run was at work, and the folder is that one's; the next check looks again.
+  private func discardFailed(_ co: String, _ out: RunResult, _ res: AutoUpdate.Result?) {
+    if out.timedOut || res?.why != AutoUpdate.Failure.stopped.rawValue { discardNext(co) }
   }
 
   /// The way back for a download: the folder that was moved aside is the folder again. True: it holds what it held before.

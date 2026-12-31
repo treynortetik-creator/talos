@@ -45,6 +45,10 @@ public final class AutoUpdater: @unchecked Sendable {
     /// The health gate: how long the swap waits for the new app's own healthy report before it puts the previous app back.
     public var healthWait: Double = 300
     /// #1872: seconds between the launch look's re-looks (AutoUpdaterSetup.swift); the others: the quick looks (AutoUpdaterLooks.swift).
+    /// The wait for the first look to be ready (`hooks.firstLookReady`) is looked at this often; `firstLookAfter` is the longest it waits.
+    public var earlyLookEvery: Double = 0.25
+    /// After a restart that said "not yet" (the helper install still runs), the next try comes after this, not at the next 30 s look.
+    public var restartRetryAfter: Double = 1
     public var launchLookEvery: Double = 5, finalLookEvery: Double = 0.25, settleLookEvery: Double = 2, healthySteadyFor: Double = 20
     /// Where a release's source tarball is, for a code folder without git (first setup's own place). A test names a file:// one.
     public var sourceBase: String = CloneProvisioner.publicReleases
@@ -113,6 +117,10 @@ public final class AutoUpdater: @unchecked Sendable {
     /// when nobody is typing and the restart check says it comes back).
     public var restartMainForUpdate: @Sendable (_ commit: String) -> Void = { _ in }
     public var mainOnSdk: @Sendable () -> Bool = { false }
+    /// The launch's helper install has ended and the runtime is known: the first look need not wait for its fixed time. False: it does.
+    public var firstLookReady: @Sendable () -> Bool = { false }
+    /// The last restart onto the release answered "not yet": it is asked again soon, not at the next quiet look.
+    public var restartWaiting: @Sendable () -> Bool = { false }
     /// After a rollback: whether the live bridge still runs other code than `commit` (the checkout's HEAD now).
     public var bridgeNotOn: @Sendable (_ commit: String) -> Bool = { _ in false }
     /// Main cold-restarted onto the checkout's `commit` (`Supervisor.restartMain(onto:)`).
@@ -156,6 +164,10 @@ public final class AutoUpdater: @unchecked Sendable {
     public var appPython: @Sendable () -> String? = { BundledPython.current }
     public var run: @Sendable (_ argv: [String], _ env: [String: String], _ timeout: Double) -> RunResult = { a, e, t in
       ProcessRunner.run(a, env: e, timeout: t)
+    }
+    /// The same for a run that is given little time: at the limit everything it started ends with it, so nothing goes on writing into a folder.
+    public var runGroup: @Sendable (_ argv: [String], _ env: [String: String], _ timeout: Double) -> RunResult = { a, e, t in
+      ProcessRunner.run(a, env: e, timeout: t, killGroup: true)
     }
     /// Starts the swap in a session of its own (it outlives this app); its pid, or nil.
     public var spawn: @Sendable (_ argv: [String], _ env: [String: String], _ log: String) -> Int32? = AutoUpdater.spawnDetached
@@ -229,6 +241,7 @@ public final class AutoUpdater: @unchecked Sendable {
     }
   }
   var timer: DispatchSourceTimer?
+  var earlyTimer: DispatchSourceTimer?, restartRetry: DispatchSourceTimer?  // AutoUpdaterLooks.swift
   private var saidOff = false
   /// Install this update with the setting off (#1323, `installOnce`): this release only; it ends when the updater is idle again.
   var once = false; var dirtyDetail: String?  // dirtyDetail: the first files the last --preflight named on a .dirty refusal
@@ -236,7 +249,7 @@ public final class AutoUpdater: @unchecked Sendable {
   /// Why the last write into the updater's own folder failed, and what `sayOnce` has said in this run (that folder may refuse its record).
   var writeError: Error?, saidHere: Set<String> = []
   /// When the swap of this process's own pending update was asked to stop (over `applyCap`).
-  var stopAskedAt: Double?
+  var stopAskedAt: Double?, bridgeUpSaid = false
   let repairLock = NSLock(); var mixStays = false  // mixStays: another app was installed and the mixed code could not be put back (AutoUpdaterRepair.swift)
   var heldForRepair: AutoUpdate.Pending?  // behind `repairLock`; see `repairHold` (AutoUpdaterRepair.swift)
   /// Since when (awake) a rollback has waited for Main to be restartable onto the previous code.
@@ -307,18 +320,18 @@ public final class AutoUpdater: @unchecked Sendable {
     let t = DispatchSource.makeTimerSource(queue: queue)
     t.schedule(deadline: .now() + Self.firstLookAfter, repeating: options.quietPoll)
     // One timer at a time counts quiet looks, even when both timers fire together.
-    t.setEventHandler { [weak self] in
-      guard let self, self.phone.timer == nil || !self.phoneDrivesUpdate else { return }
-      self.tickLocked()
-    }
+    t.setEventHandler { [weak self] in self?.timerLook() }
     timer = t
     t.resume()
+    startEarlyLook()
     startPhoneLooks()
   }
 
   public func stop() {
     queue.sync {
-      cancelLaunchLook(); cancelFinalLooks(); cancelSettleLooks()
+      cancelLaunchLook(); cancelFinalLooks(); cancelSettleLooks(); cancelEarlyLook()
+      restartRetry?.cancel()
+      restartRetry = nil
       stopPhoneLooks()
       forcedTimer?.cancel()
       forcedTimer = nil
@@ -417,7 +430,7 @@ public final class AutoUpdater: @unchecked Sendable {
     if !on { _ = claimCheckNow() }  // switched off: the request is answered by the window's own words, never left to pile up
     guard on else {
       unlink(retryZip)
-      if !saidOff { audit("off") }
+      if !saidOff { audit("off"); discardUnusedNext() }
       saidOff = true
       var dropped: String?
       switch phase {
@@ -540,6 +553,7 @@ public final class AutoUpdater: @unchecked Sendable {
   }
 
   func dropDownload(_ r: Ready) {
+    if r.archive != nil { discardNext(r.checkout) }
     try? FileManager.default.removeItem(atPath: (r.zip as NSString).deletingLastPathComponent)
   }
 
@@ -562,6 +576,7 @@ public final class AutoUpdater: @unchecked Sendable {
     let now = hooks.awake()
     phase = .idle(next: nextCheck(now))
     forced = false
+    discardUnusedNext()  // no release waits here: one built before a restart only takes room, which the check below asks for
     if !quiet { setStatus(.checking) }
     guard !options.keys.isEmpty else {
       if !saidNoKey { audit("no_release_key") }
@@ -700,7 +715,7 @@ public final class AutoUpdater: @unchecked Sendable {
     }
     var plan: ArchivePlan?
     if download {
-      guard let p = archivePlan(m, zip: zip, folder: folder, quiet: quiet) else { return keepZipForRetry(m) }
+      guard let p = archivePlan(m, co, zip: zip, folder: folder, quiet: quiet) else { return keepZipForRetry(m) }
       plan = p
     } else if !gitReleaseChecks(m, co, zip: zip, folder: folder) {
       return keepZipForRetry(m)
@@ -792,6 +807,7 @@ public final class AutoUpdater: @unchecked Sendable {
     if let why = headWhy {
       // `restore` drops the pending record only when the way back worked: otherwise it stays and the next look settles it again
       restore(r, ref: ref)
+      if r.archive != nil { discardNext(r.checkout) }
       hooks.draftSettled(m.version, .neverStarted)  // nothing quit: the text is still in Main's box
       phase = .idle(next: nextCheck(r.checkedAt))
       // after the prepare the folder is on the new version's code: a folder that cannot be put back has its own words
@@ -804,6 +820,7 @@ public final class AutoUpdater: @unchecked Sendable {
     guard var p = readPending(), let swapEnv = env(), let pid = hooks.spawn(argv, swapEnv, dir + "/apply.log") else {
       clearRestartedList()
       restore(r, ref: ref)
+      if r.archive != nil { discardNext(r.checkout) }
       hooks.draftSettled(m.version, .neverStarted)  // nothing quit: the text is still in Main's box
       phase = .idle(next: nextCheck(r.checkedAt))
       return refuseApply(m, .install)

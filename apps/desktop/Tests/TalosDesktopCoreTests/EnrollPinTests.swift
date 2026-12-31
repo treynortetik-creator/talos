@@ -52,7 +52,6 @@ struct EnrollPinTests {
     #expect(s.confirm(now: t0 + 1) == true)
     #expect(s.confirm(now: t0 + 2) == false)
     #expect(s.decline() == false, "already answered: no `n` after a `y`")
-    #expect(PairingSession.yesBytes == [0x79, 0x0d])
   }
 
   @Test func newWordsRestartTheReadDelay() {

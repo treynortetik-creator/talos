@@ -22,6 +22,9 @@ extension AutoUpdater {
     }
   }
 
+  /// Right before every kickstart of the background helper, whoever asked: the time of an update's own restart is read from this row. Any thread.
+  public func noteHelperKick() { audit("helper_kick") }
+
   /// #1806 (b): the check at the start of a switch to the SDK (`Supervisor.Options.prepareSdkSwitch`). A helper on older code than the kit is
   /// restarted (a fresh attempt every time: a refusal for this head earlier is not remembered), unless SDK work is in a turn. Blocking (git and
   /// launchctl): call it off the main thread. No kit, or a helper that runs the kit's head: ready, and nothing is logged.

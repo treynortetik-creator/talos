@@ -492,8 +492,8 @@ echo accent > "$AS/talos-9.9.9/$(printf 'Caf\303\251 notes.md')"   # as in the r
 GOOD="$T/good.tgz"; ( cd "$AS" && tar -cf - talos-9.9.9 | gzip -n -9 > "$GOOD" ); GOODSHA="$(sha256f "$GOOD")"
 
 ACO="$T/aco"; TREE=""
-afresh() { rm -rf "$ACO" "$ACO.next" "$ACO.previous" "$ACO".failed.* "$ACO".discard.* "$ACO".kept-* "$ACO".trash.* "$ACO".before-update-* "$T/code-files" "$T/previous-folder" "$T/made-folders" "$T/apply.lock" "$T/result.json" "$T/victim" "$MVCOUNT" "$HASHLOG" "$HASHCOUNT" "$T"/.apply-tar.*; : > "$STUBLOG"; mkdir -p "$ACO"; echo old > "$ACO/OLD"; TREE=""; }
-aprep() {  # aprep <tarball> <sha256> [more arguments]; sets TREE from the result. APREP_SCRIPT, APREP_NOPNPM, APREP_BUN pick the variant
+afresh() { rm -rf "$ACO" "$ACO.next" "$ACO.previous" "$ACO".failed.* "$ACO".discard.* "$ACO".kept-* "$ACO".trash.* "$ACO".before-update-* "$T/code-files" "$T/previous-folder" "$T/next-folder" "$T/made-folders" "$T/apply.lock" "$T/result.json" "$T/victim" "$MVCOUNT" "$HASHLOG" "$HASHCOUNT" "$T"/.apply-tar.*; : > "$STUBLOG"; mkdir -p "$ACO"; echo old > "$ACO/OLD"; TREE=""; }
+aprep() {  # aprep <tarball> <sha256> [more arguments]; sets TREE and LIST from the result. APREP_SCRIPT, APREP_NOPNPM, APREP_BUN pick the variant
   local rc script="${APREP_SCRIPT:-$APPLY_A}" a=(--pnpm "$STUBA/pnpm")
   [ -z "${APREP_NOPNPM:-}" ] || a=()
   [ -z "${APREP_BUN:-}" ] || a=(${a[@]+"${a[@]}"} --bun "$STUBB/bun")
@@ -501,6 +501,7 @@ aprep() {  # aprep <tarball> <sha256> [more arguments]; sets TREE from the resul
     --version 9.9.9 --result "$T/result.json" ${a[@]+"${a[@]}"} "${@:3}" >"$T/out.log" 2>&1
   rc=$?
   TREE="$(sed -n 's/.*"tree_sha256":"\([0-9a-f]\{64\}\)".*/\1/p' "$T/result.json" 2>/dev/null)"
+  LIST="$(sed -n 's/.*"list_sha256":"\([0-9a-f]\{64\}\)".*/\1/p' "$T/result.json" 2>/dev/null)"
   return $rc
 }
 # the swap's own arguments: the commit, the version and the tree digest prepare printed (later arguments win)
@@ -521,7 +522,7 @@ if part archive-prepare; then
 afresh; aprep "$GOOD" "$GOODSHA"; rc=$?
 want_log="pnpm install --frozen-lockfile --ignore-scripts $PSAFE (call 1, in aco.next, hooks=1)
 pnpm -r rebuild $PSAFE better-sqlite3 esbuild (call 2, in aco.next, hooks=1)"
-if [ "$rc" = 0 ] && [ "$(res)" = "{\"v\":1,$OKPREP,\"tree_sha256\":\"$TREE\"}" ] && [ ${#TREE} = 64 ] && [ "$(cat "$ACO.next/.talos-source.json")" = "$STAMP" ] \
+if [ "$rc" = 0 ] && [ "$(res)" = "{\"v\":1,$OKPREP,\"tree_sha256\":\"$TREE\",\"list_sha256\":\"$LIST\"}" ] && [ ${#TREE} = 64 ] && [ "$LIST" = "$(sha256f "$T/code-files/$B")" ] && [ "$(cat "$ACO.next/.talos-source.json")" = "$STAMP" ] \
   && [ "$(mode_of "$ACO.next/.talos-source.json")" = 644 ] && [ "$(mode_of "$ACO.next")" = 755 ] \
   && [ -f "$ACO.next/README.md" ] && [ ! -e "$ACO.next/talos-9.9.9" ] \
   && [ "$(cat "$ACO/OLD")" = old ] && [ "$(ls -A "$ACO")" = OLD ] && [ "$(cat "$STUBLOG")" = "$want_log" ] && nogit && nosnap \
@@ -550,9 +551,12 @@ if [ -f "$ROOTPKG" ]; then
   mine="$(sed -n 's/^ARCHIVE_BUILD_ALLOW="\(.*\)"$/\1/p' "${APPLY_REAL%.sh}-archive.sh")"
   [ -n "$have" ] && [ "$have" = "$mine" ] && ok "the archive install's script allowlist ($mine) is package.json's pnpm.onlyBuiltDependencies" || bad "allowlist: script '$mine', package.json '$have'"
 fi
-# a stale DIR.next is replaced
-afresh; mkdir -p "$ACO.next"; echo stale > "$ACO.next/STALE"; aprep "$GOOD" "$GOODSHA"; rc=$?
-[ "$rc" = 0 ] && [ ! -e "$ACO.next/STALE" ] && [ -f "$ACO.next/README.md" ] && ok "prepare-archive: a stale DIR.next is removed first" || bad "stale DIR.next: exit $rc, result $(res)"
+# a DIR.next the updater did not make is set aside whole, even one with a stamp; its own goes, also when it is half deleted and has no stamp
+afresh; mkdir -p "$ACO.next"; echo stale > "$ACO.next/STALE"; echo "$STAMP" > "$ACO.next/.talos-source.json"; aprep "$GOOD" "$GOODSHA"; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$ACO.next/STALE" ] && [ -f "$ACO.next/README.md" ] && [ "$(cat "$ACO".kept-*/STALE 2>/dev/null)" = stale ] && ok "prepare-archive: a DIR.next that is not the updater's is set aside, not deleted" || bad "foreign DIR.next: exit $rc, result $(res)"
+rm "$ACO.next/.talos-source.json" "$ACO.next/README.md"; echo half > "$ACO.next/HALF"; rm -rf "$ACO".kept-*; aprep "$GOOD" "$GOODSHA"; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$ACO.next/HALF" ] && [ -f "$ACO.next/README.md" ] && [ -z "$(ls -d "$ACO".kept-* 2>/dev/null)" ] && ok "prepare-archive: what is left of the updater's own DIR.next is removed first" || bad "half deleted DIR.next: exit $rc, $(ls -d "$ACO"*)"
+aswap; rc=$?; [ "$rc" = 0 ] && [ ! -e "$T/next-folder" ] && ok "swap --archive: once DIR.next has moved in, the note of it goes" || bad "next-folder after the swap: exit $rc, $(res)"
 # DIR.next a symlink: refused, never followed
 afresh; mkdir -p "$T/victim"; echo keep > "$T/victim/KEEP"; ln -s "$T/victim" "$ACO.next"; aprep "$GOOD" "$GOODSHA"; rc=$?
 if [ "$rc" = 20 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare-archive","why":"checkout"}' ] && [ -L "$ACO.next" ] && [ "$(cat "$T/victim/KEEP")" = keep ] && [ -z "$(ls "$T/victim" | grep -v KEEP)" ]; then

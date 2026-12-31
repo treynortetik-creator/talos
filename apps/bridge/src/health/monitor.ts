@@ -1,4 +1,4 @@
-// The bridge's half of the health alarms. Every 60 s, and within 2 s of a change, the live
+// The bridge's half of the health alarms. Every 60 s, and within 5 s of a change, the live
 // bridge tells the relay what it is: version, whether the Talos mod is reporting, whether a TTS command is set, and
 // whether this Mac's SQLite has FTS5, and how many bytes are free on its disk. The relay watchdog decides what is worth a push; this side only reports.
 //
@@ -35,7 +35,10 @@ import type { HealthService } from '../v2-seams.ts'
 import { BRIDGE_VERSION } from '../version.ts'
 
 export const BEAT_EVERY_MS = 60_000
-export const POLL_MS = 1_000
+/** How often the beat is rebuilt and compared. Nothing in it is waited for: the phone reads it every 30 s, and a change goes out at the next look. */
+export const POLL_MS = 5_000
+/** A company's rules for the health display are looked at this often while none is set; while one is, every `BEAT_EVERY_MS`, so a lifted rule goes soon. The check before a session starts is its own and stays. */
+export const RULES_EVERY_MS = 15 * 60_000
 export const MOD_SEEN_KEY = 'mod_seen_at'
 const MOD_EXPECTED_MS = 7 * 24 * 3600_000
 const KV_WRITE_EVERY_MS = 60_000
@@ -100,6 +103,7 @@ export class HealthMonitor implements HealthService {
 
   start(): void {
     this.stopped = false
+    this.askRuleCheck()
     this.arm()
   }
 
@@ -113,7 +117,14 @@ export class HealthMonitor implements HealthService {
   onReady(): void {
     if (this.stopped) return
     this.observeMod()
+    this.askRuleCheck()
     this.send()
+  }
+
+  /** The company rules, looked at now (at start, and when the relay comes up): the next look after that is `RULES_EVERY_MS` away. */
+  askRuleCheck(): void {
+    this.ruleAt = Number.NEGATIVE_INFINITY
+    this.lookAtRules()
   }
 
   private arm(): void {
@@ -177,10 +188,10 @@ export class HealthMonitor implements HealthService {
     return this.kvSeen.seen
   }
 
-  /** A company's rules can change while Talos runs: looked at again every minute. */
+  /** A company's rules can change while Talos runs: looked at again every `RULES_EVERY_MS` (every minute while one is shown). */
   private lookAtRules(): void {
     const now = this.ctx.clock.now()
-    if (now - this.ruleAt < BEAT_EVERY_MS) return
+    if (now - this.ruleAt < (this.rule ? BEAT_EVERY_MS : RULES_EVERY_MS)) return
     this.ruleAt = now
     void companyRule({
       env: process.env,

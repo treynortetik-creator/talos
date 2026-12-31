@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.100
+
+- **Updates finish sooner:** Talos now unpacks a new version before it offers it to you, and after you update, your agent answers again a few seconds earlier.
+- **Less idle work:** Talos uses less of your Mac while it waits.
+- **Your main chat** is now asked to stop after it has replied, so it should write fewer extra answers.
+
 ## 0.1.99
 
 - **Side chat:** a throwaway chat for a quick question. Choose **Side chat** in a thread's menu, type and send: no name, no form. It has its own fresh context, so your main chat stays free of it. A day after its last message it's deleted from Talos on all your devices. **Keep** turns it into a normal chat. Side chats you already have stay.

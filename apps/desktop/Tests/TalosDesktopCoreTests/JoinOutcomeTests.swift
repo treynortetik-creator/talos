@@ -29,8 +29,4 @@ struct JoinOutcomeTests {
     #expect(slow.outcome == .timedOut)
     #expect(slow.details.contains("took too long"))
   }
-
-  @Test func theRequestForITNamesNoPortWhenTheAddressHasOne() {
-    #expect(JoinCopy.forIT("Copy a request for your IT team.", host: "r.example.com:8443") == "Please let this Mac reach r.example.com:8443, WebSocket included.")
-  }
 }

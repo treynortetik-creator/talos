@@ -65,11 +65,17 @@ extension AutoUpdater {
     // Main left running across the swap (tmux keeps it) still runs the old bridge: it restarts onto the release first
     if restarts { hooks.restartMainForUpdate(commit) }
     if restarts { _ = hooks.restartHelperOnto(commit) }  // #1827: the thread helper too, once per commit; it is kickstarted at once (a turn running in it is cut, as the design says); no proof waits on it
+    if restarts, hooks.restartWaiting() { restartAgainSoon() }  // the helper install still runs: asked again in a second, not at the next look
     if provenWithoutMain(p.setup_unfinished == true) {
       audit("healthy_without_main", ["version": p.version])
       return true
     }
-    return steadilyHealthy(hooks.healthyAfterUpdate(commit, since))
+    let up = hooks.healthyAfterUpdate(commit, since)
+    if up, !bridgeUpSaid {
+      bridgeUpSaid = true
+      audit("bridge_up", ["version": p.version])
+    }
+    return steadilyHealthy(up)
   }
 
   /// #1872: the launch look, for a Mac with no desktop.json (its updater timer never starts, so nothing else would write the health file, and

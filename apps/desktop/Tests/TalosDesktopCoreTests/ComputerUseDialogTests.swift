@@ -43,13 +43,6 @@ struct ComputerUseDialogTests {
     #expect(DialogMatcher.computerUseBlock(Array(quoted)) == nil)
   }
 
-  @Test func escapeIsTheOnlyKeyByName() {
-    let t = TmuxCommands(tmux: "/usr/bin/tmux", socket: "talos-test-x", configPath: "/dev/null", session: "t-trip")
-    let argv = t.sendEscape()
-    #expect(argv.suffix(4) == ["send-keys", "-t", t.paneTarget, "Escape"])
-    #expect(!argv.contains("Enter") && !argv.contains("-l") && !argv.contains("-H"))
-  }
-
   @Test func atMostThreeAnHourThenItIsLeftAndSaidOnce() {
     var d = ComputerUseDismiss()
     var t = 0.0

@@ -75,14 +75,19 @@ public enum SuperviseAgentRunner {
 /// The launch's helper install, while it runs (#2428): it may be moving the job (bootout, then bootstrap), and a kickstart then can be
 /// refused although the helper comes up on the new code. Bounded, so an install that never answers cannot hide a helper that will not restart.
 public final class HelperInstallHold: @unchecked Sendable {
-  /// One look of the updater; the install waits at most that long for the old job to go (`GONE_WAIT_MS`, launchd.ts).
-  public static let limit: Double = AutoUpdate.quietPoll
+  /// The install waits up to 30 s for the old job to go (`GONE_WAIT_MS`, launchd.ts) and only then loads the new one, with a second or two of
+  /// retries and the launchctl calls themselves. The hold must outlast all of that: a kickstart in the gap is refused, remembered for the commit,
+  /// and the update is undone. `end()` is the real end; this is only the bound for an install that never answers.
+  public static let limit: Double = 50
   private let lock = NSLock()
   private var since: Double?
+  private var over = false
   private let now: @Sendable () -> Double
   public init(now: @escaping @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }) { self.now = now }
-  public func begin() { lock.withLock { since = now() } }
-  public func end() { lock.withLock { since = nil } }
+  public func begin() { lock.withLock { since = now(); over = false } }
+  public func end() { lock.withLock { since = nil; over = true } }
+  /// The launch's install was asked and has ended (not: never asked).
+  public var ended: Bool { lock.withLock { over } }
   public var holds: Bool { lock.withLock { since.map { now() - $0 < Self.limit } ?? false } }
 }
 
@@ -92,6 +97,10 @@ public final class SdkHelperRestarter: @unchecked Sendable {
   private let lock = NSLock()
   private var answers: [String: AutoUpdate.MainRestart] = [:]
   private var told = Set<String>()
+  private var lastNotYet = false
+  /// The last restart answered "not yet" (the install still runs): the updater asks again soon.
+  /// Only while the install still holds: an answer left from before (the runtime moved on, nothing asked again) never keeps the retry going.
+  public var waiting: Bool { lock.withLock { lastNotYet } && installing() }
   /// Called just before each kickstart: the helper's new start is a new attempt (the app notes the ask so an earlier attempt's give-up stays old).
   public var beforeKick: @Sendable () -> Void = {}
   /// True while this launch's install may be moving the job (`HelperInstallHold`): no kickstart yet, the next look asks again.
@@ -130,7 +139,8 @@ public final class SdkHelperRestarter: @unchecked Sendable {
   /// The updater's every-look call on the SDK: nothing when the bridge already runs the release; else the one restart for this commit,
   /// and `failed` once (the first look that finds it refused), so the owner hears it once.
   public func restartForUpdate(commit: String, bridgeOnOlderCode: Bool, failed: () -> Void) {
-    guard bridgeOnOlderCode, restart(for: commit) == .refused else { return }
+    guard bridgeOnOlderCode else { return lock.withLock { lastNotYet = false } }  // nothing to restart: nothing waits
+    guard restart(for: commit) == .refused else { return }
     let first = lock.withLock { told.insert(commit).inserted }
     if first { failed() }
   }
@@ -140,7 +150,11 @@ public final class SdkHelperRestarter: @unchecked Sendable {
     defer { lock.unlock() }
     if !fresh, let a = answers[commit] { return a }
     // not remembered: the next look asks again. The switch's own restart (`fresh`) does not wait: its caller reads any answer but refused as done.
-    if !fresh, installing() { return .notYet }
+    if !fresh, installing() {
+      lastNotYet = true
+      return .notYet
+    }
+    lastNotYet = false
     // a timeout says nothing about whether the restart happened: it counts only when a new process shows, and is tried once more
     let a: AutoUpdate.MainRestart = kickOnce() ?? kickOnce() ?? .refused
     answers[commit] = a

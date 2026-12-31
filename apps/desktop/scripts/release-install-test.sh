@@ -244,6 +244,21 @@ OUT="$(CS_LOG="$T/cs.log" pass_run --from-release "$Z/adhoc.zip" --sha256 "$GOOD
   && ok "a release without the download flag: its signature is checked once in place" || bad "no flag: exit $rc, checks: $(cat "$T/cs.log"): $OUT"
 rm -f "$CHECKOUT_FILE"
 
+# --checked-sha256: the unpacked copy's round of checks is left out for exactly this zip, the staged copy's round never.
+rounds() { grep -c -- "^--verify --strict --deep .*$1\$" "$T/cs.log"; }
+for given in "$GOOD_SHA" "$(printf '%064d' 1)"; do
+  D="$T/dq-checked"; rm -rf "$D"; rm -f "$T/cs.log"; want=1; [ "$given" != "$GOOD_SHA" ] || want=0
+  OUT="$(CS_LOG="$T/cs.log" pass_run --from-release "$Z/adhoc.zip" --sha256 "$GOOD_SHA" --checked-sha256 "$given" --team "$TEAM_X" --dest "$D" --no-open --no-quit --no-relay-wait 2>&1)"; rc=$?
+  [ "$rc" = 0 ] && [ "$(rounds /x/Talos.app)" = "$want" ] && [ "$(rounds /.Talos.app.new)" = 1 ] \
+    && ok "--checked-sha256 (first round made: $want): the copy that is moved in passes every check" || bad "--checked-sha256: exit $rc, $(cat "$T/cs.log"): $OUT"
+done
+rm -f "$CHECKOUT_FILE" "$OLD_CHECKOUT_FILE"
+refused "--checked-sha256 with a zip that is another one: the sha256 still decides" pass_run "sha256 is not the one given" \
+  --from-release "$Z/unsigned.zip" --sha256 "$GOOD_SHA" --checked-sha256 "$GOOD_SHA" --team "$TEAM_X"
+refused "--checked-sha256 with an app that would not pass: the real checks refuse it on the staged copy" run "not notarized" \
+  --from-release "$Z/adhoc.zip" --sha256 "$GOOD_SHA" --checked-sha256 "$GOOD_SHA" --team "$TEAM_X"
+args_refused "--checked-sha256 with --check-only" --from-release "$Z/adhoc.zip" --sha256 "$GOOD_SHA" --checked-sha256 "$GOOD_SHA" --team "$TEAM_X" --check-only
+
 # A local build (--app: no --sha256, no --team): the flag stays.
 D="$T/dq-app"
 OUT="$(run --app "$QADHOC" --dest "$D" --no-open --no-quit --no-relay-wait 2>&1)"; rc=$?

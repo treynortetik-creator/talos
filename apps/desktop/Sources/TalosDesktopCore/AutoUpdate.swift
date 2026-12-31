@@ -404,6 +404,10 @@ public enum AutoUpdate {
     public var kit_warning: String?
     /// What `--prepare-archive` digested: the swap moves in only that very tree.
     public var tree_sha256: String?
+    /// The digest of the release's list of files beside it (`code-files/<commit>`), which is not part of the tree.
+    public var list_sha256: String?
+    /// `--prepare-archive` found the tree it was asked for already there and unchanged, and built nothing.
+    public var reused: Bool?
   }
 
   public enum Settled: Equatable, Sendable {

@@ -49,16 +49,16 @@ if [ "$ARCHIVE_ARGS" = 1 ]; then
   fi
   shift
 fi
-RESUME=0 MODE="" CHECKOUT="" COMMIT="" ZIP="" PIN="" TEAM="" DEST="" RESULT="" TO="" HEALTH="" HEALTH_WAIT=300 NEWV="" REPO_URL="" RELEASE_VER="" ARCHIVE=0 TARBALL="" TAG="" TREE="" PNPM_BIN="" BUN_BIN="" GIT_BIN=git
+RESUME=0 MODE="" CHECKOUT="" COMMIT="" ZIP="" PIN="" TEAM="" DEST="" RESULT="" TO="" HEALTH="" HEALTH_WAIT=300 NEWV="" REPO_URL="" RELEASE_VER="" ARCHIVE=0 TARBALL="" TAG="" TREE="" LIST_SHA="" CHECKED="" PNPM_BIN="" BUN_BIN="" GIT_BIN=git
 while [ $# -gt 0 ]; do
   case "$1" in
-    --checkout|--commit|--zip|--sha256|--team|--dest|--result|--to|--health-file|--health-wait|--version|--repo-url|--release-version|--tarball|--tag|--tree-sha256|--git|--pnpm|--bun)
+    --checkout|--commit|--zip|--sha256|--team|--dest|--result|--to|--health-file|--health-wait|--version|--repo-url|--release-version|--tarball|--tag|--tree-sha256|--list-sha256|--checked-sha256|--git|--pnpm|--bun)
       [ $# -ge 2 ] || { echo "auto-update-apply: $1 needs a value" >&2; exit 64; }
       case "$1" in
         --checkout) CHECKOUT="$2" ;; --commit) COMMIT="$2" ;; --zip) ZIP="$2" ;; --sha256) PIN="$2" ;;
         --team) TEAM="$2" ;; --dest) DEST="$2" ;; --result) RESULT="$2" ;; --to) TO="$2" ;;
         --health-file) HEALTH="$2" ;; --health-wait) HEALTH_WAIT="$2" ;; --version) NEWV="$2" ;; --repo-url) REPO_URL="$2" ;; --release-version) RELEASE_VER="$2" ;;
-        --tarball) TARBALL="$2" ;; --tag) TAG="$2" ;; --tree-sha256) TREE="$2" ;; --pnpm) PNPM_BIN="$2" ;; --bun) BUN_BIN="$2" ;;
+        --tarball) TARBALL="$2" ;; --tag) TAG="$2" ;; --tree-sha256) TREE="$2" ;; --list-sha256) LIST_SHA="$2" ;; --checked-sha256) CHECKED="$2" ;; --pnpm) PNPM_BIN="$2" ;; --bun) BUN_BIN="$2" ;;
         --git) case "$2" in /*) [ -x "$2" ] || { echo "auto-update-apply: --git is not an executable file" >&2; exit 64; }; GIT_BIN="$2" ;; *) echo "auto-update-apply: --git needs a full path" >&2; exit 64 ;; esac ;;
       esac
       shift 2 ;;
@@ -96,6 +96,7 @@ case "$MODE" in
   prepare-archive)
     [ -n "$TARBALL" ] && [[ "$PIN" =~ ^[0-9a-f]{64}$ ]] && [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && [[ "$NEWV" =~ $SEMVER_RE ]] \
       && { [ "$TAG" = "$NEWV" ] || [ "$TAG" = "v$NEWV" ] || [ "$TAG" = "mac-v$NEWV" ]; } \
+      && { [ -z "$TREE" ] || [[ "$TREE" =~ ^[0-9a-f]{64}$ ]]; } \
       || { echo "auto-update-apply: --prepare-archive needs --tarball, --sha256, --commit (a full id), --version (X.Y.Z) and --tag (that, v<that> or mac-v<that>)" >&2; exit 64; } ;;
   move-in)
     [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && [[ "$NEWV" =~ $SEMVER_RE ]] && [[ "$TREE" =~ ^[0-9a-f]{64}$ ]] \
@@ -813,7 +814,11 @@ fi
 ensure_kit
 # the app is this version already (installed by hand): only its code was missing. The app restarts the agent and runs --cleanup or --restore.
 if [ "$MODE" = move-in ]; then DONE=1; result true; exit 0; fi
-"$BASH_BIN" "$CHECKOUT/apps/desktop/scripts/install.sh" --from-release "$ZIP" --sha256 "$PIN" --team "$TEAM" --dest "$DEST" --no-relay-wait </dev/null
+# The app already ran --check-only on this very zip (--checked-sha256): install.sh is told, so it checks the copy it moves in and not the unpacked one
+# as well. Only an install.sh that knows the flag: the script is the new release's, and one without it would stop there.
+INSTALL_SH="$CHECKOUT/apps/desktop/scripts/install.sh" SAY_CHECKED=()
+if [ "$ARCHIVE" = 1 ] && [ "$CHECKED" = "$PIN" ] && "$GREP" -q '^ *--checked-sha256) ' "$INSTALL_SH"; then SAY_CHECKED=(--checked-sha256 "$PIN"); fi
+"$BASH_BIN" "$INSTALL_SH" --from-release "$ZIP" --sha256 "$PIN" --team "$TEAM" --dest "$DEST" --no-relay-wait ${SAY_CHECKED[@]+"${SAY_CHECKED[@]}"} </dev/null
 rc=$?
 if [ "$rc" = 0 ]; then
   INSTALLED=1

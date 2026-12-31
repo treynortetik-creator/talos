@@ -29,6 +29,10 @@
 #             and stop there, exit 0 when it checks out; nothing is installed, quit, opened or recorded. The app's own updater runs
 #             this before it waits for a quiet moment, so a release that would be refused is never waited for.
 #             With --print-info FILE, the checked app's own Info.plist is copied to FILE.
+#     --checked-sha256 HEX  with --from-release: --check-only passed for the zip with this sha256 before (the app's updater knows it from its own
+#             run). When it is the --sha256 of this run, the signature, Gatekeeper and requirement checks are not made on the unpacked copy as well,
+#             only on the staged copy, whole, inside the lock, before Talos is asked to quit. The sha256 of the private copy and the zip's
+#             contents are checked as ever. Any other value: every check is made twice, as without it. Refused with --check-only, which has no second round.
 #     --new-identity  allow an app signed by another identity than the installed Talos (below)
 # Another identity: an app whose designated requirement (codesign -d -r-) differs from the installed Talos's is refused (exit
 # 10, nothing changed) unless --new-identity is given, because macOS keeps Screen Recording and Accessibility tied to the old
@@ -64,7 +68,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$HERE/.build/app/Talos.app" DEST="$HOME/Applications" OPEN=1 QUIT=1 MODE=install APP_GIVEN=0 RELAY_WAIT=1 USE_THIS_CLONE=0
-RELEASE="" PIN="" TEAM="${TALOS_RELEASE_TEAM:-}" NEW_IDENTITY=0 REL_TMP="" CHECK_ONLY=0 PRINT_INFO=""
+RELEASE="" PIN="" TEAM="${TALOS_RELEASE_TEAM:-}" NEW_IDENTITY=0 REL_TMP="" CHECK_ONLY=0 PRINT_INFO="" CHECKED=""
 WANT_ID="app.talos.desktop"
 # The tools that decide what is installed, by full path: a program of the same name earlier on PATH is never asked.
 CODESIGN=/usr/bin/codesign SPCTL=/usr/sbin/spctl SHASUM=/usr/bin/shasum DITTO=/usr/bin/ditto CURL=/usr/bin/curl
@@ -82,6 +86,7 @@ while [ $# -gt 0 ]; do
     --use-this-clone) USE_THIS_CLONE=1; shift ;;
     --from-release) [ $# -ge 2 ] || { echo "install: --from-release needs a URL or a path" >&2; exit 64; }; RELEASE="$2"; shift 2 ;;
     --sha256) [ $# -ge 2 ] || { echo "install: --sha256 needs the zip's sha256" >&2; exit 64; }; PIN="$2"; shift 2 ;;
+    --checked-sha256) [ $# -ge 2 ] || { echo "install: --checked-sha256 needs a sha256" >&2; exit 64; }; CHECKED="$2"; shift 2 ;;
     --team) [ $# -ge 2 ] || { echo "install: --team needs a team id" >&2; exit 64; }; TEAM="$2"; shift 2 ;;
     --new-identity) NEW_IDENTITY=1; shift ;;
     --check-only) CHECK_ONLY=1; shift ;;
@@ -94,6 +99,7 @@ if [ "$MODE" = rollback ] && [ "$APP_GIVEN" = 1 ]; then
 fi
 [ -z "$PRINT_INFO" ] || [ "$CHECK_ONLY" = 1 ] || { echo "install: --print-info goes with --check-only" >&2; exit 64; }
 [ "$CHECK_ONLY" = 0 ] || [ -n "$RELEASE" ] || { echo "install: --check-only checks a release and needs --from-release" >&2; exit 64; }
+[ -z "$CHECKED" ] || { [ -n "$RELEASE" ] && [ "$CHECK_ONLY" = 0 ]; } || { echo "install: --checked-sha256 goes with --from-release, and never with --check-only" >&2; exit 64; }
 if [ -n "$RELEASE" ]; then
   [ "$MODE" = install ] || { echo "install: --rollback takes no --from-release" >&2; exit 64; }
   [ "$APP_GIVEN" = 0 ] || { echo "install: --from-release installs the prebuilt app and takes no --app" >&2; exit 64; }
@@ -233,8 +239,13 @@ fetch_release() {
   entries="$(ls -A "$x")"
   [ "$entries" = "Talos.app" ] && [ -d "$x/Talos.app" ] && [ ! -L "$x/Talos.app" ] \
     || release_refuse "the zip does not hold Talos.app alone"
-  release_checks "$x/Talos.app"
   APP="$x/Talos.app"
+  if [ "$CHECKED" = "$PIN" ]; then
+    # the private copy has just been hashed: it is that very zip. What is moved in still passes every check below, on the staged copy
+    echo "install: the prebuilt Talos is the zip that was checked before (sha256 as given); it is checked again before it is moved in"
+    return 0
+  fi
+  release_checks "$APP"
   echo "install: the prebuilt Talos checks out: sha256 as given, notarized, signed by team $TEAM"
 }
 
