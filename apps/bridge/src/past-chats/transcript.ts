@@ -4,7 +4,7 @@
 // records, no files). Pure text in, rows out; every field is somebody else's data, so its type is checked before use.
 
 import { WORKER_POINTER_TEXT } from '@talos-app/protocol'
-import { FIRST_LINES, firstRequestWords, MAIN_POINTER } from '../main-wake.ts'
+import { FIRST_LINES, firstRequestWords, MAIN_POINTER, MAIN_TIMER_LINE } from '../main-wake.ts'
 import { oneLine } from '../owner-words.ts'
 
 export type PastRow = { author: 'owner' | 'agent'; text: string; at: number | undefined }
@@ -74,6 +74,7 @@ function typedText(text: string): string {
   const said = text.replace(/^(?:\s*<(system-reminder|ide_opened_file|ide_selection)>[\s\S]*?<\/\1>)+\s*/, '')
   if (
     uiOutputEnd(said) === said.length ||
+    said.startsWith(MAIN_TIMER_LINE) ||
     said.startsWith('<task-notification>') ||
     isShellOutput(said) ||
     /^\[Request interrupted by user(?: for tool use)?\]$/.test(said)
@@ -109,6 +110,7 @@ const POINTERS = new Set([WORKER_POINTER_TEXT, MAIN_POINTER])
 const fromTalos = (text: string) =>
   /^\s*<channel source="talos-app"/.test(text) ||
   POINTERS.has(text.trim()) ||
+  text.startsWith(MAIN_TIMER_LINE) ||
   FIRST_LINES.some((l) => text.startsWith(l))
 
 /**

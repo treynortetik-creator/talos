@@ -32,6 +32,9 @@ export function editList(ta: HTMLTextAreaElement, action: 'continue' | 'indent' 
     }
   } else {
     if (action === 'outdent' && !indent) return false
+    // one level under the line above, then Tab leaves the message box: without an end the keyboard could never get out
+    const above = listItem(value.slice(value.lastIndexOf('\n', start - 2) + 1, Math.max(0, start - 1)))
+    if (action === 'indent' && indent.length >= (above?.indent.length ?? 0) + 2) return false
     const remove = action === 'outdent' ? Math.min(2, indent.length) : 0
     ta.setSelectionRange(start, start + remove)
     replaceSelection(ta, remove ? '' : '  ')

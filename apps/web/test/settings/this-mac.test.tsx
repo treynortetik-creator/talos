@@ -31,25 +31,26 @@ function open(tab: string) {
   return posted
 }
 
-it('the rows that need a person at the Mac send the change inside the marked click', () => {
-  const marked = ['mac-general', 'mac-agent'].flatMap((tab) => {
+it('the rows that need a person at the Mac send the change inside the marked click', async () => {
+  const marked = new Set<string | null>()
+  for (const tab of ['mac-general', 'mac-agent']) {
     const posted = open(tab)
     if (tab === 'mac-general') {
-      fireEvent.click(screen.getByLabelText(/^Keep my Mac awake/))
+      fireEvent.click(await screen.findByLabelText(/^Keep my Mac awake/))
       const option = screen.getByText('Always while plugged in')
       expect(option.getAttribute('data-talos-setting')).toBe('keep_awake_on_ac')
       fireEvent.click(option)
       expect(posted.at(-1)).toMatchObject({ type: 'mac_settings_set', key: 'keep_awake_on_ac', value: true })
     }
-    return [...document.querySelectorAll('[data-talos-setting]')].map((el) => {
+    for (const el of document.querySelectorAll('[data-talos-setting]')) {
       const key = el.getAttribute('data-talos-setting')
       expect(el.closest(`#mac-${key}`)).not.toBeNull()
       fireEvent.click(el) // nothing is waited for: later, the Mac could not tell whose click it was
       expect(posted.at(-1)).toMatchObject({ type: 'mac_settings_set', key, value: true })
-      return key
-    })
-  })
+      marked.add(key)
+    }
+  }
   const switches =
     'open_at_login auto_update start_session_on_launch auto_restart keep_working unstick_main sdk_default'
-  expect(new Set(marked)).toEqual(new Set(switches.split(' ')))
+  expect(marked).toEqual(new Set(switches.split(' ')))
 })

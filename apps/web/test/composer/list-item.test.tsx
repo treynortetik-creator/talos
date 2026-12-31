@@ -9,6 +9,7 @@ it('keeps the words through list edits and shows literal text in a sent list', (
   const next = '- [ ] '
   box.value = line
   editList(box, 'indent')
+  expect(editList(box, 'indent')).toBe(false) // Tab leaves the box
   editList(box, 'continue')
   expect(box.value).toBe(`  ${line}\n  ${next}`)
   editList(box, 'outdent')

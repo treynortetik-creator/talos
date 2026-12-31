@@ -39,6 +39,7 @@ import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { cn } from '../../ui/cn.ts'
 import { IconAlert } from '../../ui/icons.tsx'
 import { Button, Textarea } from '../../ui/index.ts'
+import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import type { CardViewProps } from '../contracts.ts'
 import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
@@ -571,7 +572,7 @@ function CardView({
   const label = kindLabel(card)
   const showThread = !ownThread || (hidden && live)
   const header = (
-    <div className="flex items-center gap-2 text-sm text-text-2">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-text-2">
       <KindIcon card={card} />
       <span className="text-xs font-semibold uppercase tracking-[var(--tracking-caps)]">
         {label}
@@ -897,12 +898,13 @@ function CardView({
           </button>
           {detailsOpen && face ? <ScheduleRest card={card} /> : null}
           {detailsOpen ? (
-            <pre
+            <ScrollRegion
+              label="Card details"
               data-testid="card-details"
               className="max-h-64 overflow-auto rounded-button bg-surface-2 p-2 font-mono text-xs text-text"
             >
-              {revealHidden(JSON.stringify(card.payload, null, 2))}
-            </pre>
+              <pre className="m-0">{revealHidden(JSON.stringify(card.payload, null, 2))}</pre>
+            </ScrollRegion>
           ) : null}
         </div>
       ) : null}

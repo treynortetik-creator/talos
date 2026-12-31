@@ -23,6 +23,7 @@ extension SettingsView {
           SettingsDivider()
           SettingsMacRow(.autoConfirmRestart, line: onlyInAWindow(MacSettingsText.autoConfirmHelp)) {
             Toggle(MacSettingsNativeRow.autoConfirmRestart.title, isOn: bind(\.autoConfirmRestart)).toggleStyle(SettingsSwitchStyle()).labelsHidden()
+              .accessibilityLabel(MacSettingsNativeRow.autoConfirmRestart.title)
           }
         }
       }
@@ -249,6 +250,7 @@ extension SettingsView {
     let check = AgentFolderCheck.check(typed.drafts.dir, home: NSHomeDirectory())
     return SettingsMacRow(.agentFolder, line: check.text, warns: check.isProblem) {
       Button("Change\u{2026}") { chooseFolder() }.buttonStyle(SettingsPillStyle())
+        .accessibilityLabel("Change agent folder")
     } below: {
       // picked with the button, never typed or pasted
       Text(typed.drafts.dir).font(.system(size: 12, design: .monospaced)).foregroundStyle(SP.ink).lineLimit(1).truncationMode(.middle)
@@ -268,6 +270,7 @@ extension SettingsView {
         ForEach(HostChoice.all, id: \.self) { Text(HostChoice.label($0)).tag($0) }
       }
       .labelsHidden()
+      .accessibilityLabel(MacSettingsNativeRow.agentHost.title)
       .pickerStyle(.menu)
       .frame(maxWidth: 330, alignment: .leading)
       .disabled(!canChange)

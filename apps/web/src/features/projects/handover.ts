@@ -20,7 +20,7 @@ export const handoverAsk = (project: string): string =>
   [
     `This thread becomes the project “${project}”. Whoever works on it next starts fresh and has only your note, so please write a handover note.`,
     '',
-    'Answer with the note alone, in one message, starting with the heading “Handover”. Use these headings: Goal, Decisions, Where things stand, Open questions, Files, Next step. Under Files put each file the project needs on a line of its own: its full path between backticks, then what it is. Name single files, no folders. They are copied into the project’s folder. Keep it under 8,000 characters, leave out personal things the project doesn’t need, and change no files.',
+    'Answer with the note alone, in one message, starting with the heading “Handover”. Use these headings: Goal, Decisions, Where things stand, Open questions, Files, Next step. Under Files put each file the project needs on a line of its own: its full path between backticks, then what it is. Name single files, no folders. Only files in the main agent’s folder or sent in this chat are copied; say which lie elsewhere. Keep it under 8,000 characters, leave out personal things the project doesn’t need, and change no files.',
   ].join('\n')
 
 const PARTS = ['Goal', 'Decisions', 'Where things stand', 'Open questions', 'Files', 'Next step']

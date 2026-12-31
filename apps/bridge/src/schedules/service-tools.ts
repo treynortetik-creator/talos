@@ -16,13 +16,14 @@ import { defaultThreadRef, postSystemNotice } from '../context.ts'
 import { readJsonFile, writeJsonAtomic } from '../fsutil.ts'
 import { WAKE_ENDED_TEXT } from '../heartbeat/prompt.ts'
 import { storeFile } from '../heartbeat/store.ts'
+import { scheduleTask } from '../notify.ts'
 import { WorkerStore } from '../worker/store.ts'
 import type { ClosedAdapter } from './closed-adapter.ts'
 import { detailText, listText } from './format.ts'
 import { rememberRun } from './job-memory-run.ts'
 import type { ScheduleService } from './service.ts'
 import { repairStands, stoppedSince } from './service-repair.ts'
-import { SEND_FAILED_WHY } from './service-runner.ts'
+import { helperHash, SEND_FAILED_WHY } from './service-runner.ts'
 import {
   excerptOf,
   fail,
@@ -35,15 +36,32 @@ import {
 } from './service-shared.ts'
 import { hasHeartbeatMeta, scopedSnapshot, type WorkerScope } from './worker-scope.ts'
 
-export function toolRunStart(this: ScheduleService, runId: string): Promise<ToolOut> {
+export function toolRunStart(this: ScheduleService, runId: string, readTask = false): Promise<ToolOut> {
   return this.enqueue(async () => {
     const d = await this.ensure()
     if (d.state !== 'ready') return fail((d.adapter as ClosedAdapter).agentText())
-    const known = this.sidecar.offerByRun(runId) ?? this.sidecar.inflightOf(runId)
-    const job = this.sidecar.jobOfRun(runId)
-    if (!known || !job) return fail(`unknown run ${runId}: it was not offered by this bridge`)
-    // A run id is good for ONE claim: replaying it (say, an hour after a Run now tap) must not re-run the job (review R5/R6)
+    const offer = this.sidecar.offerByRun(runId)
     const used = this.sidecar.inflightOf(runId)
+    const job = this.sidecar.jobOfRun(runId)
+    if ((!offer && !used) || !job) return fail(`unknown run ${runId}: it was not offered by this bridge`)
+    // A helper cannot claim a run. Retrieve only the approved bytes for this open claim, never a newer revision.
+    if (readTask) {
+      if (
+        !offer?.helper_hash ||
+        !offer.content_hash ||
+        !used ||
+        used.closed ||
+        used.instance !== this.deps.instance ||
+        used.id !== offer.id ||
+        !this.managed()
+      )
+        return fail('No active helper task for this run.')
+      const task = await d.adapter.sessionPrompt(used.id)
+      if (!task.ok || task.contentHash !== offer.content_hash || helperHash(task) !== offer.helper_hash)
+        return fail('The approved task changed or is unavailable. Stop here.')
+      return yes(scheduleTask(task))
+    }
+    // A run id is good for ONE claim: replaying it (say, an hour after a Run now tap) must not re-run the job (review R5/R6)
     const wake = this.wakeRuns.get(runId)
     // A heartbeat wake is already claimed by the bridge for the agent: its first start says GO (once), so an agent that
     // calls it out of habit goes on instead of stopping with the pack unread.
@@ -53,7 +71,6 @@ export function toolRunStart(this: ScheduleService, runId: string): Promise<Tool
     }
     if (used?.closed && this.heartbeatRunEnded(runId)) return yes(WAKE_ENDED_TEXT)
     if (used) return yes(used.closed ? 'SKIP: already done' : 'SKIP: running elsewhere')
-    const offer = this.sidecar.offerByRun(runId)
     // One re-offer per run id (#1616), whatever the text is now: the run that took its place is the only one that may start.
     if (offer?.replaced) return yes('SKIP: this run was replaced by a new one when its instructions changed')
     if (offer?.given_up) return yes('SKIP: it was reported as not started; it will not run')
@@ -69,7 +86,11 @@ export function toolRunStart(this: ScheduleService, runId: string): Promise<Tool
       if (sp.code === 'held') await this.noticeHeldById(job.id)
       return skip(sp.code === 'held' ? 'on hold' : 'not runnable in a session')
     }
-    if (offer?.content_hash && sp.contentHash !== offer.content_hash) {
+    if (
+      offer &&
+      ((offer.content_hash && sp.contentHash !== offer.content_hash) ||
+        (offer.helper_hash && helperHash(sp) !== offer.helper_hash))
+    ) {
       const changed = 'SKIP: its instructions changed since this was offered'
       // Marked BEFORE the new offer goes out, and saved: a retry of this id must never offer the job a second time.
       if (!this.sidecar.setReplaced(runId, this.now()))

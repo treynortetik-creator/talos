@@ -8,7 +8,7 @@
 import { COMPANION_ROWS_MAX } from '@talos-app/protocol'
 
 /** What a toast would say; the same shape as the jump banner's `Banner`. */
-export type HeldBanner = { key: string; threadId: string; name: string; snippet: string }
+export type HeldBanner = import('../../features/threads/bannerWatch.ts').Banner
 export type HeldRef = { thread_id: string; seq: number }
 
 type Held = HeldBanner & { seq: number }
@@ -73,7 +73,14 @@ function flush() {
   for (const h of held.values()) if (!newest || h.seq > newest.seq) newest = h
   held = new Map()
   changed()
-  if (newest) sink({ key: newest.key, threadId: newest.threadId, name: newest.name, snippet: newest.snippet })
+  if (newest)
+    sink({
+      key: newest.key,
+      threadId: newest.threadId,
+      name: newest.name,
+      snippet: newest.snippet,
+      format: newest.format,
+    })
 }
 
 /**

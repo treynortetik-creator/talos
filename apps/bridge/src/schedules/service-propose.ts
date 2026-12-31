@@ -66,7 +66,7 @@ export function toolPropose(
       return fail(
         withTalosAppPath(
           say({
-            mac: 'Talos does not manage this scheduler yet. Tell the owner to open Schedules, tap How to fix, then Let Talos run my jobs (or to run `talos-app schedules adopt` at the Mac).',
+            mac: 'Talos does not manage this scheduler yet. Tell the owner: open [Schedules](/schedules), tap How to fix, then Let Talos run my jobs, then Yes, let Talos run them.',
             linux:
               'Talos does not manage this scheduler yet. Tell the owner to run `talos-app schedules adopt` on this computer.',
             windows: "Talos does not manage this scheduler yet, and it can't take it over on a Windows PC yet.",

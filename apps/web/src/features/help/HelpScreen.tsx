@@ -72,7 +72,7 @@ export function HelpScreen() {
         <Meander />
       </div>
       <ScrollRegion label="Help" className="min-h-0 flex-1 overflow-y-auto">
-        <main className="mx-auto flex w-full max-w-2xl flex-col gap-6 p-4 pb-16" data-testid="help-page">
+        <main className="mx-auto flex w-full max-w-2xl flex-col gap-6 break-words p-4 pb-16" data-testid="help-page">
           <div className="flex flex-col gap-2">
             <label htmlFor="help-search" className="text-sm font-medium">
               Search Help

@@ -9,7 +9,7 @@ import {
   type RouteRes,
   SWITCH_NAMES,
 } from '@talos-app/protocol'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
@@ -47,6 +47,7 @@ import { FailureNote } from '../../ui/FailureNote.tsx'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
 import { setIconTile, useIconTile } from '../../ui/greekIcons.ts'
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Input, Switch } from '../../ui/index.ts'
+import { lazyPage, loadingPanel } from '../../ui/lazyPanel.tsx'
 import { Link } from '../../ui/link.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { setSeasonalLooks, useSeasonalLooks } from '../../ui/useMascotLook.ts'
@@ -72,7 +73,7 @@ import { TrustModeSwitch } from './TrustModeSwitch.tsx'
 import { PHONE_QUERY, useMediaQuery } from './useMedia.ts'
 
 // the Look row is its own small chunk: most people never open Appearance
-const LookRow = lazy(() => import('../look/LookRow.tsx').then((m) => ({ default: m.LookRow })))
+const LookRow = lazyPage(async () => (await import('../look/LookRow.tsx')).LookRow, loadingPanel)
 
 const http = createHttp()
 const FAKE = import.meta.env.VITE_FAKE === '1'
@@ -260,12 +261,7 @@ export function AccountSection(_props: SettingsSectionProps) {
     <section aria-labelledby="acct" className="flex flex-col gap-4">
       <SwitchMacRow />
       <div id="devices" ref={devicesBlock} className="scroll-mt-4">
-        <h2
-          id="acct"
-          ref={devicesHeading}
-          tabIndex={-1}
-          className="m-0 mb-3 font-display text-xl font-semibold focus:outline-none"
-        >
+        <h2 id="acct" ref={devicesHeading} tabIndex={-1} className="m-0 mb-3 font-display text-xl font-semibold">
           Your devices
         </h2>
         {loadFailed && (
@@ -865,6 +861,36 @@ const TILES: Array<{ id: GreekTile; label: string }> = [
   { id: 'terracotta', label: 'Terracotta' },
   { id: 'cream', label: 'Cream' },
 ]
+function AppearanceChoice({
+  name,
+  checked,
+  onChange,
+  children,
+}: {
+  name: string
+  checked: boolean
+  onChange: () => void
+  children: ReactNode
+}) {
+  return (
+    <label
+      className={cn(
+        buttonVariants({ variant: checked ? 'primary' : 'outline' }),
+        'relative has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus',
+      )}
+    >
+      <input
+        type="radio"
+        name={name}
+        checked={checked}
+        onChange={onChange}
+        className="absolute inset-0 size-full opacity-0"
+      />
+      {children}
+    </label>
+  )
+}
+
 function CodeTypeRow() {
   const { font, size } = useCodeType()
   return (
@@ -876,7 +902,7 @@ function CodeTypeRow() {
           aria-label="Code font"
           value={font}
           onChange={(e) => setCodeFont(e.target.value as CodeFont)}
-          className="rounded-button border border-line bg-bg px-2 py-1"
+          className="min-h-11 rounded-button border border-line bg-bg px-2 py-1"
         >
           {CODE_FONTS.map((f) => (
             <option key={f.id} value={f.id}>
@@ -888,7 +914,7 @@ function CodeTypeRow() {
           aria-label="Code size"
           value={size}
           onChange={(e) => setCodeSize(Number(e.target.value))}
-          className="rounded-button border border-line bg-bg px-2 py-1"
+          className="min-h-11 rounded-button border border-line bg-bg px-2 py-1"
         >
           {CODE_SIZES.map((n) => (
             <option key={n} value={n}>
@@ -968,17 +994,11 @@ export function AppearanceSection(p: SettingsSectionProps) {
           Appearance
         </span>
       </H>
-      <div id="theme" role="radiogroup" aria-label="Theme" className="flex gap-2">
+      <div id="theme" role="radiogroup" aria-label="Theme" className="flex flex-wrap gap-2">
         {THEMES.map((t) => (
-          <Button
-            key={t.id}
-            role="radio"
-            aria-checked={theme === t.id}
-            variant={theme === t.id ? 'primary' : 'outline'}
-            onClick={() => setTheme(t.id)}
-          >
+          <AppearanceChoice key={t.id} name="theme" checked={theme === t.id} onChange={() => setTheme(t.id)}>
             {t.label}
-          </Button>
+          </AppearanceChoice>
         ))}
       </div>
       <ThemePicker />
@@ -996,22 +1016,9 @@ export function AppearanceSection(p: SettingsSectionProps) {
       <h3 className="m-0 mt-2 text-base font-medium">Text size</h3>
       <div id="text-size" role="radiogroup" aria-label="Text size" className="flex flex-wrap gap-2">
         {TEXT_SIZES.map((t) => (
-          <label
-            key={t.id}
-            className={cn(
-              buttonVariants({ variant: size === t.id ? 'primary' : 'outline' }),
-              'relative has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus',
-            )}
-          >
-            <input
-              type="radio"
-              name="text-size"
-              checked={size === t.id}
-              onChange={() => setTextSize(t.id)}
-              className="absolute inset-0 size-full opacity-0"
-            />
+          <AppearanceChoice key={t.id} name="text-size" checked={size === t.id} onChange={() => setTextSize(t.id)}>
             {t.label}
-          </label>
+          </AppearanceChoice>
         ))}
       </div>
       <p className="m-0 text-sm text-text-2">On this device. Makes the whole app bigger or smaller.</p>
@@ -1029,13 +1036,7 @@ export function AppearanceSection(p: SettingsSectionProps) {
       <h3 className="m-0 mt-2 text-base font-medium">Icon tiles</h3>
       <div id="icon-tiles" role="radiogroup" aria-label="Icon tiles" className="flex flex-wrap gap-2">
         {TILES.map((t) => (
-          <Button
-            key={t.id}
-            role="radio"
-            aria-checked={tile === t.id}
-            variant={tile === t.id ? 'primary' : 'outline'}
-            onClick={() => setIconTile(t.id)}
-          >
+          <AppearanceChoice key={t.id} name="icon-tiles" checked={tile === t.id} onChange={() => setIconTile(t.id)}>
             <GreekIcon
               name="mascot"
               size={24}
@@ -1046,13 +1047,11 @@ export function AppearanceSection(p: SettingsSectionProps) {
               )}
             />
             {t.label}
-          </Button>
+          </AppearanceChoice>
         ))}
       </div>
       <p className="m-0 text-sm text-text-2">The color behind the black-figure icons, on this device only.</p>
-      <Suspense fallback={null}>
-        <LookRow />
-      </Suspense>
+      <LookRow />
       <RestoreDeviceDefaults />
       <Row>
         <span>

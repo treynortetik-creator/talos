@@ -10,6 +10,7 @@
 // what the OWNER typed: a key (xterm's `onKey`, which fires just before its `onData`), a paste (stripped of control bytes, by our own
 // handler), or plain text with no control byte (an IME word). Everything else xterm emits, above all the terminal ANSWERING the
 // agent (device attributes, cursor position, mode and colour reports), is dropped here and never written to the pane: tmux answers.
+import '@xterm/xterm/css/xterm.css'
 import { TERM_INPUT_SEND_MAX_BYTES } from '@talos-app/protocol'
 import { acceptTerminalData, stripControls } from './keys.ts'
 import type { TermSink } from './session.ts'
@@ -107,12 +108,7 @@ export async function mountTerminal(
   size: { cols: number; rows: number },
   typing: TypingHooks | null = null,
 ): Promise<MountedTerminal> {
-  // one dynamic import each, and the stylesheet as a real file (same-origin, so style-src 'self' allows it)
-  const [{ Terminal }, { FitAddon }] = await Promise.all([
-    import('@xterm/xterm'),
-    import('@xterm/addon-fit'),
-    import('@xterm/xterm/css/xterm.css'),
-  ])
+  const [{ Terminal }, { FitAddon }] = await Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')])
   const term = new Terminal({
     cols: size.cols,
     rows: size.rows,

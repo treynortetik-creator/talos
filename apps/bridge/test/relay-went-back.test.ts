@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { generateBridgeKey } from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
-import { realClock } from '../src/clock.ts'
+import { fakeClock, t } from '@talos-app/testkit'
 import { createLogger } from '../src/log.ts'
 import { RelayClient } from '../src/relay-client.ts'
 import { type RelaySeqMemo, relaySeqMemo } from '../src/relay-seq-memo.ts'
@@ -64,12 +63,13 @@ async function dial(seqMemo: RelaySeqMemo) {
   await client?.stop()
   const n = FakeSocket.made.length
   const key = await generateBridgeKey()
+  const clock = fakeClock()
   client = new RelayClient({
     relayUrl: RELAY,
     loadKeys: async () => [{ privateKey: key.privateKey, publicKeyB64: key.publicKeyB64, keyId: key.keyId }],
     client: { name: 'test', version: '0' },
     agentConfigRev: () => 0,
-    clock: realClock,
+    clock,
     log,
     seqMemo,
     events: { onReady() {}, onFrame() {}, onBadFrame() {}, onDisconnect() {}, onSuperseded() {} },
@@ -79,7 +79,7 @@ async function dial(seqMemo: RelaySeqMemo) {
   const ws = FakeSocket.made[n] as FakeSocket
   ws.deliver('challenge', { nonce: 'n'.repeat(43), server_time: 1_700_000_000, relay_host: '127.0.0.1:1', protocol: 1 })
   await waitFor(() => ws.hello() !== undefined)
-  return { ws, hello: ws.hello() }
+  return { ws, clock, hello: ws.hello() }
 }
 const ready = (ws: FakeSocket, server_seq: number) =>
   ws.deliver('ready', {
@@ -89,7 +89,7 @@ const ready = (ws: FakeSocket, server_seq: number) =>
     presence: { bridge_online: true, last_seen: null, queue_depth: 0 },
   })
 
-test('the highest number from ready, ack, pong and stored frames is named in the next start’s hello, and never goes down', async () => {
+test('the highest number from ready, ack, ping and pong is named in the next start’s hello, and never goes down', async () => {
   const first = await dial(memo())
   expect(first.hello?.seen_seq).toBeUndefined() // nothing seen yet
   ready(first.ws, 4)
@@ -99,11 +99,18 @@ test('the highest number from ready, ack, pong and stored frames is named in the
   first.ws.deliver('pong', { nonce: 'x', server_seq: 9 })
   await waitFor(() => memo().load() === 9)
   first.ws.deliver('ack', { ref: '01JZZZZZZZZZZZZZZZZZZZZZZX', seq: 8 })
+  for (let i = 0; i < 12; i++) {
+    first.clock.advance(5000)
+    first.ws.deliver('ping', { nonce: String(i), server_seq: 10 })
+  }
+  expect(first.ws.sent.map((x) => JSON.parse(x).type)).toEqual(['hello', ...Array(12).fill('pong')])
+  first.clock.advance(13_000)
+  expect(client?.connected).toBe(false)
   const second = await dial(memo())
-  expect(second.hello?.seen_seq).toBe(9)
+  expect(second.hello?.seen_seq).toBe(10)
   ready(second.ws, 2) // an older relay, put back, that does not read the number
   await waitFor(() => client?.connected === true)
-  expect(memo().load()).toBe(9)
+  expect(memo().load()).toBe(10)
 })
 
 test('a number kept from another relay, or damaged, is not named', () => {

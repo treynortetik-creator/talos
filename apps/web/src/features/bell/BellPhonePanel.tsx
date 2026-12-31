@@ -1,6 +1,6 @@
 // The phone's popup, under the header. It opens from the menu's row.
 import { Sheet, SheetContent, SheetTitle } from '../../ui/index.ts'
-import { BellList } from './BellList.tsx'
+import { BellList } from '../registry.ts'
 import { setBellOpen, useBellStore } from './store.ts'
 
 export function BellPhonePanel({ returnTo }: { returnTo: () => HTMLElement | null }) {
@@ -18,7 +18,7 @@ export function BellPhonePanel({ returnTo }: { returnTo: () => HTMLElement | nul
         }}
       >
         <SheetTitle className="sr-only">Notifications</SheetTitle>
-        <BellList />
+        <BellList onClose={() => setBellOpen(null)} />
       </SheetContent>
     </Sheet>
   )

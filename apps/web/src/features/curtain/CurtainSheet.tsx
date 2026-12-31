@@ -31,15 +31,10 @@ import { ShowDetails } from '../../ui/ShowDetails.tsx'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { CurtainNow } from './CurtainNow.tsx'
+import { CURTAIN_TITLE, MAIN_TRACE_ID } from './entry.tsx'
 import { type Chip, type Row, type RowKind, time, toRows } from './logic.ts'
 import { RawFeed } from './RawFeed.tsx'
 import { useCurtain } from './useCurtain.ts'
-
-export const CURTAIN_TITLE = 'Behind the curtain'
-/** The line under the title where it is opened from. */
-export const CURTAIN_LINE = 'What your agent is doing, step by step'
-/** The trace id of Main's own session (the bridge's `thread_id: 'main'`): it holds all of Main's turns, in whichever thread. */
-export const MAIN_TRACE_ID = 'main'
 
 const NEAR_BOTTOM_PX = 48
 const NEAR_TOP_PX = 48

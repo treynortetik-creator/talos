@@ -27,12 +27,12 @@ import { touchOnly, useNoStrayFileDrop } from '../composer/fileDrag.ts'
 import { useMacMascotState } from '../health/useMacMascotState.ts'
 import { PhoneChrome } from '../phone/PhoneChrome.tsx'
 import { usePhonePanel } from '../phone/phoneStore.ts'
+import { ThreadManageList } from '../registry.ts'
 import { useSchedulesDot, useSchedulesSync } from '../schedules/sync.ts'
 import { useListSearchReturn } from '../search/listSearch.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { AgentMark } from '../thread-sessions/AgentMark.tsx'
 import { listedUnread } from './MarkAllRead.tsx'
-import { ThreadManageList } from './manage/ThreadManageList.tsx'
 import { ThreadKinds } from './projectGroups.tsx'
 import { QuietGroup } from './QuietGroup.tsx'
 import { splitQuiet, useQuietThreadIds } from './quietThreads.ts'
@@ -71,14 +71,10 @@ export function useUnreadTotal(): number {
   return useTalos((s) => listedUnread(s).reduce((a, id) => a + (s.unread[id] ?? 0), 0))
 }
 
-/** The bar's words grow with the text size up to 14 px, and never past what a fifth of the screen holds for the longest one
- *  ("Schedules"), so none is cut from a 320 px phone up (#2356). */
-const TAB_TEXT = 'text-[length:min(var(--text-xs),3.75vw,14px)]'
-
-/** A tab's count, beside its icon: capped like the words, so at Largest it keeps clear of the next icon. */
+/** A tab's count, beside its icon: capped so at Largest it keeps clear of the next icon. */
 const TAB_COUNT = cn(
   'absolute -top-1.5 left-full ml-0.5 min-w-[min(1.25rem,23px)] rounded-pill bg-accent px-[min(0.25rem,4px)] text-center font-mono text-on-accent shadow-[0_0_0_2px_var(--chrome)]',
-  TAB_TEXT,
+  'text-[length:min(var(--text-xs),3.75vw,14px)]',
   'leading-[min(1.25rem,23px)]',
 )
 
@@ -93,7 +89,8 @@ export function BottomBar() {
   const item = ({ isActive }: { isActive: boolean }) =>
     cn(
       'relative flex min-h-[3.75rem] min-w-0 flex-1 flex-col items-center justify-center gap-1 pt-2.5 pb-1.5 transition-colors duration-[var(--dur-1)] ease-talos',
-      TAB_TEXT,
+      // Leave at least 5.5em for “Schedules” in each of three or four equal tabs.
+      bugB ? 'text-[length:min(var(--text-xs),4.5vw)]' : 'text-[length:min(var(--text-xs),6vw)]',
       'leading-[1.334]', // text-xs's own line height; after the size, or cn drops it
       // the terracotta tab indicator: a 3 px bar on the frieze's top edge, plus weight (never colour alone)
       "before:absolute before:inset-x-[22%] before:top-0 before:h-[3px] before:rounded-b-pill before:bg-accent before:opacity-0 before:content-['']",
@@ -200,7 +197,7 @@ function WideSidebar({ phone, search }: { phone: boolean; search: ThreadSearch }
     <span
       data-testid="sidebar-count"
       className={cn(
-        'min-w-5 rounded-pill bg-accent px-1.5 text-center font-mono text-xs leading-5 text-on-accent',
+        'min-w-5 shrink-0 rounded-pill bg-accent px-1.5 text-center font-mono text-xs leading-5 text-on-accent',
         collapsed ? 'absolute top-0.5 right-1 shadow-[0_0_0_2px_var(--chrome)]' : 'ml-auto',
       )}
       role="img"
@@ -314,7 +311,7 @@ function WideSidebar({ phone, search }: { phone: boolean; search: ThreadSearch }
             }}
           />
         )}
-        {editing && !search.searching && <ThreadManageList tone="chrome" />}
+        {editing && !search.searching && <ThreadManageList tone="chrome" onClose={() => setEditing(false)} />}
         {!editing &&
           !search.searching &&
           (() => {

@@ -98,7 +98,7 @@ export function MacNameButton({ name }: { name: string | null }) {
       data-testid="phone-mac-name"
       data-private // the Mac's name: a bug picture leaves it out
       onClick={() => void openMacs().catch(() => {})}
-      className="-my-[13px] inline-flex min-h-[44px] items-center gap-1 self-start pr-3 text-sm font-medium leading-tight text-accent"
+      className="-my-[13px] inline-flex max-w-full min-h-[44px] items-center gap-1 self-start pr-3 text-sm font-medium leading-tight text-accent"
     >
       <span className="truncate">{name}</span>
       <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true" className="shrink-0">
@@ -218,7 +218,10 @@ export function PhoneHeader({
       </button>
       <div className="flex min-w-0 flex-1 items-center gap-1 pl-0.5">
         <div className="flex min-w-0 flex-col">
-          <h1 data-look-title className="m-0 min-w-[3.5ch] truncate font-display text-base font-semibold leading-tight">
+          <h1
+            data-look-title
+            className="m-0 min-w-[min(3.5ch,100%)] truncate font-display text-base font-semibold leading-tight"
+          >
             <ThreadName thread={thread} />
           </h1>
           <AgentMark thread={thread} className="text-on-chrome-2" />
@@ -234,7 +237,7 @@ export function PhoneHeader({
           />
         ) : (
           <span
-            aria-live="polite"
+            aria-live={state === 'working' ? 'off' : 'polite'}
             data-testid="phone-status"
             className={cn('inline-flex shrink-0 items-center', mark.tone)}
           >

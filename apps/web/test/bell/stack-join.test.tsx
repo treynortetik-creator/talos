@@ -56,7 +56,7 @@ describe('a mark leaves what arrived later unread (#2337)', () => {
     const read = vi.spyOn(client, 'markThreadRead')
     within_(client, <Bell />)
     await user.click(screen.getByRole('button', { name: 'Notifications, 1 needs you' }))
-    await user.click(screen.getByRole('button', { name: 'More actions for Bills is waiting for you' }))
+    await user.click(await screen.findByRole('button', { name: 'More actions for Bills is waiting for you' }))
     await user.click(screen.getByRole('button', { name: 'Mark done' }))
     act(() =>
       client.store.setState((s) => ({
@@ -105,9 +105,9 @@ describe('the bell’s snooze ends before its card does', () => {
     const c = card({ expires_at: new Date(expires).toISOString() })
     within_(world([c]), <Bell />)
     await user.click(screen.getByRole('button', { name: 'Notifications, 2 need you' }))
-    const menu = screen
-      .getAllByRole('button', { name: /^More actions for / })
-      .find((b) => !b.getAttribute('aria-label')?.includes('Bills'))
+    const menu = (await screen.findAllByRole('button', { name: /^More actions for / })).find(
+      (b) => !b.getAttribute('aria-label')?.includes('Bills'),
+    )
     await user.click(menu as HTMLElement)
     return { user, c, expires }
   }

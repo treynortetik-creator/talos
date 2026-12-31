@@ -42,9 +42,6 @@ export type SettingEntry = Extra & {
 export const AGENT_TOOLS_ANCHOR = 'agent-tools'
 export const AGENT_TOOLS_LINK = `/settings/advanced?section=session#${AGENT_TOOLS_ANCHOR}`
 
-/** The sign-in to another agent than Claude: where a thread whose sign-in ended leads. */
-export const otherAgentLink = (agent: string) => `/settings/agent-threads?section=other-agents#${agent}`
-
 type Row = [anchor: string, label: string, terms: string, extra?: Extra]
 
 /** The id of a This Mac row on its page. */

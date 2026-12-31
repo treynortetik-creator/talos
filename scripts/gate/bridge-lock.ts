@@ -51,6 +51,10 @@ for (const [name, pin] of Object.entries(roots)) {
   if (pin.specifier !== pin.version.split('(')[0]) throw Error(`Expected a pinned version: ${name}`)
   direct[name] = pin.version
 }
+// In this agent SDK the API client appears only in sdk.d.ts. Keep the peer for typechecking in pnpm.
+// A new SDK gets all its peers again until its runtime imports have been checked.
+const typesOnly = direct['@anthropic-ai/claude-agent-sdk'].split('(')[0] === '0.3.299'
+if (typesOnly) delete direct['@anthropic-ai/sdk']
 const dependencies = pins('', direct)
 for (const [path, key] of paths) {
   const id = key.split('(')[0]
@@ -60,7 +64,11 @@ for (const [path, key] of paths) {
     throw Error(`Expected a portable registry package: ${id}`)
   const edges: Edges = {}
   for (const kind of ['dependencies', 'optionalDependencies'] as const) {
-    if (snapshots[key][kind]) edges[kind] = pins(path, snapshots[key][kind])
+    const deps = snapshots[key][kind]
+    if (!deps) continue
+    const runtime = { ...deps }
+    if (typesOnly && path === '@anthropic-ai/claude-agent-sdk') delete runtime['@anthropic-ai/sdk']
+    edges[kind] = pins(path, runtime)
   }
   entries.set(path, [id, '', edges, integrity])
 }

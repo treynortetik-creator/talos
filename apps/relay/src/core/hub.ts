@@ -911,7 +911,8 @@ export class Hub implements Bus {
     if (this.stopped) return
     this.pingTimer = this.d.clock.setTimeout(() => {
       const now = this.d.clock.now()
-      const ping = () => JSON.stringify(mkFrame(this.d.clock, 'ping', { nonce: newUlid().slice(-8) }))
+      const ping = (server_seq?: number) =>
+        JSON.stringify(mkFrame(this.d.clock, 'ping', { nonce: newUlid().slice(-8), server_seq }))
       this.revalidateApps() // belt and braces: a revoke the routes did not announce still ends within one tick
       for (const a of this.apps.values()) {
         if (!a.authed) continue
@@ -921,7 +922,7 @@ export class Hub implements Bus {
       const b = this.bridge
       if (b?.authed) {
         if (now - b.lastInbound > DEAD_MS) b.conn.terminate()
-        else b.conn.send(ping())
+        else b.conn.send(ping(this.d.store.maxSeq()))
       }
       this.armPing()
     }, PING_MS)

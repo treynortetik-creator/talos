@@ -15,7 +15,7 @@ import { receiptFrame } from '../frames-out.ts'
 import { askAboutHeld, claimFirst, claimMainInbound, markLanded } from '../main-inbound.ts'
 import { noteMainTurnThread, turnThreadOf } from '../main-wake.ts'
 import { lookupNotes, type NotePointer } from '../memory/reflex.ts'
-import type { Notification } from '../notify.ts'
+import { keptForSession, type Notification } from '../notify.ts'
 import { isFleetLead, ledgerOf } from '../peer/fleet.ts'
 import { ownFleetMode } from '../peer/fleet-mode.ts'
 import { activeFleetMode } from '../peer/fleet-session.ts'
@@ -122,7 +122,7 @@ export function readInbound(ctx: BridgeContext, thread: string, activeMode?: Fle
       meta.kind === 'card_action' ||
       (meta.kind === 'handoff' && meta.handoff_from !== 'thread') ||
       meta.kind === 'schedule_run' ||
-      meta.kind === 'wake' ||
+      keptForSession(row.notification) ||
       meta.kind === 'fleet' ||
       !meta.thread_id
     if (!own && leadThreadFor(ctx.config.config, meta.thread_id as string) !== thread) continue
@@ -174,7 +174,7 @@ export function inboundResult(batch: ReadInboundResult & { note?: string; batch_
 
 /** What the parts of a message mean, for either session. */
 const MESSAGE_WORDS =
-  "`file_path*`: open it with Read. `notes`: the owner's own notes the message names; read one with `memory_note_read` unless its excerpt is enough. `memory_path`: a note they attached; read it. `kind=share`: something they shared from another app, already saved (`shared_file`). `kind=bug_report`: `talos-app errors show <id>` has the whole report. `kind=wake`: a timer you set; carry on with its note. `kind=schedule_run`: `schedule_run_start` first. Read a `‹` as `<`."
+  "`file_path*`: open it with Read. `notes`: the owner's own notes the message names; read one with `memory_note_read` unless its excerpt is enough. `memory_path`: a note they attached; read it. `kind=share`: something they shared from another app, already saved (`shared_file`). `kind=bug_report`: `talos-app errors show <id>` has the whole report. `kind=wake`: a timer you set, or a job a restart cut off; do what it says. `kind=schedule_run`: `schedule_run_start` first. Read a `‹` as `<`."
 
 /** A project opens both a pointer and an attachment through its own lookup. */
 export const projectInboundWords = (words: string): string =>
@@ -205,7 +205,7 @@ export const readInboundTool: ToolRecord = {
   sdkMainInstructions: `Wakes, jobs, hand-offs and card taps repeat until \`ack_batch\`; \`delivery_id\` shows what you already answered. ${MESSAGE_WORDS}`,
   told: ['worker', 'main'],
   description:
-    'Fetch the owner messages waiting for this thread session (call it when you see "Talos: new message in this thread"). Returns {messages:[{content, meta, notes?}], already_handled_by_main:[ids]}; meta is what a <channel> tag would carry (thread_id, message_id, kind, trust, file_path*); notes (owner messages only) points at notes of the owner that the message names.',
+    'Fetch the owner messages waiting for this thread session (call it when told to). Returns {messages:[{content, meta, notes?}], already_handled_by_main:[ids]}; meta is what a <channel> tag would carry (thread_id, message_id, kind, trust, file_path*); notes (owner messages only) points at notes of the owner that the message names.',
   inputSchema: {
     type: 'object',
     properties: {

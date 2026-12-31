@@ -1,5 +1,5 @@
 import { type InboxItemT, MsgId, NAME_QUESTION, ownValue, projectOf, STOP_HERE } from '@talos-app/protocol'
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { headerEndPad, useChatWidth } from '../../lib/chatWidth.ts'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
@@ -21,8 +21,7 @@ import { UndoStrip } from '../inbox/undo.tsx'
 import { PANES_QUERY, PaneToolbar, useAvailablePanes } from '../panes/Panes.tsx'
 import { PhoneHeader } from '../phone/PhoneHeader.tsx'
 import { usePhonePanel } from '../phone/phoneStore.ts'
-import { ContextView, InboxScreen } from '../registry.ts'
-import { ThreadSearchPanel } from '../search/ThreadSearchPanel.tsx'
+import { ContextView, InboxScreen, ItemSheet, ThreadSearchPanel } from '../registry.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { MainTop } from '../start/MainTop.tsx'
 import { AgentMark } from '../thread-sessions/AgentMark.tsx'
@@ -38,7 +37,6 @@ import { Banners } from './Banners.tsx'
 import { ChatWidthButton } from './ChatWidthButton.tsx'
 import { HeaderStatusLabel } from './HeaderStatusLabel.tsx'
 import { HEADER_WORD, headerOpener, nameCh, TIGHT_CHIP_ROOM_PX, useHeaderFold } from './headerFold.ts'
-import { ItemSheet } from './ItemSheet.tsx'
 import { noteOpen } from './liveReply.ts'
 import { NeedsYouChip } from './NeedsYouChip.tsx'
 import { SearchTurns, useThreadSearch } from './phoneThreadSearch.tsx'
@@ -236,7 +234,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
                   <AgentMark thread={thread} className="font-sans" />
                 </div>
                 {/* Size the pill alongside the title: one row (headerFold.ts makes the room). */}
-                <div aria-live="polite" className="contents">
+                <div aria-live={state === 'working' ? 'off' : 'polite'} className="contents">
                   {session ? (
                     // the thread's own session says what it is doing; it wins over the agent's own status line
                     <>
@@ -324,9 +322,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
               label="Inbox"
               className={`min-h-0 overflow-y-auto [&_[data-inbox-ask]]:hidden ${chatEmpty ? 'flex-1' : 'max-h-[45%] shrink-0 border-b border-line'}`}
             >
-              <Suspense fallback={null}>
-                <InboxScreen />
-              </Suspense>
+              <InboxScreen />
             </ScrollRegion>
             <Timeline
               threadId={threadId}
@@ -383,7 +379,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
             }
           />
         </TimelineScrollProvider>
-        <ItemSheet item={item} onClose={() => setItem(null)} />
+        {item && <ItemSheet item={item} onClose={() => setItem(null)} />}
       </div>
       {covered && (
         <ThreadSearchPanel threadId={threadId} onClose={closeSearch} onFind={findBar.findHit} tools={turnList} />

@@ -8,6 +8,7 @@ import { cn } from '../../ui/cn.ts'
 import { IconLock } from '../../ui/icons.tsx'
 import { awaitingConfirmation, expiredReasonLine, isAltered, isExpiredNow } from './logic.ts'
 import { SecretField } from './SecretField.tsx'
+import { useFocusStatusOnResolve } from './useFocusStatusOnResolve.ts'
 import { usePutBack } from './usePutBack.ts'
 import { formatClock, revealHidden, useRelayNow } from './util.ts'
 
@@ -53,6 +54,7 @@ export function SecretCard({ card, highlighted }: { card: CardT; highlighted?: b
   const payload: SecretCardPayloadT | null = parsed.success ? parsed.data : null
   const expired = isExpiredNow(card, now)
   const ended = secretEnded(card, expired)
+  useFocusStatusOnResolve(rootRef, !!ended || awaitingConfirmation(card) || card.state === 'resolved' || sent)
   const header = (
     <div className="flex items-center gap-2 text-sm text-text-2">
       <IconLock width={18} height={18} />
@@ -89,6 +91,8 @@ export function SecretCard({ card, highlighted }: { card: CardT; highlighted?: b
     return shell(
       <p
         data-testid="secret-ended"
+        data-card-status=""
+        tabIndex={-1}
         role="status"
         className={cn('mt-2 text-sm', ended.tone === 'bad' ? 'text-danger' : 'text-text-2')}
       >
@@ -103,13 +107,19 @@ export function SecretCard({ card, highlighted }: { card: CardT; highlighted?: b
   // Only No thanks can be queued. Save goes directly to the Mac and always carries its resolution.
   if (awaitingConfirmation(card) || (card.state === 'resolved' && card.resolution?.action === 'kill'))
     return shell(
-      <p data-testid="secret-ended" role="status" className="mt-2 text-sm text-text-2">
+      <p
+        data-testid="secret-ended"
+        data-card-status=""
+        tabIndex={-1}
+        role="status"
+        className="mt-2 text-sm text-text-2"
+      >
         {SECRET_WORDING.declined}
       </p>,
     )
   if (card.state === 'resolved' || sent)
     return shell(
-      <p role="status" className="mt-2 text-sm text-text-2">
+      <p data-card-status="" tabIndex={-1} role="status" className="mt-2 text-sm text-text-2">
         Saving…
       </p>,
     )
@@ -141,7 +151,7 @@ export function SecretCard({ card, highlighted }: { card: CardT; highlighted?: b
       <button
         type="button"
         aria-expanded={where}
-        aria-controls={whereId}
+        aria-controls={where ? whereId : undefined}
         data-testid="secret-where"
         className="-mt-1 block min-h-11 text-sm text-accent underline underline-offset-2"
         onClick={() => setWhere((w) => !w)}

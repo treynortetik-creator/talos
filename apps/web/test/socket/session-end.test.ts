@@ -276,7 +276,9 @@ describe('late upload 401 after close', () => {
 it('opens saved chats in two rounds of reads on a paired phone', async () => {
   const saved = createMemoryStorage()
   await ensureDeviceKey(saved)
-  await saved.put('cache', 'snapshot', { messages: { general: [{ id: 'm_1', text: 'saved' }] } })
+  const rows = Array.from({ length: 200 }, (_, i) => ({ id: `m_${i}`, seq: i + 1, text: 'saved' }))
+  const chats = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`chat${i}`, rows]))
+  await saved.put('cache', 'snapshot', { messages: { general: rows, ...chats }, lastSeq: 200 })
   vi.useFakeTimers()
   onTestFinished(() => void vi.useRealTimers())
   const read = <T>(p: Promise<T>) => new Promise<T>((resolve) => setTimeout(() => resolve(p), 30))
@@ -288,7 +290,11 @@ it('opens saved chats in two rounds of reads on a paired phone', async () => {
   const elapsed = opening.then((result) => [result, Date.now() - began])
   await vi.runAllTimersAsync()
   expect(await elapsed).toEqual(['started', 60])
-  expect(client.store.getState().messages.general?.[0]?.text).toBe('saved')
+  const { messages, lastSeq } = client.store.getState()
+  expect(messages.general?.[0]?.text).toBe('saved')
+  expect(Object.values(messages).map((m) => m.length)).toEqual([...Array(5).fill(200), ...Array(6).fill(30)])
+  expect(messages.chat9?.at(-1)?.seq).toBe(200)
+  expect(lastSeq).toBe(200)
 })
 
 it('closing a client forgets a device key deleted from storage', async () => {

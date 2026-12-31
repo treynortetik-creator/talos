@@ -126,7 +126,7 @@ public enum OnboardingCopy {
   public static let rowReady = "Ready"
   /// A sign-in is saved, but nobody could tell yet whether it still works: before a start, and before this Mac takes the old one's place.
   public static let rowAccountCheck = "Checking your Claude account\u{2026}"
-  public static let rowAccountOffline = "No answer about your Claude account yet. Talos keeps trying by itself."
+  public static let rowAccountOffline = "No internet right now. Talos checks your Claude account as soon as it\u{2019}s back."
   public static let rowNotConfirmed = "Claude didn\u{2019}t confirm that you are still signed in."
   public static let rowSignInDoubt = "Claude didn\u{2019}t confirm that you are still signed in. Sign in again before this Mac takes over from the old one."
   public static let signInAgainButton = "Sign in again"
@@ -177,6 +177,9 @@ public enum OnboardingCopy {
   public static let startKeptStopping = "Talos kept stopping while it was starting, so it was stopped."
   public static let startNotStarted = "Talos couldn't be started."
   public static let startClosed = "Setup was closed before Talos finished starting."
+  /// The person closed the window meanwhile (`startClosed`): nothing went wrong.
+  public static let startClosedTitle = "Talos isn\u{2019}t ready yet"
+  public static let startClosedNext = "Press Start again to go on."
 
   // 3c This Mac's own chat window
   public static let macTitle = "Connect this Mac"

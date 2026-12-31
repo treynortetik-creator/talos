@@ -3,13 +3,24 @@ import { announceCopy } from '../../lib/announceCopy.ts'
 import { getMathVersion, type MdImages, renderMarkdown, subscribeMath } from '../../lib/markdown.ts'
 import { openPath } from '../../lib/openPath.ts'
 import { getPlatform } from '../../lib/platform.ts'
+import { lazyPanel } from '../../ui/lazyPanel.tsx'
 import { codeLang, codeStrip } from './codeStrip.ts'
-import { MermaidBlocks } from './MermaidBlocks.tsx'
 import { markdownPieces, renderPieces } from './markdownPieces.ts'
 import { type RunContext, useRunSlots } from './RunButton.tsx'
 import { useReadMark } from './readMark.ts'
 import { remeasure, useScrollFade } from './scrollFade.ts'
 import { TableCopyButtons } from './TableCopy.tsx'
+
+// The code block remains visible until the diagram is ready, and when it cannot be loaded.
+const MermaidBlocks = lazyPanel(
+  async () => (await import('./MermaidBlocks.tsx')).MermaidBlocks,
+  ({ retry }) =>
+    retry ? null : (
+      <span className="sr-only" role="status">
+        Loading…
+      </span>
+    ),
+)
 
 /** Agent and owner markdown. Links leave the app only through `platform.openExternal`; a link to a Talos page opens it here. */
 export function Markdown({

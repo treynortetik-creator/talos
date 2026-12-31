@@ -116,7 +116,14 @@ export function ThreadTools({
             className="min-h-11 w-full appearance-none rounded-button border border-chrome-line bg-transparent pr-2 pl-9 [&::-webkit-search-cancel-button]:hidden text-sm text-on-chrome placeholder:text-on-chrome-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus"
           />
         </label>
-        <button type="button" aria-label="Close search" onClick={search.close} className={tool}>
+        <button
+          type="button"
+          aria-label="Close search"
+          {...ESCAPE_BOX}
+          onKeyDown={searchBoxKeys({ value: '', onClose: search.close, onClear: search.close })}
+          onClick={search.close}
+          className={tool}
+        >
           <IconClose width={18} height={18} />
         </button>
       </div>
@@ -196,7 +203,14 @@ export function ThreadSearchResults({
     </p>
   )
   return (
-    <div onPointerDown={hold} data-testid="thread-search-results" className="flex flex-col gap-1 pt-1">
+    <section
+      aria-label="Search results"
+      onPointerDown={hold}
+      data-testid="thread-search-results"
+      className="flex flex-col gap-1 pt-1"
+      {...ESCAPE_BOX}
+      onKeyDown={searchBoxKeys({ value: '', onClose: search.close, onClear: search.close })}
+    >
       <ThreadNames
         key={query}
         named={named}
@@ -273,6 +287,6 @@ export function ThreadSearchResults({
           </Link>
         </>
       )}
-    </div>
+    </section>
   )
 }

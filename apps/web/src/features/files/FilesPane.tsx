@@ -537,6 +537,12 @@ function Breadcrumbs({ b, path }: { b: FilesBrowser; path: string }) {
               aria-haspopup="menu"
               aria-expanded={shown}
               title={here}
+              onKeyDown={(e) => {
+                if (!shown || e.key !== 'Escape') return
+                e.preventDefault()
+                e.stopPropagation()
+                close(i)
+              }}
               onClick={() => {
                 if (shown) return setOpenAt(null)
                 setOpenAt(i)

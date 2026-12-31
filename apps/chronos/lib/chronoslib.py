@@ -2233,17 +2233,18 @@ def event_settings(cfg, job):
             "mcp": "open" if any(a.startswith("mcp__") for a in allowed) else "strict"}
 
 
-# The two Talos jobs a script can do without Claude, whole or on an empty night: sha256 of prompt.md, a zero byte and guard.md as in kit/jobs,
+# Self-contained Talos jobs: sha256 of prompt.md, a zero byte and guard.md as in kit/jobs,
 # with the agent folder as {{TALOS_HOME}}. Changed one of those files? Put the new hash here, or the job asks Claude every time again.
 # A job whose words the owner changed, or one of an older kit, does not match and goes to Claude as it always did.
 LOCAL_JOBS = {
+    "talos-morning-brief": ("brief", (), "af142224ea328323139735e731b4f100193c84c28c6b1605dbd9618b12c0dda3"),
     "talos-state-sweep": ("sweep", ("state-sweep",), "a14e00d702eb3c5b82537e4e78cc0a7ef573eb13650332d1dfc145794707ee06"),
     "talos-dream-cycle": ("dream", ("dream/collect", "dream/digest"), "2830784bc970ee1418b2c71cccf3d9b228807de7cd1b9535388b9289ac84f886"),
 }
 
 
 def local_step(cfg, job, st, settings):
-    """What Chronos may run itself for this job: "sweep", "dream" or "". Only scripts the job may run already, and no Bash deny rule."""
+    """Recognize a shipped job. Only run scripts the job may run already, and with no Bash deny rule."""
     name, scripts, want = LOCAL_JOBS.get(job["id"], ("", (), ""))
     if not name or not is_restricted(job):
         return ""

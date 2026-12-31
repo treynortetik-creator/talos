@@ -300,7 +300,7 @@ struct SettingsSwitchStyle: ToggleStyle {
     .buttonStyle(.plain)
     .keyStop(radius: 13) { configuration.isOn.toggle() }
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(Text(configuration.isOn ? "On" : "Off"))
+    .accessibilityValue(Text(configuration.isOn ? "On" : "Off"))
     .accessibilityAddTraits(.isButton)
   }
 }
@@ -317,6 +317,7 @@ struct SettingsSwitchRow: View {
     }
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
+    .accessibilityLabel(title)
     .accessibilityValue(Text(isOn ? "On" : "Off"))
     .accessibilityAddTraits(.isButton)
     .accessibilityAction { if enabled { isOn.toggle() } }

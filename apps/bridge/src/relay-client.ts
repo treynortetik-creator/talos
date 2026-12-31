@@ -651,6 +651,11 @@ export class RelayClient {
       const now = this.o.clock.now()
       if (!this.silenceTimer && atRelayPace(now - this.lastRelayPing)) this.watchSilence(ws, RELAY_SILENT_MS)
       this.lastRelayPing = now
+      // The fast watchdog now owns this link, and the relay supplies the number we used to ask for separately.
+      if (this.silenceTimer && frame.server_seq !== undefined && this.pingTimer) {
+        this.o.clock.clearTimeout(this.pingTimer)
+        this.pingTimer = null
+      }
       this.send({
         v: 1,
         type: 'pong',

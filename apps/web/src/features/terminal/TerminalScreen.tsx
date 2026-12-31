@@ -3,13 +3,15 @@
 // page only says where the space is and which session it shows (`terminal_view`), and asks for a parked thread to start
 // (`terminal_resume`). Nothing here touches the client or the relay; a browser or the phone app has no native view, so the route shows
 // them the read-only view of the agent's pane (remote/RemoteTerminalScreen.tsx), loaded only when that screen opens.
+
 import { TERMINAL_RECT_MAX, type TerminalSessionItemT } from '@talos-app/protocol'
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ShellBridge } from '../../lib/native/bridge.ts'
 import { getShell } from '../../lib/native/shell.ts'
 import { usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import { Button } from '../../ui/button.tsx'
 import { cn } from '../../ui/cn.ts'
+import { lazyPage, loadingPanel } from '../../ui/lazyPanel.tsx'
 import { rememberedTab, rememberTab, resumeSentence, terminalLabels, useTerminalSessions } from './sessions.ts'
 
 const whole = (n: number) => Math.min(TERMINAL_RECT_MAX, Math.max(0, Math.round(n)))
@@ -357,15 +359,13 @@ function Screen({ bridge }: { bridge: ShellBridge }) {
   )
 }
 
-const RemoteTerminalScreen = lazy(() => import('./remote/RemoteTerminalScreen.tsx'))
+const RemoteTerminalScreen = lazyPage(
+  async () => (await import('./remote/RemoteTerminalScreen.tsx')).default,
+  loadingPanel,
+)
 
 export function TerminalScreen() {
   const shell = getShell()
-  if (!shell)
-    return (
-      <Suspense fallback={null}>
-        <RemoteTerminalScreen />
-      </Suspense>
-    )
+  if (!shell) return <RemoteTerminalScreen />
   return <Screen bridge={shell.bridge} />
 }

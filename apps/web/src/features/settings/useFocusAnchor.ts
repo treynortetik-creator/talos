@@ -31,8 +31,9 @@ function mark(el: HTMLElement): () => void {
   }
 }
 
-/** `visit` changes with every opening, so picking the same setting twice marks it twice. */
-export function useFocusAnchor(hash: string, visit: string) {
+/** Drawn beside the section: it looks for the row once the section's code is there, however long that took.
+ *  `visit` changes with every opening, so picking the same setting twice marks it twice. */
+export function FocusAnchor({ hash, visit }: { hash: string; visit: string }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs at every opening
   useEffect(() => {
     const id = decodeURIComponent(hash.slice(1))
@@ -43,7 +44,7 @@ export function useFocusAnchor(hash: string, visit: string) {
     const find = () => {
       const el = document.getElementById(id)
       if (el) stop = mark(el)
-      else if (++tries < 40) {
+      else if (document.querySelector('[data-testid=settings-body] .late') || ++tries < 40) {
         const timer = window.setTimeout(find, 50)
         stop = () => window.clearTimeout(timer)
       }
@@ -51,4 +52,5 @@ export function useFocusAnchor(hash: string, visit: string) {
     find()
     return () => stop()
   }, [hash, visit])
+  return null
 }

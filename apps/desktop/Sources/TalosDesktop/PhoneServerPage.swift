@@ -62,6 +62,7 @@ struct PhoneServerPage: View {
       Spacer()
       Button(PhoneServerCopy.agentStop, action: model.stopAgent).buttonStyle(PillStyle(kind: .outline)).accessibilityIdentifier("phone-server-agent-stop")
     case .moving, .connecting: Color.clear.frame(height: 44)
+    case .code where model.pair.isConnecting: Color.clear.frame(height: 44)
     case .code:
       Button(PhoneServerCopy.notNow, action: finish).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
       Spacer()
@@ -70,6 +71,7 @@ struct PhoneServerPage: View {
         if case .failed = model.pair {} else { Text(OnboardingCopy.pairFooter).font(OB.body(13)).foregroundStyle(OB.muted) }
       }
     case .done:
+      Button(PhoneServerCopy.another, action: model.connectAnother).buttonStyle(PillStyle(kind: .outline)).accessibilityIdentifier("phone-server-another")
       Spacer()
       Button(PhoneServerCopy.doneButton, action: finish).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
     }

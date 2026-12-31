@@ -340,6 +340,7 @@ function LineMenu({
         </Button>
       </PopoverTrigger>
       <PopoverContent
+        aria-label={`More actions for ${title}`}
         align="end"
         className={cn(
           'max-h-(--radix-popover-content-available-height) overflow-y-auto p-1',

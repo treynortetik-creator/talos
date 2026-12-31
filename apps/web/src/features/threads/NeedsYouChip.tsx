@@ -7,6 +7,15 @@ import { useNeedsYouCards } from '../cards/useAwaitingOwner.ts'
 import { showFolded } from './cardsFold.tsx'
 import { markOwnerScroll } from './ownerScroll.ts'
 
+/** Focus the card itself, never an approval button. The wrapper is present even while the card loads. */
+export function focusCard(row: HTMLElement) {
+  const at = document.activeElement
+  if (row.contains(at) || (at instanceof HTMLTextAreaElement && at.value)) return // never out of a text being written
+  const card = row.querySelector('article') ?? row
+  card.tabIndex = -1
+  card.focus({ preventScroll: true })
+}
+
 /**
  * Brings a card of the thread timeline into view, its top just under the top of the conversation (its scroll margin).
  * Top, not middle: until its code has loaded a card is a short placeholder that then grows downward; from the top it grows
@@ -17,7 +26,11 @@ export function scrollToCard(cardId: string | undefined) {
   if (!cardId) return
   if (showFolded(cardId)) return
   markOwnerScroll()
-  document.getElementById(`card-${cardId}`)?.scrollIntoView({ block: 'start' })
+  const row = document.getElementById(`card-${cardId}`)
+  if (!row) return
+  row.scrollIntoView({ block: 'start' })
+  // a tap leaves the focus in the message box, and the phone's keyboard open
+  if (!document.activeElement?.matches('textarea, input')) focusCard(row)
 }
 
 export function NeedsYouChip({ threadId }: { threadId: string }) {

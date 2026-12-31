@@ -2,7 +2,7 @@
 // It looks like a WebSocket, so the rest of the client works as it does on one: the same hello, frames, order and close codes.
 // One request at a time carries what is sent, and one waits for what comes in. Each has a number, so one that is tried again
 // after a blip counts once at the relay.
-import { MAX_FRAME_BYTES, routes } from '@talos-app/protocol'
+import { MAX_FRAME_BYTES, webRoutes as routes } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
 import { endReasonOf, type Http, HttpError, sessionOver } from './http.ts'
 import { utf8 } from './socket-constants.ts'

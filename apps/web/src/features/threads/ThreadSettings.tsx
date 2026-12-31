@@ -18,14 +18,13 @@ import {
 } from '../../ui/icons.tsx'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover.tsx'
 import { openBugReport } from '../bugreport/store.ts'
-import { CURTAIN_LINE, CURTAIN_TITLE, CurtainSheet } from '../curtain/CurtainSheet.tsx'
-import { useTraceId } from '../curtain/entry.tsx'
+import { CURTAIN_LINE, CURTAIN_TITLE, useTraceId } from '../curtain/entry.tsx'
 import { SENT_TEXT } from '../files/sentLogic.ts'
 import { usePaneMenuItems } from '../panes/Panes.tsx'
 import { usePhonePanel } from '../phone/phoneStore.ts'
+import { CurtainSheet, ThreadEditor } from '../registry.ts'
 import { SESSION_DETAILS_TITLE } from '../thread-sessions/SessionStatus.tsx'
 import { IconChatWidth, useChatWidthLabel } from './ChatWidthButton.tsx'
-import { ThreadEditor } from './manage/ThreadEditor.tsx'
 import { useThreadLimit } from './manage/threadLimit.ts'
 import { focusMenuItem, menuNavigation } from './menu-navigation.ts'
 import { NEW_THREAD_PATH } from './newThread.ts'
@@ -108,7 +107,12 @@ export function ThreadSettings({
             focusMenuItem(list.current, 'first')
           }}
         >
-          <div ref={list} role="menu" aria-label={THREAD_MENU_TEXT.trigger} onKeyDown={menuNavigation}>
+          <div
+            ref={list}
+            role="menu"
+            aria-label={THREAD_MENU_TEXT.trigger}
+            onKeyDown={(e) => menuNavigation(e, () => setMenu(false))}
+          >
             <button
               type="button"
               role="menuitem"
@@ -276,7 +280,7 @@ export function ThreadSettings({
           onCloseAutoFocus={backTo(btn)}
         />
       )}
-      {traceId !== undefined && (
+      {curtain && traceId !== undefined && (
         <CurtainSheet
           threadId={traceId}
           chatId={thread.id}
@@ -342,7 +346,8 @@ export function NewThread({
         <IconPlus width={tone === 'chrome' ? 18 : 20} height={tone === 'chrome' ? 18 : 20} />
         {!compact && 'New thread'}
       </button>
-      {sheet && (
+      {/* only while open: until its code is there it covers the page */}
+      {sheet && open && (
         <ThreadEditor
           open={open}
           onOpenChange={setOpen}

@@ -34,7 +34,7 @@ it('the Mac offers Join while unreachable and clears the offer on the next updat
   detach()
 })
 
-it('the question about the phone waits for the end of the setup interview', () => {
+it('the question about the phone waits for the end of the setup interview and of the agent’s own questions', () => {
   const client = setup()
   takeMacAgentNow(false, undefined, undefined, false, true)
   renderWith(<PhoneCard threadId="general" />, client)
@@ -49,8 +49,6 @@ it('the question about the phone waits for the end of the setup interview', () =
     after('owner', 'Yes'),
     after('agent', 'Shall this Mac stay awake?', ['Yes, keep it awake', 'No, let it sleep']),
     after('owner', 'No, let it sleep'),
-    after('agent', 'How should I talk to you?', ['Short and direct', 'Stop here']),
-    after('owner', 'Stop here'),
     after('agent', 'This is what I know now:', ['Looks right', 'Change something']),
     after('owner', 'Change something'),
     after('agent', 'What should I change?', ['You']),
@@ -58,5 +56,7 @@ it('the question about the phone waits for the end of the setup interview', () =
     after('owner', 'Looks right'),
   ]
   expect(early).not.toContain(true)
-  expect(after('agent', 'Good.')).toBe(true)
+  const helped = [after('agent', 'For **who?** Say it.'), after('owner', 'Me'), after('agent', 'So?\n\nHi ?a=1')]
+  const project = [after('agent', 'And now?', ['Start a project']), after('owner', 'Start a project')]
+  expect([...helped, ...project]).toEqual([false, false, true, false, true])
 })

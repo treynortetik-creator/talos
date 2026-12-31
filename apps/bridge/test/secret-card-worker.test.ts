@@ -9,6 +9,8 @@ import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
 import { agentFolder } from '../src/secrets/files.ts'
+import { outsideTextAt } from '../src/trust.ts'
+import { WorkerStore } from '../src/worker/store.ts'
 import { withTrip, writeTrip } from './dedicated-trip.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
@@ -71,24 +73,22 @@ test('a thread called main gets a key folder of its own, never the one of Main',
 
 describe('a thread with its own agent asks over the hub', () => {
   test(
-    'thread, agent and folder come from what the connection proved: a call that names another thread or folder changes nothing',
+    'thread, agent and folder come from what the connection proved: a call that names another thread or folder changes nothing, and a late answer is a note there',
     async () => {
       const { hh, w } = await up()
       const hub = w.hubClient
       if (!hub) throw new Error('no hub')
-      const sent = hub.rpc('request_secret', {
-        thread_id: 'general',
-        agent_key: 'main',
-        agent: 'Main',
-        name: 'Weather key',
-        env_name: NAME,
-        reason: 'x',
-      })
+      if (hh.bridge.ctx.secretCards) hh.bridge.ctx.secretCards.waitMs = 1 // the owner needs longer than the call waits
+      const sent = hub.rpc('request_secret', { ...ASK, thread_id: 'general', agent_key: 'main', agent: 'Main' })
       const { card, payload } = await cardOf(hh)
       expect(card.thread_id).toBe('trip')
       expect(payload).toMatchObject({ agent: 'Trip', agent_key: 'trip' })
+      expect((await sent).text).toStartWith('still waiting')
       await hh.app.resolveCard(card, 'kill', card.payload_hash)
-      expect((await sent).text).toBe('declined')
+      const waits = () => new WorkerStore(hh.bridge.ctx.store.db).waiting('trip')
+      await waitFor(() => waits().length === 1)
+      expect(waits()[0]?.notification.content).toContain(`${NAME} ended after you stopped waiting: declined`)
+      expect(outsideTextAt(hh.bridge.ctx, 'trip')).toBeUndefined() // Talos's own note: what the owner asked before still counts
     },
     TEST_MS,
   )

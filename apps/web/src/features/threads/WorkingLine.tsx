@@ -1,14 +1,15 @@
 // Option B (the owner, 2026-11-20): while the agent works, a line at the very end of the thread, inside its scroll area:
 // a dot, "<agent> is working…" (or, once it is known, the step alone), and Stop as a pill. It replaced the red-ring square in the
 // message box, which the owner read as "stop recording". It scrolls with the thread and Timeline keeps the view at the end when it comes and goes (footer slot).
-// This is the live status for screen readers (role="status" on the text only, so "Stopping…" is not read again); the thin bar
-// above the message box (WorkingRow) is silent.
+// Announce the start once. Activity changes stay available to read without interrupting the owner.
 
 import { API_UNREACHABLE_LABEL, isSpokenFollowUp, type MessageT, ownValue } from '@talos-app/protocol'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { announce, cancelAnnouncement } from '../../lib/announce.ts'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { usePlaceWords } from '../../lib/hostWords.ts'
 import { WORKING } from '../../lib/plainWords.ts'
+import { useTextSize } from '../../lib/theme.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { liveActivity } from '../curtain/logic.ts'
 import { useCurtain, useCurtainListed } from '../curtain/useCurtain.ts'
@@ -29,13 +30,14 @@ export function WorkingLineView(p: {
   /** A stop request is in flight. */
   busy: boolean
   /** What the agent is doing now, in everyday words (curtain/logic.ts), from the trace: it stands alone, on up to two
-   * lines. Without it, or with the fallback phrase, the line says "<agent> is working…". */
+   * lines at the default text size. Without it, or with the fallback phrase, the line says "<agent> is working…". */
   activity?: string
   /** The step waits for the owner's answer: the dot stops pulsing. */
   waiting?: boolean
   /** `hadFocus`: the keyboard was on Stop, which goes with the turn, so focus has to be put somewhere. */
   onStop: (hadFocus: boolean) => void
 }) {
+  const size = useTextSize()
   return (
     // overflow-anchor: none: the line coming or going is never the browser's scroll anchor, so an owner scrolled up stays put
     // (macOS 26 WebKit moved the view 22 px on its coming, under load, with no script write).
@@ -44,7 +46,7 @@ export function WorkingLineView(p: {
         aria-hidden="true"
         className={`size-2 shrink-0 rounded-pill bg-accent ${p.waiting ? '' : 'motion-safe:animate-pulse'}`}
       />
-      <span role="status" className="line-clamp-2 min-w-0 flex-1 break-words text-sm text-text-2">
+      <span className={`min-w-0 flex-1 break-words text-sm text-text-2 ${size === 'default' ? 'line-clamp-2' : ''}`}>
         {p.activity && p.activity !== WORKING ? (
           <span data-testid="stop-line-activity">{p.activity}</span>
         ) : (
@@ -199,6 +201,12 @@ function WorkingLineLive({
   w: ReturnType<typeof useWorkingStop>
   client: ReturnType<typeof useTalosClient>
 }) {
+  useEffect(() => {
+    if (document.hidden) return
+    const source = `working:${threadId}`
+    announce(`${agent} is working…`, source)
+    return () => cancelAnnouncement(source)
+  }, [agent, threadId])
   const listed = useCurtainListed()
   const { state: trace } = useCurtain(threadId, listed)
   const act = trace.phase === 'ready' ? liveActivity(trace.items, trace.live) : undefined

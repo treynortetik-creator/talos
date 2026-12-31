@@ -36,7 +36,7 @@ If nothing comes back, the output ends with a verdict. Believe it:
 - `INDEX STALE` means recent notes are not searchable semantically yet. Refresh it (command printed), or
   fall back to `wiki-search.sh`, which reads the files directly.
 - `NO RESULTS -- search verified working` means the control term was found, so the search works and nothing
-  matched this phrasing. Try two or three other phrasings, then `wiki/_index.md`, then the chat (`search_messages`,
+  matched this phrasing. Try others in one `--batch`, then `wiki/_index.md`, then the chat (`search_messages`,
   `from: "owner"`, one or two telling words), before you say it is not recorded.
 - `NO USABLE WORD` means the query held only one-letter or common words, so there was nothing to look up. This
   is **not** evidence that nothing is recorded. Search again with a name or a more specific word.

@@ -71,6 +71,7 @@ enum OnboardingLive {
     deps.getClaude = { await agent.getClaude() }
     deps.onClaudeLoad = { agent.claudeLoads.listen($0) }
     deps.isOnline = { await Reachability.githubAnswers() }
+    deps.hasInternet = { await Reachability.anyAnswers() }
     deps.log = { DesktopLog.setup($0) }
     deps.updateFolder = { dir in
       guard await agent.updateFolder(dir: dir) else { return failure(agent.step) }
@@ -446,8 +447,19 @@ struct LiveApps: AppActivating {
 /// Whether the internet answers: one quick request to GitHub (where Talos downloads from). Any HTTP reply, even an error page, means
 /// the network is up; only "no connection", a timeout or a failed lookup mean offline.
 enum Reachability {
-  static func githubAnswers(timeout: TimeInterval = 6) async -> Bool {
-    guard let url = URL(string: "https://github.com") else { return true }
+  static func githubAnswers() async -> Bool { await answers("https://github.com") }
+
+  /// GitHub, Claude's server or its sign-in page: a network that blocks some of them still has internet. The first answer is enough.
+  static func anyAnswers() async -> Bool {
+    await withTaskGroup(of: Bool.self) { group in
+      for site in ["https://github.com", "https://api.anthropic.com", "https://claude.ai"] { group.addTask { await answers(site) } }
+      defer { group.cancelAll() }
+      return await group.contains(true)
+    }
+  }
+
+  private static func answers(_ site: String, timeout: TimeInterval = 6) async -> Bool {
+    guard let url = URL(string: site) else { return true }
     var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
     r.httpMethod = "HEAD"
     do {

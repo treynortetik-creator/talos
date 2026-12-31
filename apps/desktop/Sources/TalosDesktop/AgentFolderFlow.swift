@@ -92,6 +92,7 @@ final class AgentFolderFlow: ObservableObject {
         pnpm: TalosAppLocator.findProgram("pnpm", searchPath: env["PATH"], home: home, isExecutable: exec), env: env)
       c.expectedCommit = Bundle.main.object(forInfoDictionaryKey: "TalosSourceCommit") as? String
       c.expectedSourceSHA256 = Bundle.main.object(forInfoDictionaryKey: "TalosSourceSHA256") as? String
+      c.expectedSetupSHA256 = Bundle.main.object(forInfoDictionaryKey: "TalosSetupSHA256") as? String
       c.bun = TalosAppLocator.findProgram("bun", searchPath: env["PATH"], home: home, isExecutable: exec)
       c.claudeFound = {
         let ok = FileManager.default.isExecutableFile

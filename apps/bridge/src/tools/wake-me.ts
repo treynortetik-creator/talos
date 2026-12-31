@@ -12,13 +12,13 @@ export const wakeMe: ToolRecord = {
   headless: false,
   ...WORKER_NO_THREAD,
   liveOnly: true,
-  description: `Set a one-shot timer that wakes THIS session later with a note to yourself. It survives a park and a restart; a sleep, a loop, ScheduleWakeup or CronCreate does not. Give exactly one of \`at\` (a time: local like 2026-12-24T09:00 in the scheduler's zone, or with an offset/Z) or \`in_minutes\` (a whole number), and \`note\` (what to do on waking, up to ${WAKE_NOTE_MAX} characters). It comes as a kind=wake item, up to about a minute late: "You asked to be woken: <note>". More than ${WAKE_WARN_DAYS} days ahead or more than ${WAKE_WARN_PENDING} pending adds a warning; over ${WAKE_MAX_DAYS} days is refused. \`cancel\` with a wake id cancels one of your own; \`schedules_list\` shows the ones pending.`,
+  description: `Set a one-shot timer that wakes THIS session later with a note to yourself. Main wakes in its default thread: name the thread to answer in the note. It survives a park and a restart; a sleep, a loop, ScheduleWakeup or CronCreate does not. Give exactly one of \`at\` or \`in_minutes\`, and \`note\`. It comes as a kind=wake item, up to about a minute late: "You asked to be woken: <note>". More than ${WAKE_WARN_DAYS} days ahead or more than ${WAKE_WARN_PENDING} pending adds a warning; over ${WAKE_MAX_DAYS} days is refused. \`cancel\` with a wake id cancels one of your own; \`schedules_list\` shows the ones pending.`,
   inputSchema: {
     type: 'object',
     properties: {
       at: {
         type: 'string',
-        description: 'When: a local time (2026-12-24T09:00, the scheduler’s zone) or an ISO time with an offset or Z.',
+        description: 'When: YYYY-MM-DDTHH:MM in the scheduler’s zone, or with an offset or Z.',
       },
       in_minutes: { type: 'integer', minimum: 1, description: 'Or: this many minutes from now.' },
       note: {

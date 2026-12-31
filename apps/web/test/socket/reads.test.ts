@@ -2,19 +2,32 @@
 
 import { type CardT, newId } from '@talos-app/protocol'
 import { buildCard, mkFrame, t, waitFor } from '@talos-app/testkit'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { needsOwnerNow } from '../../src/features/cards/logic.ts'
 import { orderTimelineRows } from '../../src/features/threads/timelineRows.ts'
 import { SNAPSHOT } from '../../src/lib/socket-constants.ts'
-import { createSocketClient, type SocketClient } from '../../src/lib/socketClient.ts'
+import { createSocketClient, type SocketClient, type SocketClientOptions } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { scriptedSockets } from '../helpers/scripted-socket.ts'
 import { AT, STAMP } from '../helpers/socket-frames.ts'
 
+type Rig = ReturnType<typeof scriptedSockets>
+function scriptedClient(rig: Rig, options: Partial<SocketClientOptions> = {}) {
+  const client = createSocketClient({
+    storage: createMemoryStorage(),
+    wsUrl: 'ws://scripted.invalid/ws',
+    WebSocketImpl: rig.Impl,
+    isOnline: () => true,
+    ...options,
+  })
+  onTestFinished(() => client.close())
+  return client
+}
+
 // A thread read while the link is already dead but still looks open (the Mac just woke): the relay never hears the mark, so
 // it must go out again on the next connection, unless the relay is known to have it or someone spoke since.
 describe('read mark dead link', () => {
-  let rig: ReturnType<typeof scriptedSockets>
+  let rig: Rig
   let client: SocketClient
   const unread = () => client.store.getState().unread.general
   const marks = () => rig.sent('thread.read').map((f) => f.up_to_seq)
@@ -24,21 +37,12 @@ describe('read mark dead link', () => {
     rig = scriptedSockets({ unread: { general: 2 }, read_upto: { general: 5 } })
     const storage = createMemoryStorage()
     await storage.put('cache', SNAPSHOT, { messages: {}, lastSeq: 7 })
-    client = createSocketClient({
-      storage,
-      wsUrl: 'ws://scripted.invalid/ws',
-      WebSocketImpl: rig.Impl,
-      backoff: { baseMs: 5, maxMs: 10 },
-      isOnline: () => true,
-    })
+    client = scriptedClient(rig, { storage, backoff: { baseMs: 5, maxMs: 10 } })
     await client.ensureDevice()
     await client.start({ pinned: true })
     await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
   })
-  afterEach(() => {
-    client.close()
-    vi.restoreAllMocks()
-  })
+  afterEach(() => vi.restoreAllMocks())
 
   /** The link is found dead and replaced; the new `ready` carries what the relay holds. */
   async function redial(script: Record<string, unknown>) {
@@ -60,58 +64,40 @@ describe('read mark dead link', () => {
 
 it('another device reading only the first reply leaves the second unread', async () => {
   const rig = scriptedSockets({ server_seq: 0 })
-  const client = createSocketClient({
-    storage: createMemoryStorage(),
-    wsUrl: 'ws://scripted.invalid/ws',
-    WebSocketImpl: rig.Impl,
-    isOnline: () => true,
-  })
-  try {
-    await client.ensureDevice()
-    await client.start({ pinned: true })
-    for (const seq of [1, 2])
-      rig.push({
-        ...mkFrame('reply', {
-          message: {
-            id: newId('m'),
-            thread_id: 'general',
-            author: 'agent',
-            kind: 'text',
-            text: String(seq),
-            format: 'markdown',
-            attachments: [],
-            via: 'app',
-            created_at: AT,
-          },
-        }),
-        ...STAMP(seq),
-      })
-    expect(client.store.getState().unread.general).toBe(2)
-    rig.push(mkFrame('thread.read', { thread_id: 'general', up_to_seq: 1 }))
-    expect(client.store.getState().unread.general).toBe(1)
-  } finally {
-    client.close()
-  }
+  const client = scriptedClient(rig)
+  await client.ensureDevice()
+  await client.start({ pinned: true })
+  for (const seq of [1, 2])
+    rig.push({
+      ...mkFrame('reply', {
+        message: {
+          id: newId('m'),
+          thread_id: 'general',
+          author: 'agent',
+          kind: 'text',
+          text: String(seq),
+          format: 'markdown',
+          attachments: [],
+          via: 'app',
+          created_at: AT,
+        },
+      }),
+      ...STAMP(seq),
+    })
+  expect(client.store.getState().unread.general).toBe(2)
+  rig.push(mkFrame('thread.read', { thread_id: 'general', up_to_seq: 1 }))
+  expect(client.store.getState().unread.general).toBe(1)
 })
 
 it('a read mark waits until the Mac pins this device', async () => {
   const rig = scriptedSockets({ unread: { general: 2 }, read_upto: { general: 0 } })
-  const client = createSocketClient({
-    storage: createMemoryStorage(),
-    wsUrl: 'ws://scripted.invalid/ws',
-    WebSocketImpl: rig.Impl,
-    isOnline: () => true,
-  })
-  try {
-    const key = await client.ensureDevice()
-    await client.start({ pinned: false })
-    expect(client.markThreadRead('general', 5)).toBe(true)
-    expect(rig.sent('thread.read')).toEqual([])
-    rig.push(mkFrame('device.pinned', { device_id: key.deviceId, ok: true }))
-    expect(rig.sent('thread.read')).toMatchObject([{ up_to_seq: 5 }])
-  } finally {
-    client.close()
-  }
+  const client = scriptedClient(rig)
+  const key = await client.ensureDevice()
+  await client.start({ pinned: false })
+  expect(client.markThreadRead('general', 5)).toBe(true)
+  expect(rig.sent('thread.read')).toEqual([])
+  rig.push(mkFrame('device.pinned', { device_id: key.deviceId, ok: true }))
+  expect(rig.sent('thread.read')).toMatchObject([{ up_to_seq: 5 }])
 })
 
 describe('Mark done on a thread the agent marked needs_you', () => {
@@ -126,10 +112,7 @@ describe('Mark done on a thread the agent marked needs_you', () => {
   beforeEach(async () => {
     rig = scriptedSockets({ statuses: [mark(FIRST)] })
     online = true
-    c2 = createSocketClient({
-      storage: createMemoryStorage(),
-      wsUrl: 'ws://scripted.invalid/ws',
-      WebSocketImpl: rig.Impl,
+    c2 = scriptedClient(rig, {
       backoff: { baseMs: 5, maxMs: 10 },
       isOnline: () => online,
     })
@@ -138,7 +121,6 @@ describe('Mark done on a thread the agent marked needs_you', () => {
     await waitFor(() => c2.store.getState().connection === 'online', 4000, 'online')
     expect(stateNow()).toBe('needs_you')
   })
-  afterEach(() => c2.close())
 
   async function awayAndBack(next: Record<string, unknown>, whileDown: () => void) {
     online = false
@@ -165,15 +147,12 @@ describe('Mark done on a thread the agent marked needs_you', () => {
 // Back after days away: one `catchup.snapshot` moves this device to now, and older rows load behind it
 // (src/lib/socket-catchup-snapshot.ts). The scripted socket says exactly what the relay would.
 describe('catchup snapshot', () => {
-  let rig: ReturnType<typeof scriptedSockets>
+  let rig: Rig
   let client: SocketClient
   beforeEach(async () => {
     rig = scriptedSockets()
-    client = createSocketClient({
-      storage: createMemoryStorage(),
+    client = scriptedClient(rig, {
       wsUrl: 'ws://relay.example.com/ws',
-      WebSocketImpl: rig.Impl,
-      isOnline: () => true,
       fetchImpl: (async () => new Response('{}', { status: 500 })) as never,
     })
     await client.ensureDevice()
@@ -182,9 +161,6 @@ describe('catchup snapshot', () => {
     expect(rig.sockets).toHaveLength(0) // nothing leaves this device before the server's answer
     known.resolve()
     await vi.waitFor(() => expect(client.store.getState().connection).toBe('online'))
-  })
-  afterEach(() => {
-    client.close()
   })
 
   const row = (seq: number, thread = 'general', extra: Record<string, unknown> = {}) => ({
@@ -250,13 +226,18 @@ describe('catchup snapshot', () => {
   })
 
   /** 260 rows, the fifth never delivered, and the thread left at its end. */
-  const leftLong = async () => {
+  const leftLong = async (stay = false) => {
     const lost = { author: 'owner', receipt: 'not_delivered' }
     const all = Array.from({ length: 260 }, (_, i) => row(i + 1, 'general', i === 4 ? lost : {}))
     for (const m of all) live(m)
     client.markThreadRead('general', 260)
     client.store.setState({ devicePinned: true, presence: { bridge_online: true, last_seen: AT, queue_depth: 0 } })
-    client.showThread?.('general')()
+    const leave = client.showThread?.('general')
+    if (stay) {
+      client.trimThread?.('general', 40) // only a page would go
+      expect(texts('general')).toHaveLength(260)
+      client.trimThread?.('general')
+    } else leave?.()
     await vi.waitFor(() => expect(state().messages.general?.length).toBeLessThan(260), t(3000))
     return all.map((m) => ({ ...m, receipt: undefined }))
   }
@@ -281,8 +262,7 @@ describe('catchup snapshot', () => {
       messages: { general: [...list, { ...m('unsent', 8), author: 'owner', receipt: 'not_delivered' }] },
       lastSeq: 9,
     })
-    const o = { storage, wsUrl: 'ws://relay.example.com/ws', WebSocketImpl: rig.Impl, isOnline: () => true }
-    client = createSocketClient(o)
+    client = scriptedClient(rig, { storage, wsUrl: 'ws://relay.example.com/ws' })
     await client.ensureDevice()
     await client.start({ pinned: true })
     client.showThread?.('general')
@@ -312,7 +292,7 @@ describe('catchup snapshot', () => {
   })
 
   it('scrolling back in it finds the rows that went, with no hole and no doubles', async () => {
-    const all = await leftLong()
+    const all = await leftLong(true)
     expect(state().messages.general?.find((m) => m.seq !== undefined)?.seq).toBe(61)
     const page = client.loadHistory('general', 61)
     const asked = () => rig.sent('history.request').filter((f) => f.before_seq === 61)

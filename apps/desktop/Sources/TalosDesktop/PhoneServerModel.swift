@@ -67,7 +67,7 @@ final class PhoneServerModel: ObservableObject {
   /// The page comes on screen: where the person was. Nothing that runs is disturbed.
   func opened(_ deps: Deps) {
     if case .agent = stage { return }
-    guard ![.moving, .connecting, .code].contains(stage) else { return }
+    guard ![.moving, .connecting, .code, .done].contains(stage) else { return }
     self.deps = deps
     sharing = MacPhone.enabled(home: OwnServerPin.home)
     self.deps.pairing?.onEvent = { [weak self] in self?.paired($0) }
@@ -226,9 +226,17 @@ final class PhoneServerModel: ObservableObject {
     deps.pairing?.start()
   }
 
+  func connectAnother() {
+    stage = .code
+    newCode()
+  }
+
+  /// The page has a phone's code or its end to show: the menu opens it, and starts no second code beside it.
+  var showsPhone: Bool { stage == .code || stage == .done }
+
   func wordsMatch(_ event: NSEvent?, _ button: NSButton) {
-    guard case .confirm = pair, deps.pairing?.approve(event: event, button: button) == true else { return }
-    pair = .connecting
+    guard case .confirm(_, let words) = pair, deps.pairing?.approve(event: event, button: button) == true else { return }
+    pair = .connecting(words: words)
   }
 
   func wordsDontMatch() {
@@ -236,11 +244,12 @@ final class PhoneServerModel: ObservableObject {
     newCode()
   }
 
-  /// The page goes away: a code nobody confirmed ends with it, and the page makes a new one when it is opened again.
+  /// The page goes away: a code nobody confirmed ends with it, and the page makes a new one when it is opened again. A phone that is still
+  /// connecting goes on, also after "isn't connected yet", and the page says what came of it when it is opened again.
   func closed() {
     checking?.cancel()
-    guard stage == .code else { return }
-    if pair != .connecting { deps.pairing?.cancel() }
+    guard showsPhone, stage == .done || !(pair.isConnecting || pair == .failed(OnboardingCopy.pairNotYet)) else { return }
+    if stage == .code { deps.pairing?.cancel() }
     stage = .choose
   }
 

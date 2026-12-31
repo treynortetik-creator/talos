@@ -43,10 +43,11 @@ import { BellArrival } from './features/start/BellArrival.tsx'
 import { DetailPanelContext } from './features/threads/DetailPanel.tsx'
 import { BottomBar, Sidebar } from './features/threads/Nav.tsx'
 import { NEW_PROJECT_PATH, NEW_THREAD_PATH } from './features/threads/newThread.ts'
+import { replyArrivals } from './features/threads/replyArrivals.ts'
 import { toggleSidebar, useSidebarCollapsed } from './features/threads/sidebarPref.ts'
 import { ThreadBanner } from './features/threads/ThreadBanner.tsx'
 import { useAgentName, useVisibleThreads } from './features/threads/useThreads.ts'
-import { useTalos } from './lib/client.ts'
+import { useTalos, useTalosClient } from './lib/client.ts'
 import { useKeyboardLayout } from './lib/keyboardViewport.ts'
 import type { KeyEntry } from './lib/keymap.ts'
 import { detectShell } from './lib/native/detect.ts'
@@ -56,7 +57,7 @@ import { useGlobalKeys } from './lib/useKeyboard.ts'
 import { cn } from './ui/cn.ts'
 import { IconClose } from './ui/icons.tsx'
 import { Sheet, SheetClose, SheetContent, SheetTitle } from './ui/index.ts'
-import { PotteryFrieze } from './ui/Meander.tsx'
+import { ScreenPlace } from './ui/lazyPanel.tsx'
 import { ToastProvider, ToastViewport } from './ui/toast.tsx'
 
 export function Shell() {
@@ -127,6 +128,10 @@ export function Shell() {
   useEffect(() => watchModalView(), [])
   useAnnounceNeedsYou(viewing)
   useEffect(() => noteViewedThread(viewing), [viewing])
+  const client = useTalosClient()
+  // an old message on its own page (?m=) is not the chat
+  const chat = new URLSearchParams(loc.search).has('m') ? null : (viewing ?? null)
+  useEffect(() => replyArrivals(client).view(chat), [client, chat])
   // biome-ignore lint/correctness/useExhaustiveDependencies: the panel closes on navigation
   useEffect(() => setDetail(null), [loc.pathname])
 
@@ -136,7 +141,9 @@ export function Shell() {
   useEffect(() => {
     const seen = () => {
       dialogWasOpenAtKeydown.current = Boolean(
-        document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'),
+        document.querySelector(
+          '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"]',
+        ),
       )
     }
     window.addEventListener('keydown', seen, true)
@@ -169,7 +176,11 @@ export function Shell() {
       // A sheet or dialog that is open owns the keyboard: folding would unmount the editor inside it and lose the text.
       toggleSidebar: () => {
         if (!window.matchMedia?.('(min-width: 768px)').matches) return
-        if (document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'))
+        if (
+          document.querySelector(
+            '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"]',
+          )
+        )
           return
         toggleSidebar()
       },
@@ -255,14 +266,7 @@ export function Shell() {
               id="main"
               inert={terminalOver}
             >
-              <Suspense
-                fallback={
-                  <div role="status" className="flex flex-col items-center gap-3 p-6 text-text-2">
-                    <PotteryFrieze />
-                    Loading…
-                  </div>
-                }
-              >
+              <Suspense fallback={<ScreenPlace late="late" />}>
                 {neverConnected && showsAgent ? <NotConnectedYet /> : <Outlet />}
                 <FirstScreenDrawn onDrawn={launch.onDrawn} />
               </Suspense>

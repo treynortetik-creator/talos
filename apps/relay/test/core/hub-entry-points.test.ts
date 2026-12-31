@@ -80,6 +80,12 @@ describe('hub entry points, app socket', () => {
     old.at.onClose()
     expect(sent(rp, 'bridge').at(-1)?.legacy_threads).toBe(false)
     untouched(rp, seq + 1)
+    // The control's barrier ping led the beat. Only the bridge gets a ping until the viewer goes quiet.
+    rp.clock.advance(25_000)
+    expect(sent(rp, 'control').some((f) => f.type === 'ping')).toBe(false)
+    expect(sent(rp, 'bridge').at(-1)).toMatchObject({ type: 'ping', server_seq: seq + 1 })
+    rp.clock.advance(20_000)
+    expect(sent(rp, 'control').at(-1)?.type).toBe('ping')
   })
 
   it("a hello from a device other than the session's closes it 4401 device_changed", async () => {

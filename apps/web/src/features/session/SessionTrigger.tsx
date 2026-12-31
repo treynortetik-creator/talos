@@ -1,12 +1,14 @@
 // The Session button for a wide screen: the usage chip (weekly and context, both percent USED), small and quiet in the far
 // top-right corner of the screen, out of the reading line. On a desktop it opens and closes the docked panel; on a tablet it
 // opens the sheet. Dimmed with "Mod offline" when the mod lapsed. Phones have the context ring in their header instead.
+
 import { SESSION_FEATURE } from '@talos-app/protocol'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 import { useStore } from 'zustand'
 import { useTalos } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
+import { lazyPanel, PartCover } from '../../ui/lazyPanel.tsx'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { toggleSessionDock, useSessionDockOpen } from './dockPref.ts'
@@ -15,7 +17,7 @@ import { spendChip, spendWords } from './spend.ts'
 import { useSessionController } from './store.ts'
 import { useThreadContext } from './threadContext.ts'
 
-const SessionSheet = lazy(async () => ({ default: (await import('./SessionSheet.tsx')).SessionSheet }))
+const SessionSheet = lazyPanel(async () => (await import('./SessionSheet.tsx')).SessionSheet, PartCover)
 
 /** Nothing to show when the Mac says it does not speak `session/1`; unknown (no list) shows it. */
 export function useSessionSupported(): boolean {
@@ -161,9 +163,7 @@ export function SessionTrigger({ threadId }: { threadId: string }) {
         {!hasChip && <span className="text-[11px] text-text-2">{name}</span>}
       </button>
       {seen && !docked && (
-        <Suspense fallback={null}>
-          <SessionSheet open={sheet} onOpenChange={setSheet} threadId={threadId} returnFocus={buttonRef} />
-        </Suspense>
+        <SessionSheet open={sheet} onOpenChange={setSheet} threadId={threadId} returnFocus={buttonRef} />
       )}
     </>
   )

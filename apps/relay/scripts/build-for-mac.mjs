@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { buildVersion } from '../../../scripts/version.mjs'
+import { omitFromMac } from './mac-web.mjs'
 
 const out = process.argv[2] && resolve(process.argv[2])
 if (!out || (existsSync(out) && readdirSync(out).length)) {
@@ -48,14 +49,7 @@ execFileSync(process.execPath, [join(web, 'node_modules/vite/bin/vite.js'), 'bui
   env: { ...process.env, NODE_ENV: 'production', APP_VERSION: version, VITE_APP_VERSION: version },
   stdio: ['ignore', 'ignore', 'inherit'],
 })
-// Only the Mac window plays the mascot clips. Keep its movies and stills. The two large originals are for drawing icons.
 for (const f of readdirSync(join(out, 'web'), { recursive: true })) {
-  if (
-    f.endsWith('.map') ||
-    /^brand\/mascot\/talos-[^/]+\.webm$/.test(f) ||
-    f === 'brand/mascot-pleased-512.png' ||
-    f === 'brand/talos/talos-icon-1024.png'
-  )
-    rmSync(join(out, 'web', f))
+  if (omitFromMac(f)) rmSync(join(out, 'web', f))
 }
 writeFileSync(join(out, 'build'), `${version}\n`)

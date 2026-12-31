@@ -15,8 +15,8 @@ import { cn } from '../../ui/cn.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Popover, PopoverAnchor, PopoverContent } from '../../ui/index.ts'
 import { EDGE_PX } from '../phone/edgeSwipe.ts'
+import { ThreadEditor } from '../registry.ts'
 import { withArchiveToggled } from './archiveTree.ts'
-import { ThreadEditor } from './manage/ThreadEditor.tsx'
 import { useThreadPatch } from './manage/useThreadPatch.ts'
 import { notifyAfterUnmute, rememberNotify } from './prevNotify.ts'
 import { readPoint } from './readSeq.ts'
@@ -70,6 +70,7 @@ export function ThreadRowMenu({
   const [sideChat, setSideChat] = useState(false)
   const sideChatMade = useRef(false)
   const row = useRef<HTMLDivElement>(null)
+  const opener = useRef<HTMLElement | null>(null)
   const [open, setOpen] = useState(false)
   // The thread as it was when the menu opened: its unread count and how far Mark read goes. A message that arrives while the
   // menu is open stays unread, and does not turn Mark unread into Mark read under the finger (#2337).
@@ -202,6 +203,12 @@ export function ThreadRowMenu({
           ref={row}
           className={cn('relative overflow-hidden', className)}
           data-testid={`menu-wrap-${thread.id}`}
+          onKeyDown={(e) => {
+            if (e.key !== 'ContextMenu' && !(e.key === 'F10' && e.shiftKey)) return
+            e.preventDefault()
+            opener.current = e.target instanceof HTMLElement ? e.target : null
+            openMenu()
+          }}
           onContextMenu={(e) => {
             e.preventDefault()
             openMenu()
@@ -271,6 +278,14 @@ export function ThreadRowMenu({
         align="end"
         collisionPadding={MENU_EDGE_PX}
         data-testid="row-menu"
+        onCloseAutoFocus={(e) => {
+          const trigger = opener.current
+          opener.current = null
+          if (document.activeElement !== document.body) return
+          e.preventDefault()
+          const target = trigger?.isConnected ? trigger : row.current?.querySelector('a')
+          target?.focus({ preventScroll: true })
+        }}
         // The finger that opened the menu is still down, or has only just lifted: the focus and click events the browser
         // makes up from it land outside the menu and must not close it.
         onInteractOutside={(e) => {

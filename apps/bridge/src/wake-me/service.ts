@@ -6,9 +6,8 @@
 //
 // Everything that writes runs in the schedule service's serial queue, so a fire, a cancel and a set never overlap; each state
 // change is also a conditional row update. A thread wake keeps its message ID when a send is interrupted.
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import {
-  crockfordEncode,
   MAX_SCHEDULES_PER_SNAPSHOT,
   newUlid,
   type PendingWakeT,
@@ -370,8 +369,6 @@ export class WakeMe {
       await this.ctx.emit(
         wakeNotification({
           thread: threadRef(this.ctx, thread),
-          // The worker's wake file expects a 26-character Crockford ID.
-          messageId: `wk_${crockfordEncode(createHash('sha256').update(row.id).digest().subarray(0, 16))}`,
           wakeId: row.id,
           note: row.note,
           setAt: new Date(row.set_at).toISOString(),

@@ -12,7 +12,15 @@ them remember to ask.
 It needs a phone channel (the Talos app or iMessage) and a way to make audio (`scripts/tts.sh` works with macOS `say` and
 nothing else installed; the better voices are optional, see `setup/local-models.md`).
 
-## Turn it on and off
+## Driving: Talos's own Driving mode
+
+Set `voice_notes.driving_until` with `config_propose`: now plus the time they need (2 hours if they don't say, 12 at most), as an ISO
+time with offset. When the result says "Saved.", Talos makes audio for every reply, but the phone reads it aloud only once the Driving
+screen is open there. Tell them before they set off: open the menu, tap the three dots, then **Driving screen**, and tap Play if it
+asks. A link to it does not work. They have arrived, or say stop: set it to `null`. Use the window below instead when the result is a
+card (they can't tap now), outside the Talos app, and in a thread's own session, which can't change this setting.
+
+## Everything else: the window
 
 ```bash
 python3 hooks/hands-free.py on 60       # minutes; default 60, at most 480
@@ -22,20 +30,16 @@ python3 hooks/hands-free.py off
 
 Confirm in one short line with the end time, then work normally.
 
-## What the mode does (the hook enforces both halves)
+## What the window does (the hook enforces both halves)
 
 While it is on, `hooks/hands-free.py` blocks a turn from ending when:
 
-1. **a substantial chat reply went out as text only** (320 characters or more). Short acknowledgments stay text: a
-   four-second clip of "on it" is worse than reading two words;
-2. **audio went out with less than about 200 characters of text.** The rule is **audio always travels with the full text**,
-   not a caption: the person cannot read right now, but will want to read, search or quote it later, or skim it at a red
-   light. An audio-only message cannot be searched or copied.
+1. **a substantial chat reply went out as text only** (320 characters or more). Shorter ones may stay text;
+2. **audio went out with less than about 200 characters of text.** **Audio always travels with the full text**, not a caption:
+   they will want to read, search or quote it later.
 
-Each block happens at most once or twice and then the hook lets go, so it can never trap a session. It fails open: a
-crash or a missing script blocks nothing. Kill switch: `hands-free.off` (state folder), `TALOS_HANDS_FREE_OFF=1`, or the
-Chronos Control Room. The preference alone is not enough; honored while you are thinking about it, dropped when a turn
-runs long. That is why a hook carries it.
+It blocks once or twice, then lets go. Kill switch: `hands-free.off` (state folder), `TALOS_HANDS_FREE_OFF=1`, or the Chronos
+Control Room.
 
 ## How to produce the audio
 
@@ -51,7 +55,7 @@ runs long. That is why a hook carries it.
 
 ## Judgment that stays yours
 
-- **Batch.** Three clips in five minutes is worse than one good one. Let findings accumulate and send one substantial clip.
+- **Batch.** One substantial clip beats three in five minutes.
 - **Length.** Keep clips under about four minutes. Past that, split, or write a file for later and say so.
 - **Urgency still wins.** Something genuinely time-critical goes out immediately, text first, audio after.
 - **The window is a default, not a promise.** If they are clearly still busy, extend it rather than letting it lapse mid-

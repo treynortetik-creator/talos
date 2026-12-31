@@ -198,7 +198,7 @@ function TableCopy({ table, host, whole }: { table: HTMLTableElement; host: HTML
       type="button"
       aria-label={cells ? 'Copy cells' : 'Copy table'}
       onClick={() => void copy()}
-      className="min-h-11 min-w-11 cursor-pointer select-none rounded-[8px] border border-line bg-surface px-2 text-[12px] text-text-2 md:min-h-8"
+      className="min-h-11 min-w-11 cursor-pointer select-none rounded-[8px] border border-line bg-surface px-2 text-xs text-text-2 md:min-h-8"
     >
       {result ?? (cells ? 'Copy cells' : 'Copy')}
     </button>

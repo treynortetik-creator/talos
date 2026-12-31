@@ -108,10 +108,10 @@ export function HealthBanner({
           role="status"
           data-testid="health-banner"
           data-issue={banner.code}
-          className="flex items-center gap-3 border-b border-line bg-surface-2 px-4 py-2.5 text-sm"
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface-2 px-4 py-2.5 text-sm"
         >
           {banner.button === 'turn_on' ? null : <Mascot state="worried" size={24} decorative animate={false} />}
-          <span className="min-w-0 flex-1">{banner.text}</span>
+          <span className="min-w-36 flex-1">{banner.text}</span>
           {banner.button === 'update' || banner.button === 'turn_on' ? (
             <UpdateSchedulerButton turnOn={banner.button === 'turn_on'} onResult={onNotice} />
           ) : (

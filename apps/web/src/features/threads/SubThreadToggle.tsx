@@ -11,7 +11,7 @@ import { setSubThreadsOpen } from './subThreads.ts'
 
 /** The right padding of a parent's link: this 44 px chevron, and the "..." beside it whenever that shows (as Nav's ROW_PAD). */
 export const SUB_TOGGLE_PAD =
-  'pr-12 group-focus-within:pr-24 group-hover:pr-24 pointer-coarse:pr-24 [@media(hover:none)]:pr-24'
+  'pr-12 group-focus-within:pr-24 group-hover:pr-24 pointer-coarse:pr-[min(6rem,96px)] [@media(hover:none)]:pr-[min(6rem,96px)]'
 
 export function SubThreadToggle({
   parent,
@@ -35,7 +35,7 @@ export function SubThreadToggle({
       onClick={() => setSubThreadsOpen(parent.id, !open)}
       className={cn(
         // on touch it is left of the "...", which is 44 px wide from 4 px off the right edge
-        'absolute top-1/2 right-1 grid size-11 -translate-y-1/2 place-items-center rounded-button pointer-coarse:right-12',
+        'absolute top-1/2 right-1 grid size-[min(2.75rem,44px)] -translate-y-1/2 place-items-center rounded-button pointer-coarse:right-[min(3rem,48px)]',
         'text-on-chrome-2 hover:bg-chrome-hover hover:text-on-chrome',
       )}
     >

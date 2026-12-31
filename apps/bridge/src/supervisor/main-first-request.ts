@@ -1,7 +1,6 @@
 // Starts a turn of idle Main, the first after a start too, with the owner's message itself, not with the line that tells it to call
 // `read_inbound`: one request and its wait less (TALOS_APP_MAIN_FEWER_REQUESTS=off switches it off). The bridge still does the read, the same
-// code with the same result, and hands out everything that waits or nothing (main-inbound.ts claimFirst): only the owner's own words and files
-// that no session was handed before go in this way.
+// code with the same result, and hands out everything that waits or nothing (main-inbound.ts claimFirst). A lone timer has its own heading.
 // Never lost, never twice: the rows are marked with the turn's uuid before the message goes in, and the message carries that uuid as its
 // batch id. When it could not go in, they wait again. When a process died in between, the saved conversation says at the next start
 // whether the message arrived (`settle`); when that conversation is gone, the owner is asked, as for any message an earlier session had.
@@ -9,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { firstWentIn, settleFirst } from '../main-inbound.ts'
-import { firstRequestText, noteMainTurnThread, turnThreadOf } from '../main-wake.ts'
+import { firstRequestText, MAIN_TIMER_LINE, noteMainTurnThread, turnThreadOf } from '../main-wake.ts'
 import { findTranscript } from '../session-transcript.ts'
 
 /** Does the saved conversation hold the message with this uuid in it? Undefined: there is none, or it cannot be read. */
@@ -75,21 +74,29 @@ export class MainFirstRequest {
     const home = this.h.home()
     const uuid = randomUUID()
     let result = ''
+    let line: string | undefined
+    let thread: string | undefined
     let failed = false
     try {
       result = await this.h.read(uuid)
+      if (result) {
+        const { messages } = JSON.parse(result)
+        thread = turnThreadOf(messages)
+        if (messages[0].meta.kind === 'wake') line = MAIN_TIMER_LINE
+      }
     } catch {
+      result = ''
       failed = true // taken or not: nobody can tell from here
     }
     const same = child !== undefined && this.h.idle() === child
-    if (result && same && this.h.start(firstRequestText(result), uuid)) {
+    if (result && same && this.h.start(firstRequestText(result, line), uuid)) {
       this.unproven = uuid
       try {
         firstWentIn(home, uuid)
       } catch {
         this.h.audit('main_first_request_not_marked') // its answer then does not confirm it: it comes again
       }
-      noteMainTurnThread(home, turnThreadOf(JSON.parse(result).messages))
+      noteMainTurnThread(home, thread)
       this.h.audit('main_first_request')
       return
     }

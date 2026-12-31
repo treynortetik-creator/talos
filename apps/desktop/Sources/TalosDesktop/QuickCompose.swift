@@ -79,8 +79,13 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
     NSApp.activate(ignoringOtherApps: true)
     if let anchor { anchorTo(anchor) } else { centerOnScreenInUse() }
     panel?.makeKeyAndOrderFront(nil)
-    if let t = text { panel?.makeFirstResponder(t) }
+    focusEntry()
     onShown?()
+  }
+
+  private func focusEntry() {
+    if composeStack?.isHidden == true { panel?.makeFirstResponder(signInButton) }
+    else { panel?.makeFirstResponder(text) }
   }
 
   /// Everything `show` does before the window comes up: split out so a test can run it without activating the app.
@@ -170,6 +175,7 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
     hidden = web.hidePrivateDetails
     shownWorld = world()
     let why = gate
+    let changed = composeStack?.isHidden != (why != nil)
     composeStack?.isHidden = why != nil
     signInStack?.isHidden = why == nil
     // No box is four different things (audit D46, #2348): no server, signed out, still loading, or Talos can't be reached.
@@ -178,6 +184,7 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
       signInButton?.title = why.button
     }
     fit(why)
+    if changed && panel?.isKeyWindow == true { focusEntry() }
     let hasDraft = !(text?.string ?? "").isEmpty
     // A kept draft wins: the pick stays on the thread the draft was written for. `requestedThread` only applies to an empty field.
     let last = (hasDraft ? draftThread : nil) ?? (hasDraft ? nil : requestedThread) ?? UserDefaults.standard.string(forKey: Self.lastThreadKey)
@@ -275,9 +282,11 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
     p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
     let pop = NSPopUpButton(frame: .zero, pullsDown: false)
+    pop.setAccessibilityLabel("Thread")
     pop.target = self
     pop.action = #selector(threadPicked)
     let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 150))
+    tv.setAccessibilityLabel("Message")
     tv.isRichText = false
     tv.font = .systemFont(ofSize: 14)
     tv.isAutomaticQuoteSubstitutionEnabled = false
@@ -327,6 +336,11 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
     root.alignment = .leading
     root.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 14, right: 16)
     p.contentView = root
+    p.autorecalculatesKeyViewLoop = false
+    pop.nextKeyView = tv
+    tv.nextKeyView = cancel
+    cancel.nextKeyView = send
+    send.nextKeyView = pop
     compose.translatesAutoresizingMaskIntoConstraints = false
     compose.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -32).isActive = true
 
@@ -430,6 +444,17 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
   }
 
   func windowWillClose(_ notification: Notification) { rememberDraft() }
+
+  // A multiline text view normally inserts a tab instead of leaving the message.
+  func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+    guard let window = textView.window else { return false }
+    switch commandSelector {
+    case #selector(NSResponder.insertTab(_:)): window.selectNextKeyView(textView)
+    case #selector(NSResponder.insertBacktab(_:)): window.selectPreviousKeyView(textView)
+    default: return false
+    }
+    return true
+  }
 
   func textDidChange(_ notification: Notification) {
     // The line follows the text: a reason left from a refused Send and "didn't take that" are gone, the reason Send is off stays, and

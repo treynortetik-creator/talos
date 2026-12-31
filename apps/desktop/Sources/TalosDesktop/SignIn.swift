@@ -47,7 +47,7 @@ enum SignInAction {
   /// The status menu's "Connect a phone…": the same phone pairing as the setup screen's phone step, in its own window.
   static func startPhone(model: SupervisorController) {
     guard !OwnWindowGate.active else { return }
-    if phoneNeedsServer { return PhoneServerWindow.show() }
+    if phoneNeedsServer || PhoneServerModel.shared.showsPhone { return PhoneServerWindow.show() }
     wire(model: model)
     PairingController.shared.start(config: model.supervisor.currentConfig(), web: WebController.shared, purpose: .phone, ownWindow: true)
   }

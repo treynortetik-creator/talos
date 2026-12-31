@@ -67,7 +67,7 @@ export function DeveloperSection() {
 
   return (
     <section aria-labelledby="developer" className="flex flex-col gap-4" data-testid="developer">
-      <h2 id="developer" className="m-0 text-base font-semibold">
+      <h2 id="developer" className="m-0 font-display text-xl font-semibold">
         Developer safeguards
       </h2>
       <p className="m-0 text-text-2">{DEVELOPER_TEXT.intro}</p>

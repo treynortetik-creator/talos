@@ -34,7 +34,7 @@ struct OnboardingFlowTests {
   @Test func theWordsMatchConfirmsOnceThenConnects() {
     var f = at(toConfirm)
     #expect(f.apply(.wordsMatch) == [.confirmWords])
-    #expect(f.pair == .connecting)
+    #expect(f.pair == .connecting(words: ["amber", "falcon", "river", "stone"]))
     #expect(f.apply(.wordsMatch).isEmpty)  // a second yes writes nothing
     var late = f
     #expect(late.apply(.pairFailed(OnboardingCopy.pairNotYet)).isEmpty && late.apply(.pairConnected) == [.finish], "it came after the minute")

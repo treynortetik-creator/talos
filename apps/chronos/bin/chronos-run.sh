@@ -48,6 +48,7 @@ chx() { ch_step "${CH_STEP_DEADLINE_S:-60}" "$1" "$PYBIN" "$DIR/chronos" "$@"; }
 [ -f "${TALOS_PYTHON:-}" ] && _py="$(dirname "$TALOS_PYTHON")" && _ab="$(dirname "$_py")/agent-bin" && export PATH="$_ab:$_py:$PATH" &&
   [ -f "$_ab/env.sh" ] && export CLAUDE_ENV_FILE="${CLAUDE_ENV_FILE:-$_ab/env.sh}"
 export CHRONOS_RUN=1            # tells the optional SessionStart hook to stay silent inside this run
+unset CHRONOS_SKIP_CONTINUITY
 
 id="${1:-}"; D="${2:-$(date +%Y-%m-%d)}"
 EVFILE="${3:-}"; EHASH="${4:-}"; ETYPE="${5:-}"; EVENT=""
@@ -278,6 +279,10 @@ if [ -n "$LOCAL" ]; then
 elif [ "$KIND" = command ]; then
   /bin/bash -c "$CMD" > "$RAW" 2> "$ERRF" < /dev/null &
 else
+  # A stock dream has its own collection and needs no working notes of Main's. A stock brief does: its prompt does not name the daily log.
+  if [ -n "$RESTRICTED" ] && [ "$CH_LOCAL" = dream ]; then
+    export CHRONOS_SKIP_CONTINUITY=1
+  fi
   "$CH_CLAUDE" "${args[@]}" "$PROMPT" > "$RAW" 2> "$ERRF" < /dev/null &
 fi
 pid=$!; waited=0; timed_out=""; stalled=""

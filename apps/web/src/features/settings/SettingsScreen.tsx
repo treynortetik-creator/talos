@@ -1,10 +1,11 @@
 import type { MacSettingsTabId } from '@talos-app/protocol'
-import { type ComponentType, lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ComponentType, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { TEXT_SIZE_PERCENT, useTextSize } from '../../lib/theme.ts'
 import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
 import { IconBack, IconChevron } from '../../ui/icons.tsx'
+import { lazyPage, lazyPanel } from '../../ui/lazyPanel.tsx'
 import { Link } from '../../ui/link.tsx'
 import { Meander } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
@@ -12,40 +13,44 @@ import { useAgentUnsaved } from '../agent-config/useAgentUnsaved.ts'
 import { BugHeaderButton } from '../bugreport/BugButton.tsx'
 import { reportFromChat } from '../bugreport/fromChat.ts'
 import type { SettingsSectionProps } from '../contracts.ts'
-import { AboutBuild } from '../help/HelpAbout.tsx'
 import { HELP_PATH } from '../help/path.ts'
 import { settingsSections as external } from '../registry.ts'
 import { Banners } from '../threads/Banners.tsx'
-import { BugReportsSection, ReportProblem } from './BugReportsSection.tsx'
-import { DeveloperSection } from './DeveloperSection.tsx'
 import { groupTask, groupTitle, SECTION_TITLES, SETTINGS_GROUPS, type SectionId, settingsGroups } from './groups.ts'
-import { MediaRetentionSection } from './MediaRetentionSection.tsx'
-import { MemoryFoldersSection } from './MemoryFoldersSection.tsx'
 import { OpenSourceLicenses } from './OpenSourceLicenses.tsx'
-import { OtherAgentsSection } from './OtherAgentsSection.tsx'
 import { NOT_CONNECTED_LINE, useWriteBlock } from './offline.ts'
 import { ReadOnlyLine } from './ReadOnlyLine.tsx'
 import { SettingsSearch } from './SettingsSearch.tsx'
-import { ShortcutsSection } from './ShortcutsSection.tsx'
-import { AccountSection, AppearanceSection, ApprovalsSection, NotificationsSection } from './sections.tsx'
-import { ThisMac } from './thismac/ThisMac.tsx'
-import { useFocusAnchor } from './useFocusAnchor.ts'
+import { FocusAnchor } from './useFocusAnchor.ts'
 import { PHONE_QUERY, useMediaQuery } from './useMedia.ts'
 import { useSettingsHere } from './useSettingsHere.ts'
 
-const AgentForm = lazy(() =>
-  import('../agent-config/AgentSettingsSection.tsx').then((m) => ({ default: m.AgentSettingsSection })),
+const AboutBuild = lazyPage(async () => (await import('../help/HelpAbout.tsx')).AboutBuild)
+const BugReportsSection = lazyPage(async () => (await import('./BugReportsSection.tsx')).BugReportsSection)
+const ReportProblem = lazyPage(async () => (await import('./BugReportsSection.tsx')).ReportProblem)
+const DeveloperSection = lazyPage(async () => (await import('./DeveloperSection.tsx')).DeveloperSection)
+const MediaRetentionSection = lazyPage(async () => (await import('./MediaRetentionSection.tsx')).MediaRetentionSection)
+const MemoryFoldersSection = lazyPage(async () => (await import('./MemoryFoldersSection.tsx')).MemoryFoldersSection)
+const OtherAgentsSection = lazyPage(async () => (await import('./OtherAgentsSection.tsx')).OtherAgentsSection)
+const ShortcutsSection = lazyPage(async () => (await import('./ShortcutsSection.tsx')).ShortcutsSection)
+const AccountSection = lazyPage(async () => (await import('./sections.tsx')).AccountSection)
+const AppearanceSection = lazyPage(async () => (await import('./sections.tsx')).AppearanceSection)
+const ApprovalsSection = lazyPage(async () => (await import('./sections.tsx')).ApprovalsSection)
+const NotificationsSection = lazyPage(async () => (await import('./sections.tsx')).NotificationsSection)
+const ThisMac = lazyPanel(async () => (await import('./thismac/ThisMac.tsx')).ThisMac)
+
+const AgentForm = lazyPage(async () => (await import('../agent-config/AgentSettingsSection.tsx')).AgentSettingsSection)
+const Workers = lazyPage(
+  async () => (await import('../thread-sessions/ThreadSessionsSection.tsx')).ThreadSessionsSection,
 )
-const Workers = lazy(() =>
-  import('../thread-sessions/ThreadSessionsSection.tsx').then((m) => ({ default: m.ThreadSessionsSection })),
+const Limits = lazyPage(async () => (await import('../thread-sessions/ThreadSessionsSection.tsx')).WorkerLimits)
+const Wording = lazyPage(async () => (await import('../integrations/WorkWording.tsx')).WorkWording)
+const Apps = lazyPage(async () => (await import('../integrations/IntegrationsHub.tsx')).IntegrationsHub)
+const Health = lazyPage(async () => (await import('../health/HealthScreen.tsx')).HealthScreen)
+const ToolApprovals = lazyPage(
+  async () => (await import('../health/HealthScreen.tsx')).ToolApprovals,
+  <span className="late" />,
 )
-const Limits = lazy(() =>
-  import('../thread-sessions/ThreadSessionsSection.tsx').then((m) => ({ default: m.WorkerLimits })),
-)
-const Wording = lazy(() => import('../integrations/WorkWording.tsx').then((m) => ({ default: m.WorkWording })))
-const Apps = lazy(() => import('../integrations/IntegrationsHub.tsx').then((m) => ({ default: m.IntegrationsHub })))
-const Health = lazy(() => import('../health/HealthScreen.tsx').then((m) => ({ default: m.HealthScreen })))
-const ToolApprovals = lazy(() => import('../health/HealthScreen.tsx').then((m) => ({ default: m.ToolApprovals })))
 
 /** A setting picked in the search is on the list: an app's page or the steps to add one, open at that moment, make way for it. */
 function Integrations() {
@@ -71,9 +76,7 @@ const groupedPanels: Record<string, ComponentType<SettingsSectionProps>> = {
   report: ReportProblem,
   limits: Limits,
   'work-wording': Wording,
-  'connection-keys': lazy(() =>
-    import('../integrations/ConnectionPanel.tsx').then((m) => ({ default: m.ConnectionKeys })),
-  ),
+  'connection-keys': lazyPage(async () => (await import('../integrations/ConnectionPanel.tsx')).ConnectionKeys),
 }
 
 type Def = { id: string; title: string; order: number; Component?: ComponentType<SettingsSectionProps>; href?: string }
@@ -163,7 +166,6 @@ export function SettingsScreen() {
   const { available, thisMac } = useSettingsHere()
   const groups = settingsGroups(thisMac)
   const group = groups.find((g) => g.id === section)
-  useFocusAnchor(hash, `${key}/${section}/${params.get('section')}`)
   const oldSection = section === 'connection' ? 'health' : section
   const oldGroup = SETTINGS_GROUPS.find((g) => has(g.sections, oldSection))
   const activeId = params.get('section') ?? group?.sections[0]
@@ -235,7 +237,7 @@ export function SettingsScreen() {
                 <Icon width={20} height={20} className="shrink-0 text-text-2" />
                 <span className="min-w-0 flex-1">
                   {titleOf(s)}
-                  <span className="block text-xs font-normal text-text-2">{groupTask(s, thisMac)}</span>
+                  <span className="block text-xs font-normal text-pretty text-text-2">{groupTask(s, thisMac)}</span>
                 </span>
                 {(s.id === 'agent-threads' && agentUnsaved.agent) ||
                 (s.id === 'account-devices' && agentUnsaved.names) ? (
@@ -286,7 +288,8 @@ export function SettingsScreen() {
               key={id}
               aria-current={activeId === id ? 'page' : undefined}
               className={cn(
-                'inline-flex min-h-11 shrink-0 items-center rounded-button px-3 text-sm',
+                'inline-flex min-h-11 items-center rounded-button px-3 text-sm',
+                group.id === 'this-mac' && 'shrink-0',
                 activeId === id ? 'bg-surface-2 font-semibold' : 'text-accent-text underline',
               )}
               to={id === 'help' ? HELP_PATH : `/settings/${group.id}?section=${id}`}
@@ -300,10 +303,10 @@ export function SettingsScreen() {
   )
 
   const body = (
-    <div className="mx-auto w-full max-w-2xl p-4" data-testid="settings-body">
+    <div className="mx-auto w-full max-w-2xl p-4 text-pretty" data-testid="settings-body">
       {head}
       {Component && (
-        <Suspense fallback={<p className="text-text-2">Loading…</p>}>
+        <>
           {synced && block === 'link' ? (
             <p role="status" data-testid="settings-not-connected" className="m-0 mb-3 text-sm text-text-2">
               {NOT_CONNECTED_LINE}
@@ -320,7 +323,8 @@ export function SettingsScreen() {
             readOnly={block !== null && synced}
             readOnlyWhy={block === 'link' ? 'reconnecting' : 'mac'}
           />
-        </Suspense>
+          <FocusAnchor hash={hash} visit={`${key}/${section}/${params.get('section')}`} />
+        </>
       )}
     </div>
   )

@@ -1,12 +1,15 @@
 // Shared state helpers for the socket client: the persisted render cache (snapshot and its debounced save), and the small store writers every other part uses.
 
 import { type AgentConfigT, type CardT, type MessageT, newId, ownValue, ThreadUse } from '@talos-app/protocol'
+import { openThreads } from '../features/threads/liveReply.ts'
 import { cardSeqOf, cardsToSave, withCardSeq } from './cardCache.ts'
 import { type ClientState, TalosClientError } from './client.ts'
 import { byPlace, placeOnly, placeSeqOf } from './historyPlace.ts'
+import { isoMs } from './lastUsed.ts'
 import { SNAPSHOT, UNREAD_SEQ_THREADS, UNREAD_SEQS_PER_THREAD } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import type { OutboxEntry } from './socket-types.ts'
+import { newestRows, readThrough } from './threadWindow.ts'
 import { isRecord, isUpdateNote } from './unknownFrames.ts'
 import { deletedIds, isDeletedThread, quietUnread } from './unreadUpdate.ts'
 
@@ -17,6 +20,25 @@ const SAVE_DEBOUNCE_MS = 250
  * comes back from the server, an unsent message has its own store, and hiding or closing the page saves at once.
  */
 const SAVE_STEADY_MS = 60_000
+
+/** What every saved thread keeps: enough to read it with no connection. Under SHORT_THREAD_ROWS, so with one it asks for more by itself. */
+const PREVIEW_ROWS = 30
+
+/** Five full threads across the device, the open and the default one first, and a preview of every other. Unread and local rows stay. */
+export function cachedMessages(s: Partial<ClientState>, limit: number): ClientState['messages'] {
+  const open = new Set(openThreads())
+  const priority = (id: string) => (open.has(id) ? 2 : id === s.config?.default_thread ? 1 : 0)
+  const lists = Object.entries(s.messages ?? {})
+  lists.sort(([a, x], [b, y]) => priority(b) - priority(a) || isoMs(y.at(-1)?.created_at) - isoMs(x.at(-1)?.created_at))
+  let left = 5 * limit
+  return Object.fromEntries(
+    lists.map(([id, rows]) => {
+      const kept = newestRows(rows, Math.min(limit, Math.max(PREVIEW_ROWS, left)), readThrough(s, id))
+      left -= kept.length
+      return [id, kept]
+    }),
+  )
+}
 
 /**
  * The parts of a saved render cache this build takes back, each only when it has the shape the screens read it with: a
@@ -32,7 +54,7 @@ export function pickSnapshot(snap: Partial<ClientState>): Partial<ClientState> {
       Object.entries(snap.messages)
         .filter(([, rows]) => Array.isArray(rows))
         // an update note is about the build that wrote it, not this one (unknownFrames.ts)
-        .map(([t, rows]) => [t, (rows as MessageT[]).filter((m) => !isRecord(m) || !isUpdateNote(m))]),
+        .map(([t, rows]) => [t, (rows as MessageT[]).filter((m) => isRecord(m) && !isUpdateNote(m))]),
     ) as ClientState['messages']
   if (Array.isArray(snap.threads)) out.threads = snap.threads
   if (isRecord(snap.config)) out.config = snap.config as AgentConfigT
@@ -153,10 +175,7 @@ export function createSocketState(c: SocketCtx) {
     if (!always && nothingNew(slices)) return
     lastWritten = slices
     lastWriteAt = Date.now()
-    // fromEntries defines own keys, so a thread id such as `__proto__` cannot reach the prototype.
-    const messages: Record<string, MessageT[]> = Object.fromEntries(
-      Object.entries(s.messages).map(([t, list]) => [t, list.slice(-cacheLimit)]),
-    )
+    const messages = cachedMessages(s, cacheLimit)
     const local = { unread: s.unread, readUpto: s.readUpto, lastUsed: s.lastUsed, missedBefore: s.missedBefore }
     const body = {
       ...local,
@@ -225,7 +244,11 @@ export function createSocketState(c: SocketCtx) {
   const onHiddenFlush = () => {
     if (document.visibilityState === 'hidden') flushSave()
   }
-  store.subscribe(scheduleSave)
+  store.subscribe((s, prev) => {
+    // The comparison alone would otherwise keep the discarded pages alive until the next write.
+    if (s.windowCuts !== prev.windowCuts) lastWritten = null
+    scheduleSave()
+  })
 
   // Told of every config, one with nothing deleted too: an id that is a thread again must keep its drafts.
   let draftsFor: AgentConfigT | null = null

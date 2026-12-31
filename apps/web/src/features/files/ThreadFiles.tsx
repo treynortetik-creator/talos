@@ -87,7 +87,7 @@ function ThreadFolderList() {
   const threads = all.filter((x) => !x.archived)
   return (
     <section aria-label={THREAD_FILES_TEXT.title} className="pt-1">
-      <p className="m-0 px-4 pb-2 text-sm text-text-2">
+      <p className="m-0 px-4 pb-2 text-sm text-pretty text-text-2">
         {editing ? THREAD_FILES_TEXT.editHint : THREAD_FILES_TEXT.hint}
       </p>
       {threads.length === 0 ? (

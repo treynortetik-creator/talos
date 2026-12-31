@@ -143,7 +143,7 @@ describe('phone search', () => {
     const client = setup()
     renderWith(<ThreadScreen />, client, '/t/general', '/t/:thread')
     fireEvent.click(screen.getByRole('button', { name: 'Search this thread' }))
-    const panel = screen.getByTestId('thread-search')
+    const panel = await screen.findByTestId('thread-search')
     expect(panel.hasAttribute('data-no-capture')).toBe(true)
     const mark = vi.spyOn(client, 'markThreadRead')
     const rows = client.store.getState().messages.general ?? []

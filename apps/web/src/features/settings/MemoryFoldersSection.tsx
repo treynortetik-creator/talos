@@ -185,7 +185,7 @@ export function MemoryFoldersSection() {
   const tidyDisabled = busy || feature !== 'on'
   return (
     <section aria-labelledby="memory-folders" className="flex flex-col gap-3" data-testid="memory-folders">
-      <h2 id="memory-folders" className="m-0 text-base font-semibold">
+      <h2 id="memory-folders" className="m-0 font-display text-xl font-semibold">
         {MEMORY_FOLDERS_TEXT.title}
       </h2>
       <p className="m-0 text-sm text-text-2">{MEMORY_FOLDERS_TEXT.intro}</p>

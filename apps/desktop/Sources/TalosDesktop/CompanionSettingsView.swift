@@ -17,6 +17,7 @@ struct CompanionCard: View {
         Text(MacSettingsText.companionName).settingsFont(15, .semibold).foregroundStyle(SP.ink)
           .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
         Toggle(MacSettingKey.characterShow.title, isOn: $enabled).toggleStyle(SettingsSwitchStyle()).labelsHidden()
+          .accessibilityLabel(MacSettingKey.characterShow.title)
       }
       .padding(.horizontal, 18).padding(.vertical, 12)
       Text(MacSettingsText.companionHint).font(.caption).foregroundStyle(.secondary)

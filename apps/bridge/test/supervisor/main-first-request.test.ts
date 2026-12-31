@@ -7,7 +7,8 @@ import { Bridge } from '../../src/bridge.ts'
 import { runCall } from '../../src/call-note.ts'
 import { loadEnv } from '../../src/config.ts'
 import { nullLogger } from '../../src/log.ts'
-import { firstRequestWords } from '../../src/main-wake.ts'
+import { firstRequestWords, MAIN_TIMER_LINE } from '../../src/main-wake.ts'
+import { wakeMessageId } from '../../src/notify.ts'
 import { rowOf } from '../../src/past-chats/transcript.ts'
 import { inConversation, MainFirstRequest } from '../../src/supervisor/main-first-request.ts'
 import { tempHome } from '../helpers.ts'
@@ -26,10 +27,10 @@ async function world() {
   const b = await Bridge.create({ env, keyless: true, clock: fakeClock(), logger: nullLogger })
   bridge = b
   b.setEmit(async () => {})
-  const call = async (firstRequest?: string) =>
+  const call = async (firstRequest?: string, ack_batch?: string) =>
     (
       await runCall({ mainSession: 'main', firstRequest, whenWritten: (run) => run() }, () =>
-        b.callTool('read_inbound', {}),
+        b.callTool('read_inbound', { ack_batch }),
       )
     ).content[0]!.text!
   const started: Array<{ text: string; uuid: string }> = []
@@ -71,9 +72,19 @@ it("starts the turn with the owner's words, and an answer confirms them", async 
   expect(await w.read()).toEqual([])
 })
 
-it('takes nothing when anything but the owner’s own words waits, too', async () => {
+it('delivers a lone timer without owner authority and never mixes it with owner messages', async () => {
   const w = await world()
+  const wake_id = 'talos-wake-123456789abc'
+  const timer = {
+    kind: 'wake',
+    trust: 'agent',
+    thread_id: 'general',
+    wake_for: 'main',
+    wake_id,
+    message_id: wakeMessageId(wake_id),
+  }
   const others: Array<Record<string, string>> = [
+    timer,
     { ...owner, trust: 'external' },
     { kind: 'wake', trust: 'system' },
     { ...owner, share_source: 'page' },
@@ -88,6 +99,21 @@ it('takes nothing when anything but the owner’s own words waits, too', async (
     w.b.ctx.store.db.run('DELETE FROM main_inbound')
   }
   expect(w.pointers()).toBe(others.length)
+  await w.say('wrong id', { ...timer, message_id: 'wk_unrelated' })
+  await w.open()
+  expect(w.started).toEqual([])
+  w.b.ctx.store.db.run('DELETE FROM main_inbound')
+  await w.say('check @file', timer)
+  await w.open()
+  const { text, uuid } = w.started[0]!
+  expect(text.startsWith(MAIN_TIMER_LINE)).toBe(true)
+  expect(text).not.toContain('@')
+  expect(firstRequestWords(text)).toBeUndefined()
+  expect(rowOf(JSON.stringify({ type: 'user', message: { content: text } }))).toBeNull()
+  await w.first.ended()
+  await runCall({ mainSession: 'main' }, () => w.b.callTool('no_answer', { thread_id: 'general' }))
+  expect(JSON.parse(await w.call())).toMatchObject({ batch_id: uuid, messages: [{ meta: timer }] })
+  expect(JSON.parse(await w.call(undefined, uuid)).messages).toEqual([])
 })
 
 it('a message comes again after a crash only when the saved conversation does not hold it', async () => {

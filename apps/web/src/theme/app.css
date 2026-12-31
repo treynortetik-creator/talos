@@ -114,12 +114,6 @@ a {
   width: 175%;
   height: 175%;
 }
-@media (prefers-reduced-motion: reduce) {
-  .enter-up,
-  .highlight-pulse {
-    animation: none;
-  }
-}
 
 /* ---- markdown prose: agent text reads like a page (8.1) ---- */
 .prose-talos {
@@ -494,6 +488,11 @@ select,
 textarea {
   color-scheme: var(--control-scheme);
 }
+/* A tick or a dot is terracotta like every switch, not the browser's blue. */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--accent);
+}
 /* The clear cross in a search box is bright blue in Chromium. */
 input[type="search"]::-webkit-search-cancel-button {
   filter: grayscale(1);
@@ -759,6 +758,10 @@ html[data-kb] :is(input, textarea, select, [contenteditable]):not(.composer-box)
   /* there from the first frame, seen after a moment: a normal start shows only the logo */
   animation: boot-help-in 0.3s linear 2s backwards;
 }
+/* What stands in for a part that is still loading: in its place at once, seen after a moment. */
+.late {
+  animation: boot-help-in 1ms linear 150ms backwards;
+}
 .boot-help:focus-visible {
   outline: 2px solid currentcolor;
   animation: none;
@@ -821,5 +824,27 @@ html.talos-shot [data-private-placeholder]::placeholder {
   }
   to {
     outline-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .enter-up,
+  .highlight-pulse,
+  .animate-pulse,
+  [data-setting-mark],
+  [data-setting-mark]:focus-visible {
+    animation: none;
+  }
+  /* Keep the launch delays, including the fallback for a page whose script never runs. */
+  .boot-help,
+  .boot-slow {
+    animation-duration: 0s;
+  }
+  html.kb-lift .app-root,
+  html.kb-lift .composer-root,
+  :root *,
+  :root *::before,
+  :root *::after {
+    transition-duration: 0s;
   }
 }

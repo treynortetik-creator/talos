@@ -82,7 +82,7 @@ export function askedInstant(a: { at?: unknown; inMinutes?: unknown }, now: numb
     return { ok: true, ms: ceilMin(now + n * MIN) }
   }
   if (typeof a.at !== 'string')
-    return { ok: false, error: '`at` must be a time like 2026-12-24T09:00 (local) or 2026-12-24T16:00Z.' }
+    return { ok: false, error: '`at` must be YYYY-MM-DDTHH:MM (local), or with an offset or Z.' }
   const s = a.at.trim()
   if (WITH_ZONE.test(s)) {
     const ms = Date.parse(s)
@@ -91,7 +91,7 @@ export function askedInstant(a: { at?: unknown; inMinutes?: unknown }, now: numb
     return { ok: true, ms: ceilMin(ms) }
   }
   const m = LOCAL.exec(s)
-  if (!m) return { ok: false, error: '`at` must be a time like 2026-12-24T09:00 (local) or 2026-12-24T16:00Z.' }
+  if (!m) return { ok: false, error: '`at` must be YYYY-MM-DDTHH:MM (local), or with an offset or Z.' }
   if (!realDay(m[1] as string))
     return { ok: false, error: `\`at\` is not a real time: ${JSON.stringify(s.slice(0, 40))}.` }
   const seconds = m[4] !== undefined && m[4] !== '00'

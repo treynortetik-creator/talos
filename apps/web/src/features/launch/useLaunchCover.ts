@@ -2,6 +2,7 @@
 // something true to show on it. The shell is mounted underneath the whole time, so nothing waits for the cover.
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { type ClientState, useTalos } from '../../lib/client.ts'
+import { firstScreenDrawn } from '../../ui/lazyPanel.tsx'
 import { PASSING } from '../start/passing.ts'
 
 /** The most the launch screen may cover the shell. Past it the owner gets the app's own words and its navigation. */
@@ -43,7 +44,12 @@ export function useLaunchCover(
     const t = setTimeout(() => setLifted(true), COVER_MAX_MS)
     return () => clearTimeout(t)
   }, [])
-  const onDrawn = useCallback(() => setDrawn(true), [])
+  // A redirect can mount this marker before the destination's lazy import has even started.
+  const onDrawn = useCallback(() => {
+    if (onTheWay) return
+    setDrawn(true)
+    firstScreenDrawn()
+  }, [onTheWay])
   return { covered, waiting: covered && waiting, onDrawn }
 }
 

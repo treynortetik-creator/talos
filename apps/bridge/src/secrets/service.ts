@@ -140,7 +140,7 @@ export class SecretCards {
       const t = this.ctx.clock.setTimeout(
         () =>
           finish(
-            'still waiting: the owner has not answered yet. The card stays open for a day; call request_secret again with the same name to keep waiting, or carry on without it.',
+            'still waiting: the owner has not answered yet. The card stays open for a day, or until Talos restarts: then ask again. Go on with other work; the answer comes as a note.',
           ),
         this.waitMs,
       )

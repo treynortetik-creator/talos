@@ -523,7 +523,7 @@ export function FileChip({ att, preview }: { att: AttachmentRefT; preview?: (url
       <span className={cn(look, 'text-text-2')} data-testid="file-chip-checking" aria-busy="true">
         <IconFile width={18} height={18} />
         <span className="truncate">{att.name}</span>
-        <span>{formatBytes(att.size)}</span>
+        <span className="shrink-0">{formatBytes(att.size)}</span>
       </span>
     )
   // The chip is the attachment's one Share / Download control.
@@ -545,11 +545,15 @@ export function FileChip({ att, preview }: { att: AttachmentRefT; preview?: (url
       >
         <IconFile width={18} height={18} />
         <span className="truncate">{att.name}</span>
-        <span className="text-text-2">{formatBytes(att.size)}</span>
-        <span className="text-text-2">· {d.busyLabel ? 'Preparing…' : d.verb}</span>
+        <span className="shrink-0 text-text-2">{formatBytes(att.size)}</span>
+        <span className="shrink-0 text-text-2">· {d.busyLabel ? 'Preparing…' : d.verb}</span>
       </a>
       {/* a card with its own preview (the PDF's) already has the button */}
-      {!preview && <PinButton target={fileTarget(att)} />}
+      {!preview && (
+        <div className="flex flex-wrap self-start">
+          <PinButton target={fileTarget(att)} />
+        </div>
+      )}
       <CopyFile att={att} />
       <DeliveryNoteView note={d.note} att={att} />
     </>

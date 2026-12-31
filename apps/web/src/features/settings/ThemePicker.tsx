@@ -28,6 +28,7 @@ import { IconChevron } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover.tsx'
 import { patchFailure } from '../threads/manage/useThreadPatch.ts'
+import { menuNavigation } from '../threads/menu-navigation.ts'
 import { NOT_CONNECTED_LINE, useWriteBlock } from './offline.ts'
 
 const SAVED_OFFLINE = 'Saved. It applies on your other devices when your Mac is back.'
@@ -68,9 +69,9 @@ function ThemeRow({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" className="justify-between px-3" disabled={disabled}>
+        <Button variant="outline" aria-haspopup="menu" className="flex-wrap justify-between px-3" disabled={disabled}>
           {label}
-          <span className="flex items-center gap-2">
+          <span className="flex flex-wrap items-center gap-2">
             {current === 'custom' ? (
               'Custom'
             ) : (
@@ -88,14 +89,19 @@ function ThemeRow({
         aria-label={label}
         className="max-h-[var(--radix-popover-content-available-height)] w-auto overflow-y-auto p-1"
       >
-        <div role="radiogroup" aria-label="Color theme" className="flex flex-col gap-1">
+        <div
+          role="menu"
+          aria-label="Color theme"
+          onKeyDown={(e) => menuNavigation(e, () => setOpen(false))}
+          className="flex flex-col gap-1"
+        >
           {ids.map((id) => (
             <Button
               key={id}
-              role="radio"
+              role="menuitemradio"
               aria-checked={current === id}
               variant={current === id ? 'primary' : 'ghost'}
-              className="justify-start"
+              className="flex-wrap justify-start"
               disabled={disabled}
               onClick={() => {
                 setOpen(false)

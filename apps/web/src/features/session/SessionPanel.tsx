@@ -150,7 +150,7 @@ function Context({
       {kind !== 'off' && ctx !== undefined && (
         <button
           type="button"
-          className="self-start bg-transparent p-0 text-xs text-text-2 underline underline-offset-2 hover:text-text disabled:opacity-50"
+          className="-my-2 min-h-11 self-start bg-transparent p-0 text-xs text-text-2 underline underline-offset-2 hover:text-text disabled:opacity-50"
           disabled={busyCtl}
           onClick={async () => {
             // the answer comes into the thread; the panel stays open only when it could not be asked

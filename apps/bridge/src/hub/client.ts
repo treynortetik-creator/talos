@@ -4,14 +4,7 @@
 // session says so (worker/transport.ts); it never opens the relay socket itself.
 import { createConnection, type Socket } from 'node:net'
 import { dirname } from 'node:path'
-import {
-  HUB_FEATURE_SCHEDULES,
-  HUB_MAX_LINE_BYTES,
-  HubHubLine,
-  type HubHubLineT,
-  newUlid,
-  SECRET_TOOL_WAIT_MS,
-} from '@talos-app/protocol'
+import { HUB_FEATURE_SCHEDULES, HUB_MAX_LINE_BYTES, HubHubLine, type HubHubLineT, newUlid } from '@talos-app/protocol'
 import { addCallHeld, callHeldMs, callSignal } from '../call-note.ts'
 import type { Logger } from '../log.ts'
 import { MainNotAnsweringError, SendCancelledError } from '../transport.ts'
@@ -41,8 +34,8 @@ export const RPC_TIMEOUT_BY_TOOL: Record<string, number> = {
   schedule_run_start: 150_000,
   schedule_run_done: 150_000,
   schedule_propose: 120_000,
-  /** request_secret waits for the owner (SECRET_TOOL_WAIT_MS) and then answers "still waiting": the hub call must outlast that. */
-  request_secret: SECRET_TOOL_WAIT_MS + 30_000,
+  /** request_secret waits for the owner (SECRET_TOOL_WAIT_MS) and then answers "still waiting". A main bridge from before an update holds it for five minutes: a call given up sooner would lose the answer. */
+  request_secret: 330_000,
 }
 
 /** What to do after an answer that never came: the action may or may not have run, and the next step differs per tool. */
@@ -57,7 +50,7 @@ function unansweredText(tool: string, why: string): string {
     config_propose:
       "A card may be waiting in this thread: look at it, and don't propose the same thing again until you have.",
     request_secret:
-      'A private card may be waiting in this thread: look at it, and ask again with the same name to keep waiting on it; a second card is not made.',
+      'A private card may be waiting in this thread: look at it. If it is, go on with other work; the answer comes as a note. If it has ended, ask again.',
     share_page:
       'A card may be waiting in this thread, or the link may be made: use share_page list before you ask again.',
     slack_reply:

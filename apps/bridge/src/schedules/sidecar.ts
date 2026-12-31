@@ -22,6 +22,8 @@ export type Offer = {
   repair?: true
   /** What the notification carried; the claim re-reads the approved text and refuses on a mismatch (review R4). */
   content_hash?: string
+  /** For a helper reading the task by run id: the exact pair of strings, including newlines. */
+  helper_hash?: string
   /** The bridge instance that sent it; a restart offers it again (the old session is gone). */
   instance: string
   /** Job memory: what this run was given (a hash of the job text and the memory's epoch). Only a run holding both may save. */

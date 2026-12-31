@@ -3,13 +3,15 @@
 // is kept per thread on this device (panesStore.ts). Library is the pages and files sent in Talos, every thread (features/files,
 // SentFiles). Terminal is the Mac app's own (only there; a remote shell over the relay is never offered). Browser is the agent's
 // own browser on the Mac, live (features/browser), once the Mac lists browser-view/1.
-import { lazy, type ReactNode, Suspense, useEffect, useRef } from 'react'
+
+import { type ReactNode, useEffect, useRef } from 'react'
 import { getShell } from '../../lib/native/shell.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconBack, IconBook, IconBrowser, IconClose, IconTerminal } from '../../ui/icons.tsx'
+import { lazyPage, loadingPanel } from '../../ui/lazyPanel.tsx'
 import { useBrowserViewListed } from '../browser/listed.ts'
-import { SentFiles } from '../files/SentFiles.tsx'
 import { SENT_TEXT } from '../files/sentLogic.ts'
+import { SentFiles } from '../registry.ts'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import {
   closePane,
@@ -35,7 +37,7 @@ export const PANE_TEXT = {
 
 const TITLES: Record<PaneId, string> = { library: SENT_TEXT.title, terminal: 'Terminal', browser: 'Browser' }
 
-const BrowserScreen = lazy(() => import('../browser/BrowserScreen.tsx'))
+const BrowserScreen = lazyPage(async () => (await import('../browser/BrowserScreen.tsx')).default, loadingPanel)
 
 /** The panes this device can show: the Library always (its pages need no Mac), the terminal only in the Mac app, the browser once the Mac lists it. */
 export function availablePanes(browserListed = false): PaneId[] {
@@ -236,11 +238,7 @@ function Pane({
       ) : pane === 'browser' ? (
         <>
           <TitleBar threadId={threadId} pane={pane} collapsed={collapsed} canFold={canFold} />
-          {!collapsed && (
-            <Suspense fallback={null}>
-              <BrowserScreen embedded />
-            </Suspense>
-          )}
+          {!collapsed && <BrowserScreen embedded />}
         </>
       ) : (
         <>

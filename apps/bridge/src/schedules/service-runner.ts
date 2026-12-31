@@ -1,12 +1,15 @@
 // The session runner and its claims (docs/SCHEDULES.md S3.3): the tick, offers, heartbeat slots, orphans and time-outs.
 // Moved out of service.ts unchanged; each function runs with `this` set to the ScheduleService.
+import { createHash } from 'node:crypto'
 import {
   heartbeatConfigFromMeta,
   isWakeJobId,
+  neutralizeControlTags,
   newUlid,
   type SchedulerAdapter,
   safeLine,
   supervisorFresh,
+  threadSessionMode,
 } from '@talos-app/protocol'
 import { postSystemNotice } from '../context.ts'
 import { coldAfterMs } from '../heartbeat/cold.ts'
@@ -107,6 +110,11 @@ export function retryUpdate(
     })
 }
 
+export const helperHash = (task: { guard: string | null; prompt: string }) =>
+  createHash('sha256')
+    .update(JSON.stringify([task.guard, task.prompt]))
+    .digest('hex')
+
 /**
  * Records the offer in the sidecar FIRST, then sends one `schedule_run` notification (S3.3). Returns the run id, or why
  * the job could not be offered.
@@ -166,6 +174,14 @@ export async function offer(
   // did land and its retry are one claim (toolRunStart answers the second one "running elsewhere"), never two.
   const runId = trigger === 'clock' && before?.released?.why === SEND_FAILED_WHY ? before.run_id : `r_${newUlid()}`
   const memory = memoryForRun(this.jobMemory, this.sidecar, id, sp.prompt)
+  const thread = this.threadOfJob(id)
+  // A short job costs less inline than another helper call. Leave thread-owned jobs and outside memory on their own paths.
+  const text = [sp.guard, sp.prompt].join('\n')
+  const byRun =
+    !memory &&
+    text.length >= 1000 &&
+    threadSessionMode(this.ctx.config.config, thread.id) === 'shared' &&
+    neutralizeControlTags(text) === text
   const o: Offer = {
     id,
     ds: ds ?? '',
@@ -176,6 +192,7 @@ export async function offer(
     again,
     ...(repair ? { repair: true as const } : {}),
     content_hash: sp.contentHash,
+    ...(byRun ? { helper_hash: helperHash(sp) } : {}),
     ...(memory ? { memory_binding: memory.binding, memory_epoch: memory.epoch } : {}),
     instance: this.deps.instance,
     at: this.now(),
@@ -189,7 +206,8 @@ export async function offer(
   try {
     await this.ctx.emit(
       scheduleRunNotification({
-        thread: this.threadOfJob(id),
+        thread,
+        byRun,
         runId,
         jobId: id,
         name: job?.name ?? id,

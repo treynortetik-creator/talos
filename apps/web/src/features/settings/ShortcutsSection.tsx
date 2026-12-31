@@ -131,7 +131,7 @@ function ShortcutRow({ entry, overrides, mac }: { entry: KeyEntry; overrides: Ov
               <Ellipsis size={16} />
             </button>
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-auto p-1">
+          <PopoverContent align="end" aria-label={`Actions for ${entry.label}`} className="w-auto p-1">
             {custom && (
               <button
                 type="button"

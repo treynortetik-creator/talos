@@ -258,7 +258,7 @@ function choicesFrom(v: unknown): string[] | undefined {
 }
 
 const FILE_WORDS =
-  'A file (a PDF, an image, a CSV) goes in `files` (absolute paths, up to 10, 50 MB each); a report, dashboard or other HTML in `publish_page`.'
+  'A file goes in `files` (absolute paths, up to 10, 50 MB each), also HTML with its styles or pictures beside it; a report or other HTML in one piece in `publish_page`.'
 
 export const reply: ToolRecord = {
   name: 'reply',
@@ -294,9 +294,9 @@ export const reply: ToolRecord = {
       voice_text: {
         type: 'string',
         description: say({
-          mac: 'Spoken version, up to 1500 characters, made into audio and sent just after the text. Needs a TTS command on the Mac; the spoken-replies setting does not matter.',
+          mac: 'Spoken version, up to 1500 characters, made into audio and sent just after the text, even with spoken replies off.',
           linux:
-            'Spoken version, up to 1500 characters, made into audio and sent just after the text. Needs a TTS command on this computer; the spoken-replies setting does not matter.',
+            'Spoken version, up to 1500 characters, made into audio and sent just after the text. Needs a voice set up on this computer; works with spoken replies off.',
         }),
       },
       silent: { type: 'boolean' },

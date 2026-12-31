@@ -48,7 +48,7 @@ export function WorkWording({ readOnly }: { readOnly: boolean }) {
   }
   return (
     <div className="flex flex-col gap-2" data-testid="work-wording">
-      <h3 className="m-0 text-base font-medium">Work system wording and retention</h3>
+      <h2 className="m-0 font-display text-xl font-semibold">Work system wording and retention</h2>
       <form
         className="flex flex-col gap-2"
         onSubmit={(e) => {

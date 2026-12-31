@@ -8,7 +8,7 @@ import {
   type MemoryNoteGroup,
   nyxOpenUrl,
 } from '@talos-app/protocol'
-import { lazy, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { useHostWords } from '../../lib/hostWords.ts'
@@ -19,6 +19,7 @@ import { FailureNote } from '../../ui/FailureNote.tsx'
 import { IconBack, IconChevron, IconFile, IconSearch, IconThreads } from '../../ui/icons.tsx'
 import { Button, Input } from '../../ui/index.ts'
 import { searchBoxKeys } from '../../ui/keys.ts'
+import { lazyPage } from '../../ui/lazyPanel.tsx'
 import { Link } from '../../ui/link.tsx'
 import { PotteryFrieze } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
@@ -33,7 +34,12 @@ import { errorWords, MEMORY_TEXT } from './memoryText.ts'
 import { NoteView } from './NoteView.tsx'
 import { linkNames, type Note, type Notes, notesOf, plainSnippet } from './notes.ts'
 
-const NoteGraph = lazy(() => import('./NoteGraph.tsx'))
+const NoteGraph = lazyPage(
+  async () => (await import('./NoteGraph.tsx')).default,
+  <div className="late flex min-h-0 flex-1 flex-col">
+    <Say>{MEMORY_TEXT.loading}</Say>
+  </div>,
+)
 
 /** How many notes of a group the list shows before the owner opens the group. */
 const FIRST: Record<MemoryNoteGroup, number> = { people: 3, projects: 3, decisions: 2, days: 2, other: 2 }
@@ -229,15 +235,13 @@ function Memory() {
   else if (data.notes.all.length === 0) body = <DayOne />
   else if (graph)
     body = (
-      <Suspense fallback={<Say>{MEMORY_TEXT.loading}</Say>}>
-        <NoteGraph
-          notes={data.notes}
-          chosen={chosen}
-          phone={!wide}
-          onChoose={choose}
-          onOpen={(n) => openNote(n.root, n.path)}
-        />
-      </Suspense>
+      <NoteGraph
+        notes={data.notes}
+        chosen={chosen}
+        phone={!wide}
+        onChoose={choose}
+        onOpen={(n) => openNote(n.root, n.path)}
+      />
     )
   else {
     const note = root && path && (
@@ -280,8 +284,8 @@ function Memory() {
   }
 
   const tools = notes !== null && notes.all.length > 0 && !single && (
-    <div className={phone ? 'flex gap-2 border-b border-line/60 p-3' : 'mt-3 flex gap-3'}>
-      <div className="relative min-w-0 flex-1">
+    <div className={phone ? 'flex flex-wrap gap-2 border-b border-line/60 p-3' : 'mt-3 flex gap-3'}>
+      <div className="relative min-w-40 flex-1">
         <IconSearch
           className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-text-2"
           width={18}
@@ -344,11 +348,13 @@ function Memory() {
 
 const errorIs = (d: Loaded, code: string) => typeof d === 'object' && d !== null && 'error' in d && d.error === code
 
-const Say = ({ children }: { children: ReactNode }) => (
-  <div role="status" className="flex min-h-0 flex-1 flex-col items-start gap-2 p-4 text-text-2">
-    {children}
-  </div>
-)
+function Say({ children }: { children: ReactNode }) {
+  return (
+    <div role="status" className="flex min-h-0 flex-1 flex-col items-start gap-2 p-4 text-text-2">
+      {children}
+    </div>
+  )
+}
 
 function PhoneTop({ back }: { back: (() => void) | null }) {
   const setPanel = usePhonePanel((s) => s.set)
@@ -546,13 +552,13 @@ function DayOne() {
   const { start, busy, error } = useStartSetup()
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 overflow-y-auto px-8 pb-16 text-center"
+      className="flex min-h-0 flex-1 flex-col items-center justify-center-safe gap-5 overflow-y-auto px-8 pb-16 text-center"
       data-testid="memory-empty"
     >
       <PotteryFrieze />
       <h2 className="m-0 font-display text-2xl font-semibold">{MEMORY_TEXT.emptyTitle}</h2>
       <p className="m-0 max-w-[24rem] text-base text-text-2">{MEMORY_TEXT.empty(agent)}</p>
-      <Button className="min-h-12 px-6 text-base" aria-busy={busy} onClick={start}>
+      <Button className="min-h-12 shrink-0 px-6 py-2 text-base" aria-busy={busy} onClick={start}>
         {MEMORY_TEXT.tell(agent)}
       </Button>
       {error && <FailureNote said={error} className="m-0 text-sm text-danger" />}

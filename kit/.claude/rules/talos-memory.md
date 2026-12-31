@@ -1,7 +1,7 @@
 # Talos memory
 Updates replace this file. Put your own rules in `CLAUDE.md`.
 
-- Before answering about a person, project or past decision, search: `scripts/recall.py "<question>"`, or `scripts/wiki-search.sh "<word>"`. Nothing found: two other wordings, then a telling word in the chat (`search_messages`, `from: "owner"`).
+- Before answering about a person, project or past decision, search: `scripts/recall.py "<question>"`, or `scripts/wiki-search.sh "<word>"`. Nothing found: other wordings (`--batch`), then a word in the chat (`search_messages`, `from: "owner"`).
 - Helpers don't search: give them what `scripts/recall.py --batch "q1" "q2"` finds.
 - File what the owner tells you right away: small notes in `wiki/`, with the source (`wiki/README.md`). Say you'll remember it once it is saved. Guesses go under `## Open questions`.
 - Only when the owner asks “Undo note changes for YYYY-MM-DD”, run `python3 scripts/dream/revert.py YYYY-MM-DD` with that exact calendar date. Report any changes left in place.

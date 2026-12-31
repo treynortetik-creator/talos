@@ -18,7 +18,12 @@ import { splitMarkdownBlocks } from './markdownStreamBlocks.ts'
 const Block = memo(function Block({ text }: { text: string }) {
   const box = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    if (box.current) patchMarkup(box.current, renderMarkdown(text))
+    if (!box.current) return
+    patchMarkup(box.current, renderMarkdown(text))
+    for (const link of box.current.querySelectorAll('a')) {
+      link.tabIndex = -1
+      link.setAttribute('aria-disabled', 'true')
+    }
   }, [text])
   return <div ref={box} data-md-chunk="" style={{ display: 'contents' }} />
 })

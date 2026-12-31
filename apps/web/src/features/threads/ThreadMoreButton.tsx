@@ -31,7 +31,7 @@ export function ThreadMoreButton({
       data-testid={`thread-more-${thread.id}`}
       onClick={onOpen}
       className={cn(
-        'absolute top-1/2 right-1 grid size-9 -translate-y-1/2 place-items-center rounded-pill pointer-coarse:size-11',
+        'absolute top-1/2 right-1 grid size-9 -translate-y-1/2 place-items-center rounded-pill pointer-coarse:size-[min(2.75rem,44px)]',
         // mouse: hidden until the row is hovered or has focus; touch: always shown
         'opacity-0 transition-opacity duration-[var(--dur-1)] group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 [@media(hover:none)]:opacity-100',
         tone === 'chrome'

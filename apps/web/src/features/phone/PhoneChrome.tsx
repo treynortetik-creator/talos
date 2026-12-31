@@ -3,7 +3,7 @@
 
 import { ownValue, type ThreadT } from '@talos-app/protocol'
 import { Archive } from 'lucide-react'
-import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
@@ -21,6 +21,7 @@ import {
   IconTerminal,
 } from '../../ui/icons.tsx'
 import { keepEscapeInBox, Sheet, SheetClose, SheetContent, SheetTitle, sheetJustClosed } from '../../ui/index.ts'
+import { lazyPanel, PartCover } from '../../ui/lazyPanel.tsx'
 import { NavLink } from '../../ui/link.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
@@ -30,12 +31,12 @@ import { setBellOpen, useBellStore } from '../bell/store.ts'
 import { useBell } from '../bell/useBell.ts'
 import { useBrowserViewListed } from '../browser/listed.ts'
 import { noteChat } from '../bugreport/fromChat.ts'
+import { ThreadManageList } from '../registry.ts'
 import { useSchedulesDot } from '../schedules/sync.ts'
 import { useListSearchReturn } from '../search/listSearch.ts'
 import { useTermViewListed } from '../terminal/openTerminal.ts'
 import { AgentMark } from '../thread-sessions/AgentMark.tsx'
 import { type MoreItem, MoreMenu } from '../threads/MoreMenu.tsx'
-import { ThreadManageList } from '../threads/manage/ThreadManageList.tsx'
 import { overviewPath, useLegacySettingsLink } from '../threads/overview/paths.ts'
 import { ThreadKinds } from '../threads/projectGroups.tsx'
 import { QuietGroup } from '../threads/QuietGroup.tsx'
@@ -56,7 +57,7 @@ import { attachEdgeSwipe } from './edgeSwipe.ts'
 import { type PhonePanel, usePhonePanel } from './phoneStore.ts'
 import './phone.css'
 
-const SessionSheet = lazy(async () => ({ default: (await import('../session/SessionSheet.tsx')).SessionSheet }))
+const SessionSheet = lazyPanel(async () => (await import('../session/SessionSheet.tsx')).SessionSheet, PartCover)
 
 const phoneOpener = (which: Exclude<PhonePanel, null>) =>
   document.querySelector<HTMLElement>(`[data-phone-opener="${which}"]`)
@@ -183,16 +184,14 @@ export function PhoneChrome({ phone, search }: { phone: boolean; search: ThreadS
       </Sheet>
       <BellPhonePanel returnTo={() => phoneOpener('menu')} />
       {sessionSeen && threadId && (
-        <Suspense fallback={null}>
-          <SessionSheet
-            open={open === 'session'}
-            onOpenChange={(o) => closeFrom('session', o)}
-            threadId={threadId}
-            drawer
-            status={<SessionStatus threadId={threadId} />}
-            returnFocus={sessionOpener}
-          />
-        </Suspense>
+        <SessionSheet
+          open={open === 'session'}
+          onOpenChange={(o) => closeFrom('session', o)}
+          threadId={threadId}
+          drawer
+          status={<SessionStatus threadId={threadId} />}
+          returnFocus={sessionOpener}
+        />
       )}
     </>
   )
@@ -263,7 +262,7 @@ function MenuBody({
       role="img"
       aria-label={label}
     >
-      {n}
+      {n > 99 ? '99+' : n}
     </span>
   )
   const archivedLink = archived > 0 && (
@@ -310,7 +309,9 @@ function MenuBody({
           onEditing={setManaging}
         />
         {search.searching && <ThreadSearchResults search={search} onHit={search.park} onPick={onClose} />}
-        {managing && !search.searching && <ThreadManageList tone="chrome" moveButtons onOpen={onClose} />}
+        {managing && !search.searching && (
+          <ThreadManageList tone="chrome" moveButtons onOpen={onClose} onClose={() => setManaging(false)} />
+        )}
         {!search.searching && (
           <>
             {!managing &&
@@ -332,7 +333,11 @@ function MenuBody({
                     <NavLink
                       to={`/t/${t.id}`}
                       className={(st) =>
-                        cn(link(st), sub ? 'pr-11' : toggle ? SUB_TOGGLE_PAD : 'pr-14', sub && 'ml-11')
+                        cn(
+                          link(st),
+                          sub ? 'pr-[min(2.75rem,44px)]' : toggle ? SUB_TOGGLE_PAD : 'pr-[min(3.5rem,56px)]',
+                          sub && 'ml-11',
+                        )
                       }
                       onClick={(e) => {
                         opensHere(`/t/${t.id}`)(e)

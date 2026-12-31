@@ -1,8 +1,9 @@
 // Shows the approval card for a change the owner asked for (docs/SCHEDULES.md S5.4): sends `schedule.patch`, then renders
 // the bridge's card in place through CardView (no second component), matched by `payload.client_ref`. The card binds the
 // revision; approving sends card.resolve with the hash of what is on screen.
+
 import { type CardT, ScheduleCardPayload, type ScheduleChangeT, type ScheduleT } from '@talos-app/protocol'
-import { Suspense, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { NotSentError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { failure, type Said } from '../../lib/failure.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
@@ -99,11 +100,7 @@ export function ProposalCard({
         </Button>
       </div>
     )
-  return (
-    <Suspense fallback={null}>
-      <CardView card={card} threadName={threadName} inline={false} />
-    </Suspense>
-  )
+  return <CardView card={card} threadName={threadName} inline={false} />
 }
 
 /** The same change drawn against the job as it is now (a stale etag or hash is refused at patch time). */

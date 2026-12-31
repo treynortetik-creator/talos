@@ -82,7 +82,22 @@ function Choice<T extends string>({
   label: Record<T, string>
 }) {
   return (
-    <div role="radiogroup" aria-label={row.title} className="flex flex-wrap justify-end gap-2">
+    <div
+      role="radiogroup"
+      aria-label={row.title}
+      className="flex flex-wrap justify-end gap-2"
+      onKeyDown={(e) => {
+        // Only move focus. A change still requires a direct press on the choice.
+        const step =
+          e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : 0
+        if (!step) return
+        const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')]
+        const i = buttons.indexOf(e.target as HTMLButtonElement)
+        if (i < 0) return
+        e.preventDefault()
+        buttons[(i + step + buttons.length) % buttons.length]?.focus()
+      }}
+    >
       {options.map((o) => (
         <Button
           key={o}
@@ -122,7 +137,12 @@ function AwakePick({ row, value, disabled }: { row: PageRow; value: unknown; dis
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" aria-label={label ? `${row.title}: ${label}` : row.title} disabled={disabled}>
+        <Button
+          variant="outline"
+          aria-haspopup="menu"
+          aria-label={label ? `${row.title}: ${label}` : row.title}
+          disabled={disabled}
+        >
           {label}
           <IconChevron className="size-4 rotate-90" />
         </Button>
@@ -132,15 +152,15 @@ function AwakePick({ row, value, disabled }: { row: PageRow; value: unknown; dis
         role="menu"
         aria-label={row.title}
         data-left-out={LEFT_OUT_WORDS}
-        onKeyDown={menuNavigation}
+        onKeyDown={(e) => menuNavigation(e, () => setOpen(false))}
         className="flex w-auto flex-col p-1"
       >
         {awakeChoices.map((o) => (
           <Button
             key={o.label}
             {...pressMark({ id: row.id, press: true })}
-            role="menuitem"
-            aria-current={value === o.value}
+            role="menuitemradio"
+            aria-checked={value === o.value}
             variant={value === o.value ? 'primary' : 'ghost'}
             className="justify-start"
             disabled={disabled}

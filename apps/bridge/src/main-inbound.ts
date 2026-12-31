@@ -3,14 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { EXTERNAL_START, neutralizeControlTags } from '@talos-app/protocol'
+import { EXTERNAL_START, neutralizeControlTags, WakeId } from '@talos-app/protocol'
 import { agentLockPath, lockHeld } from './app-managed.ts'
 import { callMainSession } from './call-note.ts'
 import { type BridgeContext, postSystemNotice } from './context.ts'
 import { writeFileAtomic } from './fsutil.ts'
 import { redelivered } from './main-resend.ts'
 import { MAIN_SWITCH_TOLD_FILE, mainSwitchState, raiseMainWake } from './main-wake.ts'
-import type { Notification } from './notify.ts'
+import { type Notification, wakeMessageId } from './notify.ts'
 import { notePeerTaint } from './peer/taint.ts'
 import { owesAnswer } from './reply-debt.ts'
 import { askIfArrived, ownerDecides, settled } from './router/handover-retry.ts'
@@ -189,9 +189,22 @@ export function onlyOwnersWords({ content, meta }: Notification): boolean {
   const quoted = meta.reply_quote !== undefined && meta.reply_author !== 'owner'
   return owesAnswer(meta) && !quoted && !meta.share_source && !meta.redelivered && !content.includes(EXTERNAL_START)
 }
+
+/** Only wake-me/service.ts's own Main timer. Other wake kinds and mixed batches still go through a read. */
+function mainTimer({ meta }: Notification): boolean {
+  return (
+    meta.kind === 'wake' &&
+    meta.trust === 'agent' &&
+    meta.wake_for === 'main' &&
+    !!meta.wake_id &&
+    WakeId.safeParse(meta.wake_id).success &&
+    meta.message_id === wakeMessageId(meta.wake_id) &&
+    !meta.redelivered
+  )
+}
 /**
  * The supervisor starts the turn `uuid` with what waits: everything is handed out as by a read of `session`, or nothing at all. Nothing,
- * when anything else than the owner's own words waits, when something was handed out before, or when it is too long.
+ * unless it is the owner's own words or one timer, never handed out before and short enough.
  * The rows keep the uuid until it is known that they arrived (`settleFirst`), and count as seen only once the message went in
  * (`firstWentIn`): a read that ends too late to start a turn must not let another turn's post confirm them.
  */
@@ -209,7 +222,8 @@ export function claimFirst(db: Database, uuid: string, session: string) {
       for (const row of rows) {
         const n = row.claimed ? undefined : decodeNotification(row.notification)
         chars += row.notification.length
-        if (!n || !onlyOwnersWords(n) || chars > FIRST_REQUEST_MAX_CHARS) return undefined
+        if (!n || chars > FIRST_REQUEST_MAX_CHARS) return undefined
+        if (!onlyOwnersWords(n) && !(rows.length === 1 && mainTimer(n))) return undefined
         messages.push({ ...n, delivery_id: String(row.id) })
       }
       if (!messages.length) return undefined
@@ -228,7 +242,7 @@ function openInbox(file: string): Database {
   applyDurableSync(db)
   return db
 }
-/** The turn `uuid` was started with its rows: Main has them, so its post in their thread confirms them (`handedIn`). */
+/** Main has these rows. A post can confirm owner messages (`handedIn`), a timer still needs ack_batch. */
 export function firstWentIn(home: string, uuid: string): void {
   const db = openInbox(join(home, 'history.sqlite'))
   try {

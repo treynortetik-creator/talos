@@ -64,6 +64,8 @@ final class OnboardingCoordinator: ObservableObject {
     var onClaudeLoad: (@escaping @Sendable (ClaudeLoad?) -> Void) -> Void = { _ in }
     /// Whether the internet answers (any reply at all from GitHub counts).
     var isOnline: () async -> Bool = { true }
+    /// Whether there is internet at all: false only when GitHub, Claude's server and its sign-in page all stay silent.
+    var hasInternet: () async -> Bool = { true }
     /// "Update it" on an older agent folder: the installer's own apply, then the check that the agent's entry launches. `.ok` only when both pass.
     var updateFolder: (_ dir: String) async -> ProvisionOutcome = { _ in .ok }
     /// "Choose another folder": the folder picker; true when a folder was chosen and the setup should go on with it.
@@ -931,7 +933,7 @@ final class OnboardingCoordinator: ObservableObject {
             if facts != nil { lastAnswer = self.deps.now() }
             self.send(.readinessFacts(facts))
             if self.flow.accountUnproven {
-              let online = await self.deps.isOnline()
+              let online = await self.deps.hasInternet()
               guard !Task.isCancelled, !self.ended else { return }
               self.send(.accountUnchecked(online: online))
             }

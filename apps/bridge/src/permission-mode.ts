@@ -70,7 +70,7 @@ export const PERMISSION_MODE_TEXT = {
   notMac:
     'Changing the permission mode is a setting of the Talos app on the Mac. This computer has none, so nothing was changed.',
   asked: (mode: PermissionModeName) =>
-    `Asked the owner to allow switching to ${PERMISSION_MODE_LABEL[mode]}. Nothing was changed. Try again after they answer.`,
+    `Asked the owner to allow switching to ${PERMISSION_MODE_LABEL[mode]}. Nothing is changed yet; if they allow it, Talos does it.`,
   notNow: (mode: PermissionModeName) =>
     `The owner said not now to switching to ${PERMISSION_MODE_LABEL[mode]}. Talos won't ask again for an hour; carry on in the current mode.`,
   cantAsk: (why: string) => `Nothing was changed: Talos could not ask the owner (${why}).`,

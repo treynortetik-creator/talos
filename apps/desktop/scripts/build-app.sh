@@ -22,7 +22,7 @@
 # Ends with `codesign --verify --strict` and `Talos --selftest`; either failing makes this script fail.
 # Env: TALOS_HOOKS_SRC (another folder for the bundled hooks; guards-test.sh only).
 # The hooks are otherwise taken from the checked-out commit, never the working tree, and a working tree that differs fails the build.
-# Env: TALOS_SWIFTPM_CACHE, TALOS_SWIFT_SCRATCH (CI uses both). TALOS_SOURCE_COMMIT, TALOS_SOURCE_SHA256: stamped as TalosSourceCommit and TalosSourceSHA256 (release-app.sh).
+# Env: TALOS_SWIFTPM_CACHE, TALOS_SWIFT_SCRATCH (CI uses both). TALOS_SOURCE_COMMIT, TALOS_SOURCE_SHA256, TALOS_SETUP_SHA256: stamped before signing (release-app.sh).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -154,6 +154,10 @@ fi
 if [ -n "${TALOS_SOURCE_SHA256:-}" ]; then
   [[ "$TALOS_SOURCE_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "build-app: TALOS_SOURCE_SHA256 is not a SHA-256 value" >&2; exit 64; }
   plutil -replace TalosSourceSHA256 -string "$TALOS_SOURCE_SHA256" "$APP/Contents/Info.plist"
+fi
+if [ -n "${TALOS_SETUP_SHA256:-}" ]; then
+  [[ "$TALOS_SETUP_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "build-app: TALOS_SETUP_SHA256 is not a SHA-256 value" >&2; exit 64; }
+  plutil -replace TalosSetupSHA256 -string "$TALOS_SETUP_SHA256" "$APP/Contents/Info.plist"
 fi
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 

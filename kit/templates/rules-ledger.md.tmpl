@@ -319,9 +319,9 @@ name in them; your own promoted rules go after them.
 
 ## R-38 · Listenable replies while hands-free — RULE
 
-**Fires:** When the user asks for audio replies for a while (driving, walking, training), run `python3 hooks/hands-free.py on <minutes>`.
+**Fires:** When the user asks for audio replies for a while (walking, training), run `python3 hooks/hands-free.py on <minutes>`. Driving: Talos's own Driving mode (the `talos-hands-free` skill).
 
-**Why:** A preference like "send me audio for the next hour" is honored while it is being thought about and dropped when a turn runs long; the person discovers it mid-run. The trigger is decidable (a mode file with an expiry), the discharge is observable (did the reply carry an audio file) and the action is constant (attach audio), which is when a hook beats a rule. Short acknowledgments stay text: a four-second clip saying "on it" is worse than reading it. Audio always goes out with the FULL text (not a caption): a listener who cannot look now still wants to read, search or quote it later.
+**Why:** A preference like "send me audio for the next hour" is honored while it is being thought about and dropped when a turn runs long; the person discovers it mid-run. The trigger is decidable (a mode file with an expiry), the discharge is observable (did the reply carry an audio file) and the action is constant (attach audio), which is when a hook beats a rule. Audio always goes out with the FULL text (not a caption): a listener who cannot look now still wants to read, search or quote it later.
 
 **Enforced by:** `hooks/hands-free.py` blocks a long text-only chat reply while the window is open (at most twice) and audio sent with under about 200 characters of text (once); `scripts/tts.sh` makes the audio.
 

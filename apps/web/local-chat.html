@@ -4,23 +4,26 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
 <title>Talos</title>
 <style>
-:root {color-scheme: light dark; font: 16px system-ui}
+:root {color-scheme: light dark; font: 100% system-ui}
 body {max-width: 44rem; margin: auto; padding: 1.5rem; display: flex; flex-direction: column; height: calc(100vh - 3rem)}
 h1 {font-size: 1.3rem} #messages {overflow: auto; flex: 1} article {margin: .8rem 0; white-space: pre-wrap; overflow-wrap: anywhere}
-strong {display: block; font-size: .8rem; opacity: .7} form {display: flex; gap: .6rem} textarea {resize: vertical; flex: 1; padding: .7rem; font: inherit}
+strong {display: block; font-size: .8rem; opacity: .7} form {display: flex; gap: .6rem} textarea {resize: vertical; min-width: 0; flex: 1; padding: .7rem; font: inherit}
 .choices {display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .6rem} .choices button {font: inherit; padding: .5rem .9rem; overflow-wrap: anywhere}
 table {border-collapse: collapse; white-space: normal} th, td {border: 1px solid color-mix(in srgb, currentColor 30%, transparent); padding: .3rem .6rem; text-align: left; vertical-align: top}
 .table {overflow-x: auto; margin: .5rem 0}
 pre {overflow-x: auto; margin: .5rem 0; padding: .6rem .8rem; border-radius: .4rem; background: color-mix(in srgb, currentColor 8%, transparent); font-size: .85rem}
 #files {margin: .5rem 0 0; font-size: .8rem; opacity: .7}
 #work {display: flex; align-items: center; gap: .8rem; margin: 0 0 .8rem} #work button {font: inherit; font-size: .85rem}
+#replies {position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)}
 /* Empty, it keeps its place: nothing above it jumps while somebody presses */
-#work[hidden] {visibility: hidden} #work button[hidden] {display: block; visibility: hidden}
+#work button[hidden] {display: block; visibility: hidden}
 </style>
 <h1>Talos</h1>
-<section id="messages" aria-label="Conversation"></section>
+<!-- biome-ignore lint/a11y/noNoninteractiveTabindex: the conversation has to scroll with the keyboard alone -->
+<section id="messages" aria-label="Conversation" tabindex="0"></section>
+<div id="replies" role="log" aria-label="New messages"></div>
 <p id="notice" role="status"></p>
-<p id="work" aria-live="polite" hidden><span></span><button type="button">Stop</button></p>
+<p id="work"><span role="status"></span><button type="button" hidden>Stop</button></p>
 <form><textarea id="draft" spellcheck="false" aria-label="Message Talos" placeholder="Message Talos" maxlength="32000"></textarea><button type="submit" disabled>Send</button></form>
 <p id="files">To share a file, tell me its name and folder.</p>
 <script>
@@ -31,6 +34,8 @@ const send = document.querySelector('form button')
 const work = document.getElementById('work')
 const stop = work.querySelector('button')
 const list = document.querySelector('section')
+const replies = document.getElementById('replies')
+let previous
 let agent = 'Talos'
 let thread, sending = false, snapshot, turn, stopping
 // The draft and the tapped answer, each with its signed bytes across an uncertain send. A retry cannot create a second owner message.
@@ -141,6 +146,7 @@ function choices(messages) {
     button.textContent = text
     button.onclick = () => {
       if (tapped.text !== text) tapped = { id: last.id, text }
+      if (button === document.activeElement) draft.focus()
       void deliver(tapped)
     }
     return button
@@ -156,14 +162,17 @@ function named(name) {
 // One line while the agent works, with a Stop once its turn can be named; another while it waits for the small window
 function working(doing) {
   turn = doing?.turn
-  work.hidden = !doing
-  work.firstChild.textContent = doing?.asks ? `${agent} waits for your answer in the small window.` : `${agent} is working…`
+  const line = !doing ? '' : doing.asks ? `${agent} waits for your answer in the small window.` : `${agent} is working…`
+  if (work.firstChild.textContent !== line) work.firstChild.textContent = line
+  if (!turn && document.activeElement === stop) draft.focus()
   stop.hidden = !turn
   stop.disabled = stopping === turn
-  stop.textContent = stop.disabled ? 'Stopping…' : 'Stop'
+  const label = stop.disabled ? 'Stopping…' : 'Stop'
+  if (stop.textContent !== label) stop.textContent = label
 }
 stop.onclick = async () => {
   const asked = turn
+  if (document.activeElement === stop) draft.focus()
   stopping = asked
   stop.disabled = true
   stop.textContent = 'Stopping…'
@@ -189,15 +198,30 @@ async function refresh() {
   thread = draft.dataset.thread = data.thread // read by LocalChatWindow.swift
   named(data.agent || 'Talos')
   working(data.doing)
-  const shown = JSON.stringify([agent, data.messages])
+  const shown = JSON.stringify([thread, agent, data.messages])
   if (shown !== snapshot) {
+    // The whole list is redrawn on a change. Only new replies after the initial read belong in the log.
+    if (previous && previous.thread === thread) {
+      const fresh = data.messages.filter(row => row.author === 'agent' && !previous.ids.has(row.id))
+      if (fresh.length) replies.textContent = fresh.map(row => `${agent}: ${(row.text || 'New message').slice(0, 200)}`).join('\n')
+    } else replies.textContent = ''
+    previous = { thread, ids: new Set(data.messages.map(row => row.id)) }
+    const active = document.activeElement
+    const wasReading = active !== list && list.contains(active)
+    const oldRow = active?.closest('article')
+    const index = oldRow ? [...oldRow.querySelectorAll('a, pre, .table')].indexOf(active) : -1
+    let resume
     list.replaceChildren(...data.messages.map(row => {
       const article = document.createElement('article')
+      article.dataset.id = row.id
       const author = document.createElement('strong')
       author.textContent = row.author === 'owner' ? 'You' : agent
       article.append(author, ...(row.author === 'agent' ? body(row.text || '') : [row.text || '']))
+      if (oldRow?.dataset.id === row.id && index >= 0) resume = article.querySelectorAll('a, pre, .table')[index]
       return article
     }), ...choices(data.messages))
+    for (const box of list.querySelectorAll('pre, .table')) box.tabIndex = box.scrollWidth > box.clientWidth ? 0 : -1
+    if (wasReading) (resume || list).focus({ preventScroll: true })
     follow()
     snapshot = shown
   }
@@ -206,7 +230,13 @@ async function refresh() {
 async function poll() {
   if (!document.hidden) {
     try { await refresh(); if (!typed.unsure && !tapped.unsure && Date.now() > saidUntil) notice.textContent = '' }
-    catch { thread = null; update(); working(null); notice.textContent = 'Waiting for Talos on this Mac…' }
+    catch {
+      thread = null
+      update()
+      working(null)
+      const waiting = 'Waiting for Talos on this Mac…'
+      if (notice.textContent !== waiting) notice.textContent = waiting
+    }
   }
   setTimeout(poll, 2000)
 }

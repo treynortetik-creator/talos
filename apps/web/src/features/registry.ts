@@ -1,5 +1,15 @@
 // Lazy entry points: the shell imports the feature screens from here only.
-import { type ComponentType, lazy } from 'react'
+import type { ComponentType, ReactNode } from 'react'
+import {
+  appPlace,
+  cardPlace,
+  lazyPage,
+  lazyPanel,
+  lazyScreen,
+  loadingPanel,
+  PartCover,
+  SearchCover,
+} from '../ui/lazyPanel.tsx'
 import type {
   AppEchoRowProps,
   AppViewCardProps,
@@ -11,48 +21,81 @@ import type {
   SettingsSectionProps,
 } from './contracts.ts'
 
-function lazyNamed<P extends object, M extends Record<string, unknown>>(
+export const ThreadEditor = lazyPanel(
+  async () => (await import('./threads/manage/ThreadEditor.tsx')).ThreadEditor,
+  PartCover,
+)
+export const ThreadManageList = lazyPanel(
+  async () => (await import('./threads/manage/ThreadManageList.tsx')).ThreadManageList,
+)
+export const BellList = lazyPanel(async () => (await import('./bell/BellList.tsx')).BellList)
+export const ItemSheet = lazyPanel(async () => (await import('./threads/ItemSheet.tsx')).ItemSheet, PartCover)
+export const ThreadSearchPanel = lazyPanel(
+  async () => (await import('./search/ThreadSearchPanel.tsx')).ThreadSearchPanel,
+  SearchCover,
+)
+export const SentFiles = lazyPanel(async () => (await import('./files/SentFiles.tsx')).SentFiles)
+export const CurtainSheet = lazyPanel(async () => (await import('./curtain/CurtainSheet.tsx')).CurtainSheet, PartCover)
+export const ImageAnnotationDialog = lazyPanel(
+  async () => (await import('./composer/ImageAnnotationDialog.tsx')).ImageAnnotationDialog,
+  PartCover,
+)
+
+const named =
+  <P extends object, M extends Record<string, unknown>>(load: () => Promise<M>, name: keyof M) =>
+  async () =>
+    (await load())[name] as ComponentType<P>
+
+/** Drawn inside another screen, with what stands in for it there. */
+const lazyNamed = <P extends object, M extends Record<string, unknown>>(
   load: () => Promise<M>,
   name: keyof M,
-): React.LazyExoticComponent<ComponentType<P>> {
-  return lazy(async () => ({ default: (await load())[name] as ComponentType<P> }))
-}
+  fallback?: ReactNode,
+) => lazyPage(named<P, M>(load, name), fallback)
+
+const screenNamed = <P extends object, M extends Record<string, unknown>>(load: () => Promise<M>, name: keyof M) =>
+  lazyScreen(named<P, M>(load, name))
 
 export const CardView = lazyNamed<CardViewProps, typeof import('./cards/index.tsx')>(
   () => import('./cards/index.tsx'),
   'CardView',
+  cardPlace,
 )
 export const InboxScreen = lazyNamed<NoProps, typeof import('./inbox/index.tsx')>(
   () => import('./inbox/index.tsx'),
   'InboxScreen',
+  loadingPanel,
 )
 export const EventRow = lazyNamed<EventRowProps, typeof import('./inbox/index.tsx')>(
   () => import('./inbox/index.tsx'),
   'EventRow',
+  null,
 )
 
-export const SearchScreen = lazyNamed<NoProps, typeof import('./search/index.tsx')>(
+export const ThreadScreen = lazyScreen(async () => (await import('./threads/ThreadScreen.tsx')).ThreadScreen)
+export const ThreadView = lazyScreen(async () => (await import('./threads/ThreadScreen.tsx')).ThreadView)
+export const SearchScreen = screenNamed<NoProps, typeof import('./search/index.tsx')>(
   () => import('./search/index.tsx'),
   'SearchScreen',
 )
-export const ContextView = lazyNamed<ContextViewProps, typeof import('./search/index.tsx')>(
+export const ContextView = screenNamed<ContextViewProps, typeof import('./search/index.tsx')>(
   () => import('./search/index.tsx'),
   'ContextView',
 )
-export const MemoryScreen = lazyNamed<NoProps, typeof import('./memory/index.tsx')>(
+export const MemoryScreen = screenNamed<NoProps, typeof import('./memory/index.tsx')>(
   () => import('./memory/index.tsx'),
   'MemoryScreen',
 )
-export const NyxScreen = lazyNamed<NoProps, typeof import('./memory/NyxScreen.tsx')>(
+export const NyxScreen = screenNamed<NoProps, typeof import('./memory/NyxScreen.tsx')>(
   () => import('./memory/NyxScreen.tsx'),
   'NyxScreen',
 )
-export const DriveScreen = lazyNamed<NoProps, typeof import('./drive/index.tsx')>(
+export const DriveScreen = screenNamed<NoProps, typeof import('./drive/index.tsx')>(
   () => import('./drive/index.tsx'),
   'DriveScreen',
 )
-export const ShareScreen = lazyNamed<NoProps, typeof import('./share/index.tsx')>(
-  () => import('./share/index.tsx'),
+export const ShareScreen = screenNamed<NoProps, typeof import('./share/ShareScreen.tsx')>(
+  () => import('./share/ShareScreen.tsx'),
   'ShareScreen',
 )
 
@@ -108,8 +151,8 @@ export const settingsSections: SettingsSectionDef[] = [
     id: 'share',
     title: 'Share from other apps',
     order: 5.5,
-    Component: lazyNamed<SettingsSectionProps, typeof import('./share/index.tsx')>(
-      () => import('./share/index.tsx'),
+    Component: lazyNamed<SettingsSectionProps, typeof import('./share/ShareSettings.tsx')>(
+      () => import('./share/ShareSettings.tsx'),
       'ShareSettingsSection',
     ),
   },
@@ -127,8 +170,10 @@ export const settingsSections: SettingsSectionDef[] = [
 export const AppViewCard = lazyNamed<AppViewCardProps, typeof import('./apps/index.tsx')>(
   () => import('./apps/index.tsx'),
   'AppViewCard',
+  appPlace,
 )
 export const AppEchoRow = lazyNamed<AppEchoRowProps, typeof import('./apps/index.tsx')>(
   () => import('./apps/index.tsx'),
   'AppEchoRow',
+  null,
 )

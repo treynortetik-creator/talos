@@ -11,11 +11,15 @@ struct ReadinessScreen: View {
   @State private var code = ""
   /// "I don't have one yet" was pressed: its answer shows.
   @State private var noPlanShown = false
+  private var closedByPerson: Bool { flow.start == .failed(OnboardingCopy.startClosed) }
 
   var body: some View {
     OBFrame(flow: flow) {
       VStack(alignment: .leading, spacing: 12) {
-        if case .failed(let why) = flow.start {
+        if closedByPerson {
+          setupHeading(OnboardingCopy.startClosedTitle)
+          muted(OnboardingCopy.startClosed + " " + OnboardingCopy.startClosedNext)
+        } else if case .failed(let why) = flow.start {
           setupHeading(OnboardingCopy.startFailedTitle)
           Text(SuperviseAgent.shown(why)).font(OB.body(15)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
           if extras.replacing {
@@ -62,7 +66,7 @@ struct ReadinessScreen: View {
       }
       Spacer()
       if case .failed = flow.start {
-        Button(extras.detailsCopied ? OnboardingCopy.copiedDetails : OnboardingCopy.copyDetails, action: actions.copyDetails).buttonStyle(PillStyle(kind: .outline, padding: 20))
+        if !closedByPerson { Button(extras.detailsCopied ? OnboardingCopy.copiedDetails : OnboardingCopy.copyDetails, action: actions.copyDetails).buttonStyle(PillStyle(kind: .outline, padding: 20)) }
         if flow.offersSetUpWithoutServer {
           Button(OnboardingCopy.setUpWithoutServer, action: actions.setUpWithoutServer).buttonStyle(PillStyle(kind: .outline, padding: 20))
             .disabled(extras.replacing)

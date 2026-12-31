@@ -93,7 +93,8 @@ public struct OnboardingFlow: Equatable, Sendable {
     /// The phone opened it: these four words must be the ones the phone shows.
     case confirm(link: String, words: [String])
     /// The owner said the words match; waiting for the connection to finish.
-    case connecting
+    case connecting(words: [String])
+    public var isConnecting: Bool { if case .connecting = self { return true } else { return false } }
     case failed(String)
   }
 
@@ -282,7 +283,7 @@ public struct OnboardingFlow: Equatable, Sendable {
   public private(set) var signInProven = false
   /// The person signs in again although a sign-in is saved: only a new login, or an answer of Claude's server, ends it.
   public private(set) var signInAgain = false
-  /// How often Claude did not confirm the saved sign-in, also without internet: "online" only means that one site answered.
+  /// How often Claude did not confirm the saved sign-in while there was internet.
   private var uncheckedLooks = 0
   /// The last look at the account found no internet.
   public private(set) var accountOffline = false
@@ -685,7 +686,7 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .accountUnchecked(let online):
       guard accountUnproven else { return [] }
       accountOffline = !online
-      uncheckedLooks += 1
+      if online { uncheckedLooks += 1 }
       return []
 
     case .readinessFailed:
@@ -961,8 +962,8 @@ public struct OnboardingFlow: Equatable, Sendable {
       return []
 
     case .wordsMatch:
-      guard step == .pair, case .confirm = pair else { return [] }
-      pair = .connecting
+      guard step == .pair, case .confirm(_, let words) = pair else { return [] }
+      pair = .connecting(words: words)
       return [.confirmWords]
 
     case .wordsDontMatch:
@@ -972,7 +973,7 @@ public struct OnboardingFlow: Equatable, Sendable {
       return [.declineWords, .startPairing]
 
     case .pairConnected:
-      guard step == .pair, pair == .connecting || pair == .failed(OnboardingCopy.pairNotYet) else { return [] }  // it may come late
+      guard step == .pair, pair.isConnecting || pair == .failed(OnboardingCopy.pairNotYet) else { return [] }  // it may come late
       phoneConnected = true
       return finishSetup()
 
@@ -1000,7 +1001,7 @@ public struct OnboardingFlow: Equatable, Sendable {
   @discardableResult
   public mutating func closedMidPairing() -> [Effect] {
     guard step == .pair else { return [] }
-    if pair == .connecting { return [.cancelPairing] }
+    if pair.isConnecting { return [.cancelPairing] }
     return apply(.back)
   }
 
@@ -1144,8 +1145,9 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// A sign-in is saved, and Claude's server has not confirmed it yet.
   public var accountUnproven: Bool { step == .readiness && claude == .ready && !signInProven && start == .idle }
 
-  /// The first looks at the account. No new sign-in is offered meanwhile; Start is lit, except before an old Mac is cut off.
-  public var checksAccount: Bool { accountUnproven && !takesOver && uncheckedLooks < 3 }
+  /// The first looks at the account, and all of them without internet. No new sign-in is offered meanwhile; Start is lit, except before an
+  /// old Mac is cut off.
+  public var checksAccount: Bool { accountUnproven && (accountOffline || (!takesOver && uncheckedLooks < 3)) }
 
   public var offersSignInAgain: Bool { accountUnproven && !checksAccount }
 
@@ -1211,9 +1213,9 @@ public struct OnboardingFlow: Equatable, Sendable {
       return .init(label: l, tone: .idle, detail: signInAgain && needsPaidPlan ? OnboardingCopy.rowOtherAccount : OnboardingCopy.rowSignIn)
     case .attention where needsPaidPlan: return .init(label: l, tone: .warn, detail: OnboardingCopy.rowAttention)
     case .attention: return .init(label: l, tone: .warn, detail: problem ?? OnboardingCopy.rowAttention)
-    case .ready where signInDoubt: return .init(label: l, tone: .warn, detail: OnboardingCopy.rowSignInDoubt)
     case .ready where checksAccount:
       return .init(label: l, tone: .idle, detail: accountOffline ? OnboardingCopy.rowAccountOffline : OnboardingCopy.rowAccountCheck)
+    case .ready where signInDoubt: return .init(label: l, tone: .warn, detail: OnboardingCopy.rowSignInDoubt)
     case .ready where offersSignInAgain: return .init(label: l, tone: .warn, detail: OnboardingCopy.rowNotConfirmed)
     case .ready:
       return .init(label: l, tone: .ok, detail: planLabel.map { OnboardingCopy.rowReadyPlan($0) } ?? OnboardingCopy.rowReady)

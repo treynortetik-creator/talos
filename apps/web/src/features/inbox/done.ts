@@ -1,6 +1,6 @@
 // Inbox Done view and Restore (audit D35). Kept out of the client on purpose: `socketClient.ts` belongs to another package, so
 // the done list is fetched here with the same `createHttp` the push code uses, and fake mode reads it from the store.
-import { type InboxItemT, routes } from '@talos-app/protocol'
+import { type InboxItemT, webRoutes as routes } from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
 import { createHttp, type Http } from '../../lib/http.ts'
 

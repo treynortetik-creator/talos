@@ -13,6 +13,7 @@ import { IconClose, IconExpand, IconMore } from '../../ui/icons.tsx'
 import { Popover, PopoverBox, PopoverContent, PopoverTrigger } from '../../ui/popover.tsx'
 import { OVERLAY_BOX_CLASS, SandboxedFrame, useFrameOverlay } from '../../ui/SandboxedFrame.tsx'
 import { mediaAppUrl } from '../threads/media.ts'
+import { menuNavigation } from '../threads/menu-navigation.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { AppInfoSheet, type InfoKind } from './AppInfoSheet.tsx'
 import { createGestureTracker } from './gesture.ts'
@@ -379,7 +380,13 @@ export function AppViewCard({ view }: { view: AppViewT }) {
                     <IconMore width={18} height={18} />
                   </button>
                 </PopoverTrigger>
-                <PopoverContent align="end" role="menu" className="flex w-40 flex-col p-1 shadow-lg">
+                <PopoverContent
+                  align="end"
+                  role="menu"
+                  aria-label="More"
+                  onKeyDown={(e) => menuNavigation(e, () => setMenu(false))}
+                  className="flex w-40 flex-col p-1 shadow-lg"
+                >
                   {(['log', 'details'] as const).map((k) => (
                     <button
                       key={k}

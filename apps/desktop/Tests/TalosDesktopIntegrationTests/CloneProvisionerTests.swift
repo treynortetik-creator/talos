@@ -6,9 +6,7 @@ import TalosTestSupport
 
 @testable import TalosSupervisor
 
-/// A prebuilt app on a Mac with no checkout record: the app fetches the public repository at its own release tag, installs the
-/// packages and records the clone. REAL git against a local bare repository that stands in for GitHub (a file:// address, allowed
-/// only by the test's own config), a per-test HOME, a stub installer inside the fixture repo and a stub pnpm. No network.
+/// Real git against a local bare repository, a private HOME and a stub installer and pnpm. No network.
 @Suite("Auto clone: a fresh Mac", .serialized, .enabled(if: AutoCloneWorld.git != nil))
 struct CloneProvisionerTests {
   @Test func aFreshMacClonesTheAppsOwnTagNotMainInstallsAndRecords() throws {
@@ -17,15 +15,12 @@ struct CloneProvisionerTests {
     let r = w.provisioner().run()
     guard case .ok(let clone) = r else { Issue.record("expected ok, got \(r)"); return }
     #expect(clone == w.dest, "a fixed place under the bundle-id folder")
-    // the tag's code, not main's
     #expect(FileManager.default.fileExists(atPath: clone + "/install.sh"))
     #expect(!FileManager.default.fileExists(atPath: clone + "/main-only.txt"), "main is ahead of the tag; the clone must not have it")
     #expect(try w.git(["-C", clone, "rev-parse", "HEAD"]) == w.tagSha)
-    // dependencies went through the clone's own installer check and pnpm, in the clone
     let pnpm = try String(contentsOfFile: w.home + "/pnpm.log", encoding: .utf8)
     #expect(pnpm.contains("install --frozen-lockfile") && pnpm.contains("cwd=\(clone)"), "\(pnpm)")
     #expect(try String(contentsOfFile: w.home + "/installer.log", encoding: .utf8).contains("--dry-run --no-app --yes"))
-    // the record: new folder, mode 0600, read back by the app's own reader and accepted by its own judge
     let rec = AutoSetup.appFolder(home: w.home) + "/checkout"
     #expect(try String(contentsOfFile: rec, encoding: .utf8) == clone + "\n")
     var st = stat(); lstat(rec, &st)
@@ -33,7 +28,6 @@ struct CloneProvisionerTests {
     #expect(AgentFolderSetup.recordedCheckout(in: AutoSetup.recordFolders(home: w.home))?.clone == clone)
     #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: rec, unsafe: [w.home + "/.talos-app", w.home + "/talos-agent"]) == nil)
     #expect(w.leftovers().isEmpty, "no staging folder is left: \(w.leftovers())")
-    // git ran the way it must: full path, no prompt, no user config, the https-only allow list
     let log = try String(contentsOfFile: w.home + "/git.log", encoding: .utf8)
     #expect(log.contains("GIT_TERMINAL_PROMPT=0") && log.contains("GIT_CONFIG_GLOBAL=/dev/null"), "\(log)")
     #expect(!log.contains("GIT_DIR="), "a GIT_DIR from the owner's shell never reaches git")
@@ -70,13 +64,10 @@ struct CloneProvisionerTests {
     #expect(try String(contentsOfFile: w.dest + "/mine.txt", encoding: .utf8) == "keep")
   }
 
-  // MARK: the code is pinned by the signed app
-
   @Test func aTagThatNamesAnotherCommitThanTheAppWasReleasedFromIsRefused() throws {
     let w = try AutoCloneWorld()
     defer { w.cleanUp() }
-    let other = String(repeating: "b", count: 40)
-    guard case .failed(.lookup, _) = w.provisioner({ $0.expectedCommit = other }).run() else { Issue.record("expected a lookup failure"); return }
+    guard case .failed(.lookup, _) = w.provisioner({ $0.expectedCommit = String(repeating: "b", count: 40) }).run() else { Issue.record("expected a lookup failure"); return }
     #expect(w.gitCalls(containing: " clone ") == 0 && !FileManager.default.fileExists(atPath: w.dest))
     #expect(!FileManager.default.fileExists(atPath: AutoSetup.appFolder(home: w.home) + "/checkout"))
   }
@@ -91,7 +82,6 @@ struct CloneProvisionerTests {
   }
 
   @Test func aClonedHeadThatIsNotTheStampedCommitIsRefused() throws {
-    // the tag moves between the lookup and the clone: the clone's HEAD is checked against what the lookup said, which was the stamp
     let w = try AutoCloneWorld()
     defer { w.cleanUp() }
     // a folder already at the destination that is a clone of ANOTHER commit is not reused
@@ -102,7 +92,6 @@ struct CloneProvisionerTests {
   @Test func aTarballWhoseHashIsNotTheStampedOneIsNeverUnpacked() throws {
     let w = try AutoCloneWorld()
     defer { w.cleanUp() }
-    // a swapped asset: another archive under the right name
     let asset = w.home + "/release/mac-v0.1.4/talos-source-mac-v0.1.4.tar.gz"
     try FileManager.default.removeItem(atPath: asset)
     FileManager.default.createFile(atPath: asset, contents: Data("not the release".utf8))
@@ -110,8 +99,23 @@ struct CloneProvisionerTests {
     #expect(why.contains("its checksum differs"), "\(why)")  // refused for its hash, not because tar could not read it
     #expect(!FileManager.default.fileExists(atPath: w.dest) && w.leftovers().isEmpty)
     #expect(!FileManager.default.fileExists(atPath: AutoSetup.appFolder(home: w.home) + "/checkout"))
-    // a stamped value that is not a hash is refused before anything is fetched
     guard case .failed(.lookup, _) = w.provisioner({ w.viaArchive(&$0); $0.expectedSourceSHA256 = "xyz" }).run() else { Issue.record("expected a lookup failure"); return }
+  }
+
+  @Test func setupTakesOnlyMatchingWebFilesFromTheApp() throws {
+    let app = TestTemp.base + UUID().uuidString, fm = FileManager.default
+    try fm.createDirectory(atPath: app + "/brand", withIntermediateDirectories: true)
+    defer { try? fm.removeItem(atPath: app) }
+    let picture = app + "/brand/icon.png"
+    try "original".write(toFile: picture, atomically: true, encoding: .utf8)
+    let hash = try #require(AutoUpdater.sha256(picture))
+    for bytes in ["original", "changed"] {
+      let tree = app + "/" + bytes, web = tree + "/apps/web"
+      try fm.createDirectory(atPath: web, withIntermediateDirectories: true)
+      try "\(hash)  brand/icon.png".write(toFile: web + "/public.sha256", atomically: true, encoding: .utf8)
+      try bytes.write(toFile: picture, atomically: true, encoding: .utf8)
+      #expect(CloneProvisioner.restoreWeb(in: tree, from: app) == (bytes == "original"))
+    }
   }
 
   @Test func aMissingTarballFailsClearlyAndTheArchiveRouteIsHttpsOnlyInProduction() throws {
@@ -137,14 +141,11 @@ struct CloneProvisionerTests {
     guard case .failed(.clone, _) = w.provisioner({ w.viaArchive(&$0) }).run() else { Issue.record("expected a clone failure"); return }
   }
 
-  // MARK: the updater trusts only an accepted clone
-
   @Test func theUpdaterRunsARecordedCloneOnlyWhenItsPathWasAccepted() throws {
     let w = try AutoCloneWorld()
     defer { w.cleanUp() }
     #expect(w.provisioner().run() == .ok(clone: w.dest))
-    let rec = AutoSetup.appFolder(home: w.home) + "/checkout"
-    let record = (clone: w.dest, file: rec)
+    let record = (clone: w.dest, file: AutoSetup.appFolder(home: w.home) + "/checkout")
     let unsafe = [w.home + "/.talos-app", w.home + "/talos-agent"]
     #expect(AgentFolderSetup.updaterCheckout(stamped: nil, record: record, accepted: w.dest, unsafe: unsafe) == w.dest, "accepted and sound: used")
     #expect(AgentFolderSetup.updaterCheckout(stamped: nil, record: record, accepted: nil, unsafe: unsafe) == nil, "never accepted: not moved or run")
@@ -165,34 +166,28 @@ struct CloneProvisionerTests {
     #expect(inst.contains("js=bun") && inst.contains("hooks=1"), "the clone's installer is told to use bun and to skip git hooks: \(inst)")
   }
 
-  // MARK: Claude Code: the pinned installer, only when claude is missing
-
   @Test func aMissingClaudeRunsThePinnedInstallerWithItsVersionAndNoTerminal() throws {
     let w = try AutoCloneWorld()
     defer { w.cleanUp() }
     let script = try w.claudeScript()
-    let r = w.provisioner({ c in
+    let provisioner = w.provisioner { c in
       c.claudeFound = { FileManager.default.isExecutableFile(atPath: w.home + "/.local/bin/claude") }
       c.claudeInstaller = w.installer(script)
-    }).run()
-    #expect(r == .ok(clone: w.dest), "\(r)")
+    }
+    #expect(provisioner.run() == .ok(clone: w.dest))
     let log = try String(contentsOfFile: w.home + "/claude-install.log", encoding: .utf8)
     #expect(log.contains("args=2.1.328") && log.contains("first=2.1.328") && log.contains("secret=") && !log.contains("secret=hunter2"), "the pinned version, loaded first too, no owner secrets: \(log)")
     #expect(!FileManager.default.fileExists(atPath: w.home + "/curl.log"), "the installer script was not downloaded: the bundled copy ran")
     // already there: the installer is not run again
     try FileManager.default.removeItem(atPath: w.home + "/claude-install.log")
-    #expect(w.provisioner({ c in
-      c.claudeFound = { FileManager.default.isExecutableFile(atPath: w.home + "/.local/bin/claude") }
-      c.claudeInstaller = w.installer(script)
-    }).run() == .ok(clone: w.dest))
+    #expect(provisioner.run() == .ok(clone: w.dest))
     #expect(!FileManager.default.fileExists(atPath: w.home + "/claude-install.log"))
   }
 
   @Test func aChangedInstallerScriptIsNeverRun() throws {
     let w = try AutoCloneWorld()
     defer { w.cleanUp() }
-    let script = try w.claudeScript()
-    var inst = w.installer(script)
+    var inst = w.installer(try w.claudeScript())
     inst.sha256 = String(repeating: "0", count: 64)  // the bundled script is not the pinned one (tampered after signing)
     guard case .failed(.claude, _) = w.provisioner({ c in c.claudeFound = { false }; c.claudeInstaller = inst }).run() else {
       Issue.record("expected a claude failure"); return
@@ -201,13 +196,10 @@ struct CloneProvisionerTests {
     #expect(!FileManager.default.fileExists(atPath: AutoSetup.appFolder(home: w.home) + "/checkout"))
   }
 
-  // MARK: Apple's developer tools
-
   @Test func withNoDeveloperToolsMacosIsAskedOnceThePollWaitsAndNothingNeedingThemRunsFirst() throws {
     let w = try AutoCloneWorld(clt: false)
     defer { w.cleanUp() }
-    let r = w.provisioner().run()
-    #expect(r == .ok(clone: w.dest), "\(r)")
+    #expect(w.provisioner().run() == .ok(clone: w.dest))
     let o = w.order()
     #expect(o.filter { $0 == "install" }.count == 1, "the install was asked for once: \(o)")
     let present = try #require(o.firstIndex(of: "present"))
@@ -216,57 +208,37 @@ struct CloneProvisionerTests {
   }
 }
 
-// MARK: world
-
-/// One test's Mac: a HOME, a bare repo standing in for GitHub (tag mac-v0.1.4 behind a main that has one more commit), a stub pnpm
-/// and a git wrapper that logs what it was called with and its environment.
+/// The local remote has one commit on main after the release tag.
 struct AutoCloneWorld {
   static let git: String? = CloneProvisioner.findGit(cltInstalled: CloneProvisioner.commandLineToolsInstalled(), isExecutable: FileManager.default.isExecutableFile)
 
-  let home: String
-  let remote: String
-  let tagSha: String
-  let dest: String
-  let url: String
+  let home, remote, tagSha, dest, url, sourceSha: String
   let extraEnv: [String: String]
-  let clt: Bool
-  let sourceSha: String
   let hasPnpm: Bool
 
   init(env: [String: String] = [:], clt: Bool = true, pnpm: Bool = true) throws {
-    self.clt = clt
     hasPnpm = pnpm
-    let base = try TestTemp.real(TestTemp.base)
-    home = base + "/talos-autoclone-" + UUID().uuidString
+    home = try TestTemp.real(TestTemp.base) + "/talos-autoclone-" + UUID().uuidString
     try FileManager.default.createDirectory(atPath: home + "/bin", withIntermediateDirectories: true)
     extraEnv = env
     remote = home + "/remote.git"
     url = TestTemp.fileURL(remote)
     dest = AutoSetup.cloneFolder(home: home)
-    let real = Self.git!
-    // the wrapper: log, then run the real git; `clone` fails while the marker file exists
-    try Self.write(
-      home + "/bin/git",
-      """
+    try Self.write(home + "/bin/git", """
       #!/bin/bash
       echo "git $*" >> "\(home)/git.log"; echo git >> "\(home)/order.log"
       env | grep '^GIT_' | sort >> "\(home)/git.log"
-      exec "\(real)" "$@"
+      exec "\(Self.git!)" "$@"
       """)
-    try Self.write(
-      home + "/bin/pnpm",
-      """
+    try Self.write(home + "/bin/pnpm", """
       #!/bin/bash
       echo "$* cwd=$(pwd -P)" >> "\(home)/pnpm.log"
       [ -n "${STUB_PNPM_FAIL:-}" ] && { echo "ERR_PNPM_STUB simulated failure" >&2; exit 1; }
       exit 0
       """)
     // xcode-select: `-p` succeeds once `clt-present` exists; `--install` starts "installing", which finishes on the third look.
-    // order.log records the install, the moment they appear, and every git call.
     if clt { FileManager.default.createFile(atPath: home + "/clt-present", contents: Data()) }
-    try Self.write(
-      home + "/bin/xcode-select",
-      """
+    try Self.write(home + "/bin/xcode-select", """
       #!/bin/bash
       case "$1" in
         -p) [ -e "\(home)/clt-present" ] && { echo /Library/Developer/CommandLineTools; exit 0; }
@@ -280,9 +252,7 @@ struct AutoCloneWorld {
       """)
     // a curl that records any call: the Claude installer must run the copy inside the app and fetch nothing itself
     try Self.write(home + "/bin/curl", "#!/bin/bash\necho \"curl $*\" >> \"\(home)/curl.log\"\nexit 1\n")
-    try Self.write(
-      home + "/bin/bun",
-      """
+    try Self.write(home + "/bin/bun", """
       #!/bin/bash
       echo "$* cwd=$(pwd -P) hooks=${TALOS_NO_HOOKS:-}" >> "\(home)/bun.log"
       exit 0
@@ -295,11 +265,7 @@ struct AutoCloneWorld {
   }
 
   /// The bare repository and the release tarball, made once per run: every world gets its own copy.
-  private struct Fixture: Sendable {
-    let dir: String
-    let tagSha: String
-    let sourceSha: String
-  }
+  private struct Fixture: Sendable { let dir, tagSha, sourceSha: String }
 
   private static let fixture = Result { try makeFixture() }
 
@@ -310,9 +276,7 @@ struct AutoCloneWorld {
     let work = dir + "/work"
     try write(work + "/apps/desktop/scripts/source-omit.txt", "assets\n")
     try write(work + "/assets/art", "picture")
-    try write(
-      work + "/install.sh",
-      """
+    try write(work + "/install.sh", """
       #!/bin/bash
       echo "$* js=${TALOS_JS_RUNTIME:-} hooks=${TALOS_NO_HOOKS:-} py=${TALOS_PYTHON:-}" >> "$HOME/installer.log"
       exit 0
@@ -365,14 +329,10 @@ struct AutoCloneWorld {
     c.allowedSchemes = ["file"]
     c.gitTimeout = 60
     c.installTimeout = 60
-    c.preflightScript = Self.applyScript
+    c.preflightScript = Self.applyScriptPath
     tweak(&c)
-    return c.asProvisioner
+    return CloneProvisioner(c)
   }
-
-  /// The real apply script, whose --preflight runs before git reads a folder that was already there.
-  static let applyScript = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-    .deletingLastPathComponent().appendingPathComponent("scripts/auto-update-apply.sh").path
 
   func git(_ args: [String]) throws -> String {
     let r = ProcessRunner.run([Self.git!] + args, env: ["PATH": "/usr/bin:/bin", "HOME": home, "GIT_CONFIG_GLOBAL": "/dev/null"], timeout: 30)
@@ -380,7 +340,6 @@ struct AutoCloneWorld {
     return r.out.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  /// Lines in the wrapper's log that are a git call containing `text`.
   func gitCalls(containing text: String) -> Int {
     let log = (try? String(contentsOfFile: home + "/git.log", encoding: .utf8)) ?? ""
     return log.split(separator: "\n").filter { $0.hasPrefix("git ") && $0.contains(text) }.count
@@ -396,18 +355,14 @@ struct AutoCloneWorld {
     c.sourceBase = TestTemp.fileURL(home + "/release")
   }
 
-  /// Staging or temp leftovers beside the clone and the record.
   func leftovers() -> [String] {
     let parent = AutoSetup.appFolder(home: home)
     return ((try? FileManager.default.contentsOfDirectory(atPath: parent)) ?? []).filter { $0.hasPrefix(".talos-clone-") || $0.hasPrefix(".checkout.") }
   }
 
-  /// A stand-in for Anthropic's installer script: logs its arguments, shows that the owner's secrets did not reach it, and puts a
-  /// `claude` where the real one goes (or fails when asked). Returns its file:// address.
+  /// Stub installer that logs its inputs and writes a fake executable.
   func claudeScript() throws -> String {
-    try Self.write(
-      home + "/bundle/claude-install.sh",
-      """
+    try Self.write(home + "/bundle/claude-install.sh", """
       #!/bin/bash
       echo "args=$* secret=${OWNER_SECRET:-} first=$(curl -fsSL https://downloads.claude.ai/claude-code-releases/latest)" >> "\(home)/claude-install.log"
       mkdir -p "$HOME/.local/bin" && printf '#!/bin/bash\necho claude\n' > "$HOME/.local/bin/claude" && chmod +x "$HOME/.local/bin/claude"
@@ -415,7 +370,6 @@ struct AutoCloneWorld {
     return home + "/bundle/claude-install.sh"
   }
 
-  /// An installer for that script (the app's bundled copy), pinned to its real sha256.
   func installer(_ path: String) -> ClaudeInstaller {
     let data = FileManager.default.contents(atPath: path)!
     let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -430,8 +384,4 @@ struct AutoCloneWorld {
     try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
     FileManager.default.createFile(atPath: path, contents: Data(text.utf8), attributes: [.posixPermissions: text.hasPrefix("#!") ? 0o755 : 0o644])
   }
-}
-
-extension CloneProvisioner.Config {
-  var asProvisioner: CloneProvisioner { CloneProvisioner(self) }
 }

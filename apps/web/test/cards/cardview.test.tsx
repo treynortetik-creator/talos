@@ -39,7 +39,12 @@ describe('CardView: pending card', () => {
     let release: () => void = () => {}
     client.resolveCard = () => new Promise<never>((_, reject) => (release = () => reject(new Error('stop'))))
     renderWith(view(card), client)
-    await userEvent.click(armed(screen.getByRole('button', { name: /^More actions for/ })))
+    const trigger = armed(screen.getByRole('button', { name: /^More actions for/ }))
+    await userEvent.click(trigger)
+    expect(document.activeElement?.getAttribute('role')).toBe('menuitem')
+    await userEvent.keyboard('{Escape}')
+    expect(document.activeElement).toBe(trigger)
+    await userEvent.click(trigger)
     await userEvent.click(armed(screen.getByRole('menuitem', { name: /Tell Talos what to change/ })))
     const box = screen.getByRole('textbox', { name: /What should Talos change/ }) as HTMLTextAreaElement
     await userEvent.type(box, 'First note')

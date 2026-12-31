@@ -13,7 +13,7 @@ import {
   McpSignInCompletedFrame,
   McpSignInStartedFrame,
   newUlid,
-  routes,
+  webRoutes as routes,
   SCHEDULES_ANSWER_MS,
   ThreadTraceResponseFrame,
 } from '@talos-app/protocol'

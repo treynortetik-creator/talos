@@ -16,12 +16,12 @@ import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { BugHeaderButton } from '../bugreport/BugButton.tsx'
 import { useNeedsYouCards } from '../cards/useAwaitingOwner.ts'
 import { CardGoneNotice } from '../home/CardGoneNotice.tsx'
+import { ThreadManageList } from '../registry.ts'
 import { AgentMark } from '../thread-sessions/AgentMark.tsx'
 import { SessionLine } from '../thread-sessions/SessionStatus.tsx'
 import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionWords.ts'
 import { Banners } from './Banners.tsx'
 import { lastLine } from './lastLine.ts'
-import { ThreadManageList } from './manage/ThreadManageList.tsx'
 import { newestMessage } from './newestMessage.ts'
 import { ThreadKinds } from './projectGroups.tsx'
 import { QuietGroup } from './QuietGroup.tsx'
@@ -75,7 +75,8 @@ function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?
           to={`/t/${t.id}`}
           draggable={false}
           className={cn(
-            'flex min-h-[4.5rem] items-center gap-3.5 py-2.5 pr-14 transition-colors duration-[var(--dur-1)] ease-talos hover:bg-surface-2',
+            'min-h-[4.5rem] items-center gap-x-3.5 py-2.5 pr-14 transition-colors duration-[var(--dur-1)] ease-talos hover:bg-surface-2 focus-visible:-outline-offset-2',
+            bigText ? 'grid grid-cols-[auto_minmax(0,1fr)] gap-y-1' : 'flex',
             // a sub-thread sits under its parent, indented
             sub ? 'pl-12' : 'pl-4',
           )}
@@ -87,20 +88,36 @@ function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?
               <ThreadName
                 thread={t}
                 mark
-                className={cn('truncate text-[1.0625rem]', unread > 0 ? 'font-semibold' : 'font-medium')}
+                className={cn(
+                  'text-[1.0625rem]',
+                  bigText ? 'wrap-anywhere' : 'truncate',
+                  unread > 0 ? 'font-semibold' : 'font-medium',
+                )}
               />
-              {by && <span className="shrink-0 text-xs text-text-2">by {by}</span>}
+              {by && <span className={cn('text-xs text-text-2', bigText ? 'wrap-anywhere' : 'shrink-0')}>by {by}</span>}
               {attention && (
-                <span className="inline-flex text-warn" role="img" aria-label="Needs you">
+                <span
+                  className="inline-flex text-warn"
+                  role="img"
+                  aria-label="Needs you"
+                  aria-hidden={status?.state === 'needs_you'}
+                >
                   <StatusDot shape="solid" />
                 </span>
               )}
-              {status && status.state !== 'idle' ? <StatusWord state={status.state} /> : null}
+              {status && status.state !== 'idle' ? (
+                <StatusWord state={status.state} className={bigText ? 'shrink whitespace-normal' : undefined} />
+              ) : null}
             </span>
             <AgentMark thread={t} />
             {t.session === 'dedicated' ? <SessionOrPreview threadId={t.id} preview={preview} /> : preview}
           </span>
-          <span className="flex shrink-0 flex-col items-end gap-1">
+          <span
+            className={cn(
+              'flex gap-1',
+              bigText ? 'col-start-2 flex-wrap items-center gap-x-2' : 'shrink-0 flex-col items-end',
+            )}
+          >
             <span className="font-mono text-xs tabular-nums text-text-2">{shortAge(last?.created_at)}</span>
             <span
               className="inline-flex items-center gap-1 text-xs text-text-2"
@@ -116,7 +133,7 @@ function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?
                 role="img"
                 aria-label={`${unread} unread`}
               >
-                {unread}
+                {unread > 99 ? '99+' : unread}
               </span>
             )}
           </span>
@@ -222,7 +239,7 @@ export function ThreadList() {
             <p className="m-0 px-2 pb-2 text-sm text-text-2">
               Drag the handle or use the arrows to reorder. The gear opens a thread's name, icon and color.
             </p>
-            <ThreadManageList moveButtons />
+            <ThreadManageList moveButtons onClose={() => setEditing(false)} />
           </div>
         ) : (
           <>

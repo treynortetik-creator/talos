@@ -25,7 +25,7 @@ export function PopoverContent({
       <PopoverPrimitive.Content
         sideOffset={sideOffset}
         className={cn(
-          'w-72 rounded-card border border-line bg-surface p-3 text-text focus-visible:outline-2 focus-visible:outline-focus',
+          'max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-card border border-line bg-surface p-3 text-text focus-visible:outline-2 focus-visible:outline-focus',
           OVERLAY_LAYER,
           className,
         )}

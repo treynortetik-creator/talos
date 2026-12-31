@@ -10,7 +10,7 @@ import { detachCandidate } from './socket-candidate.ts'
 import { ACTIVITY_EVENTS, INBOX_QUEUE, SNAPSHOT } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import { netConnection, netKey } from './socket-network.ts'
-import { pickSnapshot } from './socket-state.ts'
+import { cachedMessages, pickSnapshot } from './socket-state.ts'
 import type { InboxPatch, OutboxEntry, SocketClient } from './socket-types.ts'
 
 /** Start the reads together. Observe early failures even if startup stops before it awaits that store. */
@@ -67,7 +67,10 @@ export function createClientSession(
       const saved = readSaved(c, o?.reuseKey)
       try {
         const snap = await saved.snapshot
-        if (snap && still(key)) set(() => ({ ...pickSnapshot(snap), connection: 'connecting' }))
+        if (snap && still(key)) {
+          const state = pickSnapshot(snap)
+          set(() => ({ ...state, messages: cachedMessages(state, c.cacheLimit), connection: 'connecting' }))
+        }
       } catch {}
       try {
         const device = await saved.device

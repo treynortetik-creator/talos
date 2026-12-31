@@ -158,7 +158,7 @@ function Limits({ readOnly }: { readOnly: boolean }) {
   }
   return (
     <div className="flex flex-col gap-2" data-testid="session-limits">
-      <h3 className="m-0 text-base font-medium">Thread agent limit</h3>
+      <h2 className="m-0 font-display text-xl font-semibold">Thread agent limit</h2>
       <div className="flex flex-col gap-1 text-sm">
         <label htmlFor="agents-at-once">{MAX_LIVE_LABEL}</label>
         <Input

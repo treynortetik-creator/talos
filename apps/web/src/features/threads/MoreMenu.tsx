@@ -77,7 +77,7 @@ export function MoreMenu({
           focusMenuItem(list.current, 'first')
         }}
       >
-        <div ref={list} role="menu" aria-label="More" onKeyDown={menuNavigation}>
+        <div ref={list} role="menu" aria-label="More" onKeyDown={(e) => menuNavigation(e, () => setOpen(false))}>
           {items.map(({ label, icon, to, dot, testid, onPick }) => {
             const pick = () => {
               setOpen(false)

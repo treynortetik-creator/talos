@@ -5,7 +5,7 @@ import { cn } from './cn.ts'
 
 // Primary is the pottery itself: terracotta with black-figure ink, identical in both modes.
 export const buttonVariants = cva(
-  'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-button px-4 text-sm font-semibold transition-[background-color,color,filter,transform] active:translate-y-px duration-[var(--dur-1)] ease-talos focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:pointer-events-none disabled:opacity-50',
+  'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-button px-4 text-sm font-semibold transition-[background-color,color,filter,transform] motion-safe:active:translate-y-px duration-[var(--dur-1)] ease-talos focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:pointer-events-none disabled:opacity-50',
   {
     variants: {
       variant: {

@@ -998,11 +998,13 @@ def main():
         _p = hook_payload()
         source = str(_p.get("source") or "")
         ident, notice, integrity, setup = identity_block(), trusted_keys_notice(), release_integrity_block(), onboarding_block(source)
+        skip = os.environ.get("CHRONOS_RUN") == "1" and os.environ.get("CHRONOS_SKIP_CONTINUITY") == "1"
 
         def compose(texts):
-            return "\n\n".join([x for x in (integrity, notice, ident, wrap_blocks(texts)) if x] + ([setup] if setup else []))
+            digest = "" if skip else wrap_blocks(texts)
+            return "\n\n".join([x for x in (integrity, notice, ident, digest) if x] + ([setup] if setup else []))
 
-        blocks = collect_blocks(source, str(_p.get("session_id") or ""))
+        blocks = [] if skip else collect_blocks(source, str(_p.get("session_id") or ""))
         context = compose([b[1] for b in blocks])
         if n16(context) > HOOK_CAP:
             try:

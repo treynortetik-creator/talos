@@ -38,8 +38,8 @@ export const SECRET_REASON_MAX = 120
 /** A card lasts one day; at most this many are open at once per agent. */
 export const SECRET_CARD_LIFETIME_MS = 86_400_000
 export const SECRET_CARDS_OPEN_MAX = 3
-/** One tool call waits this long for the owner before it says "still waiting" (the card stays open). A thread session's hub call waits longer. */
-export const SECRET_TOOL_WAIT_MS = 5 * 60_000
+/** One tool call waits this long for the owner before it says "still waiting": the card stays open and the answer comes as a note. A thread session's hub call waits longer. */
+export const SECRET_TOOL_WAIT_MS = 20_000
 /** The app empties the field after this long. */
 export const SECRET_FIELD_IDLE_MS = 5 * 60_000
 

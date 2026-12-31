@@ -4,7 +4,7 @@ import { App } from './App.tsx'
 import { useSession } from './features/auth/session.ts'
 import { armCard } from './features/cards/arm.tsx'
 import { getDrive } from './features/drive/instance.ts'
-import { prefetchFirstScreen, prefetchThreadScreens } from './features/launch/prefetch.ts'
+import { prefetchFirstScreen, prefetchOnReconnect, prefetchThreadScreens } from './features/launch/prefetch.ts'
 import { openTappedPath } from './features/launch/pushRef.ts'
 import { attachShell } from './features/native/attach.ts'
 import { startNativeBadge } from './features/native/badge.ts'
@@ -107,7 +107,14 @@ getDrive(client)
 
 // The first screen's code comes in beside the sign-in check, not after it; the thread screens' once the app is idle.
 prefetchFirstScreen(location.pathname)
-addEventListener('load', () => prefetchThreadScreens(), { once: true })
+addEventListener(
+  'load',
+  () => {
+    prefetchThreadScreens()
+    prefetchOnReconnect(client)
+  },
+  { once: true },
+)
 
 const root = document.getElementById('root')
 if (root) {

@@ -22,12 +22,13 @@ import { reactEscapeIntent, searchBoxKeys } from '../../ui/keys.ts'
 import { attachSwipeClose } from '../../ui/swipeClose.ts'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { SentFiles, SentMatches } from '../files/SentFiles.tsx'
-import { DATE_LABEL, type KeptFilters, KIND_CHIPS, keptWords, NOTHING_KEPT, TYPE_CHIPS } from '../files/sentLogic.ts'
+import { type KeptFilters, keptWords, NOTHING_KEPT } from '../files/sentLogic.ts'
 import { threadFilesPath, useThreadFilesOn } from '../files/threadFilesLink.ts'
 import { useAnswererName, useAnswererNames } from '../thread-sessions/threadAgent.ts'
 import { HitRow } from './HitRow.tsx'
 import { hitAuthor, MIN_CHARS, plainHit, SEARCH_WORDS, threadsNamed } from './logic.ts'
 import { Marked } from './Marked.tsx'
+import { searchOwner, TAB_KEY, type ThreadSearchMemo, threadSearchMemo } from './threadSearchMemo.ts'
 import { useSearchHits } from './useSearchHits.ts'
 
 const note = 'm-0 px-4 py-6 text-text-2'
@@ -37,7 +38,6 @@ const line = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLin
 /** Matching thread names, this many at a time. */
 const THREADS_PAGE = 20
 
-const TAB_KEY = 'talos.phone-search.tab'
 const TABS = ['Files', 'Conversation'] as const
 type Tab = (typeof TABS)[number]
 
@@ -46,50 +46,6 @@ function lastTab(): Tab {
     return localStorage.getItem(TAB_KEY) === 'Conversation' ? 'Conversation' : 'Files'
   } catch {
     return 'Files'
-  }
-}
-
-// Words parked in a history entry outlive a sign-out (history survives a reload). Each entry carries who parked it; signing
-// out forgets the mark, so older words are never brought back.
-const WHO_KEY = 'talos.phone-search.who'
-export function searchOwner(): string {
-  try {
-    const had = localStorage.getItem(WHO_KEY)
-    if (had) return had
-    const made = Math.random().toString(36).slice(2)
-    localStorage.setItem(WHO_KEY, made)
-    return made
-  } catch {
-    return ''
-  }
-}
-
-/** Sign-out: the next person on this device starts on the first tab, with no words from before. */
-export function forgetSearchTab(): void {
-  try {
-    localStorage.removeItem(TAB_KEY)
-    localStorage.removeItem(WHO_KEY)
-  } catch {
-    // nothing stored
-  }
-}
-
-/** What the panel keeps in its history entry when a hit is opened, so browser Back reopens it as it was. */
-export type ThreadSearchMemo = { q: string; all: boolean; who?: string; kept?: KeptFilters }
-
-export function threadSearchMemo(state: unknown): ThreadSearchMemo | null {
-  const m = (state as { threadSearch?: Partial<ThreadSearchMemo> } | null)?.threadSearch
-  if (!m || typeof m.q !== 'string') return null
-  return { q: m.q && m.who === searchOwner() ? m.q.slice(0, 200) : '', all: m.all === true, kept: keptFrom(m.kept) }
-}
-
-/** A history entry's filters, each taken only if it is one the app has. */
-function keptFrom(k: Partial<KeptFilters> | undefined): KeptFilters {
-  return {
-    kind: KIND_CHIPS.find((c) => c.id === k?.kind)?.id ?? 'all',
-    type: TYPE_CHIPS.find((c) => c.id === k?.type)?.id ?? 'all',
-    range: k?.range && Object.hasOwn(DATE_LABEL, k.range) ? k.range : 'any',
-    from: k?.from === 'owner' || k?.from === 'agent' ? k.from : 'any',
   }
 }
 
@@ -360,6 +316,18 @@ export function ThreadSearchPanel({
   // on a hit row it closes. A held, modified or input-method Esc closes nothing. Arrow keys walk between the box and the hits.
   const boxKeys = searchBoxKeys({ value: text, onClear: () => setText(''), onClose, onEnter: submit })
   const onKeyDown = (e: KeyboardEvent) => {
+    // Portaled sheets (for example Browse turns) own their own keys, including Escape.
+    if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return
+    if (e.key === 'Tab') {
+      const stops = [
+        ...e.currentTarget.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex]'),
+      ].filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[hidden], [inert], .hidden'))
+      if (document.activeElement === (e.shiftKey ? stops[0] : stops.at(-1))) {
+        e.preventDefault()
+        ;(e.shiftKey ? stops.at(-1) : stops[0])?.focus()
+      }
+      return
+    }
     // a held Enter, or the one that ends an input method's composition, presses no row, link or button
     if (e.key === 'Enter' && (e.repeat || e.nativeEvent.isComposing || e.keyCode === 229)) return e.preventDefault()
     if (e.key === 'Escape') {
@@ -449,7 +417,7 @@ export function ThreadSearchPanel({
       {q && (
         <>
           {all && (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line/60 px-4 text-sm text-text-2">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line/60 px-4 text-sm text-text-2">
               <span className="min-w-0 truncate">In all threads</span>
               <button
                 type="button"

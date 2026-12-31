@@ -1,6 +1,7 @@
 // The card's "More" menu: a toggle button and its items (moved out of CardView.tsx to keep it under the size budget).
 import { type ReactNode, useEffect, useId, useRef } from 'react'
 import { Button } from '../../ui/index.ts'
+import { focusMenuItem, menuNavigation } from '../threads/menu-navigation.ts'
 
 export function OverflowMenu({
   title,
@@ -18,6 +19,10 @@ export function OverflowMenu({
 }) {
   const id = useId()
   const root = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (open) focusMenuItem(root.current, 'first')
+  }, [open])
   // A press anywhere outside this menu (another card's More included) dismisses it, so only one menu is open.
   useEffect(() => {
     if (!open) return
@@ -31,14 +36,12 @@ export function OverflowMenu({
     // the 44 px button is centred on the title's first line (28 px) and adds no height under it
     <div className="relative -my-2" ref={root}>
       <Button
+        ref={trigger}
         variant="ghost"
         aria-label={`More actions for ${title}`}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') onClose()
-        }}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-controls={id}
+        aria-controls={open ? id : undefined}
         onClick={onToggle}
       >
         …
@@ -47,10 +50,18 @@ export function OverflowMenu({
         <div
           id={id}
           role="menu"
+          aria-label={`More actions for ${title}`}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') onClose()
+            if (e.key !== 'Escape' && e.key !== 'Tab') return menuNavigation(e)
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              e.stopPropagation()
+            }
+            trigger.current?.focus()
+            onClose()
           }}
-          className="absolute right-0 z-10 mt-1 min-w-48 rounded-card border border-line bg-surface p-1 shadow-[var(--inset-highlight)]"
+          onClickCapture={() => trigger.current?.focus({ preventScroll: true })}
+          className="absolute right-0 z-10 mt-1 max-w-[70vw] min-w-[min(12rem,70vw)] rounded-card border border-line bg-surface p-1 shadow-[var(--inset-highlight)]"
         >
           {children}
         </div>
@@ -64,6 +75,7 @@ export function MenuItem({ children, onClick }: { children: ReactNode; onClick: 
     <button
       type="button"
       role="menuitem"
+      tabIndex={-1}
       className="flex min-h-11 w-full items-center rounded-button px-3 text-left text-sm text-text hover:bg-surface-2"
       onClick={onClick}
     >

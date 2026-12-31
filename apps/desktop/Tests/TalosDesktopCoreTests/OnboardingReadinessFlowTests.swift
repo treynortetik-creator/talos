@@ -45,12 +45,12 @@ struct OnboardingReadinessFlowTests {
     #expect(f.startEnabled)
   }
 
-  /// Nobody can confirm the sign-in (a blocked site, a plan whose limits never come): Start works all along, and a new sign-in is offered after three looks.
+  /// Nobody can confirm the sign-in (a blocked site, a plan whose limits never come): Start works all along, and a new sign-in is offered after three looks with internet, never without it.
   @Test func anUncheckedAccountCanStartAndIsOfferedANewSignInAfterThreeLooks() {
     var f = at(shown + [.readinessFacts(facts())])
-    for online in [false, true] { f.apply(.accountUnchecked(online: online)) }
+    for online in [true, true, false, false] { f.apply(.accountUnchecked(online: online)) }
     #expect(f.checksAccount && !f.offersSignInAgain && f.startEnabled && f.apply(.readinessRetry) == [.checkReadiness])
-    f.apply(.accountUnchecked(online: false))
+    f.apply(.accountUnchecked(online: true))
     #expect(!f.checksAccount && f.offersSignInAgain && f.startEnabled && !f.startsByItself)
     f.apply(.readinessFacts(facts(checked: true)))
     #expect(f.startsByItself && !f.offersSignInAgain)

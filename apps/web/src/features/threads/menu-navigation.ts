@@ -11,7 +11,9 @@ const MENU_MOVES = new Map<string, MenuMove>([
 export function focusMenuItem(menu: HTMLElement | null, move: MenuMove): void {
   if (!menu) return
   const items = [
-    ...menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)'),
+    ...menu.querySelectorAll<HTMLElement>(
+      ':is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]):not(:disabled)',
+    ),
   ]
   if (!items.length) return
 
@@ -29,7 +31,13 @@ export function focusMenuItem(menu: HTMLElement | null, move: MenuMove): void {
   items[(anchor + move + items.length) % items.length]?.focus()
 }
 
-export function menuNavigation(e: KeyboardEvent<HTMLElement>): void {
+export function menuNavigation(e: KeyboardEvent<HTMLElement>, close?: () => void): void {
+  // Radix loops Tab inside a popover. Leave a menu through its trigger instead.
+  if (e.key === 'Tab' && close) {
+    e.preventDefault()
+    close()
+    return
+  }
   const move = MENU_MOVES.get(e.key)
   if (move === undefined) return
   e.preventDefault()

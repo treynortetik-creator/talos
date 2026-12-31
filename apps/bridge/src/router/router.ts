@@ -22,7 +22,7 @@ import {
 } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { followStateFrame } from '../frames-out.ts'
-import type { Notification } from '../notify.ts'
+import { keptForSession, type Notification } from '../notify.ts'
 import { isShareAnswer } from '../page-share.ts'
 import { handOver, workerFolder } from '../session-activity.ts'
 import { BridgeStopping, isStopping, refuseWhenStopping } from '../stopping.ts'
@@ -736,7 +736,7 @@ export class ThreadRouter {
       return delivered?.()
     }
     if (forSession(n)) {
-      ctx.log.warn('late approval notice dropped', { thread: lead, reason })
+      ctx.log.warn('late notice dropped', { thread: lead, reason })
       return delivered?.()
     }
     // its session can't be reached: never main's to read. That session gets it with the owner's next message in the thread
@@ -811,7 +811,7 @@ export class ThreadRouter {
         row.notification.meta.kind === 'card_action' ||
         (row.notification.meta.kind === 'handoff' && row.notification.meta.handoff_from !== 'thread') ||
         row.notification.meta.kind === 'schedule_run' ||
-        row.notification.meta.kind === 'wake' ||
+        keptForSession(row.notification) ||
         row.notification.meta.kind === 'fleet' ||
         !msgThread ||
         leadThreadFor(ctx.config.config, msgThread) === row.thread_id
@@ -908,7 +908,7 @@ export class ThreadRouter {
     this.syncLines()
     // a held wake waits for a session that is not running and says nothing about a turn (as in session-activity.ts)
     settleWorkingRows(ctx, file, now, (thread) =>
-      this.store.waiting(thread).some((r) => r.notification.meta.kind !== 'wake'),
+      this.store.waiting(thread).some((r) => !keptForSession(r.notification)),
     )
     for (const lead of this.handoffs.openLeads())
       if (threadSessionMode(ctx.config.config, lead) !== 'dedicated') this.handoffs.closeLead(lead)

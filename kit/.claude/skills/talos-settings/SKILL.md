@@ -24,7 +24,7 @@ archived with its sub-threads counts as one), each a `path` and a `value`. The b
 - Setup fields (below) have their own rule, and so does anything else a row says.
 - One part of a proposal that needs a card makes the whole proposal a card.
 
-Before you tell the owner a change is pending or done, call `settings_read`. Never say a change is applied before the bridge does.
+`settings_read` is for a later look. Never say a change is applied before the bridge does.
 Anything not in the lists below is refused: tell the owner where in Settings to change it. Never edit config files yourself.
 
 ## Settings you may change

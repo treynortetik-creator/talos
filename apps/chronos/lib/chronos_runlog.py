@@ -884,16 +884,18 @@ def orphans(cfg, instance):
 def session_prompt(cfg, jid):
     """The text a live session runs for this job: {guard, prompt, content_hash}. Refuses `held` itself, so a caller cannot be talked past it."""
     job = _job(cfg, jid)
-    if C.is_held(cfg, job):
+    # Hash the very bytes handed out. A second read could pick up an edit between the approval check and delivery.
+    pb = C._read_bytes(C.prompt_file(cfg, jid))
+    gb = C._read_bytes(C.guard_file(cfg, jid)) if os.path.isfile(C.guard_file(cfg, jid)) else None
+    content_hash = C.record_content_hash(job, pb, gb or b"")
+    if cfg.get("approval_required") and (C.read_approved(cfg, jid) or {}).get("content_hash") != content_hash:
         raise RunError("held", "this job is on hold: its instructions differ from what was approved")
     if C.is_restricted(job) or C.is_command(job):
         raise RunError("schedule_invalid", "a restricted or command job never runs in a live session")
     if not os.path.isfile(C.prompt_file(cfg, jid)):
         raise RunError("schedule_invalid", "this job has no prompt.md")
-    gb = C._read_bytes(C.guard_file(cfg, jid)) if os.path.isfile(C.guard_file(cfg, jid)) else None
     return {"guard": gb.decode("utf-8", "replace") if gb is not None else None,
-            "prompt": C._read_bytes(C.prompt_file(cfg, jid)).decode("utf-8", "replace"),
-            "content_hash": C.job_content_hash(cfg, job)}
+            "prompt": pb.decode("utf-8", "replace"), "content_hash": content_hash}
 
 
 def _refuse(code, message):

@@ -25,6 +25,7 @@ import {
   SheetContent,
   SheetTitle,
 } from '../../ui/index.ts'
+import { lazyPanel } from '../../ui/lazyPanel.tsx'
 import { Link } from '../../ui/link.tsx'
 import { Meander } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
@@ -41,9 +42,10 @@ import { HeartbeatDetailBody, HeartbeatStatus } from './heartbeat/HeartbeatDetai
 import { isHeartbeat } from './heartbeat/logic.ts'
 import { failedRun, onHold, permissionWords, runKeyLabel, runNowAsk, runnerWords } from './logic.ts'
 import { ProposalSheet } from './Proposal.tsx'
-import { ScheduleForm } from './ScheduleForm.tsx'
 import { SchedulesScreen, useTellAgent } from './SchedulesScreen.tsx'
 import { Notice, refusal, Section, StatusText, useSchedTime } from './shared.tsx'
+
+const ScheduleForm = lazyPanel(async () => (await import('./ScheduleForm.tsx')).ScheduleForm)
 
 const RUN_WORD: Record<string, string> = {
   running: 'Running',
@@ -373,7 +375,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
           ) : s.paused ? (
             <p className="m-0 text-sm text-text-2">Paused. Resume to run it again.</p>
           ) : nextShown ? (
-            <ul className="m-0 list-none space-y-0.5 p-0 text-sm text-text-2" aria-label="Next runs">
+            <ul className="m-0 list-none space-y-0.5 p-0 text-sm text-pretty text-text-2" aria-label="Next runs">
               {detail.next_runs.map((n) => (
                 <li key={n}>Next: {t.whenBoth(n)}</li>
               ))}

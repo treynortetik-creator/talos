@@ -164,7 +164,7 @@ export function AgentSettingsSection({
           <Group title="Threads">
             <p className="text-sm text-text-2">
               Names, order, icons, colors and archiving live in Manage threads. Each thread's own settings
-              (notifications, live-call context, its own agent) are in that thread's settings.
+              (notifications, its own agent) are in that thread's settings.
             </p>
             <Link
               to="/threads?manage=1"

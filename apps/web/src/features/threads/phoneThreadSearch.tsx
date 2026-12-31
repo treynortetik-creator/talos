@@ -2,7 +2,7 @@
 import { useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useParkedListSearch } from '../search/listSearch.ts'
-import { searchOwner, threadSearchMemo } from '../search/ThreadSearchPanel.tsx'
+import { searchOwner, threadSearchMemo } from '../search/threadSearchMemo.ts'
 
 /**
  * Open is a history entry of its own, so Back (the button, the iPhone's swipe) closes it and leaves the chat as it was.

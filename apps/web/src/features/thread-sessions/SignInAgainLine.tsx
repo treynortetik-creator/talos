@@ -4,9 +4,11 @@
 import { buttonVariants } from '../../ui/button.tsx'
 import { cn } from '../../ui/cn.ts'
 import { Link } from '../../ui/link.tsx'
-import { otherAgentLink } from '../settings/settingsIndex.ts'
 import { useWorkersStatus } from './store.ts'
 import { useThreadAgent } from './threadAgent.ts'
+
+/** The sign-in to another agent than Claude: where a thread whose sign-in ended leads. */
+const otherAgentLink = (agent: string) => `/settings/agent-threads?section=other-agents#${agent}`
 
 export function SignInAgainLine({ threadId }: { threadId: string }) {
   const agent = useThreadAgent(threadId)

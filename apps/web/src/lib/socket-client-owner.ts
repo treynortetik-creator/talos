@@ -27,6 +27,7 @@ export function createClientOwner(
   | 'historyComplete'
   | 'loadHistory'
   | 'showThread'
+  | 'trimThread'
   | 'uploadMedia'
   | 'signOwnerFrame'
 > {
@@ -35,8 +36,8 @@ export function createClientOwner(
   const window = createThreadWindow(store, c.cacheLimit, (id) => paging.includes(id))
   const movedHistory = createMovedHistory(c)
   // A final page only describes this connection and this window. Keep its oldest number, even when the page added rows.
-  let starts = new Map<string, { seq: number | undefined; gen: number; cut: number | undefined }>()
   const cutOf = (id: string) => ownValue(store.getState().windowCuts, id)
+  let starts = new Map<string, { seq: number | undefined; gen: number; cut: ReturnType<typeof cutOf> }>()
   store.subscribe((s, prev) => {
     if (
       s.connection !== prev.connection ||
@@ -200,6 +201,7 @@ export function createClientOwner(
       c.send({ type: 'thread.sleep', thread_ids: threadIds, asleep }) // the relay's answer changes the lists
       return true
     },
+    trimThread: window.atEnd,
     showThread(id) {
       const leave = window(id)
       const hide = movedHistory.show(id)

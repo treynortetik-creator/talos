@@ -65,9 +65,9 @@ SIGNARGS=(--public-url "$PUBGIT" --source-repo "$SRCREPO")
 release_dir() {  # release_dir <dir> [notarized true|false]: what release-app.sh leaves
   rm -rf "$1"; mkdir -p "$1"
   printf 'zip bytes' > "$1/Talos-1.5.0-universal.zip"
-  if [ -n "${ZIP_STAMP:-}" ]; then  # a real zip whose app carries TalosSourceSHA256
+  if [ -n "${ZIP_STAMP:-}" ]; then
     rm -rf "$T/zapp"; mkdir -p "$T/zapp/Talos.app/Contents"
-    /usr/libexec/PlistBuddy -c "Add :TalosSourceSHA256 string $ZIP_STAMP" "$T/zapp/Talos.app/Contents/Info.plist" >/dev/null
+    /usr/libexec/PlistBuddy -c "Add :TalosSourceSHA256 string $ZIP_STAMP" -c "Add :TalosSetupSHA256 string $SETUPSHA" "$T/zapp/Talos.app/Contents/Info.plist" >/dev/null
     rm -f "$1/Talos-1.5.0-universal.zip"; (cd "$T/zapp" && zip -qr "$1/Talos-1.5.0-universal.zip" Talos.app)
   fi
   local s d a; s="$(shasum -a 256 "$1/Talos-1.5.0-universal.zip" | awk '{print $1}')"
@@ -226,7 +226,7 @@ mv "$T/kept.dmg" "$R/$name"
 OUT="$(pub --rc)"; rc=$?
 [ "$rc" = 0 ] && grep -q "release create v1.5.0 --repo treynortetik-creator/talos --verify-tag --prerelease --latest=false --title Talos 1.5.0 (release candidate) .*latest.json .*latest.json.sig" "$GHLOG" \
   && ok "--rc makes a prerelease that is not the latest, with latest.json and its .sig on it" || bad "rc publish: exit $rc: $OUT; $(cat "$GHLOG")"
-# the source tarball of an app that carries TalosSourceSHA256 (R2-2)
+printf 'setup bytes' > "$T/setup.tar"; SETUPSHA="$(shasum -a 256 "$T/setup.tar" | awk '{print $1}')"
 printf 'source bytes' > "$T/src.tar"; SRCSHA="$(shasum -a 256 "$T/src.tar" | awk '{print $1}')"
 mkstamped() {  # mkstamped <dir> <stamp>: a signed release folder whose zip holds an app with that stamp
   ZIP_STAMP="$2" release_dir "$1"
@@ -238,9 +238,10 @@ OUT="$(pub --dry-run)"; rc=$?
 [ "$rc" = 1 ] && case "$OUT" in *"is not the file the app's TalosSourceSHA256 names"*) true ;; *) false ;; esac \
   && ok "a source tarball whose sha256 is not the stamped one: refused" || bad "mismatched source asset: exit $rc: $OUT"
 cp "$T/src.tar" "$R/talos-source-v1.5.0.tar.gz"
+cp "$T/setup.tar" "$R/talos-setup-v1.5.0.tar.xz"
 OUT="$(pub)"; rc=$?
-[ "$rc" = 0 ] && grep -q "talos-source-v1.5.0.tar.gz" "$GHLOG" \
-  && ok "the matching source tarball is published with the release" || bad "matching source asset: exit $rc: $OUT; $(cat "$GHLOG")"
+[ "$rc" = 0 ] && grep -q "talos-source-v1.5.0.tar.gz.sha256 .*talos-setup-v1.5.0.tar.xz.sha256" "$GHLOG" \
+  && ok "both stamped archives go up with their checksums" || bad "matching source assets: exit $rc: $OUT; $(cat "$GHLOG")"
 R="$T/rel"
 OUT="$(: > "$GHLOG"; PATH="$STUB:$PATH" bash "$REAL_PUBLISH" v1.5.0 --dir "$R" --ci-repo owner/private --dry-run 2>&1)"; rc=$?
 [ "$rc" = 1 ] && case "$OUT" in *"does not verify with the pinned release key (unknown_kid)"*) true ;; *) false ;; esac \

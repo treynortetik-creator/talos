@@ -179,8 +179,8 @@ def check(data):
         "You have not replied on %s yet. The message came from %s%s and the person CANNOT SEE this terminal: to "
         "them, this turn produced silence.\n\nDeciding to reply is not replying, and drafting the answer in your "
         "response text is not replying. Call the reply tool now with the substance (in the chat named above, a reply elsewhere is not seen there), then finish.\n\nIf no reply is "
-        "owed (a scheduled job, an internal note), or you already replied some other way, say so in one line and "
-        "stop. This blocks at most once more, then gives up." % (src, src, " (chat_id %s)" % chat if chat else ""))}))
+        "owed (a scheduled job, an internal note), or a card already answered it, call Talos's "
+        "`no_answer` and stop. This blocks at most once more, then gives up." % (src, src, " (chat_id %s)" % chat if chat else ""))}))
 
 
 def reset(data):

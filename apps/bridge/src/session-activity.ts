@@ -8,6 +8,7 @@ import { supervisorFresh, ThreadSessionOpts, type WorkerEntryT } from '@talos-ap
 import type { BridgeContext } from './context.ts'
 import { agentDirFromEnv } from './last-good.ts'
 import { MAIN_LIVE_FILE, sdkMainState, withSdkMainTurn } from './main-wake.ts'
+import { keptForSession } from './notify.ts'
 import { readSdkWorkersRaw } from './sdk-thread/store.ts'
 import { refuseWhenStopping } from './stopping.ts'
 import { WorkersReader } from './worker/files.ts'
@@ -144,7 +145,6 @@ export function workerActivity(ctx: BridgeContext, lead: string): SessionActivit
   if (entry && WORKER_BUSY.has(entry.state)) return { state: 'busy' }
   // a message routed to it and not picked up yet: its turn is about to start. (A held wake is not that: it waits for a session that
   // is not running, and says nothing about a turn.)
-  if (new WorkerStore(ctx.store.db).waiting(lead).some((r) => r.notification.meta.kind !== 'wake'))
-    return { state: 'busy' }
+  if (new WorkerStore(ctx.store.db).waiting(lead).some((r) => !keptForSession(r.notification))) return { state: 'busy' }
   return { state: 'idle' }
 }

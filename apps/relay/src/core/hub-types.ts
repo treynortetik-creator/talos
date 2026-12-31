@@ -24,8 +24,7 @@ export const CATCHUP_PAGE = 200
 export const REF_TTL_MS = 10 * 60_000
 export const HANDSHAKE_MS = 10_000
 /**
- * The fast keepalive, for a desktop page whose hello lists KEEPALIVE_LATE_FEATURE: each side pings this often and calls the link
- * dead after 2.5 intervals of silence (about 15 to 20 s, as each side checks only at its own ticks). It is also the relay's timer tick.
+ * The fast keepalive for a desktop page whose hello lists KEEPALIVE_LATE_FEATURE. Also the relay's timer tick.
  */
 export const PING_MS = 5_000
 /**
@@ -72,7 +71,9 @@ export const SHOWS_A_PERSON = FRAME_SETS.showsPerson
  * Whether this socket is due a ping on this tick, and if so notes it. The relay ticks at PING_MS, the fastest rate; a slower
  * socket takes the tick nearest its own interval (a timer that fires a little early still counts).
  */
-export function pingDue(a: { pingMs: number; pingedAt: number }, now: number): boolean {
+export function pingDue(a: Pick<AppConn, 'pingMs' | 'pingedAt' | 'clientPingAt'>, now: number): boolean {
+  // Let a client sending its own pings lead. Allow half a beat for jitter, then cover a throttled or older page.
+  if (a.clientPingAt !== undefined && now - a.clientPingAt < 1.5 * a.pingMs) return false
   if (now - a.pingedAt + PING_MS / 2 < a.pingMs) return false
   a.pingedAt = now
   return true
@@ -89,6 +90,7 @@ export type AppConn = {
   pingMs: number
   /** Relay clock time of the last ping sent to this socket. */
   pingedAt: number
+  clientPingAt?: number
   visible: boolean
   /** Relay clock time of the last sign someone is at this screen: a hello, or any visibility frame (the web app re-sends one on activity). */
   activeAt: number

@@ -54,7 +54,9 @@ struct ShortcutCard: View {
     HStack(spacing: 12) {
       Button(recording ? "Press the new keys\u{2026} (Esc cancels)" : (hot.spec == nil ? MacWords.setShortcut : MacWords.changeShortcut)) { recording ? stop() : start() }
         .buttonStyle(SettingsLinkStyle(size: 14))
+        .accessibilityLabel(recording ? "Press the new keys for \(row.title). Escape cancels." : "\(hot.spec == nil ? MacWords.setShortcut : MacWords.changeShortcut) for \(row.title)")
       Button("Reset") { rebind(hot.fallback) }.buttonStyle(SettingsLinkStyle())
+        .accessibilityLabel("Reset shortcut for \(row.title)")
     }
     if let line = shown {
       SettingsCaption(line, color: SP.orange, size: 12)
@@ -90,6 +92,10 @@ struct ShortcutCard: View {
     }
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
       if e.keyCode == 53 { stop(); return nil }  // Esc
+      if MacSettingsPanel.tabsBack(e) != nil {
+        stop()
+        return e
+      }
       guard let s = HotkeySpec.from(keyCode: UInt32(e.keyCode), carbonModifiers: e.modifierFlags.carbon) else {
         note = "That combination can't be used. Use two modifiers, for example \u{2303}\u{2325}."
         return nil

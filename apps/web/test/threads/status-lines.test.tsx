@@ -1,6 +1,6 @@
 import type { AttachmentRefT, MessageT } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
+import { MemoryRouter, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useLiveReply } from '../../src/features/threads/liveReply.ts'
 import { offerStopped, StoppedStrip } from '../../src/features/threads/StoppedStrip.tsx'
@@ -13,6 +13,28 @@ import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { ToastProvider, ToastViewport } from '../../src/ui/toast.tsx'
 import { LocationProbe, renderWith, setup } from '../cards/helpers.tsx'
 
+afterEach(() => {
+  cleanup()
+  resetAnnouncerForTests()
+  vi.useRealTimers()
+})
+
+const iso = () => new Date().toISOString()
+let n = 0
+const message = (thread_id: string, author: MessageT['author'], text: string, over: Partial<MessageT> = {}): MessageT =>
+  ({
+    id: `m_status_${++n}`,
+    thread_id,
+    author,
+    kind: 'text',
+    text,
+    format: 'plain',
+    attachments: [],
+    via: 'app',
+    created_at: iso(),
+    ...over,
+  }) as MessageT
+
 function GoResearch() {
   const nav = useNavigate()
   return (
@@ -24,26 +46,9 @@ function GoResearch() {
 
 // D15 working row + Stop, D18 the jump banner.
 describe('status awareness', () => {
-  afterEach(cleanup)
   // jsdom has no pointer capture; Radix Toast's swipe handler calls it on press.
   for (const k of ['hasPointerCapture', 'setPointerCapture', 'releasePointerCapture'] as const)
     (Element.prototype as unknown as Record<string, unknown>)[k] ??= () => false
-
-  const iso = () => new Date().toISOString()
-  let n = 0
-  const msg = (thread_id: string, author: MessageT['author'], text: string, over: Partial<MessageT> = {}): MessageT =>
-    ({
-      id: `m_status_${++n}`,
-      thread_id,
-      author,
-      kind: 'text',
-      text,
-      format: 'plain',
-      attachments: [],
-      via: 'app',
-      created_at: iso(),
-      ...over,
-    }) as MessageT
 
   function thread(client: FakeClient, id: string, name: string) {
     client.store.setState((s) => ({
@@ -73,7 +78,8 @@ describe('status awareness', () => {
       statuses: { [id]: { thread_id: id, state: 'working', since: new Date(Date.now() - ageMs).toISOString() } },
     }))
 
-  it('a thread with its own session shows Working from its own status but offers no Stop (Stop would hit main)', async () => {
+  it('announces work and replies in a dedicated thread without offering Stop for the main session', () => {
+    vi.useFakeTimers()
     const client = setup()
     thread(client, 'build', 'Build')
     client.store.setState(
@@ -95,7 +101,18 @@ describe('status awareness', () => {
     working(client, 'build')
     openThread(client, 'build')
     act(() => client.session.patch({ busy: true, turn_id: 'turn_main' }))
-    await screen.findByTestId('working-row')
+    screen.getByTestId('working-row')
+    act(() => void vi.advanceTimersByTime(300))
+    const speech = () => document.getElementById('talos-announcer')?.textContent
+    expect(speech()).toContain('is working')
+    const reply = { message: message('build', 'agent', 'All done') }
+    act(() => client.emit('reply', reply))
+    act(() => void vi.advanceTimersByTime(300))
+    expect(speech()).toContain('All done')
+    act(() => void vi.advanceTimersByTime(7100))
+    act(() => client.emit('reply', reply))
+    act(() => void vi.advanceTimersByTime(300))
+    expect(speech()).toBe('')
     expect(screen.queryByRole('button', { name: 'Stop your agent' })).toBeNull()
   })
 
@@ -104,9 +121,7 @@ describe('status awareness', () => {
       <ClientProvider client={client}>
         <MemoryRouter initialEntries={[route]}>
           <ToastProvider swipeDirection="up">
-            <Routes>
-              <Route path="*" element={<ThreadBanner />} />
-            </Routes>
+            <ThreadBanner />
             <ToastViewport data-testid="toast-viewport" />
           </ToastProvider>
           <LocationProbe />
@@ -128,6 +143,7 @@ describe('status awareness', () => {
     const client = setup()
     thread(client, 'quiet', 'Quiet')
     thread(client, 'strict', 'Strict')
+    thread(client, 'loud', 'Loud')
     client.store.setState((s) => ({
       ...s,
       threads: s.threads.map((t) =>
@@ -139,45 +155,24 @@ describe('status awareness', () => {
       ),
     }))
     shell(client, '/t/general')
-    land(client, msg('quiet', 'agent', 'shh'))
-    land(client, msg('strict', 'agent', 'not a card'))
-    await act(async () => {})
-    expect(screen.queryByTestId('thread-banner')).toBeNull()
+    land(client, message('loud', 'agent', 'some **news**', { format: 'markdown' }))
+    land(client, message('quiet', 'agent', 'shh'))
+    land(client, message('strict', 'agent', 'not a card'))
+    expect((await screen.findByTestId('thread-banner')).textContent).toBe('Loudsome news')
   })
 })
 
 // Option B (owner, 2026-11-20): Stop is a pill on a working line under the newest message, not a button in the message box.
 describe('stop line', () => {
-  afterEach(() => {
-    cleanup()
-    resetAnnouncerForTests()
-    vi.useRealTimers()
-  })
-  for (const k of ['hasPointerCapture', 'setPointerCapture', 'releasePointerCapture'] as const)
-    (Element.prototype as unknown as Record<string, unknown>)[k] ??= () => false
-
-  let n = 0
   const att: AttachmentRefT = {
-    id: 'a_1',
+    media_id: 'a_1',
     kind: 'image',
+    role: 'attachment',
     mime: 'image/png',
     name: 'a.png',
     size: 3,
-  } as unknown as AttachmentRefT
-  const msg = (author: MessageT['author'], text: string, over: Partial<MessageT> = {}): MessageT =>
-    ({
-      id: `m_stop_${++n}`,
-      thread_id: 'general',
-      author,
-      kind: 'text',
-      text,
-      format: 'plain',
-      attachments: [],
-      via: 'app',
-      seq: 100 + n,
-      created_at: new Date().toISOString(),
-      ...over,
-    }) as MessageT
+    sha256: '0'.repeat(64),
+  }
   const setMessages = (c: FakeClient, list: MessageT[]) =>
     c.store.setState((s) => ({ ...s, messages: { ...s.messages, general: list } }))
   const sentMessages = (c: FakeClient) => c.sent.filter((f) => f.type === 'message')
@@ -186,21 +181,15 @@ describe('stop line', () => {
     render(
       <ClientProvider client={c}>
         <MemoryRouter>
-          <Routes>
-            <Route
-              path="*"
-              element={
-                <>
-                  <StoppedStrip threadId="general" />
-                  <textarea aria-label="Message" className="composer-box" />
-                </>
-              }
-            />
-          </Routes>
+          <StoppedStrip threadId="general" />
+          <textarea aria-label="Message" className="composer-box" />
         </MemoryRouter>
       </ClientProvider>,
     )
-  const mine = () => [msg('agent', 'on it'), msg('owner', 'the last one', { attachments: [att], reply_to: 'm_prev' })]
+  const mine = () => [
+    message('general', 'agent', 'on it', { seq: 101 }),
+    message('general', 'owner', 'the last one', { seq: 102, attachments: [att], reply_to: 'm_prev' }),
+  ]
 
   it('Undo sends the last owner message again with its attachments and reply_to, once', async () => {
     const c = setup()
@@ -225,10 +214,6 @@ describe('stop line', () => {
 // The reply as it is being written, in the timeline's footer (#1720): drawn like a finished agent message with none of its buttons, grown in
 // place, above the working line, dropped after 20 s of silence, and not announced as a live region.
 describe('live reply row', () => {
-  afterEach(() => {
-    cleanup()
-    vi.useRealTimers()
-  })
   beforeEach(() => useLiveReply.getState().clear())
 
   const mount = (c = setup()) => {
@@ -251,9 +236,11 @@ describe('live reply row', () => {
     mount()
     put('<img src=x onerror=alert(1)> and [a link](https://example.com/)')
     const text = screen.getByTestId('live-reply-text')
+    expect(text.closest('[aria-live], [role=status], [role=log]')).toBeNull()
     expect(text.querySelector('img')).toBeNull()
     const link = text.querySelector('a')
     const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+    expect(link?.tabIndex).toBe(-1)
     link?.dispatchEvent(click)
     expect(click.defaultPrevented).toBe(true)
   })

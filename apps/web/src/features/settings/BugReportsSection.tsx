@@ -62,7 +62,7 @@ export function ReportProblem() {
   const nav = useNavigate()
   return (
     <div className="flex flex-col items-start gap-1">
-      <h2 className="m-0 mb-2 text-base font-semibold">Report a problem</h2>
+      <h2 className="m-0 mb-2 font-display text-xl font-semibold">Report a problem</h2>
       <Button
         variant="outline"
         onClick={() => void (phone ? reportFromChat(nav) : openBugReport())}
@@ -120,7 +120,7 @@ export function BugReportsSection({ readOnly }: SettingsSectionProps) {
   }
   return (
     <section aria-labelledby="bug-reports" className="flex flex-col gap-4">
-      <h2 id="bug-reports" className="m-0 text-base font-semibold">
+      <h2 id="bug-reports" className="m-0 font-display text-xl font-semibold">
         {BUG_SETTINGS_TEXT.title}
       </h2>
       <form

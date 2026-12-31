@@ -30,7 +30,7 @@ function service(ctx: Ctx) {
 }
 
 const WHEN_HELP =
-  '{"type":"daily","time":"07:30"} | {"type":"weekdays","time":"07:30"} | {"type":"days","days":["mon","thu"],"time":"07:30"} | {"type":"monthdays","days":[1,15],"time":"07:30"} | {"type":"once","at":"2026-12-24T09:00"} | {"type":"times","days":"weekdays","times":["09:45","12:15","14:45","17:15"]} (several fire times a day: "days" is "daily", "weekdays" or day names like ["mon","wed"]; 1 to 24 times, in order, at least 15 minutes apart; needs a Chronos that supports it). Times are local times in the scheduler\'s zone, which follows the computer it runs on and can differ from the zone of `local_time`; the answer names that zone and its current time. For "once", `at` may also carry an offset or Z. For a wait of minutes or hours ("in one hour") add it to `local_time` and keep that offset. For days or weeks ("in 30 days") or a time of day ("at 9") leave the offset out, since it can be another one by then: if the two zones differ you are told both readings, and nothing is proposed. A one-time job in the past is refused.'
+  '{"type":"daily","time":"07:30"} | {"type":"weekdays","time":"07:30"} | {"type":"days","days":["mon","thu"],"time":"07:30"} | {"type":"monthdays","days":[1,15],"time":"07:30"} | {"type":"once","at":"YYYY-MM-DDTHH:MM"} | {"type":"times","days":"weekdays","times":["09:45","12:15","14:45","17:15"]} (several fire times a day: "days" is "daily", "weekdays" or day names like ["mon","wed"]; 1 to 24 times, in order, at least 15 minutes apart; needs a Chronos that supports it). Times are local times in the scheduler\'s zone, which follows the computer it runs on and can differ from the zone of `local_time`; the answer names that zone and its current time. For "once", `at` may also carry an offset or Z. For a wait of minutes or hours ("in one hour") add it to `local_time` and keep that offset. For days or weeks ("in 30 days") or a time of day ("at 9") leave the offset out, since it can be another one by then: if the two zones differ you are told both readings, and nothing is proposed. A one-time job in the past is refused.'
 
 export const schedulesList: ToolRecord = {
   name: 'schedules_list',
@@ -63,7 +63,7 @@ export const schedulePropose: ToolRecord = {
   // only its own thread's jobs, each one an owner-approved card; a job of this thread fires in this session (it wakes it if parked)
   liveOnly: true,
   description:
-    "Propose creating, changing or deleting a scheduled job, instead of cron, launchd or a timer in your session. The owner gets a card, and Talos saves the job when they approve. Returns `card c_… pending, expires <ISO>` (after a line naming the scheduler's zone when you gave a `when`), or the scheduler's validation errors with field paths. In a thread's own session: only jobs of your own thread; the job runs in this session (it wakes it if parked), and the card goes to this thread.",
+    "Propose creating, changing or deleting a scheduled job, instead of cron, launchd or a timer in your session. Talos asks the owner itself, on a card or in a window on their Mac, or saves it at once if they always allow it: the result says which. It is saved once `schedules_list` shows it. In a thread's own session: only jobs of your own thread; the job runs in this session (it wakes it if parked), and the card goes to this thread.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -134,12 +134,17 @@ export const scheduleRunStart: ToolRecord = {
   ...WORKER_NO_THREAD,
   liveOnly: true,
   description:
-    "Claim a fired scheduled job for the run id in its `kind=schedule_run` note. Answers GO, or `SKIP: <reason>` (already done, running elsewhere, window passed, on hold, paused): then stop. On GO, do the job (Main: give a helper the standing rules and the job text as written), `reply` with the result in its thread, then call `schedule_run_done`. `kind=schedule_held`: the job's text changed outside the app and it did not run; tell the owner.",
-  inputSchema: { type: 'object', properties: { run_id: { type: 'string' } }, required: ['run_id'] },
+    "Claim the run_id in a `kind=schedule_run` note. On SKIP stop. On GO follow the note's handoff, `reply` in its thread, then call `schedule_run_done`. `read_task`: true only when the note or Main says so; it returns the approved rules and task of a run that has started. `kind=schedule_held`: the job changed outside the app and did not run; tell the owner.",
+  inputSchema: {
+    type: 'object',
+    properties: { run_id: { type: 'string' }, read_task: { type: 'boolean' } },
+    required: ['run_id'],
+  },
   async handler(ctx, args) {
     const runId = needStr(args, 'run_id', 64)
+    if (ctx.worker && args.read_task === true) return fail('Only Main can delegate a scheduled task by run id.')
     if (ctx.worker) return await viaMain(ctx, 'schedule_run_start', { run_id: runId })
-    const r = await service(ctx).toolRunStart(runId)
+    const r = await service(ctx).toolRunStart(runId, args.read_task === true)
     return r.ok ? ok(r.text) : fail(r.text)
   },
 }

@@ -9,7 +9,7 @@ export function QuietLines({ messageId }: { messageId: string }) {
   if (!lines || lines.length === 0) return null
   return (
     <div data-testid="quiet-lines-box" data-no-capture="" className="mx-auto mt-1 max-w-full overflow-hidden text-left">
-      <p className="m-0 mb-0.5 text-[11px] uppercase tracking-wide text-text-3">{QUIET_LINES_CAPTION}</p>
+      <p className="m-0 mb-0.5 text-[0.6875rem] uppercase tracking-wide text-text-3">{QUIET_LINES_CAPTION}</p>
       <ul
         data-testid="quiet-lines"
         className="m-0 list-none space-y-0.5 overflow-hidden rounded bg-surface-2 p-2 font-mono text-xs text-text-2"

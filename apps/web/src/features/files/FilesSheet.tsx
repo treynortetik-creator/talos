@@ -4,7 +4,7 @@
 import { IconClose } from '../../ui/icons.tsx'
 import { keepEscapeInBox } from '../../ui/keys.ts'
 import { Sheet, SheetClose, SheetContent, SheetTitle } from '../../ui/sheet.tsx'
-import { SentFiles } from './SentFiles.tsx'
+import { SentFiles } from '../registry.ts'
 import { SENT_TEXT } from './sentLogic.ts'
 
 export function FilesSheet({

@@ -147,10 +147,10 @@ export type ClientState = {
   /** The relay's run `lastSeq` was counted in (`ready.seq_run`), saved with it. Absent from an older relay. */
   seqRun?: string
   /**
-   * Per thread, the newest seq here when its older rows last went (a `catchup.snapshot`, or threadWindow.ts): what the
-   * timeline knew about older rows is void then.
+   * The most recent replacement of each thread's history. A local trim has its own identity: several can happen
+   * at the same seq as the reader pages back and returns to the end.
    */
-  windowCuts?: Record<string, number>
+  windowCuts?: Record<string, number | { trimmedAt: number }>
   /** The relay's newest seq at the last `ready` (0 before one). `lastSeq` stays 0 on a device that has not caught up. */
   serverSeq?: number
   /** The last inbox load left items out (the list has a limit). */
@@ -317,6 +317,8 @@ export interface TalosClient {
   ): Promise<{ hasMore: boolean; unavailable?: 'mac_offline'; stale?: true }>
   /** The thread is on screen until the returned function is called. Once nothing shows it, its older rows go. */
   showThread?(threadId: string): () => void
+  /** The only reader has settled at the end. Keep the unread boundary from when the chat opened. */
+  trimThread?(threadId: string, openedThrough?: number): void
   /** A preview held in memory when there is no media server. */
   previewUrl?(id: string): string | undefined
   /** Uploads bytes to POST /api/media. `sha256` is the lowercase hex digest the bridge will verify. */

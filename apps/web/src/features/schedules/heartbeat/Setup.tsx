@@ -98,7 +98,7 @@ export function HeartbeatSetupScreen() {
           }}
         >
           <p className="m-0 text-sm text-text-2">
-            Checks your sources a few times a day and tells you only what needs you. It starts in shadow: it records and
+            Checks your sources a few times a day and tells you only what needs you. At first it only records and
             reports, and never wakes the agent.
           </p>
           {!canTest ? (

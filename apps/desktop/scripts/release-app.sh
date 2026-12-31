@@ -80,10 +80,8 @@ fi
 
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd -P)"
-# The release's own source tarball, made here from the public commit (git archive, then gzip without a timestamp: the same commit gives the
-# same bytes), so the app's first setup downloads OUR asset and checks its sha256, not GitHub's generated archive. It is uploaded as a
-# release asset by release-publish.sh and its sha256 is stamped into the app before signing.
-SRC_SHA=""
+# Make both archives from the pinned public commit. Each hash goes into the app before signing and is checked by release-publish.sh.
+SRC_SHA="" SETUP_SHA=""
 if [ -n "$PUB_COMMIT" ]; then
   SRC_TAR="$OUT/talos-source-mac-v$PKG_VERSION.tar.gz"
   SRC_TMP="$(mktemp -d "${TMPDIR:-/tmp}/talos-source-XXXXXX")"
@@ -105,6 +103,24 @@ if [ -n "$PUB_COMMIT" ]; then
   done < "$SRC_TMP/omit"
   git -C "$SNAPSHOT" archive --format=tar --prefix="talos-$PKG_VERSION/" "$PUB_COMMIT" -- . "${SKIP[@]}" | gzip -n -9 > "$SRC_TAR" \
     || { rm -rf "$SRC_TMP"; die "git archive failed" 65; }
+  # Older updaters need the self-contained gzip above. First setup already has the web assets in the signed server.
+  # Keep their hashes in the smaller archive so a rebuilt local relay gets the same files. macOS tar reads xz itself.
+  if [ "${TALOS_APP_OWN_SERVER:-1}" != 0 ]; then
+    SETUP_TAR="$OUT/talos-setup-mac-v$PKG_VERSION.tar.xz"
+    PREFIX="talos-$PKG_VERSION"
+    /usr/bin/tar -xzf "$SRC_TAR" -C "$SRC_TMP" "$PREFIX/apps/web/public"
+    WEB_FILES="$(node "$REPO/apps/relay/scripts/mac-web.mjs" "$SRC_TMP/$PREFIX/apps/web/public")"
+    [ -n "$WEB_FILES" ] || die "no web files to take from the app"
+    git -C "$SNAPSHOT" archive --format=tar --prefix="$PREFIX/" --add-virtual-file="$PREFIX/apps/web/public.sha256:$WEB_FILES" \
+      "$PUB_COMMIT" -- . "${SKIP[@]}" ':(top,exclude)apps/web/public' ':(top,glob,exclude)scripts/*.test.ts' \
+      ':(top,glob,exclude)apps/desktop/scripts/*-test.sh' ':(top,glob,exclude)apps/desktop/scripts/auto-update-apply-*-cases.sh' \
+      | /usr/bin/tar -cJf "$SETUP_TAR" @- \
+      || { rm -rf "$SRC_TMP"; die "could not make the first setup archive" 65; }
+    [ "$(/usr/bin/tar -xOf "$SETUP_TAR" "$PREFIX/apps/web/public.sha256")" = "$WEB_FILES" ] \
+      || { rm -rf "$SRC_TMP"; die "missing or different list of web files" 65; }
+    SETUP_SHA="$(shasum -a 256 "$SETUP_TAR" | awk '{print $1}')"
+    printf '%s  %s\n' "$SETUP_SHA" "$(basename "$SETUP_TAR")" > "$SETUP_TAR.sha256"
+  fi
   rm -rf "$SRC_TMP"
   SRC_SHA="$(shasum -a 256 "$SRC_TAR" | awk '{print $1}')"
   printf '%s  %s\n' "$SRC_SHA" "$(basename "$SRC_TAR")" > "$SRC_TAR.sha256"
@@ -112,13 +128,13 @@ if [ -n "$PUB_COMMIT" ]; then
 fi
 BUILD_DIR="$OUT/work"
 GIT_SHA="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
-STAMP="$NOTARIZE $GIT_SHA $PUB_COMMIT $SRC_SHA $(printf '%s' "$ID" | shasum -a 256)"
+STAMP="$NOTARIZE $GIT_SHA $PUB_COMMIT $SRC_SHA $SETUP_SHA $(printf '%s' "$ID" | shasum -a 256)"
 if [ "$NOTARIZE" = 0 ] || [ ! -f "$BUILD_DIR/signed" ] || [ "$(cat "$BUILD_DIR/signed")" != "$STAMP" ]; then
   rm -rf "$BUILD_DIR"
   mkdir -p "$BUILD_DIR"
   BUILD_ARGS=(--release --out "$BUILD_DIR" --no-checkout-stamp --hardened --bundle-tools --universal --also-arm64)
   say "building both apps (hardened runtime, signed by the identity in TALOS_RELEASE_SIGN_ID)"
-  TALOS_SOURCE_COMMIT="$PUB_COMMIT" TALOS_SOURCE_SHA256="$SRC_SHA" TALOS_SIGN_ID="$ID" TALOS_REQUIRE_SIGN_ID=1 bash "$HERE/scripts/build-app.sh" "${BUILD_ARGS[@]}"
+  TALOS_SOURCE_COMMIT="$PUB_COMMIT" TALOS_SOURCE_SHA256="$SRC_SHA" TALOS_SETUP_SHA256="$SETUP_SHA" TALOS_SIGN_ID="$ID" TALOS_REQUIRE_SIGN_ID=1 bash "$HERE/scripts/build-app.sh" "${BUILD_ARGS[@]}"
   # the apps are made from this checkout: if it moved or changed meanwhile, nothing of the build may be found by a later run
   if [ "$NOTARIZE" = 1 ] && { [ "$(git -C "$REPO" rev-parse HEAD)" != "$GIT_SHA" ] || [ -n "$(git -C "$REPO" status --porcelain || echo unreadable)" ]; }; then
     rm -rf "$BUILD_DIR"
@@ -175,6 +191,10 @@ for ARCH in "${ARCHES[@]}"; do
   # bun with its engine's entitlements and tmux without any, a licence text for each, and no library outside the system in tmux.
   [ -z "$PUB_COMMIT" ] || [ "$(/usr/libexec/PlistBuddy -c 'Print :TalosSourceCommit' "$APP/Contents/Info.plist" 2>/dev/null)" = "$PUB_COMMIT" ] || die "the build does not carry the public commit it was asked to pin (TalosSourceCommit)"
   [ -z "$SRC_SHA" ] || [ "$(/usr/libexec/PlistBuddy -c 'Print :TalosSourceSHA256' "$APP/Contents/Info.plist" 2>/dev/null)" = "$SRC_SHA" ] || die "the build does not carry the source tarball's sha256 (TalosSourceSHA256)"
+  if [ -n "$SETUP_SHA" ]; then
+    [ "$(/usr/libexec/PlistBuddy -c 'Print :TalosSetupSHA256' "$APP/Contents/Info.plist" 2>/dev/null)" = "$SETUP_SHA" ] || die "wrong first setup checksum"
+    (cd "$APP/Contents/Resources/server/web" && printf '%s\n' "$WEB_FILES" | shasum -a 256 -c - >/dev/null) || die "the bundled web files differ from the snapshot"
+  fi
   [ -s "$APP/Contents/Resources/claude-install.sh" ] || die "the build has no bundled Claude Code installer"
   [ -s "$APP/Contents/Resources/licenses/python.txt" ] || die "the build has no licence text for the bundled python"
   bash "$HERE/scripts/python-signature-check.sh" "$APP" --timestamped || die "the bundled python is not signed as notarization needs (see above)"

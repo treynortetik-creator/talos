@@ -1,6 +1,6 @@
 // The app's calls for a new Mac that wants to take over the agent (relay: src/auth/new-mac.ts).
 import { startAuthentication } from '@simplewebauthn/browser'
-import { type NewMacStatusT, newMacProofId, routes, signDeviceProof } from '@talos-app/protocol'
+import { type NewMacStatusT, newMacProofId, webRoutes as routes, signDeviceProof } from '@talos-app/protocol'
 import { TalosClientError } from '../../lib/client.ts'
 import { loadDeviceKey } from '../../lib/deviceKey.ts'
 import { createHttp, HttpError } from '../../lib/http.ts'

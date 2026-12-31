@@ -298,6 +298,8 @@ export const ReadyFrame = frame('ready', {
 
 export const PingFrame = frame('ping', {
   nonce: z.string().max(64),
+  /** Relay to bridge: replaces the separate ping for the latest event number. */
+  server_seq: z.number().int().nonnegative().optional().catch(undefined),
   /** Relay to Mac only, when the count used for the thread limit changes between handshakes. */
   legacy_threads: z.boolean().optional().catch(undefined),
 })
@@ -1474,7 +1476,12 @@ export type Frame = { [K in FrameType]: FrameOf<K> }[FrameType]
 
 /** The highest event number a frame from the relay tells a Mac about, or 0: what `hello.seen_seq` is counted from. */
 export function seqSeenIn(frame: Frame): number {
-  const own = frame.type === 'ready' || frame.type === 'pong' ? frame.server_seq : frame.type === 'ack' ? frame.seq : 0
+  const own =
+    frame.type === 'ready' || frame.type === 'ping' || frame.type === 'pong'
+      ? frame.server_seq
+      : frame.type === 'ack'
+        ? frame.seq
+        : 0
   return Math.max(0, frame.relay?.seq ?? 0, own ?? 0)
 }
 

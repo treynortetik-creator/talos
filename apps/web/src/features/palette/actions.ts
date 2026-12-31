@@ -103,7 +103,7 @@ export const dialogHoldsWork = (): boolean => document.querySelector('[data-hold
 export function dialogOpen(): boolean {
   return (
     document.querySelector(
-      '[role="dialog"][data-state="open"]:not([data-palette]), [role="alertdialog"][data-state="open"]',
+      '[role="dialog"][data-state="open"]:not([data-palette]), [role="alertdialog"][data-state="open"], [role="menu"]',
     ) !== null
   )
 }

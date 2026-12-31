@@ -157,7 +157,7 @@ describe('review', () => {
   it('Ctrl+K and Ctrl+J inside the New thread sheet do not wipe it', async () => {
     shell(<NewThread sheet={{ name: 'Draft name', onCreated: () => {} }} />)
     fireEvent.click(screen.getByTestId('new-thread-bottom'))
-    await screen.findByRole('dialog')
+    await screen.findByLabelText('Name')
     ctrl('KeyK', 'k')
     ctrl('KeyJ', 'j')
     expect(usePalette.getState().mode).toBeNull()

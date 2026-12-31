@@ -1,5 +1,5 @@
 import type { AttachmentRefT, CardT, InboxItemT } from '@talos-app/protocol'
-import { isSpokenFollowUp, ownValue } from '@talos-app/protocol'
+import { ownValue } from '@talos-app/protocol'
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
@@ -44,6 +44,7 @@ import {
 import { useBrowserMoves } from './landing.ts'
 import { takeLanded } from './liveReply.ts'
 import { MessageView, TimelineCard } from './MessageView.tsx'
+import { focusCard } from './NeedsYouChip.tsx'
 import { useNewestFirst } from './newestFirst.ts'
 import { outlineTurns } from './outlineTurns.ts'
 import { clearOwnerScroll, markOwnerScroll, ownerMayScroll, watchOwnerScroll } from './ownerScroll.ts'
@@ -114,8 +115,8 @@ export function Timeline({
   bare?: boolean
 }) {
   const client = useTalosClient()
-  useReplySound(threadId)
   const agent = useAnswererName(threadId)
+  useReplySound(threadId, agent, covered)
   const macOnline = useTalos((s) => s.presence.bridge_online)
   const inbox = useTalos((s) => s.inbox)
   const threadName = useThreadName(threadId)
@@ -460,6 +461,39 @@ export function Timeline({
       performance.now() - handAt.current < AT_REST_MS || (finger.current && handAt.current > Number.NEGATIVE_INFINITY),
     [],
   )
+  // Release older pages only at the very end. Check again after the last scroll, with no finger or selection to disturb.
+  useEffect(() => {
+    if (
+      away ||
+      covered ||
+      find !== undefined ||
+      highlightCard !== undefined ||
+      storedCount < 400 ||
+      older !== 'idle' ||
+      paging
+    )
+      return
+    const timer = setTimeout(() => {
+      const el = scrollRef.current
+      if (
+        !el?.clientHeight ||
+        isCovered(threadId) ||
+        !stick.current ||
+        held.current ||
+        leftEnd.current ||
+        finger.current ||
+        handMoves() ||
+        loading.current ||
+        viewerOpen.current ||
+        editingInside(el) ||
+        document.getSelection()?.isCollapsed === false ||
+        !atBottom(el)
+      )
+        return
+      client.trimThread?.(threadId, opened.unread ? (opened.readUpto ?? 0) : undefined)
+    }, 500)
+    return () => clearTimeout(timer)
+  }, [client, threadId, away, covered, find, highlightCard, opened, storedCount, older, paging, handMoves, scrollRef])
   const atRest = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(atRest.current), [])
   const lifted = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -765,6 +799,7 @@ export function Timeline({
     if (!highlightCard || cardLink.current === 'done') return
     const el = document.getElementById(`card-${highlightCard}`)
     if (!el) return
+    if (cardLink.current === 'waiting') focusCard(el)
     cardLink.current = 'open'
     linked.current = el
     stick.current = false
@@ -898,6 +933,8 @@ export function Timeline({
     clearOwnerScroll()
     if (fold.open || !card) el.scrollTop = el.scrollHeight
     else el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top
+    if (!fold.open && card && (!place || document.activeElement?.matches('[data-testid="folded-cards"]')))
+      focusCard(card)
     if (place) freePlace(el, place)
     settleAt(el)
     noteEnd(el)
@@ -974,9 +1011,6 @@ export function Timeline({
       void loadOlder()
     }
   }, [threadId, macOnline, readySeq, devicePinned, hasMore, older, storedCount, paging, generation, loads])
-
-  // Announce new agent replies politely.
-  const lastAgent = [...messages].reverse().find((m) => m.author === 'agent' && !isSpokenFollowUp(m))
 
   // The last ask was answered "the Mac is offline" and it still is: a press could only say so again. The sentence stays, and
   // the effect above asks by itself when the Mac or the server connection is back. Until such an answer the button is
@@ -1134,9 +1168,6 @@ export function Timeline({
               {fold.below === undefined && <FoldedCards fold={fold} onTap={tapFold} />}
             </div>
             {rewind.dialog}
-            <div className="sr-only [overflow-anchor:none]" aria-live="polite" role="log">
-              {lastAgent?.text ? `${agent}: ${lastAgent.text.slice(0, 200)}` : ''}
-            </div>
           </ScrollRegion>
           <QuoteSelection key={`quote-${threadId}`} threadId={threadId} listRef={scrollRef} />
           <JumpCorner show={away && rows.length > 0} fresh={fresh} onJump={jump} />

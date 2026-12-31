@@ -2,7 +2,7 @@
 // actions. All hook-origin text is rendered as plain text.
 
 import { HttpsUrl, type InboxItemT, withoutMentions } from '@talos-app/protocol'
-import { Suspense, useEffect, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { getPlatform } from '../../lib/platform.ts'
@@ -66,11 +66,7 @@ export function ItemSheet({ item: opened, onClose }: { item: InboxItemT | null; 
                 <span className="min-w-0 [overflow-wrap:anywhere]">{openLinkLabel(safeUrl)}</span>
               </Button>
             )}
-            {card && (
-              <Suspense fallback={null}>
-                <CardView card={card} threadName={threadName} inline />
-              </Suspense>
-            )}
+            {card && <CardView card={card} threadName={threadName} inline />}
             <div className="flex flex-wrap gap-2">
               {item.state !== 'done' && (
                 <>

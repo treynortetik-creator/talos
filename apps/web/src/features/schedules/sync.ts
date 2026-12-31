@@ -6,7 +6,7 @@ import { useEffect, useMemo } from 'react'
 import { type ClientState, type TalosClient, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Storage } from '../../lib/storage.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
-import { healthFromStatus, navDot, needsRefetch, revsOf } from './logic.ts'
+import { healthFromStatus, navDot, needsRefetch, revsOf } from './status.ts'
 
 const CACHE_KEY = 'snapshot'
 /** The `schedules.list` running now, per client; `token` tells a request apart from one started after it was abandoned, and

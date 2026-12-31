@@ -98,6 +98,7 @@ public enum PhoneServerCopy {
   /// Railway's button makes a server without the switch; the agent turns it on.
   public static let updates = "To keep your server up to date, open talos at Railway, then Settings, Source, Configure Auto Updates."
   public static let doneButton = "Done"
+  public static let another = "Connect another phone"
   public static let noCode = "Talos couldn\u{2019}t make a code. Quit and open Talos, then try again."
   public static let unfinished = "An earlier change of server didn\u{2019}t finish. Clear it on the invite page, then come back."
   public static let clear = "Open the invite page"

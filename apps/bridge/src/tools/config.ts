@@ -28,7 +28,7 @@ export const configPropose: ToolRecord = {
   instructions: DEVICE_EXCEPTIONS,
   told: ['main'],
   liveOnly: true,
-  description: `Change Talos settings or threads. \`threads.<new_id>\` creates a thread, \`threads.<id>.<field>\` changes one field of one thread (rename, topic, icon, alerts, own session, archive, the thread it is under). When the owner asked for it in this thread in the last two hours, it is applied at once and Talos tells them what changed and how to undo it. Otherwise, or while "Lock Talos settings" is on, they get a card; the result says which. settings_lock takes only true. Not changed here: ${AGENT_CONFIG_REFUSED.join(', ')}, keys, enrollment and security settings: tell the owner where in Settings. In a thread's own session: thread_id is that thread, and only its own fields, never its parent.`,
+  description: `Change Talos settings or threads. \`threads.<new_id>\` creates a thread, \`threads.<id>.<field>\` changes one field of one thread (rename, topic, icon, alerts, own session, archive, the thread it is under). When the owner asked for it in this thread in the last two hours, it is applied at once and Talos tells them what changed and how to undo it. Otherwise, or while "Lock Talos settings" is on, they get a card; the result says which. settings_lock takes only true. Not changed here: ${AGENT_CONFIG_REFUSED.join(', ')}, keys, enrollment and security settings: tell the owner where in Settings. In a thread's own session: thread_id is that thread; its own fields and its sub-threads', never a parent.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -70,7 +70,7 @@ export const settingsRead: ToolRecord = {
   headless: true,
   ...WORKER_NO_THREAD,
   description:
-    'Read-only. The current value of each Talos setting you can propose with config_propose, and the settings cards still waiting for the owner. Check it before telling the owner a change is pending or done. In a thread session: global settings and your own thread only.',
+    'Read-only. The current value of each Talos setting you can propose with config_propose, and the settings cards still waiting for the owner. In a thread session: global settings and your own thread only.',
   inputSchema: { type: 'object', properties: {} },
   async handler(ctx, args) {
     if (ctx.worker) return viaMain(ctx, 'settings_read', args)

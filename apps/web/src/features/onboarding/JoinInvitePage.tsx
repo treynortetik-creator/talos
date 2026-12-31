@@ -1,4 +1,4 @@
-import { isDevInvite, parseInvite, routes } from '@talos-app/protocol'
+import { isDevInvite, parseInvite, webRoutes as routes } from '@talos-app/protocol'
 import { useState } from 'react'
 import { useLocation } from 'react-router'
 import { readClientPlatform } from '../../lib/clientPlatform.ts'

@@ -4,6 +4,7 @@ const SCROLLERS = 'table, pre > code'
 
 function mark(el: Element): void {
   el.toggleAttribute('data-more-right', el.scrollLeft + el.clientWidth < el.scrollWidth - 1)
+  if (el instanceof HTMLElement && el.matches('pre > code')) el.tabIndex = el.scrollWidth > el.clientWidth + 1 ? 0 : -1
   // Wrap shows only where it does something: a line is wider than the block, or the block is wrapped now and can go back.
   const pre = el.closest('pre')
   const wrap = pre?.querySelector<HTMLElement>('[data-wrap-code]')

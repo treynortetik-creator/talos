@@ -1,6 +1,6 @@
 import type { AttachmentRefT, CardT, InboxItemT, MessageRefT, MessageT } from '@talos-app/protocol'
 import { knownSummary, ownValue, readContextText } from '@talos-app/protocol'
-import { createContext, memo, type RefObject, Suspense, useContext, useEffect, useId, useRef, useState } from 'react'
+import { createContext, memo, type RefObject, useContext, useEffect, useId, useRef, useState } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router'
 import { announceCopy } from '../../lib/announceCopy.ts'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
@@ -591,6 +591,7 @@ function MessageActions({
             className="flex min-h-11 items-center rounded-button px-3 text-left hover:bg-surface-2"
             onClick={() => {
               setOpen(false)
+              button.current?.focus({ preventScroll: true })
               onRewind(m)
             }}
           >
@@ -624,7 +625,7 @@ function MessageMenuButton() {
       onClick={menu?.toggle}
       className={cn(
         '-my-1 grid size-6 shrink-0 place-items-center rounded-pill font-sans text-sm text-text-2 hover:text-text',
-        'pointer-coarse:my-0 pointer-coarse:size-11',
+        'pointer-coarse:my-0 pointer-coarse:size-[min(2.75rem,44px)]',
         REVEAL,
       )}
     >
@@ -822,11 +823,7 @@ export const MessageView = memo(function MessageView({
   // MCP Apps (bridge-minted only). A view row whose `app` did not parse degrades to a plain notice, never a crash.
   if (m.kind === 'app') return <AppRow m={m} />
   if (m.author === 'app') {
-    return (
-      <Suspense fallback={null}>
-        <AppEchoRow message={m} />
-      </Suspense>
-    )
+    return <AppEchoRow message={m} />
   }
   if (m.kind === 'card' && m.card_id) {
     const card = cards.find((c) => c.id === m.card_id)
@@ -851,9 +848,7 @@ export const MessageView = memo(function MessageView({
       // the row swipes sideways itself (done / snooze), so the screen-edge swipe keeps out of it
       <div className="px-4 py-1" data-no-edge-swipe="">
         {item ? (
-          <Suspense fallback={null}>
-            <EventRow item={item} onOpen={onOpenItem} />
-          </Suspense>
+          <EventRow item={item} onOpen={onOpenItem} />
         ) : (
           <p className="m-0 rounded-card border border-line px-3 py-2 text-sm text-text-2">{m.text}</p>
         )}
@@ -1054,11 +1049,7 @@ function AppRow({ m }: { m: MessageT }) {
         </div>
       ) : null}
       {view ? (
-        <Suspense
-          fallback={<div className="h-40 animate-pulse rounded-card bg-surface-2" data-testid="app-suspense" />}
-        >
-          <AppViewCard view={view} />
-        </Suspense>
+        <AppViewCard view={view} />
       ) : (
         <p data-testid="app-unreadable" className="m-0 rounded-card border border-line px-3 py-2 text-sm text-text-2">
           This app can't be shown here. Update Talos to see it.
@@ -1102,16 +1093,14 @@ export function TimelineCard({
       data-answering={answering || undefined}
       data-testid="timeline-card"
     >
-      <Suspense fallback={<div className="h-24 animate-pulse rounded-card bg-surface-2" />}>
-        <CardView
-          card={card}
-          threadName={threadName}
-          ownThread
-          inline
-          onAnswering={setAnswering}
-          {...(highlighted ? { highlighted } : {})}
-        />
-      </Suspense>
+      <CardView
+        card={card}
+        threadName={threadName}
+        ownThread
+        inline
+        onAnswering={setAnswering}
+        {...(highlighted ? { highlighted } : {})}
+      />
     </div>
   )
 }

@@ -151,7 +151,7 @@ export function MediaRetentionSection({ readOnly }: SettingsSectionProps) {
   const byAge = state.status?.beat?.media_by_age
   return (
     <section aria-labelledby="storage" className="flex flex-col gap-3">
-      <h2 id="storage" className="m-0 text-base font-semibold">
+      <h2 id="storage" className="m-0 font-display text-xl font-semibold">
         Chats and attachments
       </h2>
       {keepsChats(state.status?.bridge.version) && (

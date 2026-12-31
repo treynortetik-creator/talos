@@ -1,13 +1,12 @@
 // What happens to the popup's lines under the finger.
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { BellButton } from '../../src/features/bell/BellButton.tsx'
 import { useBellStore } from '../../src/features/bell/store.ts'
 import { useAnnounceBell, useBell } from '../../src/features/bell/useBell.ts'
-import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
+import { renderWith } from '../cards/helpers.tsx'
 import { at, world } from './world.tsx'
 
 beforeEach(() => {
@@ -24,18 +23,11 @@ function Host() {
   useAnnounceBell(lines.length)
   return <BellButton count={lines.length} fresh={false} />
 }
-const show = (client: FakeClient) =>
-  render(
-    <ClientProvider client={client}>
-      <MemoryRouter>
-        <Host />
-      </MemoryRouter>
-    </ClientProvider>,
-  )
+const show = (client: FakeClient) => renderWith(<Host />, client)
 const button = (n: number) =>
   screen.getByRole('button', { name: n > 0 ? `Notifications, ${n} need${n === 1 ? 's' : ''} you` : /^Notifications/ })
 const act_ = async (user: ReturnType<typeof userEvent.setup>, title: string, what: string) => {
-  await user.click(screen.getByRole('button', { name: `More actions for ${title}` }))
+  await user.click(await screen.findByRole('button', { name: `More actions for ${title}` }))
   await user.click(screen.getByRole('button', { name: what }))
   if (what === 'Snooze') await user.click(screen.getByRole('button', { name: /^In an hour/ }))
 }

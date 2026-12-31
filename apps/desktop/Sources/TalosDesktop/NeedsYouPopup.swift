@@ -123,6 +123,7 @@ final class NeedsYouPopupView: NSView {
 
     // header: the Talos icon, "Talos · <thread> needs you", and the close button
     let icon = NSImageView(image: NSApp.applicationIconImage ?? NSImage())
+    icon.setAccessibilityElement(false)
     icon.imageScaling = .scaleProportionallyUpOrDown
     icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
     icon.heightAnchor.constraint(equalToConstant: 20).isActive = true

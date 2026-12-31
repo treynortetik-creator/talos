@@ -11,13 +11,13 @@ export const sharePage: ToolRecord = {
   ...OWN_THREAD,
   liveOnly: true,
   description:
-    'Share a page or a file by link with people who have no Talos. make: Talos asks the owner on a card itself (make no card of your own); after the tap you get the link, password and end. It shares that version only, and replaces the link the page had. stop: turns a link off. list: the links of this thread.',
+    "Share a page or a file by link with people who have no Talos. make: Talos asks the owner itself (no card of yours); link, password and end come at once if they always allow it, else after the tap. Only that version. A page's new link replaces the old; a file's does not: stop the old one. stop: link off. list: this thread's links.",
   inputSchema: {
     type: 'object',
     properties: {
       ...threadProps,
       action: { type: 'string', enum: ['make', 'stop', 'list'] },
-      page_id: { type: 'string', description: 'make, stop: a page of this thread.' },
+      page_id: { type: 'string', description: 'make, stop: a page of this thread; for a file see list.' },
       file_path: {
         type: 'string',
         description: "make, instead of page_id: a file, under the rules of reply's files. 10 MB at most.",

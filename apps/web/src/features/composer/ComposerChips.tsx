@@ -1,14 +1,13 @@
 // The attachment chips above the box, and the two effects that keep the list tidy.
+
 import { DialogClose, DialogTrigger } from '@radix-ui/react-dialog'
 import {
   Component,
   type Dispatch,
-  lazy,
   type MutableRefObject,
   type ReactNode,
   type RefObject,
   type SetStateAction,
-  Suspense,
   useEffect,
   useId,
   useState,
@@ -17,15 +16,22 @@ import type { TalosClient } from '../../lib/client.ts'
 import { formatBytes } from '../../lib/format.ts'
 import { IconClose, IconFile, IconPencil } from '../../ui/icons.tsx'
 import { Button, Dialog, DialogContent, DialogTitle } from '../../ui/index.ts'
+import { lazyPage, PartCover } from '../../ui/lazyPanel.tsx'
+import { ImageAnnotationDialog } from '../registry.ts'
 import { type Chip, replaceChipFile, uploadChip, useComposerStore } from './composerStore.ts'
-import { ImageAnnotationDialog } from './ImageAnnotationDialog.tsx'
-import { canDrawOn } from './ImageAnnotationOverlay.tsx'
 import { isTooBigNote } from './uploadError.ts'
 import type { Note } from './useComposerSend.ts'
 
+const Viewer = lazyPage(
+  async () => (await import('./DraftPreview.tsx')).default,
+  (p) => <PartCover close={p.onClose} />,
+  PartCover,
+)
+
+/** The picture types a canvas can write back (T3 leaves HEIC out too); a GIF would lose its movement. */
+const canDrawOn = (file: File) => /^image\/(png|jpeg|webp)$/.test(file.type)
+
 class DraftPreview extends Component<{ chip: Chip; onClose: () => void; children: ReactNode }> {
-  // React remembers a failed import. Give each opening its own attempt.
-  private readonly Viewer = lazy(() => import('./DraftPreview.tsx'))
   override state = { failed: false }
   static getDerivedStateFromError() {
     return { failed: true }
@@ -43,11 +49,7 @@ class DraftPreview extends Component<{ chip: Chip; onClose: () => void; children
           </div>
         </DialogContent>
       )
-    return (
-      <Suspense fallback={null}>
-        <this.Viewer {...this.props} />
-      </Suspense>
-    )
+    return <Viewer {...this.props} />
   }
 }
 

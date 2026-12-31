@@ -597,10 +597,14 @@ private struct PairScreen: View {
         pair: flow.pair, expires: flow.pairExpires, wordsMatch: actions.wordsMatch, wordsDontMatch: actions.wordsDontMatch,
         tryAgain: actions.retryPairing, notNow: actions.chooseThisMacOnly)
     } footer: {
-      Button(OnboardingCopy.back, action: actions.back).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
-      Spacer()
-      // the hint is about a button that is not shown while the last try failed
-      if case .failed = flow.pair {} else { Text(OnboardingCopy.pairFooter).font(OB.body(13)).foregroundStyle(OB.muted) }
+      if flow.pair.isConnecting {
+        Color.clear.frame(height: 44)
+      } else {
+        Button(OnboardingCopy.back, action: actions.back).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
+        Spacer()
+        // the hint is about a button that is not shown while the last try failed
+        if case .failed = flow.pair {} else { Text(OnboardingCopy.pairFooter).font(OB.body(13)).foregroundStyle(OB.muted) }
+      }
     }
   }
 }
@@ -622,9 +626,24 @@ struct PairCode: View {
     }
   }
   private var failedPair: Bool { if case .failed = pair { return true } else { return false } }
-  private var words: [String]? { if case .confirm(_, let w) = pair { return w } else { return nil } }
+  private var words: [String]? {
+    switch pair {
+    case .confirm(_, let w), .connecting(let w): return w
+    default: return nil
+    }
+  }
 
   var body: some View {
+    if pair.isConnecting {
+      VStack(spacing: 24) {
+        wordRow
+        HStack(spacing: 10) {
+          OBSpinner(size: 20)
+          Text(OnboardingCopy.pairConnecting).font(OB.body(16, .medium))
+        }
+      }
+      .frame(maxWidth: 480)
+    } else {
       HStack(spacing: 48) {
         VStack(spacing: 12) {
           QRBox(link: link, failed: failedPair).accessibilityLabel(OnboardingCopy.pairScanLabel)
@@ -645,21 +664,26 @@ struct PairCode: View {
               }
             }
           }
-          HStack(spacing: 8) {
-            ForEach(0..<4, id: \.self) { i in
-              Text(words?[i] ?? (failedPair ? "" : "\u{2026}")).font(OB.body(15, .semibold)).foregroundStyle(words == nil ? OB.muted : OB.ink)
-                .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 8)
-                .frame(maxWidth: .infinity).padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 10).fill(OB.paper))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(OB.line, lineWidth: 1))
-                .accessibilityLabel(words?[i] ?? "waiting for your phone")
-            }
-          }
+          wordRow
           bottom
         }
         .frame(maxWidth: .infinity, alignment: .leading)
       }
       .padding(.horizontal, 64)
+    }
+  }
+
+  private var wordRow: some View {
+    HStack(spacing: 8) {
+      ForEach(0..<4, id: \.self) { i in
+        Text(words?[i] ?? (failedPair ? "" : "\u{2026}")).font(OB.body(15, .semibold)).foregroundStyle(words == nil ? OB.muted : OB.ink)
+          .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 8)
+          .frame(maxWidth: .infinity).padding(.vertical, 10)
+          .background(RoundedRectangle(cornerRadius: 10).fill(OB.paper))
+          .overlay(RoundedRectangle(cornerRadius: 10).stroke(OB.line, lineWidth: 1))
+          .accessibilityLabel(words?[i] ?? "waiting for your phone")
+      }
+    }
   }
 
   @ViewBuilder private var bottom: some View {
@@ -669,11 +693,6 @@ struct PairCode: View {
       HStack(spacing: 12) {
         Button(OnboardingCopy.tryAgain, action: tryAgain).buttonStyle(PillStyle(padding: 24))
         Button(OnboardingCopy.phoneNo, action: notNow).buttonStyle(PillStyle(kind: .outline, padding: 20))
-      }
-    case .connecting:
-      HStack(spacing: 10) {
-        OBSpinner(size: 20)
-        Text(OnboardingCopy.pairConnecting).font(OB.body(15, .medium))
       }
     default:
       HStack(spacing: 12) {

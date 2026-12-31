@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.103
+
+- **Less to load:** your phone fetches about a third less before your chat list shows, and later updates of the chat screen are much smaller.
+- **Long chats** use less memory once you are back at the latest message, and an open chat where nothing happens uses less data.
+- **"I'm driving":** tell your main agent, and it turns on Driving mode in Talos. To hear the replies, open the menu on your phone before you set off, tap the three dots, then Driving screen. Tell it you have arrived, and it turns it off.
+- **Less waiting:** if you don't answer your agent's card for a password right away, it goes on with other work.
+- **VoiceOver and keyboard:** VoiceOver reads each new reply as it arrives and no longer repeats every step your agent takes. Escape closes menus and puts you back where you were, and Tab no longer gets stuck in a list you are writing.
+- **Large text:** with a bigger text size on a phone, messages, cards, Memory, Schedules, Settings and Help fit the screen better. Words no longer run out of buttons, and pages no longer slide sideways.
+- **Bad connection:** when a part of Talos can't load, **Try again** works on iPhone and in Safari too. Settings, Add a thread and Thread settings offer it now, instead of saying there is a new version.
+- **Many unread messages:** the sidebar shows **99+** in full, and the thread list on your phone shows it the same way.
+
+**New Macs**
+
+- **Smaller download:** the first setup downloads about 18 MB less.
+- **Connecting a phone:** on the page **Use Talos on your phone**, you can close the page while your phone connects. Open it again, and it says whether your phone is connected. You can connect another one from there. While it connects, you see only the four words that matched.
+- **No internet:** while Talos checks your Claude account, it says when the internet is missing. **Sign in again** comes only when you're online.
+- **The question about your phone** waits until your agent has helped you with something and isn't asking you anything.
+- **Setup closed while Talos starts:** open it again and press **Start again**. It no longer looks like something broke.
+
 ## 0.1.102
 
 **New Macs**

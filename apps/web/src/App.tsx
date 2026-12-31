@@ -1,9 +1,7 @@
-import { lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router'
 import type { StoreApi } from 'zustand/vanilla'
-import { EnrollPage } from './features/auth/EnrollPage.tsx'
-import { LoginPage } from './features/auth/LoginPage.tsx'
-import { proveDeviceInPlace } from './features/auth/passkeys.ts'
+import { proveDeviceInPlace } from './features/auth/proveDeviceInPlace.ts'
 import { onAppFront } from './features/auth/reread.ts'
 import { StorageRecovery } from './features/auth/StorageRecovery.tsx'
 import { clearAfterSessionEnd, pendingWipe, retryPendingWipe, useSession } from './features/auth/session.ts'
@@ -18,23 +16,26 @@ import { cardGoneState } from './features/home/CardGoneNotice.tsx'
 import { SnoozeSync } from './features/home/SnoozeSync.tsx'
 import { BootScreen } from './features/launch/BootScreen.tsx'
 import { dropTap, signInFrom } from './features/launch/pushRef.ts'
-import { NewMacPage } from './features/new-mac/NewMacPage.tsx'
-import { JoinInvitePage } from './features/onboarding/JoinInvitePage.tsx'
 import { RouteTracker } from './features/problems/routes.ts'
 import { startFollowOnOpen } from './features/pwa/followActivity.ts'
 import { refreshNativeOnOpen, startNativeResume } from './features/pwa/nativePush.ts'
 import { PushRefRoute } from './features/pwa/PushRefRoute.tsx'
 import { resubscribeOnOpen } from './features/pwa/push.ts'
 import { registerServiceWorker } from './features/pwa/register.ts'
-import { DriveScreen, MemoryScreen, NyxScreen, SearchScreen, ShareScreen } from './features/registry.ts'
+import {
+  DriveScreen,
+  MemoryScreen,
+  NyxScreen,
+  SearchScreen,
+  ShareScreen,
+  ThreadScreen,
+  ThreadView,
+} from './features/registry.ts'
 import { useSessionController } from './features/session/store.ts'
 import { ThemeSync } from './features/settings/ThemeSync.tsx'
 import { StartRoute } from './features/start/StartRoute.tsx'
 import { useThreadSessionsController } from './features/thread-sessions/store.ts'
 import { AudioOnLeave } from './features/threads/AudioOnLeave.tsx'
-import { NewThreadScreen } from './features/threads/NewThreadScreen.tsx'
-import { PdfRoute } from './features/threads/PdfPreview.tsx'
-import { ThreadScreen, ThreadView } from './features/threads/ThreadScreen.tsx'
 import { startWidgetsOnOpen } from './features/widgets/homeScreen.ts'
 import { ClientProvider, initialClientState, type TalosClient, useTalos, useTalosClient } from './lib/client.ts'
 import { type ConnectionMeta, createMetaStore, MetaProvider } from './lib/connectionMeta.ts'
@@ -49,41 +50,68 @@ import { noteOpen } from './lib/threadOpens.ts'
 import { keepsUnsent } from './lib/unsent.ts'
 import { Shell } from './Shell.tsx'
 import { AppErrorBoundary } from './ui/ErrorBoundary.tsx'
+import { lazyPage, lazyScreen, PageCover } from './ui/lazyPanel.tsx'
 import { Mascot } from './ui/Mascot.tsx'
 
-const SettingsScreen = lazy(() =>
-  import('./features/settings/SettingsScreen.tsx').then((m) => ({ default: m.SettingsScreen })),
+const EnrollPage = lazyPage(
+  async () => (await import('./features/auth/EnrollPage.tsx')).EnrollPage,
+  <BootScreen />,
+  PageCover,
 )
-const HeartbeatSetupScreen = lazy(() =>
-  import('./features/schedules/heartbeat/Setup.tsx').then((m) => ({ default: m.HeartbeatSetupScreen })),
+const LoginPage = lazyPage(
+  async () => (await import('./features/auth/LoginPage.tsx')).LoginPage,
+  <BootScreen />,
+  PageCover,
 )
-const NewScheduleScreen = lazy(() =>
-  import('./features/schedules/ScheduleForm.tsx').then((m) => ({ default: m.NewScheduleScreen })),
+const JoinInvitePage = lazyPage(
+  async () => (await import('./features/onboarding/JoinInvitePage.tsx')).JoinInvitePage,
+  <BootScreen />,
+  PageCover,
 )
-const ScheduleDetailScreen = lazy(() =>
-  import('./features/schedules/ScheduleDetail.tsx').then((m) => ({ default: m.ScheduleDetailScreen })),
+const NewMacPage = lazyPage(
+  async () => (await import('./features/new-mac/NewMacPage.tsx')).NewMacPage,
+  <BootScreen />,
+  PageCover,
 )
-const SchedulesScreen = lazy(() =>
-  import('./features/schedules/SchedulesScreen.tsx').then((m) => ({ default: m.SchedulesScreen })),
+const PdfRoute = lazyPage(
+  async () => (await import('./features/threads/PdfPreview.tsx')).PdfRoute,
+  <BootScreen />,
+  PageCover,
 )
-const TerminalScreen = lazy(() =>
-  import('./features/terminal/TerminalScreen.tsx').then((m) => ({ default: m.TerminalScreen })),
+
+const NewThreadScreen = lazyScreen(async () => (await import('./features/threads/NewThreadScreen.tsx')).NewThreadScreen)
+
+const SettingsScreen = lazyScreen(async () => (await import('./features/settings/SettingsScreen.tsx')).SettingsScreen)
+const HeartbeatSetupScreen = lazyScreen(
+  async () => (await import('./features/schedules/heartbeat/Setup.tsx')).HeartbeatSetupScreen,
 )
-const ThreadList = lazy(() => import('./features/threads/ThreadList.tsx').then((m) => ({ default: m.ThreadList })))
-const ThreadFilesScreen = lazy(() =>
-  import('./features/files/ThreadFiles.tsx').then((m) => ({ default: m.ThreadFilesScreen })),
+const NewScheduleScreen = lazyScreen(
+  async () => (await import('./features/schedules/ScheduleForm.tsx')).NewScheduleScreen,
 )
-const ThreadOverviewScreen = lazy(() =>
-  import('./features/threads/overview/ThreadOverview.tsx').then((m) => ({ default: m.ThreadOverviewScreen })),
+const ScheduleDetailScreen = lazyScreen(
+  async () => (await import('./features/schedules/ScheduleDetail.tsx')).ScheduleDetailScreen,
 )
-const NewProjectScreen = lazy(() =>
-  import('./features/projects/NewProjectScreen.tsx').then((m) => ({ default: m.NewProjectScreen })),
+const SchedulesScreen = lazyScreen(
+  async () => (await import('./features/schedules/SchedulesScreen.tsx')).SchedulesScreen,
 )
-const MakeProjectScreen = lazy(() =>
-  import('./features/projects/MakeProjectScreen.tsx').then((m) => ({ default: m.MakeProjectScreen })),
+const TerminalScreen = lazyScreen(async () => (await import('./features/terminal/TerminalScreen.tsx')).TerminalScreen)
+const ThreadList = lazyScreen(async () => (await import('./features/threads/ThreadList.tsx')).ThreadList)
+const ThreadFilesScreen = lazyScreen(async () => (await import('./features/files/ThreadFiles.tsx')).ThreadFilesScreen)
+const ThreadOverviewScreen = lazyScreen(
+  async () => (await import('./features/threads/overview/ThreadOverview.tsx')).ThreadOverviewScreen,
 )
-const BrowserScreen = lazy(() => import('./features/browser/BrowserScreen.tsx'))
-const HelpScreen = lazy(() => import('./features/help/HelpScreen.tsx').then((m) => ({ default: m.HelpScreen })))
+const NewProjectScreen = lazyScreen(
+  async () => (await import('./features/projects/NewProjectScreen.tsx')).NewProjectScreen,
+)
+const MakeProjectScreen = lazyScreen(
+  async () => (await import('./features/projects/MakeProjectScreen.tsx')).MakeProjectScreen,
+)
+const BrowserScreen = lazyScreen(async () => (await import('./features/browser/BrowserScreen.tsx')).default)
+const HelpScreen = lazyPage(
+  async () => (await import('./features/help/HelpScreen.tsx')).HelpScreen,
+  <HelpLoading />,
+  PageCover,
+)
 const FAKE = import.meta.env.VITE_FAKE === '1'
 const isSocket = (c: TalosClient): c is SocketClient => 'ensureDevice' in c
 
@@ -381,9 +409,7 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
                   path={HELP_PATH}
                   element={
                     <Gate soft>
-                      <Suspense fallback={<HelpLoading />}>
-                        <HelpScreen />
-                      </Suspense>
+                      <HelpScreen />
                     </Gate>
                   }
                 />

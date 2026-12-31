@@ -3,9 +3,10 @@
 // dropped only when the session can never have it: its thread was deleted or went back to shared. A dropped wake is never handed
 // to main as if main had written it. The owner gets a plain line in that thread, and main a note that quotes the note as
 // THAT session's words (trust=agent). The note to main cancels the owner's earlier ask in the thread it lands in.
+// The answer to a private card the session asked for (notify.ts keptForSession) is kept the same way, but never handed to main.
 import { supervisorFresh, threadSessionMode, type WorkersFileT } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
-import { cleanMeta, type Notification } from '../notify.ts'
+import { cleanMeta, keptForSession, type Notification } from '../notify.ts'
 import { noteHandOver, workerFolder } from '../session-activity.ts'
 import { noteOutsideText } from '../trust.ts'
 import { WorkersReader } from '../worker/files.ts'
@@ -23,7 +24,7 @@ export function wakeStays(ctx: BridgeContext, thread: string): boolean {
 
 /** A wake held for a session that can still have it: it waits for that session, whatever state it is in, and is never Main's. */
 export function isKeptWake(ctx: BridgeContext, row: RouteRow): boolean {
-  return row.notification.meta.kind === 'wake' && wakeStays(ctx, row.thread_id)
+  return keptForSession(row.notification) && wakeStays(ctx, row.thread_id)
 }
 
 /** The note, read back from a wake notification's first line (meta values are sanitized, so the content is the source). */
@@ -53,7 +54,7 @@ export function keepWake(
   otherwise: () => Promise<void>,
 ): Promise<void> | undefined {
   const id = n.meta.message_id ?? ''
-  if (n.meta.kind !== 'wake' || !id || !wakeStays(r.ctx, thread)) return otherwise()
+  if (!keptForSession(n) || !id || !wakeStays(r.ctx, thread)) return otherwise()
   const now = r.ctx.clock.now()
   const row: RouteRow = {
     message_id: id,
@@ -71,13 +72,13 @@ export function keepWake(
 
 /** The claim deadline of a wake route passed: true when it is kept (looked at again later), false when the old rule applies. */
 export function recheckWake(r: WakeRouter, row: RouteRow): boolean {
-  if (row.notification.meta.kind !== 'wake' || !wakeStays(r.ctx, row.thread_id)) return false
+  if (!keptForSession(row.notification) || !wakeStays(r.ctx, row.thread_id)) return false
   const waiting = r.store.unclaimed(row.thread_id)
   if (!waiting.some((x) => x.message_id === row.message_id)) return true // its session took it
   const file = new WorkersReader(r.ctx.paths.home).read()
   const failed = supervisorFresh(file, r.ctx.clock.now()) && file?.threads[row.thread_id]?.state === 'failed'
   if (failed || r.supervisorGone(file)) {
-    const wakes = waiting.filter((x) => x.notification.meta.kind === 'wake').map((x) => x.message_id)
+    const wakes = waiting.filter((x) => keptForSession(x.notification)).map((x) => x.message_id)
     tellWaiting(r, row.thread_id, wakes)
   }
   const folder = workerFolder(r.ctx, file, row.thread_id)

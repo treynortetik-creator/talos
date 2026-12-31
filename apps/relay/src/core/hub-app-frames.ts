@@ -54,6 +54,7 @@ export const appFrames = {
     const store = this.d.store
     switch (frame.type) {
       case 'ping':
+        a.clientPingAt = this.d.clock.now()
         return this.sendApp(a, mkFrame(this.d.clock, 'pong', { nonce: frame.nonce }))
       case 'visibility': {
         // the list it already told: a piece did not fit its text, so it asks for the whole one. The app says this by itself: nobody is active

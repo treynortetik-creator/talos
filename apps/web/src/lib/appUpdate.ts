@@ -79,10 +79,10 @@ let lastVersionCheck = Number.NEGATIVE_INFINITY
 
 /** Reads the relay's version and passes it on (noteServerVersion). A failed or odd answer changes nothing. */
 export async function checkServerVersion(
-  o: { now?: number; fetch?: typeof fetch; running?: string } = {},
+  o: { now?: number; fetch?: typeof fetch; running?: string; force?: boolean } = {},
 ): Promise<void> {
   const now = o.now ?? Date.now()
-  if (now - lastVersionCheck < VERSION_CHECK_MIN_GAP_MS) return
+  if (!o.force && now - lastVersionCheck < VERSION_CHECK_MIN_GAP_MS) return
   lastVersionCheck = now
   try {
     const res = await (o.fetch ?? globalThis.fetch)('/healthz', {

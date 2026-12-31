@@ -11,6 +11,13 @@ import { Toast, ToastAction, ToastClose, ToastDescription, ToastTitle } from '..
 import { type Banner, watchForBanner } from './bannerWatch.ts'
 import { watchHeaderEnd } from './headerEnd.ts'
 
+/** The words without markup, read by the parser that draws messages: it is fetched for the first banner, not at the start. */
+async function plainWords(b: Banner): Promise<string> {
+  const words = b.format === 'markdown' ? await import('../../lib/markdownWords.ts').catch(() => null) : null
+  const text = words?.oneLine(b.snippet, 'markdown') ?? b.snippet.replace(/\s+/g, ' ').trim()
+  return text.slice(0, 90) || 'New reply'
+}
+
 export function ThreadBanner() {
   const client = useTalosClient()
   const nav = useNavigate()
@@ -32,11 +39,28 @@ export function ThreadBanner() {
     [],
   )
 
-  useEffect(() => watchForBanner(client.store, onScreen, setBanner, Date.now, holdReply), [client, onScreen])
+  // A toast is read aloud once, as it appears: its words are there first. A newer reply, or the thread opened meanwhile, wins.
+  const newest = useRef<string | null>(null)
+  const show = useCallback(
+    (b: Banner) => {
+      newest.current = b.key
+      void plainWords(b).then((snippet) => {
+        if (newest.current === b.key && onScreen(client.store.getState()) !== b.threadId) setBanner({ ...b, snippet })
+      })
+    },
+    [client, onScreen],
+  )
+  useEffect(() => {
+    const off = watchForBanner(client.store, onScreen, show, Date.now, holdReply)
+    return () => {
+      off()
+      newest.current = null
+    }
+  }, [client, onScreen, show])
 
   // The Mac companion is told which thread is on screen (and drops what it holds for it); a reply it held and did not show
   // comes back here as a toast when he stops or the shell is lost.
-  useEffect(() => onHeldToast(setBanner), [])
+  useEffect(() => onHeldToast(show), [show])
   useEffect(() => {
     const push = () =>
       setViewingThread(onScreenThread ?? client.store.getState().cards.find((c) => c.id === cardId)?.thread_id ?? null)

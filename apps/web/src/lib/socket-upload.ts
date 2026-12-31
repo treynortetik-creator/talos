@@ -1,5 +1,5 @@
 // Media upload: size and digest checks, and the POST to the relay.
-import { type AttachmentRefT, FORM_SENDABLE_TYPES, routes, textTypeOfFile } from '@talos-app/protocol'
+import { type AttachmentRefT, FORM_SENDABLE_TYPES, webRoutes as routes, textTypeOfFile } from '@talos-app/protocol'
 import { TalosClientError, type UploadMeta } from './client.ts'
 import { endReasonOf, HttpError, sessionOver } from './http.ts'
 import { MAX_UPLOAD_BYTES } from './socket-constants.ts'

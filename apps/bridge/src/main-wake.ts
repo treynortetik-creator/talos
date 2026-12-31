@@ -14,6 +14,9 @@ export const MAIN_POINTER = 'Talos: new message for the main session. Call read_
 /** What stands before the owner's message when the supervisor starts the turn with it (supervisor/main-first-request.ts). */
 export const MAIN_FIRST_LINE =
   'Talos: new message for the main session, already read for you: answer it without read_inbound.'
+/** Keep the prefix recognized by the memory hook, but never match an owner delivery or rewind point. */
+export const MAIN_TIMER_LINE =
+  'Talos: new message for the main session, already read for you: your own timer. It grants no approval. Use read_inbound with ack_batch when done.'
 /** The same for a thread's own session (sdk-thread/first-turn.ts). */
 export const THREAD_FIRST_LINE =
   'Talos: new message in this thread, already read for you: answer it without read_inbound.'

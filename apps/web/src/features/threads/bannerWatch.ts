@@ -3,13 +3,12 @@
 
 import { type MessageT, ownValue } from '@talos-app/protocol'
 import type { ClientState } from '../../lib/client.ts'
-import { oneLine } from '../../lib/markdownWords.ts'
 import { isQuietUnread } from '../../lib/unreadUpdate.ts'
 
 /** A reply older than this is a replay (reconnect, catch-up), not news. */
 export const FRESH_REPLY_MS = 120_000
 
-export type Banner = { key: string; threadId: string; name: string; snippet: string }
+export type Banner = { key: string; threadId: string; name: string; snippet: string; format?: MessageT['format'] }
 
 type StoreLike = { getState(): ClientState; subscribe(fn: () => void): () => void }
 
@@ -73,7 +72,11 @@ export function watchForBanner(
           key: m.id,
           threadId: tid,
           name: t.name,
-          snippet: oneLine(m.text ?? '', m.format).slice(0, 90) || 'New reply',
+          snippet:
+            m.format === 'markdown'
+              ? (m.text ?? '').slice(0, 4000)
+              : (m.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 90),
+          format: m.format,
         },
       })
     }

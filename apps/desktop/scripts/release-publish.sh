@@ -199,21 +199,20 @@ fi
 } > "$NOTES_DIR/release-notes.md"
 CHECK_ALL_FILES=1 bash "$ROOT/scripts/check-no-personal.sh" "$NOTES_DIR" >/dev/null 2>&1 || fail "the release notes did not pass the personal-data check"
 
-# The source tarball (R2-2): when the app in the zip carries TalosSourceSHA256, its first setup downloads talos-source-<tag>.tar.gz from
-# this release and checks that hash. So that asset MUST be in the folder (release-app.sh made it) with exactly that sha256, and goes up with
-# the rest; a missing or different one fails the publish (the app would be unable to set itself up).
+# Publish every archive the signed app names, each checked against its own stamp.
 SRC_ASSETS=()
-STAMP=""
+source_asset() {
+  local key="$1" archive="$DIR/$2" stamp
+  stamp="$(/usr/libexec/PlistBuddy -c "Print :$key" "$NOTES_DIR/zip-Info.plist" 2>/dev/null || true)"
+  [ -n "$stamp" ] || return 0
+  [ -f "$archive" ] || fail "the app carries $key, so $2 must be published with it, and it is not in $DIR"
+  [ "$(shasum -a 256 "$archive" | awk '{print $1}')" = "$stamp" ] || fail "$2 is not the file the app's $key names"
+  printf '%s  %s\n' "$stamp" "$2" > "$NOTES_DIR/$2.sha256"
+  SRC_ASSETS+=("$archive" "$NOTES_DIR/$2.sha256")
+}
 if unzip -p "$DIR/$ZIPNAME" "Talos.app/Contents/Info.plist" > "$NOTES_DIR/zip-Info.plist" 2>/dev/null; then
-  STAMP="$(/usr/libexec/PlistBuddy -c 'Print :TalosSourceSHA256' "$NOTES_DIR/zip-Info.plist" 2>/dev/null || true)"
-fi
-if [ -n "$STAMP" ]; then
-  SRC="$DIR/talos-source-$TAG.tar.gz"
-  [ -f "$SRC" ] || fail "the app carries TalosSourceSHA256, so $(basename "$SRC") must be published with it, and it is not in $DIR"
-  [ "$(shasum -a 256 "$SRC" | awk '{print $1}')" = "$STAMP" ] || fail "$(basename "$SRC") is not the file the app's TalosSourceSHA256 names"
-  [ -f "$SRC.sha256" ] || printf '%s  %s\n' "$STAMP" "$(basename "$SRC")" > "$NOTES_DIR/$(basename "$SRC").sha256"
-  SRC_ASSETS=("$SRC")
-  [ -f "$SRC.sha256" ] && SRC_ASSETS+=("$SRC.sha256") || SRC_ASSETS+=("$NOTES_DIR/$(basename "$SRC").sha256")
+  source_asset TalosSourceSHA256 "talos-source-$TAG.tar.gz"
+  source_asset TalosSetupSHA256 "talos-setup-$TAG.tar.xz"
 fi
 
 if [ "$DRY" = 1 ]; then echo "release $VERSION: dry run ok$NOHIGH"; exit 0; fi

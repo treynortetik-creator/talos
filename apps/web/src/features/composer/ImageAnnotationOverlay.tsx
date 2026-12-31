@@ -35,9 +35,6 @@ const STROKE_SCREEN_WIDTH = 4
 /** The most pixels a canvas may have on an iPhone (4096 x 4096): a larger one draws nothing. A larger photo is scaled down to it. */
 const MAX_CANVAS_PIXELS = 4096 * 4096
 
-/** The picture types a canvas can write back (T3 leaves HEIC out too); a GIF would lose its movement. */
-export const canDrawOn = (file: File) => /^image\/(png|jpeg|webp)$/.test(file.type)
-
 function annotatedFileName(name: string, from: string, to: string): string {
   if (from === to) return name
   const dot = name.lastIndexOf('.')

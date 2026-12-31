@@ -5,8 +5,13 @@ import { leadThreadFor, MAIN_TRACE_FEATURE } from '@talos-app/protocol'
 import { useTalos } from '../../lib/client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { hasSdkSession, useWorkersStatus } from '../thread-sessions/store.ts'
-import { MAIN_TRACE_ID } from './CurtainSheet.tsx'
 import { useCurtainListed } from './useCurtain.ts'
+
+export const CURTAIN_TITLE = 'Behind the curtain'
+/** The line under the title where it is opened from. */
+export const CURTAIN_LINE = 'What your agent is doing, step by step'
+/** The trace id of Main's own session (the bridge's `thread_id: 'main'`): it holds all of Main's turns, in whichever thread. */
+export const MAIN_TRACE_ID = 'main'
 
 /** The id to read the trace under for this thread, or undefined when it has none. */
 export const useTraceId = (threadId: string): string | undefined => {

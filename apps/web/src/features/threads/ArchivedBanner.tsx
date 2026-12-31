@@ -17,7 +17,7 @@ export function ArchivedBanner({ thread }: { thread: ThreadT }) {
       className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-surface-2 px-4 py-2 text-sm"
     >
       <span className="font-medium text-text">Archived</span>
-      <span className="min-w-0 flex-1 text-text-2">This thread is hidden from your list.</span>
+      <span className="min-w-[7.5rem] flex-1 text-text-2">This thread is hidden from your list.</span>
       <Button variant="outline" data-testid="archived-restore" disabled={!macOnline || busy} onClick={restore}>
         Restore
       </Button>
