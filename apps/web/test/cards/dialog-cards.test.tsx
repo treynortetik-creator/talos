@@ -113,8 +113,7 @@ describe('dialog card', () => {
   })
 })
 
-// The generic menu card (a numbered menu the Mac read off a pane): the screen's text as read, one button per row, and one signed answer with that
-// row's index.
+// The generic menu card (a numbered menu the Mac read off a pane): the screen's text as read, one button per row, and one signed answer with that row's index.
 describe('dialog generic', () => {
   const NOW = Date.now()
   const iso = (ms: number) => new Date(ms).toISOString()
@@ -150,8 +149,7 @@ describe('dialog generic', () => {
   })
 })
 
-// The card of several questions at once (the agent's AskUserQuestion tabs): every question with its options and its Other box, and ONE signed answer
-// that carries a choice for each.
+// The card of several questions at once (the agent's AskUserQuestion tabs): every question with its options and its Other box, and ONE signed answer that carries a choice for each.
 describe('dialog questions', () => {
   const NOW = Date.now()
   const iso = (ms: number) => new Date(ms).toISOString()

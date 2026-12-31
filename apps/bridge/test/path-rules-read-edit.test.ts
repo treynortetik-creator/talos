@@ -1,6 +1,5 @@
-// Claude Code matches file paths with Read( ) for every file-reading tool and Edit( ) for every file-writing one, nothing else (2.1.322:
-// Write( ), NotebookEdit( ), Glob( ), Grep( ) and MultiEdit rules never match). The thread-session and lead settings carried those dead
-// rows (~820 warning lines a start, 2026-11-19); they now carry Read( ) and Edit( ) path rules only, on the same paths.
+// Claude Code matches file paths with Read( ) for every file-reading tool and Edit( ) for every file-writing one, nothing else (2.1.322: Write( ), NotebookEdit( ), Glob( ), Grep( ) and MultiEdit
+// rules never match). The thread-session and lead settings carried those dead rows (~820 warning lines a start, 2026-11-19); they now carry Read( ) and Edit( ) path rules only, on the same paths.
 
 import { describe, expect, test } from 'bun:test'
 import { allPathRules } from './path-rules-inputs.ts'

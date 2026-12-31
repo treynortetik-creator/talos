@@ -74,6 +74,7 @@ const TITLES: Record<string, string> = {
   set_status: 'Set the status line',
   set_thread_instructions: "Change a thread's instructions",
   settings_read: 'Read your Talos settings',
+  share_page: 'Share a page or file by link',
   slack_reply: 'Reply in Slack as the bot',
   slack_whoami: 'See which Slack bot replies',
   talos_help: 'Look in Talos Help',

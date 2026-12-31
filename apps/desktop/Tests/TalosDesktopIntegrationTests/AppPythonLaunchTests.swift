@@ -5,9 +5,8 @@ import TalosTestSupport
 
 @testable import TalosSupervisor
 
-/// TALOS_PYTHON and the app's python folder first on PATH reach what the supervisor launches: Main (a real pty and tmux, the fake claude
-/// dumps the environment it got) and a thread session (its permission hook runs on that python). This deliberately changes what
-/// `python3` resolves to for those sessions.
+/// TALOS_PYTHON and the app's python folder first on PATH reach what the supervisor launches: Main (a real pty and tmux, the fake claude dumps the environment it
+/// got) and a thread session (its permission hook runs on that python). This deliberately changes what `python3` resolves to for those sessions.
 @Suite("App python reaches Main and the workers", .serialized)
 struct AppPythonLaunchTests {
   /// What goes first on PATH: the wrapper's folder, then the interpreter's.

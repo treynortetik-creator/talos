@@ -1,6 +1,5 @@
-// The root ./install.sh and the sealed kit release (VENDOR/current -> releases/<v>/talos-kit): an agent that already exists, or a
-// `current` that was lost, gets one through plugin-release.py ensure. The harness's HOME is the sandbox, so the vendor folder is
-// <sandbox>/home/.local/share/talos/kit and the real one is never touched.
+// The root ./install.sh and the sealed kit release (VENDOR/current -> releases/<v>/talos-kit): an agent that already exists, or a `current` that was lost, gets one through
+// plugin-release.py ensure. The harness's HOME is the sandbox, so the vendor folder is <sandbox>/home/.local/share/talos/kit and the real one is never touched.
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readlinkSync, symlinkSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'

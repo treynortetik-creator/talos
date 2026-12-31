@@ -105,7 +105,7 @@ const changedText = (changes: ConfigChange[], config: AgentConfigT) =>
  * The fixed id of the line told for a card: a message id must be `m_` + 26 ULID characters, so it is the card's own 26 characters
  * reversed (the card's own row in the thread uses them as they are, and the two must differ).
  */
-const toldId = (cardId: string) => `m_${[...cardId.slice(2)].reverse().join('')}`
+export const toldId = (cardId: string) => `m_${[...cardId.slice(2)].reverse().join('')}`
 
 /** The send kinds a change ADDS to always_allow (an add is always a card, Pantheon 2026-11-14); empty for none or a removal. */
 export function alwaysAllowAdded(changes: readonly ConfigChange[]): AlwaysKind[] {

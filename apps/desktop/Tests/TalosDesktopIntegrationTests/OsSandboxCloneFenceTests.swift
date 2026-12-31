@@ -4,9 +4,8 @@ import TalosDesktopCore
 @testable import TalosSupervisor
 import TalosTestSupport
 
-/// The clone fence through the real start path (`OsSandboxLaunch.prepare`) with a real guards/settings.json that pins a bun and
-/// `<clone>/apps/bridge/src/cli.ts`: the record is read from disk as a start reads it, never handed in. Every test works in its own fresh
-/// folder made here, and removes only that folder.
+/// The clone fence through the real start path (`OsSandboxLaunch.prepare`) with a real guards/settings.json that pins a bun and `<clone>/apps/bridge/src/cli.ts`:
+/// the record is read from disk as a start reads it, never handed in. Every test works in its own fresh folder made here, and removes only that folder.
 @Suite("Clone fence: a start through OsSandboxLaunch.prepare")
 struct OsSandboxCloneFenceTests {
   static let cloneLine = "This folder contains the Talos code, or is inside it. Pick another folder and start again."

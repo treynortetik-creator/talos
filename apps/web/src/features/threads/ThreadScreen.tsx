@@ -40,6 +40,7 @@ import { HEADER_WORD, headerOpener, nameCh, TIGHT_CHIP_ROOM_PX, useHeaderFold } 
 import { ItemSheet } from './ItemSheet.tsx'
 import { NeedsYouChip } from './NeedsYouChip.tsx'
 import { SearchTurns, useThreadSearch } from './phoneThreadSearch.tsx'
+import { SideChatKeep } from './SideChatKeep.tsx'
 import { StatusWord, saysNothingNew, useStatusMark } from './StatusPill.tsx'
 import { StoppedStrip } from './StoppedStrip.tsx'
 import { ThreadFooter } from './ThreadFooter.tsx'
@@ -92,6 +93,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
   const threads = useTalos((s) => s.threads)
   const thread = threads.find((t) => t.id === threadId)
   const missing = useMissingThread(thread !== undefined)
+  const dropsUnder = useRef<string | undefined>(undefined)
   const status = useThreadStatus(threadId)
   // CC-C3: the live mod knows better than the status frame when Claude is mid-turn, but only for this thread (D15).
   const state = useThreadState(threadId)
@@ -154,7 +156,9 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
     return () => setPhoneThread(null)
   }, [threadId, setPhoneThread])
 
-  if (missing === 'gone') return <Navigate to="/threads" replace />
+  // a side chat that dropped while it was open: back to the thread it sat under, with nothing said
+  if (thread?.drops && thread.parent_id) dropsUnder.current = thread.parent_id
+  if (missing === 'gone') return <Navigate to={dropsUnder.current ? `/t/${dropsUnder.current}` : '/threads'} replace />
   if (!thread) return <NoThreadYet cutOff={missing === 'cut-off'} />
   const isInbox = thread.id === 'inbox'
   const find = findBar.request()
@@ -274,6 +278,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
               {fold < 3 ? (
                 <PaneToolbar threadId={threadId} cramped={fold > 0} onLibrary={() => setLibraryOpen(true)} />
               ) : null}
+              <SideChatKeep thread={thread} />
               <ThreadSettings
                 thread={thread}
                 paneRows={fold > 0 && panesWide}

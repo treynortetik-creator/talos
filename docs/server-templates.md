@@ -1,7 +1,7 @@
 # One-click templates for a Talos server
 
 For a person who runs their own server and does not write code. Railway first, Render next. Checked against both hosts'
-documentation on 2026-12-27; neither template has been deployed from this page yet.
+documentation on 2026-12-27. A server was made from the Railway template on 2026-12-30, through Railway's API; Render's has not been deployed yet.
 
 ## This Mac with Tailscale
 
@@ -25,11 +25,11 @@ A real phone still needs to confirm setup and alert delivery.
 ## What a person does at a paid host
 
 1. In Talos on the Mac: choose the host and press **Copy code**.
-2. Press the host's button, sign in, choose the paid plan, paste the code where it asks for `JOIN_CODE`, press **Deploy**.
+2. Press the host's button, sign in, choose the paid plan, press **Deploy**. Render asks for the code (`JOIN_CODE`); at Railway it is filled in.
 3. Copy the server's address from the host and paste it into Talos. Done.
 
-The page for steps 1 and 3 is "Use Talos on your phone" in the Mac app. At Railway it shows them once the template's address is in
-`PhoneHost.railwayTemplate` (`PhoneServerCopy.swift`); until then only the agent sets a server up there. Without a code the server makes its own invite and writes one line, `Your Talos server
+The page for steps 1 and 3 is "Use Talos on your phone" in the Mac app. At Railway there is no step 1: the button opens
+`PhoneHost.railwayTemplate` (`PhoneServerCopy.swift`) with `?JOIN_CODE=<the code>`, and Railway's form fills it in. Without a code the server makes its own invite and writes one line, `Your Talos server
 is ready. Copy this link into Talos ...`, in the host's log; the page takes that link too.
 
 ## The agent does it (Railway)
@@ -55,8 +55,8 @@ setting back and says so when it isn't there. **Not proven without an account:**
 The address is public from the first minute, so being first must prove nothing. Only a code gets a Mac in, and it works once.
 
 - **The normal way: the Mac makes the code.** The person's Mac makes it before the server exists, and it goes into the template as the
-  only variable. From its first second the server takes nobody without it. Nothing has to be found in a log, and the invite
-  is in no log.
+  only variable. From its first second the server takes nobody without it. Nothing has to be found in a log. At
+  Railway the code is in the address the button opens, so the browser's history has it; it works once, and only together with the server's address.
 - **Without a code** the server makes one, keeps it in `server-keys.json` on its disk and writes the link in its log at each start
   until a Mac has joined. Both can be read only with the owner's login at the host.
 - A code from the Mac lives 30 days from the first start; after that the Mac makes a new one, pasted into `JOIN_CODE`. The link in the
@@ -82,13 +82,13 @@ The server keeps its two latest backups on the same disk. If it skips a backup b
 
 ## Railway: what to fill in
 
-A template is made in Railway's dashboard (Workspace, Templates, New Template), not from a file. One service:
+The template is `https://railway.com/new/template/ENE7Qn`, reachable by its link only (not in Railway's marketplace). It was made from a project with
+`railway templates create --project <id>`, which copies the names of variables but not their values. One service:
 
 | Field                                  | Value                                                               |
 | -------------------------------------- | ------------------------------------------------------------------- |
 | Source, Docker image                   | `ghcr.io/treynortetik-creator/talos-relay:stable`                   |
 | Service name                           | `talos`                                                             |
-| Variable `PORT`                        | `8080`                                                              |
 | Variable `JOIN_CODE`                   | no value; description: "The code Talos shows on your Mac". Required |
 | Settings, Public Networking            | HTTP, port `8080`                                                   |
 | Settings, Healthcheck Path             | `/healthz`                                                          |
@@ -98,8 +98,9 @@ A template is made in Railway's dashboard (Workspace, Templates, New Template), 
 
 Set no `DATA_KEY`, also not with `${{secret(...)}}`: a random text of that shape is mostly not a valid key, and the server makes a good one.
 
-**Updates:** Railway can follow `:stable` by itself: service, Settings, Source, **Configure Auto Updates**. Its documentation does not say whether
-a template carries that switch, so look at the first server made from it; if not, it is one more step for the person. Each update is a short
+**Updates:** Railway can follow `:stable` by itself: service, Settings, Source, **Configure Auto Updates**. `railway templates create` leaves that
+switch out, so a server from the template does not update itself until the person turns it on there. A template whose own settings have
+`source.autoUpdates` passes it on (tried 2026-12-30 with `templateDeployV2`). Each update is a short
 break. `talos-app relay connect` ([`deploy-railway.md`](deploy-railway.md)) updates it from the Mac as well.
 
 ## Render: `render.yaml`

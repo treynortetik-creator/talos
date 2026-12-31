@@ -161,8 +161,10 @@ export function createOutboxSend(c: SocketCtx) {
       if (!told) c.addSystemRow(`${what} ${next}`, `run_stale_${e.clientMsgId}`, e.threadId)
       // It will never go: told once, and out of the queue (and its count), so a reload does not post the notice again as new.
       // The line with its words is saved first; if that fails it stays queued, and the next open says it again.
-      const saved = told ? c.saveCacheNow() : Promise.resolve()
-      void saved.then(() => c.dropFromOutbox(e.id)).catch(() => {})
+      void c
+        .saveCacheNow()
+        .then(() => c.dropFromOutbox(e.id))
+        .catch(() => {})
       return
     }
     c.markFailed(e.clientMsgId, 'retry')

@@ -11,7 +11,15 @@ import { accountSentence, initProblem } from './checks.ts'
 import { withCronWatch } from './cron-hook.ts'
 import type { GroupBounds } from './group.ts'
 import { withHelperRules } from './helper-rules.ts'
-import { mcpMissingNote, mcpPlan, type StallMode, skipStands, waitForServers } from './mcp-stall.ts'
+import {
+  afterSlowStart,
+  mcpMissingNote,
+  mcpPlan,
+  type StallMode,
+  skipStands,
+  slowServers,
+  waitForServers,
+} from './mcp-stall.ts'
 import { claudeInput } from './next-message.ts'
 import { SdkOptionsRefused } from './options.ts'
 import type { SdkQuery, SdkThreadPort } from './port.ts'
@@ -116,7 +124,7 @@ export async function launchTry(
   // servers that hung a start of this thread less than an hour ago are left out at once, while their settings are the same
   let without = mode === 'c' ? rec.mcpSkip : null
   let plan = planFor(without?.names)
-  if (mode === 'a' && s.resume && rec.mcpSkip && !('refused' in plan)) {
+  if (mode === 'a' && s.resume && rec.mcpSkip?.names.length && !('refused' in plan)) {
     const file = plan.launch.argv.find((a) => a.startsWith('--mcp-config='))?.slice('--mcp-config='.length)
     if (skipStands(rec.mcpSkip, mcpPlan(file, p.options?.readFile).key, p.clock.now())) {
       without = rec.mcpSkip
@@ -191,10 +199,13 @@ export async function launchTry(
   rec.input = input
   rec.steer = noSteer()
   rec.exitedTold = false
-  const { names, key: planKey } =
-    mode === 'a' && options.resume !== undefined && blocksOnMcpConnect(options.env)
-      ? mcpPlan(options.extraArgs?.['mcp-config'], p.options?.readFile)
-      : { names: [], key: '' }
+  const {
+    names,
+    key: planKey,
+    remote = [],
+  } = mode === 'a' && options.resume !== undefined && blocksOnMcpConnect(options.env)
+    ? mcpPlan(options.extraArgs?.['mcp-config'], p.options?.readFile)
+    : { names: [], key: '', remote: [] as string[] }
   const key = without?.key ?? planKey
   const observe = names.length > 1
   if (observe) options = { ...options, env: { ...options.env, MCP_CONNECTION_NONBLOCKING: '1' } }
@@ -240,6 +251,18 @@ export async function launchTry(
       const stalled = await waitForServers(q, p.clock, deadline, names, current)
       if (!current()) return { result: 'unavailable' }
       if (stalled.length) return { stalled: [...(without?.names ?? []), ...stalled], key }
+    }
+    // The CLI itself gave up on a hanging server (about 30 s), so init answered and nothing above saw it: the session is up and
+    // stays up, and the next starts leave the server out for an hour (the same skip) while the owner is told once.
+    if (mode === 'a' && names.length) {
+      const here = () => h.mine(rec) && rec.gen === gen && rec.state === 'starting'
+      const slow = await slowServers(q, p.clock, deadline - h.bounds.initMs, names, here)
+      if (here()) {
+        rec.mcpSkip = afterSlowStart(rec.mcpSkip, slow, remote, key, p.clock.now())
+        if (rec.mcpSkip?.names.length)
+          p.audit('sdk_mcp_slow', { thread: rec.id, servers: String(rec.mcpSkip.names.length) })
+        tellSkipped(rec, p)
+      }
     }
   } catch (e) {
     const timedOut = e instanceof TimedOut

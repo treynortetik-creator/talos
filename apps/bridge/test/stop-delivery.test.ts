@@ -70,8 +70,7 @@ const receiptsFor = (hh: Harness, messageId: string) =>
     (r) => r.direction === 'from_bridge' && r.raw.type === 'receipt' && r.raw.message_id === messageId,
   )
 
-// Everything the bridge had queued has run and reached the relay: the inbound queue and lanes are idle, and a marker frame sent after them
-// has been recorded (the socket keeps its order).
+// Everything the bridge had queued has run and reached the relay: the inbound queue and lanes are idle, and a marker frame sent after them has been recorded (the socket keeps its order).
 let flushes = 0
 async function settled(hh: Harness) {
   await hh.bridge.inbound?.idle()
@@ -237,8 +236,7 @@ describe('a bridge that is stopping hands nothing over', () => {
       await hh.relay.expectFrame('config.sync', () => true, { direction: 'from_bridge' })
       await waitFor(() => b.client?.connected === true, 10_000, 'the new bridge to be connected')
       await b.inbound?.idle()
-      // not given again. The agent never answered it, so the restart tells it so, once, in a system note (D39, posted after ready
-      // without being awaited): wait for that note, then it is the only one
+      // not given again. The agent never answered it, so the restart tells it so, once, in a system note (D39, posted after ready without being awaited): wait for that note, then it is the only one
       await waitFor(() => notes.length > 0, 4000, 'the D39 note')
       expect(notes).toHaveLength(1)
       expect(notes[0]?.meta.kind).toBe('system')

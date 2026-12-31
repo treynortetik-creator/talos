@@ -344,7 +344,7 @@ function MenuBody({
                         <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={24} framed />
                       </WorkingIcon>
                       <span className="min-w-0" title={hidden ? undefined : t.name}>
-                        <ThreadName thread={t} className="block truncate" />
+                        <ThreadName thread={t} mark className="block truncate" />
                         <AgentMark thread={t} className="font-normal text-on-chrome-2" />
                       </span>
                       {shown > 0 && count(shown, `${shown} unread`)}

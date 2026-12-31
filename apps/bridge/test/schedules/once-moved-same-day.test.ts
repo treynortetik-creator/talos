@@ -1,5 +1,4 @@
-// #2128: a one-shot that ran and that the owner then moves to a later time the same day runs at that time, through the real
-// bridge and the scheduler the app ships (apps/chronos).
+// #2128: a one-shot that ran and that the owner then moves to a later time the same day runs at that time, through the real bridge and the scheduler the app ships (apps/chronos).
 
 import { afterEach, expect, test } from 'bun:test'
 import { join } from 'node:path'

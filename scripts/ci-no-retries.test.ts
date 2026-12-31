@@ -1,6 +1,5 @@
 // gate-reads: *.ts *.tsx *.mts *.js *.mjs *.cjs *.sh *.yml *.yaml *.pl *.json
-// The owner's rule: nothing is run twice to make it green; a test that fails fails, in every job and in the gate (a retry on
-// 2026-11-21 held a CI slot for two hours). This reads every place that can set a retry (Vitest, Vite and Playwright configs, shell and
+// The owner's rule: nothing is run twice to make it green. This reads every place that can set a retry (test and browser configs, shell and
 // workflow commands, per-test options, xcodebuild); the last test shows it fails on each pattern. A curl --retry is not a test retry.
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'

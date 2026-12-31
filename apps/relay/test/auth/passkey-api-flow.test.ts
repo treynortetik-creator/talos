@@ -115,8 +115,7 @@ describe('passkey registration', () => {
     const c1 = await newCode(h)
     expect((await register(h, owner, c1.codeAuth)).status).toBe(200)
     const before = h.state.core.credential(owner.credId)?.publicKey
-    // Second code (the owner is enrolling another keychain). The attacker reuses the OWNER's credential id with
-    // their own key; the id is printed in enroll/options.excludeCredentials.
+    // Second code (the owner is enrolling another keychain). The attacker reuses the OWNER's credential id with their own key; the id is printed in enroll/options.excludeCredentials.
     const c2 = await newCode(h)
     const attacker = softAuthenticator(new Uint8Array(Buffer.from(owner.credId, 'base64url')))
     const res = await register(h, attacker, c2.codeAuth, '198.51.100.66')

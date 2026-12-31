@@ -24,10 +24,8 @@ import { RelayConnectFile } from '../src/relay-redeploy.ts'
 import { WAKE_COMMAND_MAX } from '../src/wake-file.ts'
 
 describe('workers read', () => {
-  // Audit O3, the hub's side of workers-unreadable.ts: one workers.json entry the bridge cannot read costs that thread only. It
-  // is unavailable (never "off", never started on a guess); every other thread reads as written. The whole file is refused
-  // only in the WORKERS_FILE_REFUSED_WHEN cases. parseWorkersFile stays all-or-nothing for a writer (the Linux supervisor),
-  // which must never save fewer entries than it read.
+  // Audit O3: one workers.json entry the bridge cannot read costs that thread only (unavailable, never "off"); every other thread reads as written.
+  // The whole file is refused only in the WORKERS_FILE_REFUSED_WHEN cases; parseWorkersFile stays all-or-nothing for a writer.
   const supervisor = { pid: 1, heartbeat_at: '2026-11-11T10:00:00.000Z', workers_supported: true }
   const entry = (id: string, extra: Record<string, unknown> = {}) => ({
     state: 'live',
@@ -157,8 +155,7 @@ describe('hub perm', () => {
 })
 
 describe('hub rpc', () => {
-  // The hub socket's schedule request (docs/OPTION-C.md "Thread schedules"): one unknown tool is one refused answer, not a
-  // line the hub cannot read.
+  // The hub socket's schedule request (docs/OPTION-C.md "Thread schedules"): one unknown tool is one refused answer, not a line the hub cannot read.
   it('hub rpc lines: a request carries no thread: a worker cannot name one', () => {
     expect(
       HubWorkerLine.safeParse({ t: 'rpc', id: 'x', tool: 'schedules_list', args: {}, thread_id: 'garden' }).success,

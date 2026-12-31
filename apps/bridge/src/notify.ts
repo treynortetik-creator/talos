@@ -524,8 +524,15 @@ export function backlogNotification(a: {
   }
 }
 
-export function systemNotification(a: { thread: ThreadRef; text: string; ts: string; id: string }): Notification {
-  return { content: a.text, meta: base(a.thread, a.id, a.ts, 'system', 'system') }
+/** `card`: the notice is the answer to that card, for the session that asked (router.ts `decide`; only share cards say who did). */
+export function systemNotification(a: {
+  thread: ThreadRef
+  text: string
+  ts: string
+  id: string
+  card?: string | undefined
+}): Notification {
+  return { content: a.text, meta: base(a.thread, a.id, a.ts, 'system', 'system', { card_id: a.card }) }
 }
 
 /** The setup hello (onboarding-hello.ts): the bridge's own fixed text. `trust=system`, kind `onboarding`: never the owner's words. */

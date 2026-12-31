@@ -185,8 +185,7 @@ func writeScript(_ path: String, _ text: String) {
   return NSApp.windows.flatMap { w in w.contentView.map { terminalViews(in: $0) } ?? [] }.filter { seen.insert(ObjectIdentifier($0)).inserted }
 }
 
-/// The GUI review suites share process-wide singletons (`PairingController.shared`, `TerminalWindowController.shared`), so
-/// they must not run beside each other: Swift Testing runs top-level suites in parallel, and nested suites of a serialized
-/// parent run one at a time. Review suites that touch those singletons nest here.
+/// The GUI review suites share process-wide singletons (`PairingController.shared`, `TerminalWindowController.shared`), so they must not run beside each other:
+/// Swift Testing runs top-level suites in parallel, and nested suites of a serialized parent run one at a time. Review suites that touch those singletons nest here.
 @Suite("GUI singletons", .serialized, .guiExclusive)
 struct GuiSerial {}

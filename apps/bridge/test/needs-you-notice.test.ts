@@ -1,6 +1,5 @@
-// The kit's Notification hook tells the hub a session waits on the owner in a way that has no card (an elicitation dialog): the hub
-// posts ONE fixed sentence with an Open terminal action, at most one per kind per thread per ten minutes, and NEVER forwards the notification's own
-// text. Real hub and bridge, the real hook (python3) against the real hub socket. No real claude.
+// The kit's Notification hook tells the hub a session waits on the owner in a way that has no card (an elicitation dialog): the hub posts ONE fixed sentence with an Open terminal action, at most one
+// per kind per thread per ten minutes, and NEVER forwards the notification's own text. Real hub and bridge, the real hook (python3) against the real hub socket. No real claude.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'

@@ -213,9 +213,8 @@ describe('socket mcp added', () => {
   })
 })
 
-// The sign-in card a system row offers (features/mcp-signin): the row holds no address; the button sends the signed start, the reply's
-// address is opened in a new tab and only then does the paste box show, and the paste box posts the signed complete frame (through the
-// client). No real network, no real tab (window.open is a stub).
+// The sign-in card a system row offers (features/mcp-signin): the row holds no address; the button sends the signed start, the reply's address is opened in a new tab and only then
+// does the paste box show, and the paste box posts the signed complete frame (through the client). No real network, no real tab (window.open is a stub).
 describe('card', () => {
   afterEach(cleanup)
 

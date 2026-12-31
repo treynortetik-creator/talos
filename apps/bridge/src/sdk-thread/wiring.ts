@@ -92,7 +92,7 @@ export type SdkWiringPieces = {
   /** The live bridge's hub socket: a tool ask of an SDK thread becomes the owner's card through it (owner-card.ts). None: every ask is denied at once. */
   hubSock?: string
   /** Test seam for the card's socket. */
-  ownerCard?: Pick<OwnerCardDeps, 'connect'>
+  ownerCard?: Pick<OwnerCardDeps, 'connect' | 'clock'>
 }
 
 /**

@@ -43,10 +43,7 @@ const commit = (repo: string, msg: string) => {
 }
 const setApp = (repo: string, v: string) => edit(repo, 'package.json', `{"name":"x","version":"${v}"}\n`)
 
-/**
- * A repo holding a copy of today's kit as it was released: "Version 0.1.0" (package.json 0.1.0, kit/VERSION 7.0.0-test), then one
- * ordinary commit on top, so the release is a commit before HEAD.
- */
+/** A repo holding a copy of today's kit as released ("Version 0.1.0": package.json 0.1.0, kit/VERSION 7.0.0-test), then one ordinary commit on top. */
 function releasedRepo(): string {
   const repo = temp()
   git(repo, 'init', '-q')

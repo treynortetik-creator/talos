@@ -166,9 +166,8 @@ final class LockedList: @unchecked Sendable {
   var all: [String] { lock.withLock { items } }
 }
 
-/// Moves the rig clock 35 s past the 30 s tmux deadline when the audit shows a tmux_window_restarted_after_sleep newer than `restartsSeen`
-/// (a late tick the rig's awake clock read as a sleep restarts the window), so the deadline stays 35 s from the latest window. -1 always moves.
-/// Returns the restarts now seen.
+/// Moves the rig clock 35 s past the 30 s tmux deadline when the audit shows a tmux_window_restarted_after_sleep newer than `restartsSeen` (a late tick the rig's
+/// awake clock read as a sleep restarts the window), so the deadline stays 35 s from the latest window. -1 always moves. Returns the restarts now seen.
 private func advancePastTmuxDeadline(_ r: Rig, restartsSeen: Int) -> Int {
   let restarts = r.audit.components(separatedBy: "tmux_window_restarted_after_sleep").count - 1
   if restarts > restartsSeen { r.clock.advance(35) }

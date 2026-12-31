@@ -63,8 +63,7 @@ describe('replaced offer card', () => {
   })
 })
 
-// Regression tests for the needs-you cards. Each `it` names the finding id it pins.
-// R-PASS tests are checks of behaviour that already held.
+// Regression tests for the needs-you cards. Each `it` names the finding id it pins. R-PASS tests are checks of behaviour that already held.
 describe('review pr4', () => {
   const HOSTILE = '<img src=x onerror="window.__xss=1"><script>window.__xss=1</script><svg onload="window.__xss=1">'
 

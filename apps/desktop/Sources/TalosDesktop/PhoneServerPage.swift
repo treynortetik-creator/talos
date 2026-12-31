@@ -30,6 +30,7 @@ struct PhoneServerPage: View {
         VStack(spacing: 12) {
           setupHeading(PhoneServerCopy.done)
           muted(PhoneServerCopy.doneBody)
+          if model.updatesByHand { muted(PhoneServerCopy.updates, size: 14).multilineTextAlignment(.center).frame(maxWidth: 460) }
           if model.sharing && !model.moved {
             muted("For alerts on iPhone, add Talos to your Home Screen. Open it there and allow notifications.", size: 14)
               .frame(maxWidth: 460)
@@ -182,14 +183,14 @@ struct PhoneServerPage: View {
     VStack(alignment: .leading, spacing: 18) {
       setupHeading(PhoneServerCopy.stepsTitle(host))
       trouble
-      if host.page != nil { bySelf(host) }
+      bySelf(host)
       if host == .railway {
         HStack(spacing: 12) {
-          muted(host.page == nil ? PhoneServerCopy.agentOnly : PhoneServerCopy.agent, size: 14).frame(maxWidth: .infinity, alignment: .leading)
+          muted(PhoneServerCopy.agent, size: 14).frame(maxWidth: .infinity, alignment: .leading)
           // a real click only: this press makes a server that costs money
-          PillRealClickButton(title: PhoneServerCopy.agentButton, primary: host.page == nil, width: 190, action: model.letAgent).accessibilityIdentifier("phone-server-agent")
+          PillRealClickButton(title: PhoneServerCopy.agentButton, width: 190, action: model.letAgent).accessibilityIdentifier("phone-server-agent")
         }
-        .padding(.leading, host.page == nil ? 0 : 40)
+        .padding(.leading, 40)
       }
       if let problem = model.problem {
         HStack(spacing: 12) {
@@ -197,29 +198,44 @@ struct PhoneServerPage: View {
             .accessibilityIdentifier("phone-server-problem")
           if model.needsClearing { Button(PhoneServerCopy.clear, action: pasteInvite).buttonStyle(LinkStyle()) }
         }
-        .padding(.leading, host.page == nil ? 0 : 40)
+        .padding(.leading, 40)
       }
     }
     .padding(.horizontal, PhoneChoiceLayout.sidePadding)
   }
 
   @ViewBuilder private func bySelf(_ host: PhoneHost) -> some View {
-    step(1, PhoneServerCopy.step1, PhoneServerCopy.step1Body(host)) {
-      if model.problem != nil { Button(PhoneServerCopy.newCode, action: model.makeNewCode).buttonStyle(LinkStyle()).accessibilityIdentifier("phone-server-new-code") }
-      Button(model.copied ? PhoneServerCopy.copied : PhoneServerCopy.copyCode, action: model.copyCode)
-        .buttonStyle(PillStyle(kind: model.copied ? .outline : .primary, padding: 22)).disabled(model.code == nil).accessibilityIdentifier("phone-server-copy")
+    let filled = host == .railway  // its page gets the code with the press
+    if !filled {
+      step(1, PhoneServerCopy.step1, PhoneServerCopy.step1Body(host)) {
+        newCode
+        Button(model.copied ? PhoneServerCopy.copied : PhoneServerCopy.copyCode, action: model.copyCode)
+          .buttonStyle(PillStyle(kind: model.copied ? .outline : .primary, padding: 22)).disabled(model.code == nil).accessibilityIdentifier("phone-server-copy")
+      }
     }
-    step(2, PhoneServerCopy.step2(host), host.choose) {
-      Button(PhoneServerCopy.open(host)) { model.openHost(host) }.buttonStyle(PillStyle(kind: model.copied ? .primary : .outline, padding: 22)).accessibilityIdentifier("phone-server-open")
+    step(filled ? 1 : 2, PhoneServerCopy.step2(host), filled && model.renewed ? PhoneServerCopy.codeInServer : host.choose) {
+      VStack(alignment: .trailing, spacing: 4) {
+        Button(PhoneServerCopy.open(host)) { model.openHost(host) }
+          .buttonStyle(PillStyle(kind: (filled ? !model.renewed : model.copied) ? .primary : .outline, padding: 22)).disabled(filled && model.code == nil).accessibilityIdentifier("phone-server-open")
+        if filled {
+          newCode
+          Button(model.copied ? PhoneServerCopy.copied : PhoneServerCopy.copyCode, action: model.copyCode)
+            .buttonStyle(LinkStyle()).disabled(model.code == nil).accessibilityIdentifier("phone-server-copy")
+        }
+      }
     }
-    step(3, PhoneServerCopy.step3, PhoneServerCopy.step3Body(host)) { EmptyView() }
+    step(filled ? 2 : 3, PhoneServerCopy.step3, PhoneServerCopy.step3Body(host)) { EmptyView() }
     HStack(spacing: 12) {
       TextField(PhoneServerCopy.addressHint, text: $model.address, prompt: Text(verbatim: "https://talos-1234.\(host.addressEnd)"))
-        .textFieldStyle(.roundedBorder).onSubmit(model.connect).accessibilityIdentifier("phone-server-address")
-      Button(PhoneServerCopy.connect, action: model.connect).buttonStyle(PillStyle(padding: 22))
+        .textFieldStyle(.roundedBorder).onSubmit { model.connect() }.accessibilityIdentifier("phone-server-address")
+      Button(PhoneServerCopy.connect) { model.connect() }.buttonStyle(PillStyle(padding: 22))
         .disabled(model.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityIdentifier("phone-server-connect")
     }
     .padding(.leading, 40)
+  }
+
+  @ViewBuilder private var newCode: some View {
+    if model.problem != nil { Button(PhoneServerCopy.newCode, action: model.makeNewCode).buttonStyle(LinkStyle()).accessibilityIdentifier("phone-server-new-code") }
   }
 
   private func step<B: View>(_ n: Int, _ title: String, _ detail: String, @ViewBuilder button: () -> B) -> some View {

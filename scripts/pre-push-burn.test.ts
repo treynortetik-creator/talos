@@ -1,6 +1,5 @@
-// A push of refs/heads/burn, for real: a temp repo, a bare origin with main and burn, a real `git push` through the real pre-push
-// hook. burn gets the personal-data check of its commits and the checks-only step, never the heavy-lock gate (gate.sh --fast).
-// gate.sh is a stand-in that writes down its arguments.
+// A push of refs/heads/burn, for real: a temp repo, a bare origin with main and burn, a real `git push` through the real pre-push hook. burn gets the personal-data
+// check of its commits and the checks-only step, never the heavy-lock gate (gate.sh --fast). gate.sh is a stand-in that writes down its arguments.
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

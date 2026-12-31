@@ -8,6 +8,7 @@ import {
   QUIET_LINES_FEATURE,
   REPLY_PARTIAL_FEATURE,
   SECRET_CARD_FEATURE,
+  SESSION_LISTS_HELD_FEATURE,
   SESSION_THREAD_COMMANDS_FEATURE,
   THREAD_SLEEP_FEATURE,
   WIDE_FEATURES_FEATURE,
@@ -94,6 +95,7 @@ export function sendHello(c: SocketCtx, sock: WebSocket) {
           THREAD_SLEEP_FEATURE,
           CARD_CODE_FEATURE,
           SESSION_THREAD_COMMANDS_FEATURE,
+          SESSION_LISTS_HELD_FEATURE, // keeps a thread's `/` list for LISTS_HELD_FRESH_MS: the relay sends an unchanged one now and then
           REPLY_PARTIAL_FEATURE, // may be sent `reply.partial` (the reply as it is written) while this page is on screen
           SECRET_CARD_FEATURE, // draws the private card's hidden field and may send `secret.give` / `secret.keys`
           CATCHUP_SNAPSHOT_FEATURE, // takes one snapshot after a long absence (socket-catchup-snapshot.ts)

@@ -1,5 +1,4 @@
-// Bringing earlier Claude chats in during setup (src/past-chats): the list opens no chat, only the ticked ones are copied, and what
-// is copied never counts as the owner speaking.
+// Bringing earlier Claude chats in during setup (src/past-chats): the list opens no chat, only the ticked ones are copied, and what is copied never counts as the owner speaking.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

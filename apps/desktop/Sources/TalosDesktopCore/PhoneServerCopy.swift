@@ -4,14 +4,14 @@ import Foundation
 public enum PhoneHost: String, CaseIterable, Sendable {
   case railway, render, mac
 
-  /// The address of the Talos template at Railway, made in Railway's dashboard (docs/server-templates.md). Empty: at Railway only the agent sets it up.
-  public static let railwayTemplate = ""
+  /// The Talos template at Railway (docs/server-templates.md). Railway fills in a variable that the address names.
+  public static let railwayTemplate = "https://railway.com/new/template/ENE7Qn"
 
-  /// What the button of step 2 opens.
-  public var page: URL? {
+  /// What the host's button opens. Railway gets the code with it; Render asks for it.
+  public func page(code: String?) -> URL? {
     switch self {
     case .mac: return nil
-    case .railway: return Self.railwayTemplate.isEmpty ? nil : URL(string: Self.railwayTemplate)
+    case .railway: return code.flatMap { URL(string: "\(Self.railwayTemplate)?JOIN_CODE=\($0)") }
     case .render: return URL(string: "https://render.com/deploy?repo=https://github.com/treynortetik-creator/talos")
     }
   }
@@ -41,7 +41,7 @@ public enum PhoneHost: String, CaseIterable, Sendable {
   public var choose: String {
     switch self {
     case .mac: return ""
-    case .railway: return "Sign in and pick the Hobby plan. Paste the code where it says JOIN_CODE, then press the button below it."
+    case .railway: return "Sign in, pick the Hobby plan and press Deploy. Your code is already filled in. If JOIN_CODE is empty there, paste it."
     case .render: return "Sign in and add a card. Type any name, paste the code where it says JOIN_CODE, then press the button at the bottom."
     }
   }
@@ -71,12 +71,13 @@ public enum PhoneServerCopy {
   public static let copied = "Copied"
   public static let newCode = "New code"
   public static func step2(_ h: PhoneHost) -> String { "Set it up at \(h.name)" }
-  public static func open(_ h: PhoneHost) -> String { "Open \(h.name)" }
+  public static func open(_ h: PhoneHost) -> String { h == .railway ? "Deploy on Railway" : "Open \(h.name)" }
+  /// After a new code: the server already made there still has the old one.
+  public static let codeInServer = "Is your server already there? Don\u{2019}t deploy again. Copy this new code into its JOIN_CODE at Railway and deploy that change."
   public static let step3 = "Paste the server\u{2019}s address"
   public static func step3Body(_ h: PhoneHost) -> String { "\(h.name) shows it when the server is running. It ends in \(h.addressEnd)." }
   /// The other way at Railway: `talos-app own-server railway` does the steps. What it says while it works is the command's own.
   public static let agent = "Or let your agent do it. The server costs about $5 a month; you sign in and pick the plan yourself."
-  public static let agentOnly = "Your agent can do it. The server costs about $5 a month; you sign in and pick the plan yourself."
   public static let agentButton = "Let your agent do it"
   public static let agentStarts = "Your agent is starting\u{2026}"
   public static let agentKeepOpen = "This takes about 5 minutes. You can stop it and go on later."
@@ -91,6 +92,8 @@ public enum PhoneServerCopy {
   public static let codeTitle = "Your phone can connect now"
   public static let done = "Your phone is connected"
   public static let doneBody = "Your threads, messages and schedules are on it too."
+  /// Railway's button makes a server without the switch; the agent turns it on.
+  public static let updates = "One last thing at Railway keeps your server up to date: open it, then Settings, Source, Configure Auto Updates."
   public static let doneButton = "Done"
   public static let noCode = "Talos couldn\u{2019}t make a code. Quit and open Talos, then try again."
   public static let unfinished = "An earlier change of server didn\u{2019}t finish. Clear it on the invite page, then come back."

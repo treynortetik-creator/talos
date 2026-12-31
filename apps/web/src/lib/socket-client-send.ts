@@ -65,7 +65,9 @@ export function createClientSend(
         ),
       }))
       c.refreshQueued()
-      if (waiting) await c.saveCacheNow().catch(() => {})
+      // saved at once: from an older cache the row would come back after a crash, with nothing left that says it was never sent
+      const saved = c.saveCacheNow().catch(() => {})
+      if (waiting) await saved
       void c.flushOutbox() // what waited behind it can go
     },
     fetchMedia(mediaId) {

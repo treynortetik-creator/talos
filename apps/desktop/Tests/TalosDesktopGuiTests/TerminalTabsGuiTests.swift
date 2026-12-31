@@ -7,9 +7,8 @@ import WebKit
 @testable import TalosDesktop
 import TalosTestSupport
 
-/// The Terminal screen's tabs in the Talos window: the embedded terminal follows the session the page names, on a private tmux
-/// server (the shim `ReviewD2TerminalTests` uses), and the list and Resume reach the page. `-L talos` and the owner's workers
-/// are never reached. Needs TALOS_GUI_TESTS=1.
+/// The Terminal screen's tabs in the Talos window: the embedded terminal follows the session the page names, on a private tmux server (the shim
+/// `ReviewD2TerminalTests` uses), and the list and Resume reach the page. `-L talos` and the owner's workers are never reached. Needs TALOS_GUI_TESTS=1.
 extension GuiSerial {
 @MainActor
 @Suite("Terminal screen tabs (window)", .serialized, .scratchWorld, .enabled(if: guiTestsEnabled && FileManager.default.isExecutableFile(atPath: TmuxWorld.realTmux)))

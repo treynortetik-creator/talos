@@ -1,6 +1,5 @@
 // G2: a Mac with no Apple command line tools. /usr/bin/git and /usr/bin/python3 there are stubs that open an install dialog when
-// RUN. The fake machine: a stub (named by TALOS_TEST_SHIM_*, a test seam that stands for a Mac) that leaves a mark when it runs,
-// and an `xcode-select` that fails. The facts and the sandbox's excludes must never run the stub.
+// RUN. The fake machine: a stub (named by TALOS_TEST_SHIM_*, a test seam that stands for a Mac) that leaves a mark when it runs, and an `xcode-select` that fails. The facts and the sandbox's excludes must never run the stub.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { chmodSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

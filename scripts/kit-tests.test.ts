@@ -1,7 +1,5 @@
-// Runs every kit/scripts/test-*.sh and self-test.sh (required: kitLaneScripts) as a new owner's machine would: short TMPDIR, empty
-// temp HOME, no XDG_* variables, no network opt-ins. Each script is its own test. A script that cannot run here is listed in
-// PLATFORM_ONLY and skipped by name with its reason; "skip" lines are echoed.
-// A script that hangs is killed with everything it started and fails with the output it had printed.
+// Runs every kit/scripts/test-*.sh and self-test.sh as a new owner's machine would: short TMPDIR, empty temp HOME, no XDG_* variables, no network.
+// A script that cannot run here is listed in PLATFORM_ONLY and skipped by name; one that hangs is killed and fails with its output.
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -29,9 +27,8 @@ function scriptEnv(home: string, tmp: string): Record<string, string> {
     if (v === undefined || k.startsWith('XDG_') || k.startsWith('TALOS_TEST_') || k.startsWith('GIT_')) continue
     env[k] = v
   }
-  // self-test.sh, run here and inside test-default-agent.sh, would run most of these scripts again. This file runs each one
-  // already, so self-test.sh does only its own checks. The whole of it inside an agent folder, as an owner's upgrade runs it, is
-  // root-install-v1-gate.test.ts, which runs whenever all the kit tests do.
+  // self-test.sh, run here and inside test-default-agent.sh, would run most of these scripts again. This file runs each one already, so self-test.sh does only its
+  // own checks. The whole of it inside an agent folder, as an owner's upgrade runs it, is root-install-v1-gate.test.ts, which runs whenever all the kit tests do.
   const suites = { TALOS_SELF_TEST_SUITES: 'skip' }
   // the machine's time factor is the one TALOS_TEST_ value the scripts read (a speed budget scales with it, as every test's does)
   const factor = process.env.TALOS_TEST_TIME_FACTOR
@@ -45,8 +42,7 @@ function skipReason(name: string, platform: NodeJS.Platform): string | undefined
   return entry && entry.platform !== platform ? `${name} needs ${entry.platform}: ${entry.reason}` : undefined
 }
 
-// every test-*.sh, and self-test.sh (a required member, see LANE_REQUIRED_EXTRA in kit-run.ts)
-// the two longest start first, while the other scripts use the remaining slots
+// every test-*.sh, and self-test.sh (a required member, see LANE_REQUIRED_EXTRA in kit-run.ts) the two longest start first, while the other scripts use the remaining slots
 const longest = Object.keys(SLOW_MS)
 const scripts = kitLaneScripts(KIT_SCRIPTS).sort((a, b) => Number(longest.includes(b)) - Number(longest.includes(a)))
 

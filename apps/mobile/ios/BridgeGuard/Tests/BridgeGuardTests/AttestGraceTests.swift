@@ -1,8 +1,7 @@
 import XCTest
 @testable import BridgeGuard
 
-/// When a Mac that does not answer becomes a banner, and when the next quiet check runs. Pure: the caller's clock is a value, so nothing
-/// here waits.
+/// When a Mac that does not answer becomes a banner, and when the next quiet check runs. Pure: the caller's clock is a value, so nothing here waits.
 final class AttestGraceTests: XCTestCase {
     let verified = Date(timeIntervalSince1970: 1_000_000)
 

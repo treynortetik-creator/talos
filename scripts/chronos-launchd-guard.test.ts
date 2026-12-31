@@ -1,7 +1,5 @@
-// No test or stray run may ever load or remove Chronos's plists in the real user's launchd. The Chronos installer and uninstaller refuse
-// to call the system launchctl (/bin/launchctl) when HOME is not this user's real home from the user database: a pretend HOME's plist
-// is not the user's. Here a launchctl stub stands as "the system one" (CHRONOS_SYSTEM_LAUNCHCTL, honoured only with CHRONOS_TEST_MODE=1),
-// CHRONOS_REAL_HOME stands in for the user database (same condition), and a uname stub makes the macOS branch run on Linux.
+// No test or stray run may ever load or remove Chronos's plists in the real user's launchd: the installer and uninstaller refuse the system
+// launchctl when HOME is not the real home. A launchctl stub stands as the system one (CHRONOS_SYSTEM_LAUNCHCTL, CHRONOS_REAL_HOME; CHRONOS_TEST_MODE=1 only).
 // gate-reads: apps/chronos/*
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'

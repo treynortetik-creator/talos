@@ -18,8 +18,7 @@ import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
-// A file whose upload ends while the owner looks at another thread is "ready" in the draft, but its reference was never stored:
-// after a restart the caption came back without the file.
+// A file whose upload ends while the owner looks at another thread is "ready" in the draft, but its reference was never stored: after a restart the caption came back without the file.
 describe('upload finished away saved', () => {
   const reset = () => useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {}, sendFailure: {} })
   beforeEach(reset)

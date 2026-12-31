@@ -1,6 +1,5 @@
 // Bug hunt 2026-11-10 #2, the Mac's half: a card tap signed more than 2 min ahead of the Mac's clock is refused as
-// `stale`. The refusal must leave the card pending on the Mac, say whose clock is off and by how much, and (through the
-// relay's rule, played here by the FakeRelay) put the card back in front of every device so a second tap works.
+// `stale`. The refusal must leave the card pending on the Mac, say whose clock is off and by how much, and (through the relay's rule, played here by the FakeRelay) put the card back in front of every device so a second tap works.
 import { afterEach, describe, expect, test } from 'bun:test'
 import type { CardT } from '@talos-app/protocol'
 import { type Harness, startHarness } from '../helpers.ts'

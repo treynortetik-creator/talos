@@ -26,7 +26,7 @@ type Source = Record<string, string | undefined>
 /** The file in DATA_DIR, mode 0600. Whoever has it can read everything the relay stores. */
 export const OWN_FILE_NAME = 'server-keys.json'
 
-/** How long a code the owner's Mac made for such a server lives. It is in the host's variables only. */
+/** How long a code the owner's Mac made for such a server lives. It is in the host's variables, and in the address Railway's button opens. */
 export const OWN_INVITE_TTL_MS = 30 * 24 * 3600_000
 /** How long an invite the server made itself lives: its link is in the host's log, and logs are kept and passed on. */
 export const LOG_INVITE_TTL_MS = 24 * 3600_000

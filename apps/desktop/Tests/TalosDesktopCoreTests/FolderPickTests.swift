@@ -2,9 +2,8 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-/// `pick_folder` / `folder_picked`: the Talos window's own open panel for a thread's folder. The page is the less trusted side;
-/// the panel is always the same (folders only, nothing created) and what it returns is only an absolute path for the page to
-/// save through the usual checked patch.
+/// `pick_folder` / `folder_picked`: the Talos window's own open panel for a thread's folder. The page is the less trusted side; the panel is always
+/// the same (folders only, nothing created) and what it returns is only an absolute path for the page to save through the usual checked patch.
 @Suite("Folder pick messages")
 struct FolderPickTests {
   @Test func theBridgesQuestionGetsAPathOnlyForADropThisAppMade() {

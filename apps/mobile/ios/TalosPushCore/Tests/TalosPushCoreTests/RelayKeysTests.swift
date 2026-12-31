@@ -2,9 +2,8 @@ import CryptoKit
 import XCTest
 @testable import TalosPushCore
 
-/// The notification keys, the grant and the buttons belong to one pairing each (named by an id the phone minted, never by the
-/// relay's own id): a push opens only with the key of the pairing that sealed it, and its buttons work only while that pairing is
-/// the active one and only if the extension made them.
+/// The notification keys, the grant and the buttons belong to one pairing each (named by an id the phone minted, never by the relay's own id): a push opens only
+/// with the key of the pairing that sealed it, and its buttons work only while that pairing is the active one and only if the extension made them.
 final class RelayKeysTests: XCTestCase {
     private let keyA = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
     private let keyB = "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB"

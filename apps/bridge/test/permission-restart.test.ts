@@ -39,8 +39,7 @@ describe('SDK Main: the relay switch needs no restart', () => {
         h.bridge.ctx.config.config.permission_relay = true // on, or turned on live
         expect(p.needsRestart).toBe(false)
         expect(p.hookEnabled).toBe(true)
-        // the channel relay stays off: SDK Main never declared it, so a hook from Main's claude must not wait for a channel
-        // twin that cannot come, nor say "another card for this call" (review R1-1)
+        // the channel relay stays off: SDK Main never declared it, so a hook from Main's claude must not wait for a channel twin that cannot come, nor say "another card for this call" (review R1-1)
         expect(p.enabled).toBe(false)
         await sleep(200) // timing-ok: negative window: about eight polls at 25 ms, and no notice
         expect(systemNotices(h)).not.toContain(RELAY_RESTART_NOTICE)

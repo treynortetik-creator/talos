@@ -1,8 +1,15 @@
 // The org-pages app routes of the route table (http.ts spreads them into `routes`; kept here so http.ts stays under its size limit).
 import type { RouteDef } from './http.ts'
-import { PageInfo, PageLink, PageList, PageOwnerAction } from './org-pages.ts'
+import { BridgePageLinks, PageInfo, PageLink, PageList, PageOwnerAction } from './org-pages.ts'
 
 export const orgPageRouteDefs = {
+  bridgePageLinks: {
+    method: 'POST',
+    path: '/bridge/page-links',
+    auth: 'bridge-sig',
+    req: BridgePageLinks,
+    note: "one thread's share links: list answers BridgePageLinksList, make a PageLink, stop {stopped}. 403 off (PUBLIC_PAGE_LINKS=0); 409 changed; 410 not_found | gone | ended; 413 too_large; 507 pages_full. Never 404: that is a relay without this route",
+  },
   pageLinks: {
     method: 'GET',
     path: '/api/page-links',
@@ -20,7 +27,7 @@ export const orgPageRouteDefs = {
     method: 'GET',
     path: '/s/:token',
     auth: 'none',
-    note: 'A frozen page under PAGE_CSP. Missing, ended and disabled links all answer 404.',
+    note: 'A frozen page under PAGE_CSP; a shared PDF as itself, any other file as a page with a Download button (?download). Missing, ended and disabled links all answer 404.',
   },
   pagesList: {
     method: 'GET',
@@ -42,7 +49,7 @@ export const orgPageRouteDefs = {
     auth: 'session',
     req: PageOwnerAction,
     res: PageInfo.or(PageLink),
-    note: "page.share, signed by the session's pinned device (osig, fresh ts, single-use nonce); session + CSRF. Makes or replaces the share (extend = share again); expires_at left out = 30 days, null = until unshared. For link scope the signed version and thread are required, id may name HTML media. 400 bad_request | stale, 401 bad_signature, 403 wrong_device, 404 not_found, 409 replay",
+    note: "page.share, signed by the session's pinned device (osig, fresh ts, single-use nonce); session + CSRF. Makes or replaces the share (extend = share again); expires_at left out = 30 days, null = until unshared. For link scope the signed version and thread are required, id may name a file in a chat (media). 400 bad_request | stale, 401 bad_signature, 403 wrong_device, 404 not_found, 409 replay",
   },
   pageUnshare: {
     method: 'POST',

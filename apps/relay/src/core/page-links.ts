@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import {
+  type BridgePageLinksT,
   injectFrameLinkScript,
+  LOCKED_PAGE_CSP,
   MediaId,
   OPEN_LINK_MESSAGE,
   PAGE_CSP,
@@ -11,15 +13,18 @@ import {
   type PageOwnerActionT,
   PageTitle,
   sha256Hex,
+  sharedFilePage,
 } from '@talos-app/protocol'
 import type { Context } from 'hono'
 import type { AppEnv, RelayServices } from '../services.ts'
 import { readBodyWithDeadline } from './body-guard.ts'
 import { openJson, sealJson } from './crypto.ts'
 import { APP_PERMISSIONS_POLICY } from './index.ts'
+import { dispositionHeader } from './media.ts'
 import { hashPassword, lookup, unlock } from './page-password.ts'
-import { type Caps, type Deps, pageRow, publishPage, readVersion } from './pages-store.ts'
+import { type Caps, type Deps, pageRow, prunePageCopies, publishPage, readVersion } from './pages-store.ts'
 import { findRuntime, runtimeOf } from './runtime.ts'
+import { burnNonce } from './signed-nonce.ts'
 
 type LinkAction = Extract<PageOwnerActionT, { type: 'page.share'; scope: 'link' }>
 type Row = {
@@ -57,8 +62,7 @@ export function listLinks(c: Context<AppEnv>) {
   const s = c.get('services')
   if (!s.env.PUBLIC_PAGE_LINKS) return c.notFound()
   const rows = s.db
-    .prepare(`select l.*, p.source_media from core_page_links l join core_pages p using(page_id)
-    where l.expires_at is null or l.expires_at > ? order by l.shared_at desc`)
+    .prepare(`${LINK_ROW} where l.expires_at is null or l.expires_at > ? order by l.shared_at desc`)
     .all(s.clock.now()) as Row[]
   return c.json(
     rows.map((r) => details(s, r)),
@@ -67,69 +71,127 @@ export function listLinks(c: Context<AppEnv>) {
   )
 }
 
+type Refused = { status: 404 | 409 | 410 | 413 | 507; body: { error: string; message?: string } }
+const no = (status: Refused['status'], error: string): Refused => ({ status, body: { error } })
+const LINK_ROW = 'select l.*, p.source_media from core_page_links l join core_pages p using(page_id)'
+/** How long a card's yes counts as used: asked again after its link was turned off, it makes no new one. */
+const YES_KEEP_MS = 30 * 86_400_000
+
 export async function makeLink(c: Context<AppEnv>, d: Deps, a: LinkAction, now: number, expires: number | null) {
   const s = c.get('services')
   if (!s.env.PUBLIC_PAGE_LINKS) return c.notFound()
+  const out = await createLink(s, d, a, now, expires)
+  if (!('status' in out)) return c.json(out, 200, { 'Cache-Control': 'no-store' })
+  return out.status === 404 ? c.notFound() : c.json(out.body, out.status)
+}
+
+/** One link to one version of a page, or of a file in a chat (its media ID; the relay keeps a copy while it is shared). `once`: see BridgePageLinks. */
+async function createLink(
+  s: RelayServices,
+  d: Deps,
+  a: Pick<LinkAction, 'page_id' | 'thread_id' | 'version' | 'password' | 'edit_link'>,
+  now: number,
+  expires: number | null,
+  once: string | null = null,
+): Promise<PageLinkT | Refused> {
   const password_hash = a.password ? await hashPassword(a.password) : null
-  if (findRuntime(s)?.store.deleted.has(a.thread_id)) return c.notFound()
+  if (findRuntime(s)?.store.deleted.has(a.thread_id)) return no(404, 'not_found')
   if (a.edit_link) {
     const row = d.db
-      .prepare(`select l.*, p.source_media from core_page_links l join core_pages p using(page_id)
-      where page_id = ? and p.thread_id = ? and l.hash = ? and (expires_at is null or expires_at > ?)`)
+      .prepare(
+        `${LINK_ROW} where page_id = ? and p.thread_id = ? and l.hash = ? and (expires_at is null or expires_at > ?)`,
+      )
       .get(a.page_id, a.thread_id, a.version, d.clock.now()) as Row | undefined
-    if (!row || sha256Hex(details(s, row).url) !== a.edit_link) return c.json({ error: 'changed' }, 409)
+    if (!row || sha256Hex(details(s, row).url) !== a.edit_link) return no(409, 'changed')
     const token = openJson<string>(s.crypto, row.sealed_token, `page-link:${row.page_id}`)
     d.db
       .prepare("update core_page_links set password_hash = ?, token_hash = ?, tries = '[]' where page_id = ?")
       .run(password_hash, lookup(token, !!password_hash), row.page_id)
-    return c.json(details(s, { ...row, password_hash }), 200, { 'Cache-Control': 'no-store' })
+    return details(s, { ...row, password_hash })
+  }
+  if (once) {
+    const made = d.db.prepare(`${LINK_ROW} where l.made_for = ? and p.thread_id = ?`).get(once, a.thread_id)
+    if (made) return details(s, made as Row)
   }
   let id = a.page_id
   if (MediaId.safeParse(id).success) {
     const rt = runtimeOf(s)
     const row = rt.store.getMediaRow(id)
-    if (!row) return c.json({ error: 'gone' }, 410)
-    if (row.mime !== 'text/html' || row.app_csp || row.app_csp_bad) return c.notFound()
-    if (row.evicted) return c.json({ error: 'gone' }, 410)
-    if (row.size > PAGE_LIMITS.versionBytes) return c.json({ error: 'too_large' }, 413)
+    if (!row) return no(410, 'gone')
+    if (row.app_csp || row.app_csp_bad) return no(404, 'not_found')
+    if (row.evicted) return no(410, 'gone')
+    if (row.size > PAGE_LIMITS.versionBytes) return no(413, 'too_large')
     const data = rt.media.read(id)
-    if (!data) return c.json({ error: 'gone' }, 410)
-    if (sha256Hex(data.bytes) !== a.version) return c.json({ error: 'changed' }, 409)
+    if (!data) return no(410, 'gone')
+    if (sha256Hex(data.bytes) !== a.version) return no(409, 'changed')
     const copy = d.db.prepare('select page_id from core_pages where source_media = ?').get(id) as
       | { page_id: string }
       | undefined
     if (copy) id = copy.page_id
     else {
+      const html = row.mime === 'text/html'
       const title = PageTitle.safeParse(row.name)
       const out = publishPage(
         d,
-        { thread_id: a.thread_id, title: title.success ? title.data : 'Page' },
+        { thread_id: a.thread_id, title: title.success ? title.data : html ? 'Page' : 'File' },
         data.bytes,
         pageCaps(s),
         id,
+        html ? null : row.mime,
       )
-      if (out.kind !== 'ok') return c.json(PAGES_FULL, 507)
+      if (out.kind !== 'ok') return { status: 507, body: PAGES_FULL }
       id = out.page_id
     }
   }
   const p = pageRow(d.db, id)
-  if (!p || p.thread_id !== a.thread_id) return c.notFound()
-  if (p.current_hash !== a.version) return c.json({ error: 'changed' }, 409)
+  if (!p || p.thread_id !== a.thread_id) return no(404, 'not_found')
+  if (p.current_hash !== a.version) return no(409, 'changed')
   const token = randomBytes(32).toString('base64url')
   const sealed = sealJson(s.crypto, token, `page-link:${id}`)
-  d.db
-    .prepare(`insert or replace into core_page_links (page_id, hash, title, token_hash, sealed_token, shared_at, expires_at, password_hash)
-     values (?,?,?,?,?,?,?,?)`)
-    .run(id, a.version, p.title, lookup(token, !!password_hash), sealed, now, expires, password_hash)
-  return c.json(
-    details(s, { ...p, password_hash, hash: a.version, sealed_token: sealed, shared_at: now, expires_at: expires }),
-    200,
-    {
-      'Cache-Control': 'no-store',
-    },
-  )
+  const made = d.db.transaction(() => {
+    if (once && !burnNonce(d.db, `page-link:${once}`, now, YES_KEEP_MS)) return false
+    d.db
+      .prepare(`insert or replace into core_page_links
+        (page_id, hash, title, token_hash, sealed_token, shared_at, expires_at, password_hash, made_for)
+        values (?,?,?,?,?,?,?,?,?)`)
+      .run(id, a.version, p.title, lookup(token, !!password_hash), sealed, now, expires, password_hash, once)
+    return true
+  })()
+  if (!made) return no(410, 'ended')
+  return details(s, { ...p, password_hash, hash: a.version, sealed_token: sealed, shared_at: now, expires_at: expires })
 }
 
+export function stopLink(s: RelayServices, id: string) {
+  const n = s.db.prepare('delete from core_page_links where page_id = ?').run(id).changes
+  prunePageCopies(s.db, s.env.DATA_DIR)
+  return n > 0
+}
+
+/** The Mac's own call about one thread's links (protocol BridgePageLinks). Never 404, which says the relay is too old to know the route. */
+export async function bridgeLinks(c: Context<AppEnv>, d: Deps, a: BridgePageLinksT) {
+  const s = c.get('services')
+  c.header('Cache-Control', 'no-store')
+  if (!s.env.PUBLIC_PAGE_LINKS) return c.json({ error: 'off' }, 403)
+  const now = d.clock.now()
+  if (a.action === 'make') {
+    const expires = a.ends_days ? now + a.ends_days * 86_400_000 : null
+    const out = await createLink(s, d, a, now, expires, a.once)
+    if (!('status' in out)) return c.json(out)
+    return c.json(out.body, out.status === 404 ? 410 : out.status)
+  }
+  const page = a.page_id ? pageRow(d.db, a.page_id) : undefined
+  if (a.page_id && page?.thread_id !== a.thread_id) return c.json({ error: 'not_found' }, 410)
+  if (a.action === 'stop') return c.json({ stopped: stopLink(s, a.page_id) })
+  const rows = d.db
+    .prepare(`${LINK_ROW} where p.thread_id = ? and (expires_at is null or expires_at > ?) order by l.shared_at desc`)
+    .all(a.thread_id, now) as Row[]
+  return c.json({
+    links: rows.map((r) => details(s, r)),
+    ...(page && { page: { title: page.title, version: page.current_hash } }),
+  })
+}
+
+const FILE_PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"
 const head = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
 const openLink = `(function(){
 var frame=document.querySelector('iframe');
@@ -166,6 +228,24 @@ function pageTitle(html: string): string {
   return ''
 }
 
+const sizeText = (n: number) =>
+  n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`
+
+/** A shared file. Only a real PDF opens in the browser, as a PDF; anything else is a page with a button, and its bytes only ever a download. */
+function sharedFile(c: Context<AppEnv>, name: string, mime: string, bytes: Uint8Array) {
+  const download = c.req.query('download') !== undefined
+  const pdf = mime === 'application/pdf' && new TextDecoder().decode(bytes.subarray(0, 5)) === '%PDF-'
+  c.header('X-Content-Type-Options', 'nosniff')
+  if (!download && !pdf) {
+    c.header('Content-Security-Policy', FILE_PAGE_CSP)
+    return c.html(sharedFilePage(escapeHtml(name), sizeText(bytes.length)))
+  }
+  c.header('Content-Security-Policy', download ? LOCKED_PAGE_CSP : FILE_PAGE_CSP)
+  c.header('Content-Disposition', dispositionHeader(download ? 'attachment' : 'inline', name))
+  c.header('Content-Type', pdf ? 'application/pdf' : 'application/octet-stream')
+  return c.body(new Uint8Array(bytes))
+}
+
 export async function sharedPage(c: Context<AppEnv>, d: Deps) {
   c.header('X-Robots-Tag', 'noindex, nofollow')
   c.header('Referrer-Policy', 'no-referrer')
@@ -195,6 +275,8 @@ export async function sharedPage(c: Context<AppEnv>, d: Deps) {
   } else if (password !== undefined) return c.redirect(c.req.path, 303)
   const bytes = readVersion(d, r.page_id, r.hash)
   if (!bytes) return missing()
+  const file = pageRow(d.db, r.page_id)?.file_mime
+  if (file) return sharedFile(c, r.title, file, bytes)
   // Keep untrusted scripts out of the top window. The parent's default-src blocks frame navigation off the page.
   const html = new TextDecoder().decode(injectFrameLinkScript(bytes))
   const srcdoc = html.replaceAll('&', '&amp;').replaceAll('"', '&quot;')

@@ -139,9 +139,8 @@ describe('nyx url', () => {
 })
 
 describe('library pins', () => {
-  // Library pins (#1819): the owner's pinned documents live in config.json (`library_pins`), so every device sees the same list.
-  // The list is read leniently (a bad entry costs that entry only) and the helpers keep it capped and newest first.
-  // a media id is `md_` + 26 characters of a ULID; these are made from a short name so a test can read them
+  // Library pins (#1819): the owner's pinned documents live in config.json (`library_pins`), so every device sees the same list. The list is read leniently (a bad entry costs
+  // that entry only) and the helpers keep it capped and newest first. a media id is `md_` + 26 characters of a ULID; these are made from a short name so a test can read them
   const mid = (n: string) => `md_${n.replace(/\W/g, '').toUpperCase().padStart(26, '0').slice(-26)}`
   const pin = (name: string, at = '2026-12-16T10:00:00.000Z') => ({
     id: mid(name),
@@ -206,9 +205,8 @@ describe('trust mode', () => {
 })
 
 describe('slack auto reply', () => {
-  // #1812 part 2b: the owner's switch "Let my agent reply in Slack without asking" (`slack_auto_reply`) and the card key `slack_send`.
-  // The switch is the owner's signed setting: a connection page patch may set it, no agent proposal, config card or peer may, and a
-  // Slack send card never takes the generic "Always allow".
+  // #1812 part 2b: the owner's switch "Let my agent reply in Slack without asking" (`slack_auto_reply`) and the card key `slack_send`. The switch is the owner's
+  // signed setting: a connection page patch may set it, no agent proposal, config card or peer may, and a Slack send card never takes the generic "Always allow".
   const CONN = 'cn_0123456789abcdefghijAB'
   const base = defaultConfig
 

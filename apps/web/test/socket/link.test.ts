@@ -6,9 +6,8 @@ import { createSocketClient, type SocketClient } from '../../src/lib/socketClien
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { FakeWs, resetFakeSockets } from '../helpers/fake-ws.ts'
 
-// A dial that hangs (TCP or TLS stalls, or the socket opens and `ready` never comes) is given up on by the client itself, after
-// handshakeGiveUpMs (HANDSHAKE_GIVE_UP_MS, 20 s, the bridge's own limit): the same drop path the keepalive give-up runs, then a normal backoff redial. Timers are
-// vitest's fake ones: time moves only when a test advances it.
+// A dial that hangs (TCP or TLS stalls, or the socket opens and `ready` never comes) is given up on by the client itself, after handshakeGiveUpMs (HANDSHAKE_GIVE_UP_MS, 20 s, the
+// bridge's own limit): the same drop path the keepalive give-up runs, then a normal backoff redial. Timers are vitest's fake ones: time moves only when a test advances it.
 describe('socket handshake timeout', () => {
   const win = new EventTarget()
   const doc = new EventTarget()

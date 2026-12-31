@@ -1,5 +1,4 @@
-// What the supervisor hands the thread-session manager (P3d2, part 4): the dedicated threads from config.json, and each start's
-// plan from worker-spec.ts. Temp folders; nothing is launched.
+// What the supervisor hands the thread-session manager (P3d2, part 4): the dedicated threads from config.json, and each start's plan from worker-spec.ts. Temp folders; nothing is launched.
 
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'

@@ -1,5 +1,4 @@
-// Trust mode and Schedules (docs/SECURITY.md "Trust mode"): every change still draws a card, low (a tap, no passkey).
-// Real bridge, real Chronos in a temp HOME.
+// Trust mode and Schedules (docs/SECURITY.md "Trust mode"): every change still draws a card, low (a tap, no passkey). Real bridge, real Chronos in a temp HOME.
 import { afterEach, describe, expect, test } from 'bun:test'
 import type { CardT } from '@talos-app/protocol'
 import { longTimeouts, type SchedHarness, startSched, waitFor } from './harness.ts'
@@ -39,8 +38,7 @@ async function ownerSays(x: SchedHarness, thread = 'general') {
 
 describe('trust mode on: a schedule change still draws a card', () => {
   // The bridge cannot tell whether the words in a job came from the owner or from a page the agent fetched, so the owner's
-  // "just asked" never skips the card. Each case below goes through the real schedule_propose tool.
-  // timing-ok: the file sets longTimeouts() (60 s) for every test here
+  // "just asked" never skips the card. Each case below goes through the real schedule_propose tool. timing-ok: the file sets longTimeouts() (60 s) for every test here
   test('the owner just asked: a card is drawn (low, a tap) and nothing is written until he taps it', async () => {
     h = await startSched({ config: ON })
     await ownerSays(h)

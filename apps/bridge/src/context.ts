@@ -484,6 +484,8 @@ export type BridgeContext = {
   slackBots?: import('./slack-bots.ts').SlackBots
   /** `slack_reply` and `slack_whoami`: the record check, the approval card and the send (slack-reply.ts): the live main bridge only. */
   slackReply?: import('./slack-reply.ts').SlackReply
+  /** `share_page`: the card and the link (page-share.ts): the live main bridge only. */
+  pageShare?: import('./page-share.ts').PageShare
   /** Option C worker mode (docs/OPTION-C.md): this process is the named thread's own session. */
   worker?: {
     thread: string /** The connection to main's hub: the Schedules tools ask main through it. */
@@ -539,6 +541,15 @@ export function touchThread(ctx: BridgeContext, thread: string) {
 
 const AGENT_TEXT_KEY = 'agent_text:'
 
+/** Forgets the agent's wording of every message that is gone: it may hold what the message left out (a share link's password). */
+export function dropAgentTexts(store: Pick<BridgeContext['store'], 'db'>): void {
+  store.db
+    .query(
+      "DELETE FROM kv WHERE key >= 'agent_text:' AND key < 'agent_text;' AND substr(key, 12) NOT IN (SELECT id FROM messages)",
+    )
+    .run()
+}
+
 /** What the agent reads of a message in the history: a notice's `agentText` when it has one, else its text. */
 export const agentReads = (ctx: BridgeContext, m: { id: string; text?: string | undefined }): string | undefined =>
   ctx.store.kvGet(AGENT_TEXT_KEY + m.id) ?? m.text
@@ -557,6 +568,8 @@ export async function postSystemNotice(
      * Without `toAgent` it starts no turn: it comes with the owner's next message in the thread (clock-meta.ts `system_notice`).
      */
     agentText?: string
+    /** The card this answers (notify.ts `systemNotification`). */
+    card?: string
     thread?: ThreadRef
     id?: string
     handoff?: MessageT['handoff']
@@ -621,7 +634,15 @@ export async function postSystemNotice(
     ctx.log.warn('system notice not sent', { error: (e as Error).message })
   }
   if (opts.toAgent) {
-    await ctx.emit(systemNotification({ thread, text: opts.agentText ?? text, ts: message.created_at, id: message.id }))
+    await ctx.emit(
+      systemNotification({
+        thread,
+        text: opts.agentText ?? text,
+        ts: message.created_at,
+        id: message.id,
+        card: opts.card,
+      }),
+    )
   }
 }
 

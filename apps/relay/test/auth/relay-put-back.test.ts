@@ -1,6 +1,5 @@
-// The relay's volume goes back to an earlier backup (docs/SETUP.md step 2.6): the relay is stopped, relay.sqlite is replaced by
-// a copy taken before, and nothing of the relay runs in between (unlike `restore-snapshot`). Real relay and real auth module;
-// the Mac is a FakeBridge that keeps its BridgeState across the restore, as the real one keeps its history.sqlite.
+// The relay's volume goes back to an earlier backup (docs/SETUP.md step 2.6): the relay is stopped, relay.sqlite is replaced by a copy taken before, and nothing of the relay runs in
+// between (unlike `restore-snapshot`). Real relay and real auth module; the Mac is a FakeBridge that keeps its BridgeState across the restore, as the real one keeps its history.sqlite.
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

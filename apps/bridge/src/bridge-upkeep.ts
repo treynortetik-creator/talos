@@ -4,7 +4,7 @@ import { drivingActive, sanitizeExternal } from '@talos-app/protocol'
 import { pruneAttachmentRetries } from './attachment-retry.ts'
 import { chatPruneDays, copyKeepMs, takeEnvChatDays } from './chat-keep.ts'
 import type { BridgePaths } from './config.ts'
-import type { BridgeContext } from './context.ts'
+import { type BridgeContext, dropAgentTexts } from './context.ts'
 import { pruneDigestCopies } from './digest-copies.ts'
 import { editKey, pendingEdits, pruneDocumentHistory } from './files/edit.ts'
 import type { Logger } from './log.ts'
@@ -45,6 +45,7 @@ export function pruneAll(
     pruneInboxes(paths.inbox, now, undefined, routerStore?.routedFiles())
     removeGoneInboxes(paths.inbox, keptInboxThreadIds(ctx.config.config))
     const n = ctx.store.pruneOld(now, { historyDays: chatPruneDays(ctx, now) })
+    dropAgentTexts(ctx.store)
     const files = pruneTtsFiles(paths.media, now, copyKeepMs(ctx, now))
     if (n.messages || n.cards || files) log.info('pruned', { ...n, tts_files: files })
     pruneDocumentHistory(paths.home, now)

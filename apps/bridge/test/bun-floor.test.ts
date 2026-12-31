@@ -1,5 +1,4 @@
-// The oldest Bun Talos supports: the number, the comparison, and the words a person on an older Bun sees (installer, update,
-// doctor and the bridge's own start all use these).
+// The oldest Bun Talos supports: the number, the comparison, and the words a person on an older Bun sees (installer, update, doctor and the bridge's own start all use these).
 import { describe, expect, test } from 'bun:test'
 import { bunDoctorRow } from '../src/bun-floor.ts'
 

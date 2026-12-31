@@ -1,6 +1,5 @@
-// kit/uninstall.sh deletes the Chronos clone an older kit made (~/.local/share/talos/chronos) only when apps/chronos/old-clone.sh says it is
-// as Talos installed it. One the owner changed, or one that could not be checked, stays, and the owner is told where it is and why.
-// Everything runs in a pretend HOME, with a launchctl that refuses first on PATH (root-install-harness.ts).
+// kit/uninstall.sh deletes the old Chronos clone only when apps/chronos/old-clone.sh says it is as Talos installed it; a changed or unchecked
+// one stays, and the owner is told where. A pretend HOME, with a launchctl that refuses first on PATH.
 // gate-reads: kit/* apps/chronos/*
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'

@@ -1,5 +1,4 @@
-// The notices and status of service-snapshot.ts, run on a bare `this` (a real Sidecar, the rest a stub): each case is one
-// finding of the 2026-12-01 review, so a failing one names the rule it broke.
+// The notices and status of service-snapshot.ts, run on a bare `this` (a real Sidecar, the rest a stub): each case is one finding of the 2026-12-01 review, so a failing one names the rule it broke.
 import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'

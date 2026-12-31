@@ -217,7 +217,12 @@ export class DialogCards {
       const typing =
         ctx.term?.typingInto(thread) || (thread === ctx.config.config.default_thread && ctx.term?.typingInto('main'))
       const wanted =
-        able && threads.has(thread) && !!ctx.config.thread(thread) && !ctx.questions?.pendingFor(thread) && !typing
+        able &&
+        threads.has(thread) &&
+        file.threads[thread]?.runtime !== 'sdk' && // no pane there, so no tabs to read
+        !!ctx.config.thread(thread) &&
+        !ctx.questions?.pendingFor(thread) &&
+        !typing
       if (!wanted) {
         this.removeOwn(thread, TABS_WANTED_FILE) // one left by an earlier run too
         this.tabsWanted.delete(thread)

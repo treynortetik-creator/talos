@@ -91,6 +91,7 @@ import { createSearchService, type SearchServiceHandle } from './search/install.
 import { SessionControls } from './session/controls.ts'
 import { tickOptionC } from './session/option-c-tick.ts'
 import { allQuiet, mainSession } from './session-activity.ts'
+import { SideChatDrops } from './side-chat-drop.ts'
 import { loudCreate, loudStart } from './start-failure.ts'
 import { StatusWriter, statusStartFacts } from './status-file.ts'
 import { stepJobsOf } from './step-jobs/service.ts'
@@ -140,6 +141,7 @@ export class Bridge {
   private keyLabels: string[] = []
   private pollTimer: unknown = null
   private lastPrune = 0
+  private sideChats: SideChatDrops | undefined
   private watchers: Array<{ close(): void }> = []
   private readonly pollMs: number
   private stopMemory: () => void = () => {}
@@ -643,6 +645,7 @@ export class Bridge {
     if (!this.ctx.env.relayUrl) {
       this.ctx.watches?.go() // no hello to wait for
       this.ctx.permission.sweepStale() // cards of the process before this one: nobody waits for their answer any more
+      this.ctx.questions?.sweepStale()
       this.inbound?.sweepInterrupted()
       const { statusWriter, hub, router, log, ctx, watchers, inbound } = this
       return startLocalOnly(statusWriter, hub, router, log, ctx, watchers, inbound, () => this.localLook())
@@ -653,6 +656,7 @@ export class Bridge {
     this.prune()
     backfillCardRows(this.ctx)
     this.ctx.permission.sweepStale()
+    this.ctx.questions?.sweepStale()
     this.inbound?.sweepInterrupted() // before the socket: a replayed tap must find its marker already settled
     if (this.ctx.mode === 'live') stepJobsOf(this.ctx) // before any session can ask for a card: marks the jobs this restart cut off
     this.ctx.config.markUnsynced() // force the first config.sync after ready
@@ -782,6 +786,9 @@ export class Bridge {
         .recover()
         .catch((e) => this.log.warn('slack reply card recovery failed', { error: (e as Error).message }))
     }
+    void ctx.pageShare
+      ?.recover()
+      .catch((e) => this.log.warn('share card recovery failed', { error: (e as Error).message }))
     if (!this.configRecovered && ctx.configProposals) {
       this.configRecovered = true // once per process, like the unanswered report
       void ctx.configProposals
@@ -913,6 +920,8 @@ export class Bridge {
     this.pruneWhenDue()
     try {
       this.ctx.config.reloadIfChanged()
+      this.sideChats ??= new SideChatDrops(this.ctx, (m, x) => this.log.warn(m, x))
+      this.sideChats.look(!!this.client?.connected) // a change it writes is sent just below
       // not gated on the reload: an earlier reader (or an in-bridge write) may already have taken the change
       if (this.client?.connected) this.syncConfig()
       this.noteTrust()

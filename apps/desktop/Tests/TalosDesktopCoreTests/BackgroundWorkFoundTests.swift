@@ -7,10 +7,9 @@ import Testing
 struct BackgroundWorkFoundTests {
   typealias P = BackgroundWork.Proc
 
-  /// A real thread session's process table, read with `ps -o pid,ppid,ucomm,command` on 2026-11-15 (Claude Code 2.1.325, native install):
-  /// the kernel names claude for its version file, its argv[0] is the `claude` link. Its MCP servers (python, node, bun), caffeinate, and
-  /// one Bash tool command left running in the background (a waiter: zsh, and the `sleep` it runs). Pids as read; the home folder
-  /// is replaced with /home/alex and the waiter's file name shortened.
+  /// A real thread session's process table, read with `ps -o pid,ppid,ucomm,command` on 2026-11-15 (Claude Code 2.1.325, native install): the kernel names
+  /// claude for its version file, its argv[0] is the `claude` link. Its MCP servers (python, node, bun), caffeinate, and one Bash tool command left running in
+  /// the background (a waiter: zsh, and the `sleep` it runs). Pids as read; the home folder is replaced with /home/alex and the waiter's file name shortened.
   static let claudeArgv = ["/home/alex/.local/bin/claude", "--settings", "{}", "--dangerously-skip-permissions"]
   static let waiterArgv = [
     "/bin/zsh", "-c",

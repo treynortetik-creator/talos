@@ -1,6 +1,5 @@
-// Job memory for a command job (docs/SCHEDULES.md "Job memory"): a script, not an agent. The pack carries the notepad and the
-// results as plain text for Chronos to put in the run's scratch folder; what comes back is the notepad file the command wrote,
-// read from that folder and nowhere else. The result is the command's last output line with its exit status.
+// Job memory for a command job (docs/SCHEDULES.md "Job memory"): a script, not an agent. The pack carries the notepad and the results as plain text for Chronos to put in the run's
+// scratch folder; what comes back is the notepad file the command wrote, read from that folder and nowhere else. The result is the command's last output line with its exit status.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'

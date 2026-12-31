@@ -1,5 +1,6 @@
 // The words of a card, as a notification shows them. One canonical form: the relay seals it, the phone signs a hash of it, and the
 // relay, the Mac and the web app each rebuild it from their own copy of the card. Nobody else builds or changes these words.
+import { isPageShareCard, PAGE_SHARE_PASSWORD_FIELD } from './org-pages.ts'
 import { type PermissionAllowView, visibleText } from './permission.ts'
 
 /**
@@ -24,7 +25,10 @@ export function cardWords(card: Omit<PermissionAllowView, 'state'>): { text: str
     ...(card.summary ? [card.summary] : []),
     ...card.destination.map((d) => `${d.label}: ${d.value}`),
     ...(card.body ? [card.body] : []),
-    ...card.fields.map((f) => `${f.label}: ${f.value}`),
+    // the password of a shared page is for the card alone: a notification lies on a lock screen
+    ...card.fields
+      .filter((f) => f.key !== PAGE_SHARE_PASSWORD_FIELD || !isPageShareCard(card))
+      .map((f) => `${f.label}: ${f.value}`),
     ...(card.warning ? [card.warning] : []),
     `Button: ${card.primary_label}`,
   ]

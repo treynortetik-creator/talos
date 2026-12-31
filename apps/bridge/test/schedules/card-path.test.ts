@@ -123,8 +123,7 @@ describe('PRIMARY (S3.4: the bridge writes the approved change)', () => {
       timeoutMs: 10_000,
     })
     const written = JSON.stringify(jobsOnDisk(h))
-    // The relay stops a second tap itself (the relay contract has that case). This one goes straight to the Mac, so it is
-    // the Mac's own ledger that has to refuse it.
+    // The relay stops a second tap itself (the relay contract has that case). This one goes straight to the Mac, so it is the Mac's own ledger that has to refuse it.
     const again = await pushCardResolvePastRelay(h, card, card.payload_hash)
     const err = await h.relay.expectFrame('error', (e) => e.ref === again.id, { direction: 'from_bridge' })
     expect(err.code).toBe('card_not_pending')

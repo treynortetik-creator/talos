@@ -159,8 +159,7 @@ describe('outbox replaced key', () => {
   })
 })
 
-// Messages reach the relay in the order Send was pressed, even when an earlier one is saved more slowly (#1652). A save
-// that fails or never ends must not hold up the ones behind it.
+// Messages reach the relay in the order Send was pressed, even when an earlier one is saved more slowly (#1652). A save that fails or never ends must not hold up the ones behind it.
 describe('outbox send order', () => {
   let rig: ReturnType<typeof scriptedSockets>
   let client: SocketClient

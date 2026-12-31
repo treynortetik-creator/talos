@@ -15,8 +15,7 @@ const have = (tool: string) =>
 // Linux only: this is the cross-platform supervisor's thread sessions (the Mac's are the Swift app's, tested there)
 const canRun = process.platform === 'linux' && process.env.TALOS_SANDBOX_E2E === '1' && have('tmux') && have('bun')
 
-// A short base (the Talos home holds the hub's unix socket, and those paths have a length limit): the one the caller names
-// (TALOS_SANDBOX_BASE), else a fresh folder.
+// A short base (the Talos home holds the hub's unix socket, and those paths have a length limit): the one the caller names (TALOS_SANDBOX_BASE), else a fresh folder.
 const given = process.env.TALOS_SANDBOX_BASE
 if (given) mkdirSync(given, { recursive: true })
 const base = given ? realpathSync(given) : realpathSync(mkdtempSync('/tmp/tsbw-'))
@@ -94,8 +93,7 @@ describe.skipIf(!canRun)('the Linux supervisor’s thread sessions, end to end i
     async () => {
       const proj = join(root, 'userhome', 'proj')
       mkdirSync(proj, { recursive: true })
-      // the bridge takes a dedicated thread's folder only when it is there (the owner picks one); the supervisor makes it again
-      // when it has gone since, inside the parent's
+      // the bridge takes a dedicated thread's folder only when it is there (the owner picks one); the supervisor makes it again when it has gone since, inside the parent's
       const bug = join(proj, 'bug')
       mkdirSync(bug)
       expect(drive('thread-create', '--name', 'Proj lab').json).toMatchObject({ ok: true, applied: true })

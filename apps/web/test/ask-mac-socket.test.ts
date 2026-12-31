@@ -1,7 +1,6 @@
 // @vitest-environment node
-// askMacForFile on the real socket client against FakeRelay. It says `sent` from the store's connection and pin, while the
-// socket client sends a held ask on its own: for every way a held ask is let go, the two must agree. A `sent` with no frame
-// on the wire ends in "Your Mac didn't answer" for a Mac that was never asked.
+// askMacForFile on the real socket client against FakeRelay: the store's `sent` and the socket client's held asks must agree,
+// or a Mac that was never asked ends in "Your Mac didn't answer".
 import { newId } from '@talos-app/protocol'
 import { FakeBridge, FakeRelay, mkFrame, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it } from 'vitest'

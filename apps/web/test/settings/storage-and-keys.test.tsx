@@ -15,8 +15,7 @@ import { renderWith, setup } from '../cards/helpers.tsx'
 import { AT, statusOf } from '../health/status.ts'
 import { armed } from '../helpers/arm.ts'
 
-// Settings > Storage (bug hunt core #19): keep forever is the default; a shorter time asks first, with what it would remove
-// as the Mac counted it, and a longer one does not.
+// Settings > Storage (bug hunt core #19): keep forever is the default; a shorter time asks first, with what it would remove as the Mac counted it, and a longer one does not.
 describe('media retention', () => {
   /** /api/status: the Mac's version, and its own count of what each choice would remove. */
   const mac = (version: string) =>

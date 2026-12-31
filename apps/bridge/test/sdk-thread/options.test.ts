@@ -95,8 +95,7 @@ describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
       expect(buildSdkThreadOptions(w.plan, other).allowedTools).toEqual([...CHANNEL_TOOLS])
   })
 
-  // With no MCP list a pane loads the folder's .mcp.json and Claude Code stops to ask. With a list (even empty) both runtimes are
-  // strict: only the worker's own file, so nothing asks.
+  // With no MCP list a pane loads the folder's .mcp.json and Claude Code stops to ask. With a list (even empty) both runtimes are strict: only the worker's own file, so nothing asks.
   it('a thread with an MCP list is strict on the pane and the SDK alike: the worker’s own file only', () => {
     const w = world(({ talosHome }) => {
       const configPath = workerMcpConfigPath(talosHome, 'trip')

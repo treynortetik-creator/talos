@@ -49,8 +49,7 @@ describe('talos update, rollback and restore', () => {
     expect(await run(['update'], { TALOS_KIT_HOME: vendor })).toBe(2)
     expect(await run(['rollback', '--vendor', vendor], {})).toBe(2)
     expect(existsSync(marker)).toBe(false)
-    // the installed kit (the default place under the ACCOUNT's home, which ACCOUNT_HOME_TEST stands in for here): its updater
-    // runs, with the arguments as given
+    // the installed kit (the default place under the ACCOUNT's home, which ACCOUNT_HOME_TEST stands in for here): its updater runs, with the arguments as given
     const home = tmp()
     ACCOUNT_HOME_TEST.home = home
     const installed = join(home, '.local', 'share', 'talos', 'kit', 'current', 'talos-kit', 'bin')

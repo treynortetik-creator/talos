@@ -73,7 +73,8 @@ export class UnansweredReport {
         continue
       }
       // a wake the session read is done with: it asks for no answer, so a session parking after it is not "unanswered"
-      if (c.kind === 'wake') {
+      // (so is the answer to its share card, the one `system` notice a thread session gets)
+      if (c.kind === 'wake' || c.kind === 'system') {
         settled.push(c.message_id)
         continue
       }

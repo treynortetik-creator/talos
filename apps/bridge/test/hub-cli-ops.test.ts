@@ -1,6 +1,5 @@
 // R0754 step 1: the named operations on hub.sock. A real live bridge (the harness) with a real hub socket and the fake relay:
-// each op is one fixed signed call by the BRIDGE; nothing in a `cli` line can name a thread session, another device, or ask for
-// raw signing or rotation.
+// each op is one fixed signed call by the BRIDGE; nothing in a `cli` line can name a thread session, another device, or ask for raw signing or rotation.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { linkSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'

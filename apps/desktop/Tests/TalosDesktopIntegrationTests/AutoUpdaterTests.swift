@@ -141,9 +141,8 @@ struct AutoUpdaterTests {
       return r.out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The public repo: A (the checkout's commit; its install.sh is never run) and B (the release; its stub answers --check-only with
-    /// CHECK_RC and "installs" with INSTALL_RC: the check runs the RELEASE commit's install.sh). A real install.sh copy can stand in
-    /// for B's with `realInstallSh`.
+    /// The public repo: A (the checkout's commit; its install.sh is never run) and B (the release; its stub answers --check-only with CHECK_RC and
+    /// "installs" with INSTALL_RC: the check runs the RELEASE commit's install.sh). A real install.sh copy can stand in for B's with `realInstallSh`.
     func makeRepo(realInstallSh: Bool = false) throws {
       let src = root + "/src", origin = root + "/origin.git"
       try FileManager.default.createDirectory(atPath: root + "/tmp", withIntermediateDirectories: true)
@@ -341,8 +340,7 @@ struct AutoUpdaterTests {
       return AutoUpdater(options: o, hooks: h)
     }
 
-    /// Ticks 30 s apart until the swap is started (or `max` ticks): the check, two quiet looks, the notice, its 2 minutes, the prepare
-    /// and two more quiet looks.
+    /// Ticks 30 s apart until the swap is started (or `max` ticks): the check, two quiet looks, the notice, its 2 minutes, the prepare and two more quiet looks.
     func driveToSwap(_ u: AutoUpdater, max: Int = 20) {
       for _ in 0..<max {
         if !spawns.get().isEmpty { return }

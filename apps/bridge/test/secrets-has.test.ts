@@ -1,5 +1,4 @@
-// SecretStore.has(): is the item there, asked WITHOUT reading its value (`talos-app facts` uses nothing else). It never writes, moves
-// or copies, and "could not tell" is undefined, never a guess.
+// SecretStore.has(): is the item there, asked WITHOUT reading its value (`talos-app facts` uses nothing else). It never writes, moves or copies, and "could not tell" is undefined, never a guess.
 import { describe, expect, test } from 'bun:test'
 import { realpathSync } from 'node:fs'
 import type { SecretStore } from '@talos-app/protocol'

@@ -1,6 +1,5 @@
 // What a launch gets for an agent the owner approved for Nyx: the `talos-nyx` entry in Main's locked file, Main's extra config with the
-// lock off, a thread's list plan, and the two read tools pre-allowed. An agent that is not approved gets none of it and has the tools
-// denied; no list or proposal can add the entry. Throwaway trees only; nothing is started.
+// lock off, a thread's list plan, and the two read tools pre-allowed. An agent that is not approved gets none of it and has the tools denied; no list or proposal can add the entry. Throwaway trees only; nothing is started.
 import { afterEach, test as bunTest, describe, expect } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

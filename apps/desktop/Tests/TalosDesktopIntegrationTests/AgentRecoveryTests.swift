@@ -12,8 +12,7 @@ private extension Rig {
   }
   /// What the phone was told about an automatic restore.
   var restorePosts: [String] { phonePosts.filter { $0.contains("last good setup") } }
-  /// What the slow fake `talos-app` was started with and saw (see its header): for the failure message, and for telling a missing
-  /// release from a wrong environment.
+  /// What the slow fake `talos-app` was started with and saw (see its header): for the failure message, and for telling a missing release from a wrong environment.
   var restoreDump: String { ((try? String(contentsOfFile: root + "/restore-env.txt", encoding: .utf8)) ?? "<none>").prefix(3000).description }
   /// Lets the slow fake `talos-app` finish its restore.
   func release() { FileManager.default.createFile(atPath: stateDir + "/release", contents: Data()) }

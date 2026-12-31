@@ -258,8 +258,7 @@ describe('the hub admits a stored SDK entry', () => {
   })
 })
 
-// On the Mac workers.json names the app, while the helper (`supervise`) holds supervisor.lock and is the parent of the SDK agents. Here
-// this process is the helper and a `sleep` is the app.
+// On the Mac workers.json names the app, while the helper (`supervise`) holds supervisor.lock and is the parent of the SDK agents. Here this process is the helper and a `sleep` is the app.
 describe('an SDK agent whose parent is the live supervisor.lock holder, not the pid in workers.json', () => {
   const other = () => {
     const pid = Bun.spawn(['sleep', '300'], { detached: true }).pid

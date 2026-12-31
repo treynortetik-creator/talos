@@ -26,9 +26,8 @@ extension WorkerRig {
 struct PointerOwedEnterTests {
   private let line = "trip \(PointerTyper.text)"
 
-  /// The CI failure (PointerOwedTests, the owner adds to our line and clears it): after a relaunch the box holds our line and the
-  /// owner's notes, the owner clears it, and one redraw in the middle shows no box at all. That tick ends the draft hold; the empty
-  /// box that follows used to get a lone Enter.
+  /// The CI failure (PointerOwedTests, the owner adds to our line and clears it): after a relaunch the box holds our line and the owner's notes, the owner clears
+  /// it, and one redraw in the middle shows no box at all. That tick ends the draft hold; the empty box that follows used to get a lone Enter.
   @Test func aBlankFrameWhileTheOwnerClearsTheBoxDoesNotLoseTheMessage() throws {
     let r = try WorkerRig(scenario: scenario)
     defer { r.teardown() }
@@ -53,10 +52,9 @@ struct PointerOwedEnterTests {
     #expect(r.typedLines.count == 1, "\(r.typedLines)")
   }
 
-  /// The app goes between the Enter and the end of that tick: the Enter went out, so the file must already say nothing is owed. It used
-  /// to be written at the tick's end, and the relaunch read an empty box as "the owner cleared it" and typed the line a second time.
-  /// The tick is held where it stands (the shim's `afterEnter`), the file is copied as it is then, and that copy is what the next
-  /// copy of the app finds.
+  /// The app goes between the Enter and the end of that tick: the Enter went out, so the file must already say nothing is owed. It used to be written
+  /// at the tick's end, and the relaunch read an empty box as "the owner cleared it" and typed the line a second time. The tick is held where it
+  /// stands (the shim's `afterEnter`), the file is copied as it is then, and that copy is what the next copy of the app finds.
   @Test func anAppGoneRightAfterTheEnterDoesNotTypeTheLineAgain() throws {
     let r = try WorkerRig(scenario: scenario)
     defer { r.teardown() }
@@ -78,8 +76,7 @@ struct PointerOwedEnterTests {
     #expect(r.emptyEnters.isEmpty, "\(r.emptyEnters)")
   }
 
-  /// The other crash point: the line is typed and the Enter has not gone. The relaunch finds our line in the box, and it is
-  /// entered, once.
+  /// The other crash point: the line is typed and the Enter has not gone. The relaunch finds our line in the box, and it is entered, once.
   @Test func anAppGoneBetweenTheTextAndTheEnterEntersTheLineOnce() throws {
     let r = try WorkerRig(scenario: scenario)
     defer { r.teardown() }

@@ -6,9 +6,8 @@ import { HEARTBEAT_MS, TermSession, type TermView } from '../../src/features/ter
 import { maybeWords, notSentWords } from '../../src/features/terminal/remote/words.ts'
 import { createFakeClient, type FakeClient } from '../../src/lib/fakeClient.ts'
 
-// The type view's session (remote/session.ts, piece 2) against the fake client's made-up Mac: one signed open with tier type, keys
-// numbered 1, 2, 3 and paced one at a time, acks, and the at-most-once rules: what is not acked when the connection drops or the view
-// ends is Not sent and is NEVER sent again, on this socket or after a reconnect. Fake timers only.
+// The type view's session (remote/session.ts, piece 2) against the fake client's made-up Mac: one signed open with tier type, keys numbered 1, 2, 3 and paced one at a time, acks, and
+// the at-most-once rules: what is not acked when the connection drops or the view ends is Not sent and is NEVER sent again, on this socket or after a reconnect. Fake timers only.
 describe('remote session type', () => {
   const enc = new TextEncoder()
   let client: FakeClient

@@ -4,9 +4,8 @@ import TalosTestSupport
 
 @testable import TalosDesktopCore
 
-/// The app's own python: a Mac with no developer tools has only Apple's /usr/bin/python3 stub, which opens the install dialog. The
-/// decisions here are pure (copy or keep, where the copy may live, what a launch's environment says); the fake tree stands in for
-/// python-build-standalone, and nothing is downloaded.
+/// The app's own python: a Mac with no developer tools has only Apple's /usr/bin/python3 stub, which opens the install dialog. The decisions here are pure
+/// (copy or keep, where the copy may live, what a launch's environment says); the fake tree stands in for python-build-standalone, and nothing is downloaded.
 @Suite("BundledPython")
 struct BundledPythonTests {
   @Test func theCopyIsMadeOnFirstRunAndWheneverTheTreeIsNotExactlyTheBundledOneOrIsBroken() {

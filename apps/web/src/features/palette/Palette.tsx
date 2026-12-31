@@ -5,6 +5,7 @@ import { isSdkMainState } from '@talos-app/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useLocation, useMatch, useNavigate } from 'react-router'
 import { useStore } from 'zustand'
+import { useTalos } from '../../lib/client.ts'
 import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
 import { isMacPlatform } from '../../lib/keymap.ts'
 import { setPrivateDetailsHidden, usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
@@ -24,6 +25,7 @@ import { isSdkMain } from '../session/logic.ts'
 import { useSessionController } from '../session/store.ts'
 import { useSettingsHere } from '../settings/useSettingsHere.ts'
 import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
+import { useSideChatPage } from '../threads/subThreads.ts'
 import { useVisibleThreads } from '../threads/useThreads.ts'
 import { type ActionCtx, runAction } from './actions.ts'
 import { paletteAllowed } from './allowed.ts'
@@ -120,6 +122,7 @@ export function Palette({
     setView(ROOT_VIEW)
   }, [mode])
 
+  const sideChatPath = useSideChatPage(useTalos((s) => s.threads.find((t) => t.id === s.config?.default_thread)))
   const commands = useSlashCommands({
     query: other && !other.commands ? '' : query,
     ownSession,
@@ -149,6 +152,7 @@ export function Palette({
             hasSidebar,
             settings,
             privateHidden,
+            sideChatPath,
             page: view.page,
             look,
           })
@@ -162,6 +166,7 @@ export function Palette({
       phone,
       settings,
       privateHidden,
+      sideChatPath,
       listed,
       cards,
       onThread,

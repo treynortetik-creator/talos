@@ -351,6 +351,24 @@ export class QuestionAsks {
     ask.ended?.()
   }
 
+  /** Question cards still `pending` from an earlier process (a power cut): no ask waits for them, so they read as expired at once. */
+  sweepStale(): void {
+    const { ctx } = this
+    for (const row of ctx.ledger.list('pending')) {
+      if (!this.isOurs(row) || this.byCard.has(row.id) || !ctx.ledger.expire(row.id)) continue
+      ctx.expiry?.cancel(row.id)
+      ctx.transport
+        .sendDurable(
+          cardUpdateFrame(ctx.clock.now(), {
+            card_id: row.id,
+            state: 'expired',
+            reason: ctx.session.closedWhy(row.thread_id, row.created_at, 'session_ended'),
+          }),
+        )
+        .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
+    }
+  }
+
   /** Closes every open question (the bridge is stopping): the hooks then end with no answer and the prompts stay. */
   closeAll() {
     for (const ask of this.open) {

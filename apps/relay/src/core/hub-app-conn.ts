@@ -14,6 +14,7 @@ import {
   QUIET_LINES_FEATURE,
   REPLY_PARTIAL_FEATURE,
   SECRET_CARD_FEATURE,
+  SESSION_LISTS_HELD_FEATURE,
   SESSION_THREAD_COMMANDS_FEATURE,
   THREAD_SLEEP_FEATURE,
   WIDE_FEATURES_FEATURE,
@@ -116,6 +117,7 @@ export const appConnFrames = {
       threadSleep: false,
       cardCode: false,
       threadCommands: false,
+      listsHeld: false,
       replyPartial: false,
       secretCard: false,
       messageFiles: false,
@@ -258,6 +260,7 @@ export const appConnFrames = {
     a.threadSleep = frame.client.features?.includes(THREAD_SLEEP_FEATURE) === true
     a.cardCode = frame.client.features?.includes(CARD_CODE_FEATURE) === true
     a.threadCommands = frame.client.features?.includes(SESSION_THREAD_COMMANDS_FEATURE) === true
+    a.listsHeld = frame.client.features?.includes(SESSION_LISTS_HELD_FEATURE) === true
     a.replyPartial = frame.client.features?.includes(REPLY_PARTIAL_FEATURE) === true
     a.secretCard = frame.client.features?.includes(SECRET_CARD_FEATURE) === true
     a.messageFiles = frame.client.features?.includes(MESSAGE_FILES_FEATURE) === true

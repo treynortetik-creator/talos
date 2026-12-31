@@ -80,6 +80,8 @@ export type ItemInput = {
   /** The settings this device has (useSettingsHere). */
   settings: readonly SettingEntry[]
   privateHidden?: boolean
+  /** Where "Side chat" opens one under the default thread; absent where that is not possible. */
+  sideChatPath?: string | undefined
   /** The page on screen (default: the root list) and what the looks are set to now. */
   page?: PalettePage
   look?: AppearanceNow
@@ -142,6 +144,14 @@ export function buildItems(i: ItemInput): PaletteItem[] {
       ...(id === 'searchMessages' && q ? { hint: PALETTE_TEXT.searchHint } : {}),
     })
   }
+  const at = own.findIndex((x) => x.id === 'newThread') + 1
+  if (i.sideChatPath)
+    own.splice(at, 0, {
+      id: 'sideChat',
+      label: 'Side chat',
+      shortcut: '',
+      run: { type: 'act', act: { kind: 'nav', to: i.sideChatPath } },
+    })
   // numbered as the sidebar numbers them; opening goes by id
   const threads: PaletteItem[] = i.threads.map((t, n) => {
     return {

@@ -1,6 +1,5 @@
 // A card can carry `talos-app peer|devices` commands (`cli`). The agent never runs them: on the owner's signed in-app PRIMARY the BRIDGE
-// runs each one in process, once, in order, with his authority (card-cli.ts). Real bridge over the fake relay, the real ledger, config
-// and history.sqlite, the real CLI code. Fixed fake ids only.
+// runs each one in process, once, in order, with his authority (card-cli.ts). Real bridge over the fake relay, the real ledger, config and history.sqlite, the real CLI code. Fixed fake ids only.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, statSync } from 'node:fs'
 import {

@@ -1,7 +1,5 @@
 // The kit's Python copy of the web-address check (kit/scripts/_addr.py) must answer exactly like the TypeScript original
-// (packages/protocol/src/address.ts), on a broad generated set, not only on the shared corpus. The corpus catches a missing
-// address; this catches a narrowed range, a changed parse rule or a different reading of an odd spelling.
-// Run both over the same cases, compare every answer.
+// (packages/protocol/src/address.ts) on a broad generated set: it catches a narrowed range or a changed parse rule.
 import { execFileSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import corpus from '../packages/protocol/fixtures/address-corpus.json' with { type: 'json' }

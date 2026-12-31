@@ -97,9 +97,8 @@ struct ThrowawayKeychain {
   /// The once-per-process sweep (a `static let` runs its initialiser once, thread-safely).
   static let sweepOnce: Void = { _ = sweepLeftovers() }()
 
-  /// Removes test keychain folders under `base` older than `age`: the keychain file is deleted through the Keychain (so it leaves
-  /// any search list it was on), then the folder. Only folders with one of this file's prefixes that hold a `.keychain-db` are
-  /// touched. Answers the folders it removed.
+  /// Removes test keychain folders under `base` older than `age`: the keychain file is deleted through the Keychain (so it leaves any search list it
+  /// was on), then the folder. Only folders with one of this file's prefixes that hold a `.keychain-db` are touched. Answers the folders it removed.
   @discardableResult
   static func sweepLeftovers(under base: URL = TestTemp.url, olderThan age: TimeInterval = 3600, now: Date = Date()) -> [String] {
     let fm = FileManager.default
@@ -128,9 +127,8 @@ struct KeychainSetupError: Error, CustomStringConvertible {
   init(_ d: String) { description = d }
 }
 
-/// Keychain user interaction off for this process for the whole test (or every test of a suite), through the same counted switch the
-/// app's Keychain calls use, so an overlapping call ending cannot turn it back on mid-test. A read that would ask the owner fails
-/// with `errSecInteractionNotAllowed` instead.
+/// Keychain user interaction off for this process for the whole test (or every test of a suite), through the same counted switch the app's Keychain calls use, so an
+/// overlapping call ending cannot turn it back on mid-test. A read that would ask the owner fails with `errSecInteractionNotAllowed` instead.
 struct KeychainPromptsOff: SuiteTrait, TestTrait, TestScoping {
   var isRecursive: Bool { true }
 

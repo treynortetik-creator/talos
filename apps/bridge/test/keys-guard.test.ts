@@ -1,6 +1,5 @@
 // The saved keys and the guards (guards/keys-guard.ts, #2464). A key is used from a shell, so nothing may stop `cat` of a key file; the
-// tools Read and Grep are refused for the keys folder by name, with the usage line; the folder is write-protected like the other
-// Talos files; and it is NOT in the read list (so no `Read(...)` deny rule and no sandbox read block).
+// tools Read and Grep are refused for the keys folder by name, with the usage line; the folder is write-protected like the other Talos files; and it is NOT in the read list (so no `Read(...)` deny rule and no sandbox read block).
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

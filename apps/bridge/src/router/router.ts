@@ -23,6 +23,7 @@ import {
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { followStateFrame } from '../frames-out.ts'
 import type { Notification } from '../notify.ts'
+import { isShareAnswer } from '../page-share.ts'
 import { handOver, workerFolder } from '../session-activity.ts'
 import { BridgeStopping, isStopping, refuseWhenStopping } from '../stopping.ts'
 import { dropWake, keepWake, recheckWake } from '../wake-me/drop.ts'
@@ -341,6 +342,11 @@ export class ThreadRouter {
       const own = n.meta.trust === 'agent' && threadSessionMode(ctx.config.config, thread) === 'dedicated'
       if (own) return this.reach(thread)
       return n.meta.fleet_type === 'TASK' ? fallbackFor(thread, 'fleet_task_no_session') : { to: 'main' }
+    } else if (isShareAnswer(n)) {
+      // the link and its password go to the session that asked for them, and to main only when main did
+      const asked = ctx.pageShare?.askedBy(n.meta.card_id ?? '')
+      if (!asked || threadSessionMode(ctx.config.config, asked) !== 'dedicated') return { to: 'main' }
+      return this.reach(asked)
     } else if (!WORKER_KINDS.has(kind) || n.meta.trust !== 'owner') return { to: 'main' }
     if (kind === 'schedule_run') {
       // a job runs in its own thread's session only; a sub-thread without a lead of its own leaves its jobs to main
@@ -379,7 +385,7 @@ export class ThreadRouter {
   async route(n: Notification, supersedes?: string): Promise<void> {
     refuseWhenStopping(this.ctx)
     const messageId = n.meta.message_id ?? ''
-    if (n.meta.kind === 'wake' && messageId && this.store.route(messageId)) return
+    if ((n.meta.kind === 'wake' || isShareAnswer(n)) && messageId && this.store.route(messageId)) return
     let d = this.decide(n)
     // the owner wrote again to a thread that did not start: a new message starts it once more (a replayed or a sent-again one does not)
     const fresh = messageId !== '' && supersedes === undefined && !this.store.route(messageId)
@@ -722,6 +728,11 @@ export class ThreadRouter {
     // a thread session's wake is only ever that session's: dropped with a report, never main's own words
     if (n.meta.kind === 'wake') {
       await dropWake(ctx, n, wakeDropReason(ctx, n.meta.thread_id ?? '', reason), (m) => this.mainEmit(m))
+      return delivered?.()
+    }
+    // its session can't be reached: never main's to read. That session gets it with the owner's next message in the thread
+    if (isShareAnswer(n)) {
+      ctx.store.kvSet(`agent_later:${n.meta.message_id}`, n.content)
       return delivered?.()
     }
     const thread = this.shownIn(n, lead)

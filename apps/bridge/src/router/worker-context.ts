@@ -40,9 +40,10 @@ import {
   workerContextPath,
 } from '@talos-app/protocol'
 import { claudeConfigDir } from '../claude-dir.ts'
-import { regularText, removeFile, writeJsonAtomic } from '../fsutil.ts'
+import { readJsonFile, regularText, removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { realFileSync } from '../real-file.ts'
 import { SDK_CONTEXT_FILE, type SdkContextFile } from '../sdk-thread/context-meter.ts'
+import { workerDir } from '../worker/files.ts'
 
 /** Read this much of the end of a transcript first, then this much if no reply was in it (one tool result can be huge). */
 const TAIL_BYTES = [256 * 1024, 4 * 1024 * 1024] as const
@@ -146,6 +147,35 @@ export function safeClaudeDir(userHome: string, configured?: string): string | u
   }
 }
 
+const ASKED_WINDOW_FILE = 'asked-window.json'
+
+type Entry = WorkersFileT['threads'][string]
+/** What a kept window was read under: the status line's window, the launch model and the "compact at" point. A change of any makes it stale. */
+const underOf = (e: Entry, status: unknown) =>
+  JSON.stringify([status ?? null, e.launched?.model ?? e.model ?? null, e.launched?.compact_window ?? null])
+
+/** A terminal chat's own `/context` named this window for this session: kept (also across a restart) because the status line says the model's 1M, not where Claude compacts. */
+export function keepAskedWindow(home: string, thread: string, e: Entry, window: number): void {
+  const status = readJsonFile<{ window?: unknown } | null>(workerContextPath(home, thread))?.window
+  if (e.session_id && window >= CONTEXT_WINDOW_MIN && window <= CONTEXT_WINDOW_MAX)
+    writeJsonAtomic(join(workerDir(home, thread), ASKED_WINDOW_FILE), {
+      session_id: e.session_id,
+      window,
+      under: underOf(e, status),
+    })
+}
+
+/** The kept window when it is for this session and was read under what the chat has now; never for an SDK thread. */
+function askedWindow(home: string, thread: string, e: Entry, status: number | undefined): number | undefined {
+  if (e.runtime === 'sdk') return undefined
+  const k = readJsonFile<{ session_id?: unknown; window?: unknown; under?: unknown } | null>(
+    join(workerDir(home, thread), ASKED_WINDOW_FILE),
+  )
+  const w = k?.window
+  const fits = typeof w === 'number' && w >= CONTEXT_WINDOW_MIN && w <= CONTEXT_WINDOW_MAX
+  return fits && k?.session_id === e.session_id && k.under === underOf(e, status) ? w : undefined
+}
+
 export function windowFor(model: string | undefined, tokens: number): number {
   if (model && /\[1m\]/i.test(model)) return LONG_WINDOW
   return tokens > DEFAULT_WINDOW ? LONG_WINDOW : DEFAULT_WINDOW
@@ -239,15 +269,16 @@ export class WorkerContextFeed {
         if (e.turn_started_at) state.turn_id = e.turn_started_at // the turn a Stop names
       }
       if (reading) {
-        const reported = (useOwn ? own.window : undefined) ?? this.reportedWindow(thread, e.session_id)
+        const status = this.reportedWindow(thread, e.session_id)
+        const reported = askedWindow(this.o.talosHome, thread, e, status) ?? (useOwn ? own.window : undefined) ?? status
+        // the guess comes last: tokens above the kept window try the status line's before it
         const window =
-          reported !== undefined && reading.tokens <= reported
-            ? reported
-            : windowFor(launchModel(claudeDir, e.cwd, e.model), reading.tokens)
+          [reported, status].find((w) => w !== undefined && reading.tokens <= w) ??
+          windowFor(launchModel(claudeDir, e.cwd, e.model), reading.tokens)
         state.context = {
           tokens: reading.tokens,
           window,
-          percent: Math.min(100, Math.round((reading.tokens / window) * 1000) / 10),
+          percent: Math.min(100, Math.round((reading.tokens / window) * 100)), // whole, as /context rounds it
         }
       }
       const key = JSON.stringify(state)

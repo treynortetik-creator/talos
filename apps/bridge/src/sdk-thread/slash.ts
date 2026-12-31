@@ -3,7 +3,7 @@
 // CLI answers it in its own words). A sign-in or sign-out is refused. Nothing is dropped without an answer.
 // The command list is the SDK's own (`supportedCommands()`, else the names the init message gave), never a list kept here.
 import { contextText, typedCommandLine, WORKER_MCP_APP } from '@talos-app/protocol'
-import { validMcpOffName } from '../mcp-off.ts'
+import { readMcpOff, validMcpOffName } from '../mcp-off.ts'
 import { launchOffOf, startingOf, withOffServers } from '../mcp-off-list.ts'
 import { writeThreadNeeds } from '../session/mcp-signin-needs.ts'
 import { isSlashCommand } from './command-policy.ts'
@@ -237,6 +237,7 @@ export async function answerSlash(
 export function slashSeat(
   rec: {
     id?: string
+    mcpSkip?: { names: readonly string[] } | null
     state: SlashSeat['state']
     initCommands: string[]
     q: Pick<
@@ -269,6 +270,8 @@ export function slashSeat(
     }
     /** The Talos home: with it, each status read of a thread (`rec.id`) leaves the names of its needs-auth servers for the bridge's note that points at Main (never an address). */
     home?: string
+    /** Fits a `/context` reading to the window the thread's file still holds (context-meter.ts `fitContext`). */
+    fit?: (u: SdkContextUsage) => SdkContextUsage
   } = {},
 ): SlashSeat {
   return {
@@ -290,13 +293,21 @@ export function slashSeat(
       return {
         usage: () =>
           within(
-            Promise.resolve().then(() => q.getContextUsage!({ detail: 'summary' })),
+            Promise.resolve()
+              .then(() => q.getContextUsage!({ detail: 'summary' }))
+              .then((u) => extra.fit?.(u) ?? u),
             CONTEXT_ASK_MS,
           ),
       }
     },
     get mcp() {
       const q = rec?.q
+      const leftOut = () => [...(rec?.mcpSkip?.names ?? [])]
+      // the owner asked for one: the next start tries all of them again, and until then they stay listed as starting later
+      const release = () => {
+        if (q) for (const n of leftOut()) startingOf(q).add(n)
+        if (rec) rec.mcpSkip = null
+      }
       if (!q?.mcpServerStatus || !q.toggleMcpServer || !q.reconnectMcpServer || !q.mcpClearAuth) return undefined
       const sq = extra.signIn && q.mcpAuthenticate && q.mcpSubmitOAuthCallbackUrl ? q : null
       const deps = sq
@@ -313,7 +324,14 @@ export function slashSeat(
         status: async () => {
           const sdkList = await within(q.mcpServerStatus!())
           // the servers switched off are denied at launch, so the SDK does not report them: they are listed from Talos's own record
-          const list = withOffServers(sdkList, extra.home, startingOf(q), launchOffOf(q, extra.home))
+          const shown = withOffServers(sdkList, extra.home, startingOf(q), launchOffOf(q, extra.home))
+          // the servers this session started without (mcp-stall.ts) are listed too, so the owner can bring them back
+          const list = [
+            ...shown,
+            ...leftOut()
+              .filter((n) => !shown.some((m) => m.name === n))
+              .map((name) => ({ name, status: 'left out' })),
+          ]
           try {
             if (extra.home && rec?.id)
               writeThreadNeeds(
@@ -328,11 +346,16 @@ export function slashSeat(
         },
         held: async (name: string) => {
           if ((await within(q.mcpServerStatus!())).some((m) => m.name === name)) return undefined
+          if (leftOut().includes(name) && !(extra.home && readMcpOff(extra.home).includes(name))) {
+            release()
+            return 'later' as const
+          }
           return startingOf(q).has(name) ? ('later' as const) : ('off' as const)
         },
         ...(extra.keepToggle ? { canKeep: (name: string) => validMcpOffName(name) } : {}),
         toggle: async (name: string, enabled: boolean) => {
           // refused here, before the live session is touched: every caller comes through this, and keepToggle would throw only after
+          if (enabled && leftOut().includes(name)) release()
           if (!enabled && name === WORKER_MCP_APP) throw new Error(SLASH_WORDS.mcpOwn(name))
           // a server denied at launch is not the SDK's to toggle (it never started it): only Talos's list changes, and it starts at the next restart
           if (!(await within(q.mcpServerStatus!())).some((m) => m.name === name)) {
@@ -343,8 +366,12 @@ export function slashSeat(
           }
           await within(q.toggleMcpServer!(name, enabled))
           extra.keepToggle?.(name, enabled)
+          if (rec) rec.mcpSkip = null // the owner's own change brings a left-out server back at once
         },
-        reconnect: (name: string) => within(q.reconnectMcpServer!(name)),
+        reconnect: async (name: string) => {
+          if (rec) rec.mcpSkip = null // the owner's own change brings a left-out server back at once
+          await within(q.reconnectMcpServer!(name))
+        },
         clearAuth: async (name: string) => {
           await within(q.mcpClearAuth!(name))
         },

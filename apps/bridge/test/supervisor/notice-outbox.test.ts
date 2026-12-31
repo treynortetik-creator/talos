@@ -1,5 +1,4 @@
-// The supervisor's owner lines that failed to post are tried again (#2090): the same frame each time, backing off, dropped when
-// they no longer apply. A fake clock drives every wait.
+// The supervisor's owner lines that failed to post are tried again (#2090): the same frame each time, backing off, dropped when they no longer apply. A fake clock drives every wait.
 import { describe, expect, it } from 'bun:test'
 import { type Clock, fakeClock } from '@talos-app/testkit'
 import { RelayHttpError } from '../../src/relay-http.ts'

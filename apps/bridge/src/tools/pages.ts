@@ -1,6 +1,6 @@
 // publish_page: an org page (docs/ORG-PAGES-SPEC.md, phase 1). The agent publishes a thread's HTML page to the relay, or a
 // new version of a page it published from the same thread; the relay keeps it past the 7-day media buffer and serves it to the
-// owner's own signed-in devices, sandboxed. The agent can never share a page: share, unshare, restore and delete are the
+// owner's own signed-in devices, sandboxed. A link for others is share_page's (page-share.ts), after the owner's yes; restore and delete are the
 // owner's, signed by a device key. The page runs in an opaque origin with no network, so everything must be inline.
 import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
@@ -19,7 +19,7 @@ import { replyFrame } from '../frames-out.ts'
 import { type PagePost, postPage } from '../pages-relay.ts'
 import { AnswerLostError } from '../transport.ts'
 import { hubPage } from '../worker/hub-files.ts'
-import { fail, needStr, ok, postThreadArg, str, ToolError, threadProps } from './common.ts'
+import { needStr, ok, postThreadArg, str, ToolError, threadProps } from './common.ts'
 import { OWN_THREAD, type ToolRecord } from './define.ts'
 import { confirmAnswered, deliverAgentFrame, snapshotUnanswered, type UnansweredSnapshot, workerOpts } from './send.ts'
 
@@ -139,7 +139,7 @@ export const publishPage: ToolRecord = {
   headless: true,
   ...OWN_THREAD,
   description:
-    'Publish an HTML page the owner can open from their devices (a report, a dashboard, a one-pager), kept longer than a thread attachment and versioned. Give the page as html, or as file_path for one already written to a file (exactly one of the two). Pass page_id to publish a new version of a page you published from this thread. The page runs sandboxed with no network: put every script, style, image (data: URL) and font inline, and fetch nothing. You cannot share a page; the owner shares it. Returns page_id, version and owner_url.',
+    'Publish an HTML page the owner can open from their devices (a report, a dashboard, a one-pager), kept longer than a thread attachment and versioned. Give the page as html, or as file_path for one already written to a file (exactly one of the two). Pass page_id to publish a new version of a page you published from this thread. The page runs sandboxed with no network: put every script, style, image (data: URL) and font inline, and fetch nothing. share_page makes a link for people without Talos. Returns page_id, version and owner_url.',
   inputSchema: {
     type: 'object',
     properties: {

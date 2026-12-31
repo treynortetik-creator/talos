@@ -23,8 +23,7 @@ final class WorkerRig: @unchecked Sendable {
   /// The extra lock's writable folders and temp roots for the next `makeManager()` (nil: the real ones). The rig's folders sit under the real temp folder.
   var sandboxWritableRoots: [String]?
   var sandboxTmpRoots: [String]?
-  /// The thread sessions' permission hook source (a stand-in app bundle holding the repo's kit hook). Takes effect at the next
-  /// `makeManager()`; nil = none given.
+  /// The thread sessions' permission hook source (a stand-in app bundle holding the repo's kit hook). Takes effect at the next `makeManager()`; nil = none given.
   var hookSource: WorkerHook.BundleSource? = Rig.hookSource
   private let lock = NSLock()
   private var events: [WorkerManager.Event] = []
@@ -70,9 +69,8 @@ final class WorkerRig: @unchecked Sendable {
   /// which then failed the start (`start_failed`) for no reason of the test's. A start that works ends the wait the moment it is up.
   static let startLimit = 60.0
 
-  /// The first tick of a manager made right after another one detached. It must win `workers.lock`: the lock is released with
-  /// `flock(LOCK_UN)`, so a copy of the old descriptor that a spawn in flight still holds cannot keep it. A tick that did not
-  /// win it is a failure here, said plainly, never a reason to tick again.
+  /// The first tick of a manager made right after another one detached. It must win `workers.lock`: the lock is released with `flock(LOCK_UN)`, so a copy of the old
+  /// descriptor that a spawn in flight still holds cannot keep it. A tick that did not win it is a failure here, said plainly, never a reason to tick again.
   @discardableResult
   func firstTick(_ m: WorkerManager? = nil, sourceLocation: SourceLocation = #_sourceLocation) -> Bool {
     let m = m ?? mgr!

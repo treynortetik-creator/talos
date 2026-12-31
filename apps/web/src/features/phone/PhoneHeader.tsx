@@ -23,6 +23,7 @@ import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionWords.ts'
 import { headerOpener } from '../threads/headerFold.ts'
 import { overviewPath } from '../threads/overview/paths.ts'
+import { SideChatKeep } from '../threads/SideChatKeep.tsx'
 import { saysNothingNew, useStatusMark } from '../threads/StatusPill.tsx'
 import { ThreadName } from '../threads/ThreadName.tsx'
 import { hasRow } from '../threads/useThreads.ts'
@@ -274,6 +275,7 @@ export function PhoneHeader({
           )}
         </button>
       )}
+      <SideChatKeep thread={thread} className="text-on-chrome hover:bg-chrome-hover" />
       {/* Search in THIS thread. The palette is the keyboard's Cmd/Ctrl+K on a computer only; the phone has none. */}
       <button
         ref={searchRef}

@@ -365,7 +365,7 @@ export function mainContext(home: string, session: string, now: number): Session
     return undefined
   const window =
     typeof f.window === 'number' && f.window >= f.tokens && f.window >= 1000 ? f.window : windowFor(undefined, f.tokens)
-  return { tokens: f.tokens, window, percent: Math.min(100, Math.round((f.tokens / window) * 1000) / 10) }
+  return { tokens: f.tokens, window, percent: Math.min(100, Math.round((f.tokens / window) * 100)) }
 }
 
 /** A live mod can still report context, inventory capabilities and model. Only the SDK host knows the interruptible turn. */

@@ -1,5 +1,4 @@
-// scripts/live-fence.sh against a fake HOME with launchctl and pgrep stubs on PATH. Nothing here runs the real launchctl or
-// touches the real Talos install.
+// scripts/live-fence.sh against a fake HOME with launchctl and pgrep stubs on PATH. Nothing here runs the real launchctl or touches the real Talos install.
 
 import { spawnSync } from 'node:child_process'
 import {

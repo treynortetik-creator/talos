@@ -1,5 +1,4 @@
-// A thread session's launch (the Mac's WorkerSpec, WorkerFence, PrivilegeCeiling, SubThreadFolder, GuardsSettings), built from
-// temp folders. Nothing is launched.
+// A thread session's launch (the Mac's WorkerSpec, WorkerFence, PrivilegeCeiling, SubThreadFolder, GuardsSettings), built from temp folders. Nothing is launched.
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -120,8 +119,7 @@ describe('a worker’s launch', () => {
     broken((c) => {
       c.args[c.args.indexOf('--setting-sources=user')] = '--setting-sources=user,project,local'
     }, 'forbidden_arg')
-    // one system prompt: the text or the pinned file, never both, never another file
-    // the prompt file is the worker's own, replaced in its place; never both forms; never without the file outside it
+    // one system prompt: the text or the pinned file, never both, never another file the prompt file is the worker's own, replaced in its place; never both forms; never without the file outside it
     broken((c) => {
       const k = c.args.findIndex((a) => a.startsWith('--append-system-prompt-file='))
       c.args[k] = '--append-system-prompt-file=/etc/passwd'

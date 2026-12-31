@@ -331,7 +331,7 @@ export function Sidebar() {
                       t.name
                     ) : (
                       <>
-                        <ThreadName thread={t} className="block truncate" />
+                        <ThreadName thread={t} mark className="block truncate" />
                         <AgentMark thread={t} className="font-normal text-on-chrome-2" />
                       </>
                     )}

@@ -1,6 +1,5 @@
 // A newer build is out while this page runs an old one (src/lib/appUpdate.ts, src/features/pwa/UpdateReady.tsx). A reload
-// happens only once it would load the new build (the new worker took over, or no worker), at a safe moment, once per new
-// version; otherwise a one-tap Reload.
+// happens only once it would load the new build (the new worker took over, or no worker), at a safe moment, once per new version; otherwise a one-tap Reload.
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -113,8 +112,7 @@ function resetAppUpdateKeepingClaim() {
   useAppUpdate.setState({ ready: false, handedOver: false, target: null })
 }
 
-// Anything in flight when the service worker's hand-over would reload a fresh page gives up that fast reload for good, also once the
-// ack lands: it waits for the owner to be still.
+// Anything in flight when the service worker's hand-over would reload a fresh page gives up that fast reload for good, also once the ack lands: it waits for the owner to be still.
 describe('a hand-over while a send is in flight', () => {
   const show = (reload: () => void, meta = createMetaStore()) =>
     render(
@@ -170,9 +168,8 @@ describe('a hand-over while a send is in flight', () => {
   })
 })
 
-// The iPhone app has no service worker (WKWebView without app-bound domains), and /api/me is read only at sign-in: an app
-// kept open never learned of a new build (Delphi's simulator run, 2026-11-14: 150 s in front, no banner). The relay's
-// version is read again from /healthz when the page comes to the front and every few minutes while it stays there.
+// The iPhone app has no service worker (WKWebView without app-bound domains), and /api/me is read only at sign-in: an app kept open never learned of a new build (Delphi's simulator
+// run, 2026-11-14: 150 s in front, no banner). The relay's version is read again from /healthz when the page comes to the front and every few minutes while it stays there.
 describe("the relay's version, read again while the page stays open", () => {
   it('an app kept in front reads it every minute; a newer build shows the banner and reloads at a safe moment', async () => {
     vi.useFakeTimers()

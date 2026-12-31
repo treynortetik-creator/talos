@@ -1,6 +1,5 @@
 // A failed database write must leave nothing behind: no seen id, no event, no card change. The owner's retry (or the
-// agent's resend) then runs as a first attempt. Failures are injected inside SQLite with a trigger, so the real
-// statements fail the way a full disk or a locked file would.
+// agent's resend) then runs as a first attempt. Failures are injected inside SQLite with a trigger, so the real statements fail the way a full disk or a locked file would.
 import { bindingFrom, payloadHash } from '@talos-app/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startTestRelay, type TestRelay } from './harness.ts'

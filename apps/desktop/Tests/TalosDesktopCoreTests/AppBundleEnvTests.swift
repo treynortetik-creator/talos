@@ -3,9 +3,8 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// TALOS_APP_BUNDLE: the Mac tells the agent it starts where the app is installed, and the live bridge (the only writer of
-/// status.json) copies it there as `app_path` for `talos-app facts`. It is a runtime variable: it must never reach what the owner
-/// confirmed (desktop.json) nor a thread session's launch hash.
+/// TALOS_APP_BUNDLE: the Mac tells the agent it starts where the app is installed, and the live bridge (the only writer of status.json) copies it there as
+/// `app_path` for `talos-app facts`. It is a runtime variable: it must never reach what the owner confirmed (desktop.json) nor a thread session's launch hash.
 @Suite("AppBundleEnv")
 struct AppBundleEnvTests {
   let shell = ["PATH": "/usr/bin:/bin", "HOME": "/home/alex"]

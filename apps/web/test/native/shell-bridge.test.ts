@@ -146,8 +146,7 @@ describe('attach', () => {
       })
       expect(JSON.stringify(n[0])).not.toContain('SECRET')
     })
-    // The bridge's own notice that a shell was opened: through quiet hours and the master switch, in fixed words, never on the device
-    // that opened it, and only for exactly that line.
+    // The bridge's own notice that a shell was opened: through quiet hours and the master switch, in fixed words, never on the device that opened it, and only for exactly that line.
     describe('a shell opened on the Mac', () => {
       const fixed = 'A shell on your Mac was opened from Test Phone.'
       const notice = (over: Record<string, unknown> = {}) =>

@@ -111,9 +111,8 @@ struct OnboardingSignInTests {
     #expect(waitUntil(timeout: 20) { kill(pid, 0) != 0 }, "the login this started is not left running")
   }
 
-  /// A real sign-in code is longer than 64 characters. Claude Code takes a burst that long as a paste and drops an Enter inside
-  /// it, so the code and its Return must be two writes, or the login waits for ever (Titan, 11/18: 89 chars in one write, no
-  /// answer in 45 s; the code, then a lone Return, answered in 2 to 6 s).
+  /// A real sign-in code is longer than 64 characters. Claude Code takes a burst that long as a paste and drops an Enter inside it, so the code and its Return must
+  /// be two writes, or the login waits for ever (Titan, 11/18: 89 chars in one write, no answer in 45 s; the code, then a lone Return, answered in 2 to 6 s).
   @Test func aLongCodeIsSubmittedEvenWhenAPasteSwallowsItsEnter() async throws {
     let t = try FakeTools()
     defer { t.remove() }

@@ -3,9 +3,8 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// The first-start screens Claude Code shows before its input box (Linux's first-start.ts, now on the Mac): read from the real 2.1.322
-/// captures, answered only where the answer is a look (theme, security notes, login success), never where it is the owner's (login method,
-/// the paste-code screen, the API-key question).
+/// The first-start screens Claude Code shows before its input box (Linux's first-start.ts, now on the Mac): read from the real 2.1.322 captures, answered only where
+/// the answer is a look (theme, security notes, login success), never where it is the owner's (login method, the paste-code screen, the API-key question).
 @Suite("FirstStartScreens")
 struct FirstStartScreensTests {
   static let real = "real-first-start-2.1.322"

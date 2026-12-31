@@ -1,7 +1,6 @@
 // gate-reads: kit/scripts/_test-env.sh kit/scripts/test-install.sh scripts/install-*.sh
-// talos_copy_kit (kit/scripts/_test-env.sh): the copy of a kit folder that the install self-test edits. It must not follow a link
-// that leads out of the folder (an owner's vault would be copied into temp during the 1.x gate), and a shipped kit's own scripts/
-// link into the release must become a real folder, so that a file removed from the copy is never the release's.
+// talos_copy_kit (kit/scripts/_test-env.sh): it must not follow a link out of the folder, and a shipped kit's own scripts/ link into the
+// release must become a real folder.
 import { spawnSync } from 'node:child_process'
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

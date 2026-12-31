@@ -1,6 +1,5 @@
-// Bug hunt core #19: downloaded attachments are kept only as long as the owner chose (media_keep_days; keep forever is the
-// default). A file still in use is never removed, nothing is removed in the hour after a change, the owner is told what a
-// change will remove, a removed file answers "removed after N days", and every sweep that removes something logs it.
+// Bug hunt core #19: downloaded attachments are kept only as long as the owner chose (media_keep_days; keep forever is the default). A file still in use is never removed, nothing is removed in the
+// hour after a change, the owner is told what a change will remove, a removed file answers "removed after N days", and every sweep that removes something logs it.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

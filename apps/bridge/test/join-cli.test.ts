@@ -100,8 +100,7 @@ async function run(
   }
 }
 
-// A relay that answers `reply` to a join and keeps what it was asked. The signed request that proves the key (GET /bridge/digest) is
-// answered `verifyStatus` (200: accepted) and kept in `digests`.
+// A relay that answers `reply` to a join and keeps what it was asked. The signed request that proves the key (GET /bridge/digest) is answered `verifyStatus` (200: accepted) and kept in `digests`.
 function fakeRelay(home: () => string, reply: (b: Seen['body']) => unknown, status = 200, verifyStatus = 200) {
   const seen: Seen[] = []
   const digests: Array<{ url: string; authorization: string }> = []
@@ -388,8 +387,7 @@ describe('talos-app join', () => {
       ...o,
     })
 
-  // Plants a signed marker the way the CLI writes one, signed by the key in `bridge.key.replaced` (in effect before the swap) unless
-  // `signWith` names another key file.
+  // Plants a signed marker the way the CLI writes one, signed by the key in `bridge.key.replaced` (in effect before the swap) unless `signWith` names another key file.
   async function plantMarker(
     home: string,
     fields: Record<string, unknown>,

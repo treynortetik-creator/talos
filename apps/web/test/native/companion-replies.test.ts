@@ -1,6 +1,5 @@
-// The Mac companion tells the page when he delivers replies himself (`companion_replies`). The page stays the authority:
-// a reply it would have toasted is HELD while he delivers, reported in `companion_state.held`, dropped when he says he
-// showed it (`shown`), and toasted (once, the newest) the moment he stops or the shell is lost. The page never loses one.
+// The Mac companion tells the page when he delivers replies himself (`companion_replies`). The page stays the authority: a reply it would have toasted is HELD while he delivers,
+// reported in `companion_state.held`, dropped when he says he showed it (`shown`), and toasted (once, the newest) the moment he stops or the shell is lost. The page never loses one.
 import { AgentConfig } from '@talos-app/protocol'
 import readyFixture from '@talos-app/protocol/fixtures/frames/ready.json'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

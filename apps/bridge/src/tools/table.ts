@@ -37,6 +37,7 @@ import { SCREEN_TOOL_RECORDS } from './screen.ts'
 import { searchMessages } from './search-messages.ts'
 import { attach, reply } from './send.ts'
 import { threadSession } from './sessions.ts'
+import { sharePage } from './share-page.ts'
 import { slackReplyTool, slackWhoamiTool } from './slack.ts'
 import { setThreadInstructions } from './thread-instructions.ts'
 import { archiveThread, createThread, listThreads, readThread } from './threads.ts'
@@ -73,6 +74,7 @@ export const TOOL_RECORDS: readonly ToolRecord[] = [
   setThreadInstructions,
   retryAttachmentTool,
   publishPage,
+  sharePage,
   widgetSave,
   widgetList,
   widgetDelete,

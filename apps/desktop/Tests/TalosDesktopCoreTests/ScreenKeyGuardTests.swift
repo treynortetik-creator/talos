@@ -54,8 +54,7 @@ struct ScreenInputPacingTests {
     let a = FakeApps(front: Fx.notes)
     let reads = Reads()
     a.value = { reads.add($0); return "hello" }
-    // call 1 is the read before the gate, 2 the gate, 3 the check after the last piece, 4 the read-back's own look: the front
-    // changes just before it
+    // call 1 is the read before the gate, 2 the gate, 3 the check after the last piece, 4 the read-back's own look: the front changes just before it
     a.onFrontmost = { n in if n == 4 { a.front = Fx.secret } }
     let c = Fx.core(apps: a)
     #expect(try c.typeText("hello", allowed: .ids(["com.example.notes"])) == (1, .unverified))

@@ -1,7 +1,6 @@
 // gate-reads: kit/* scripts/install-*.sh
-// kit/install.sh says the Chronos clone an older install made (~/.local/share/talos/chronos) "is no longer used". A kit with no
-// apps/chronos beside it (inside an agent folder, or a plugin release) can be using exactly that clone, recorded in
-// ~/.config/talos/chronos-dir: then it must not say so.
+// kit/install.sh says the old Chronos clone "is no longer used"; a kit with no apps/chronos beside it can be using exactly that clone
+// (recorded in ~/.config/talos/chronos-dir), and then it must not say so.
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

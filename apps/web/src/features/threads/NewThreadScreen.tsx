@@ -1,7 +1,7 @@
 // What + opens: an empty thread called "New thread", the cursor in the message box (newThread.ts makes it on the first message).
 import { CLAUDE_AGENT, NEW_THREAD_NAME, type OfferedAgentT, PROJECTS_FEATURE } from '@talos-app/protocol'
 import { useState } from 'react'
-import { useLocation } from 'react-router'
+import { useLocation, useSearchParams } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { useMacName } from '../../lib/macInfo.ts'
 import { useFeature } from '../../lib/v2Client.ts'
@@ -19,6 +19,7 @@ import { useClaudeModelsHere, useReadyAgents } from '../thread-sessions/threadAg
 import { Banners } from './Banners.tsx'
 import { EmptyThread } from './EmptyThread.tsx'
 import { NEW_PROJECT_PATH, NEW_THREAD_BOX, useThreadStarter } from './newThread.ts'
+import { SIDE_CHAT, SIDE_CHAT_BLOCKED, useSideChatPage } from './subThreads.ts'
 import { useAgentName } from './useThreads.ts'
 import { WhoAnswers } from './WhoAnswers.tsx'
 
@@ -27,8 +28,16 @@ export function NewThreadScreen() {
   return <EmptyNewThread key={useLocation().key} />
 }
 
+/** The quiet line of a side chat that drops. */
+const SIDE_CHAT_NOTE = 'Side chat. It’s gone after a day without a message.'
+
 function EmptyNewThread() {
   const agent = useAgentName()
+  // /new?side=<thread>: a side chat under it. While that is not possible (not connected yet, or the thread went) nothing can be sent
+  // from here: a message must never make an ordinary thread by mistake.
+  const asked = useSearchParams()[0].get('side')
+  const parent = useTalos((s) => (asked ? s.threads.find((t) => t.id === asked) : undefined))
+  const side = useSideChatPage(parent) ? parent : undefined
   const macName = useMacName() // iPhone app with two or more Macs: the first message goes to this one
   const phone = useMediaQuery(PHONE_QUERY)
   const macOnline = useTalos((s) => s.presence.bridge_online)
@@ -52,10 +61,10 @@ function EmptyNewThread() {
     picked?.model && (chosen || !agentNow?.models.some((m) => m.id === picked.model && m.default))
       ? picked.model
       : undefined
-  const { starter, note } = useThreadStarter(
-    chosen && { ...chosen, ready: ready.some((a) => a.id === chosen.id) },
-    model,
-  )
+  const made = useThreadStarter(chosen && { ...chosen, ready: ready.some((a) => a.id === chosen.id) }, model, side)
+  const starter = asked && !side ? { ...made.starter, can: false } : made.starter
+  const note = made.note || (asked ? (side ? SIDE_CHAT_NOTE : SIDE_CHAT_BLOCKED) : made.note)
+  const title = asked ? SIDE_CHAT : NEW_THREAD_NAME
   return (
     <DropZone
       threadId={NEW_THREAD_BOX}
@@ -80,20 +89,20 @@ function EmptyNewThread() {
             <IconThreads />
           </button>
           <div className="flex min-w-0 flex-col pl-0.5">
-            <h1 className="m-0 truncate font-display text-base font-semibold leading-tight">{NEW_THREAD_NAME}</h1>
+            <h1 className="m-0 truncate font-display text-base font-semibold leading-tight">{title}</h1>
             <MacNameButton name={macName} />
           </div>
         </header>
       ) : (
         <header className="kb-hide-short flex items-center gap-3 py-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))] pl-4">
           <ThreadIcon id="new_thread" size={40} />
-          <h1 className="m-0 truncate font-display text-xl font-semibold leading-tight">{NEW_THREAD_NAME}</h1>
+          <h1 className="m-0 truncate font-display text-xl font-semibold leading-tight">{title}</h1>
         </header>
       )}
       <Banners />
-      <ScrollRegion label={NEW_THREAD_NAME} className="min-h-0 flex-1 overflow-y-auto">
+      <ScrollRegion label={title} className="min-h-0 flex-1 overflow-y-auto">
         <EmptyThread agent={agent} macOnline={macOnline} note={note} />
-        {agentNow && (
+        {agentNow && !asked && (
           <WhoAnswers
             agents={agents}
             agent={agentNow}
@@ -101,7 +110,7 @@ function EmptyNewThread() {
             onPick={(agent, model) => setPicked({ agent, model })}
           />
         )}
-        {projects && (
+        {projects && !asked && (
           <div className="flex justify-center px-6 pb-8">
             <Link
               to={NEW_PROJECT_PATH}

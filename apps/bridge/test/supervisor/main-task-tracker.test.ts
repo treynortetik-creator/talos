@@ -1,5 +1,4 @@
-// MainTaskTracker: SDK Main's background tasks and subagents as the rows of the Your agent sheet (issue #1788). Every message is a
-// fake of the SDK's own system message; no model and no claude run.
+// MainTaskTracker: SDK Main's background tasks and subagents as the rows of the Your agent sheet (issue #1788). Every message is a fake of the SDK's own system message; no model and no claude run.
 import { describe, expect, test } from 'bun:test'
 import { AGENT_LIMITS } from '@talos-app/protocol'
 import type { SdkMessage } from '../../src/sdk-thread/port.ts'

@@ -1,7 +1,15 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fromSpecCsp, generateBridgeKey, PAGE_CSP, PageLink, sha256Hex, signBridgeHttp } from '@talos-app/protocol'
+import {
+  fromSpecCsp,
+  generateBridgeKey,
+  newUlid,
+  PAGE_CSP,
+  PageLink,
+  sha256Hex,
+  signBridgeHttp,
+} from '@talos-app/protocol'
 import { expect, it } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
@@ -12,7 +20,7 @@ import { createFakeServices, testEnv } from '../helpers/fake-services.ts'
 import { installTestAuth } from '../helpers/test-auth.ts'
 import { action, owner, ownerDevice } from './page-helpers.ts'
 
-it('flag:PUBLIC_PAGE_LINKS only the owner shares a frozen page until it ends', async ({ onTestFinished }) => {
+it('flag:PUBLIC_PAGE_LINKS a frozen page is shared until it ends', async ({ onTestFinished }) => {
   const dataDir = mkdtempSync(join(tmpdir(), 'page-link-'))
   const { db } = createFakeServices()
   const env = testEnv({ DATA_DIR: dataDir })
@@ -97,6 +105,33 @@ it('flag:PUBLIC_PAGE_LINKS only the owner shares a frozen page until it ends', a
   expect((await app.request(link.url)).status).toBe(200)
   expect((await post(id, 'unshare')).status).toBe(200)
   expect(await missing(link.url)).toEqual(unknown)
+  // the Mac's own way in (share_page): one thread's pages, the version its card showed, one link per card
+  const ask = async (data: Record<string, unknown>) => {
+    const pathWithQuery = '/bridge/page-links'
+    const body = JSON.stringify({ thread_id, ...data })
+    const authorization = await signBridgeHttp({ ...key, method, pathWithQuery, body })
+    const r = await app.request(pathWithQuery, { method, headers: { authorization }, body })
+    return [r.status, await r.json()]
+  }
+  const once = `c_${newUlid()}`
+  const make = { action: 'make', page_id: id, version: pageRow(db, id)?.current_hash, ends_days: 7, once }
+  expect(await ask({ ...make, thread_id: 'other' })).toEqual([410, { error: 'not_found' }])
+  expect(await ask({ ...make, version })).toEqual([409, { error: 'changed' }])
+  const [first, again] = await Promise.all([ask(make), ask(make)])
+  expect(first).toEqual([200, expect.objectContaining({ page_id: id })])
+  expect(again).toEqual(first)
+  expect(await ask({ action: 'list', thread_id: 'other' })).toEqual([200, { links: [] }])
+  expect(await ask({ action: 'stop', page_id: id, thread_id: 'other' })).toEqual([410, { error: 'not_found' }])
+  expect(await ask({ action: 'stop', page_id: id })).toEqual([200, { stopped: true }])
+  expect(await ask(make)).toEqual([410, { error: 'ended' }])
+  // a file that is no page never comes as something that runs
+  const doc = { bytes: Buffer.from('PK\x03\x04 1'), claimedMime: 'application/zip', name: 'a<b>.zip' }
+  const { media_id, sha256 } = rt.media.save({ ...doc, origin: 'bridge' }).ref
+  const [, sent] = await ask({ ...make, page_id: media_id, version: sha256, once: `c_${newUlid()}` })
+  expect(await (await app.request(sent.url)).text()).toContain('<h1>a&lt;b&gt;.zip</h1><p>6 B</p>')
+  const raw = (await app.request(`${sent.url}?download`)).headers
+  expect([raw.get('content-type'), raw.get('x-content-type-options')]).toEqual(['application/octet-stream', 'nosniff'])
+  expect(raw.get('content-disposition')).toMatch(/^attachment/)
   const file = rt.media.save(media).ref
   const copy = PageLink.parse(await (await post(file.media_id)).json())
   expect((await post(copy.page_id, 'unshare')).status).toBe(200)
@@ -109,6 +144,7 @@ it('flag:PUBLIC_PAGE_LINKS only the owner shares a frozen page until it ends', a
   env.PUBLIC_PAGE_LINKS = testEnv({ PUBLIC_PAGE_LINKS: '0' }).PUBLIC_PAGE_LINKS
   expect(await missing(next.url)).toEqual(unknown)
   expect((await post(next.page_id)).status).toBe(404)
+  expect(await ask({ action: 'list' })).toEqual([403, { error: 'off' }])
   env.PUBLIC_PAGE_LINKS = testEnv().PUBLIC_PAGE_LINKS
   rt.store.setConfig({ ...DEFAULT_AGENT_CONFIG, deleted_threads: [thread_id] })
   expect(await missing(next.url)).toEqual(unknown)

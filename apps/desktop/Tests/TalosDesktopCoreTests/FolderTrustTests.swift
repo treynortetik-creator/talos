@@ -4,9 +4,8 @@ import TalosTestSupport
 
 @testable import TalosDesktopCore
 
-/// Folder trust answered by the owner's own choice of folder (`FolderTrust`): what it writes, what it refuses, and a concurrent writer.
-/// Temp folders only; the config file is a stand-in for Claude Code's `.claude.json`. Fixture paths are under /home/alex where a path is
-/// only text.
+/// Folder trust answered by the owner's own choice of folder (`FolderTrust`): what it writes, what it refuses, and a concurrent writer. Temp folders
+/// only; the config file is a stand-in for Claude Code's `.claude.json`. Fixture paths are under /home/alex where a path is only text.
 @Suite struct FolderTrustTests {
   struct World {
     let root: String, home: String, agent: String, talos: String, trip: String, config: String

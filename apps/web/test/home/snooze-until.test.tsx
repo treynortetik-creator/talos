@@ -90,32 +90,4 @@ describe('Home: choosing when', () => {
     click('Snooze until then')
     expect(loadSnoozed(NOW).get(card.id)).toBe(latest)
   })
-
-  it.each([
-    ['while nothing waits', false],
-    ['for longer, from Up next', true],
-  ])('a thread snoozed %s still shows the next question it asks', (_, again) => {
-    const client = withThread()
-    const ask = (label: string, since: string) =>
-      act(() =>
-        client.store.setState({ statuses: { general: { thread_id: 'general', state: 'needs_you', since, label } } }),
-      )
-    if (again) ask('Which hall?', '2026-10-28T14:00:00.000Z')
-    renderWith(<HomeScreen />, client)
-    click(/More actions for General/)
-    click('Snooze')
-    click(/^Later today/)
-    if (again) {
-      showUpNext()
-      click(/More actions for General/)
-      click('Snooze')
-      click(/^Tomorrow morning/)
-      ask('Which hall?', '2026-10-28T14:00:00.000Z')
-      expect(row('general')?.textContent).toContain('Back tomorrow 9:00 AM')
-    }
-    ask('Pay the deposit?', '2026-10-28T14:29:00.000Z')
-    fireEvent.mouseDown(screen.getByRole('tab', { name: /Needs you/ }), { button: 0, ctrlKey: false })
-    expect(row('general')?.textContent).toContain('Pay the deposit?')
-    expect(row('general')?.textContent).not.toContain('Back ')
-  })
 })

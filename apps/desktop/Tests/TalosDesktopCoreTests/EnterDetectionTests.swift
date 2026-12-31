@@ -2,9 +2,8 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-/// After a pointer's Enter (`EnterDetection`): each read of the pane is one class, and the Enter is flagged when Talos's line is still in
-/// the box `laterDelay` on, or when a select that was not there before the Enter shows right after it or later. Real captures where there
-/// are some; the box rows as Claude Code draws them.
+/// After a pointer's Enter (`EnterDetection`): each read of the pane is one class, and the Enter is flagged when Talos's line is still in the box `laterDelay` on,
+/// or when a select that was not there before the Enter shows right after it or later. Real captures where there are some; the box rows as Claude Code draws them.
 @Suite("Enter detection")
 struct EnterDetectionTests {
   static let rule = KeyGuardTests.rule

@@ -57,8 +57,7 @@ describe('permission_mode consent card', () => {
     return id
   }
 
-  // A write that fails while the card is being made must not leave a pending card the owner never saw: a later call would
-  // answer "asked" for it, and settle the owner's message on it.
+  // A write that fails while the card is being made must not leave a pending card the owner never saw: a later call would answer "asked" for it, and settle the owner's message on it.
   for (const failing of ['pmc-made', 'pmc:auto']) {
     test(`a failed ${failing} write leaves no unsent pending card; the retry posts a real one`, async () => {
       const id = await startConsent()

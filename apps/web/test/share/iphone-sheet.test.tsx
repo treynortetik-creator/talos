@@ -1,5 +1,4 @@
-// WP-I3b web: Settings -> "Use the iPhone share sheet" inside the Capacitor shell. A fake window.Capacitor stands in for
-// the shell; the relay is a fake fetch that remembers tokens.
+// WP-I3b web: Settings -> "Use the iPhone share sheet" inside the Capacitor shell. A fake window.Capacitor stands in for the shell; the relay is a fake fetch that remembers tokens.
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

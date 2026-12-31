@@ -1,6 +1,5 @@
-// The context chip (top right, and the phone header's ring) and the Session panel show the context of the session that
-// answers the open thread: a thread with its own session shows THAT worker's, never main's. Weekly usage is account-wide
-// and stays main's everywhere. A worker that is parked or not started shows its last known value dimmed, or "not running".
+// The context chip (top right, and the phone header's ring) and the Session panel show the context of the session that answers the open thread: a thread with its own session shows THAT
+// worker's, never main's. Weekly usage is account-wide and stays main's everywhere. A worker that is parked or not started shows its last known value dimmed, or "not running".
 import {
   AgentConfig,
   type AgentConfigT,

@@ -1,6 +1,5 @@
 // HB2 through the REAL bridge and the REAL Chronos CLI (apps/chronos): a heartbeat job's slot is claimed, run by the
-// bridge, and closed with `finish`, so Chronos writes the same `ran-` marker it writes for any finished run. The agent is
-// `h.notes`: a heartbeat slot that finds nothing, or only fyi, must leave it empty.
+// bridge, and closed with `finish`, so Chronos writes the same `ran-` marker it writes for any finished run. The agent is `h.notes`: a heartbeat slot that finds nothing, or only fyi, must leave it empty.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

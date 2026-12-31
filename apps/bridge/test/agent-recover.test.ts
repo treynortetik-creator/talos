@@ -1,6 +1,5 @@
 // A signed agent.recover from the phone ("Restart agent"): the bridge records the result once,
-// then hands the request to the Mac app as $TALOS_APP_HOME/agent-request.json. The agent is never involved. Real inbound
-// over the FakeRelay; the frames that a real relay would refuse are pushed past it.
+// then hands the request to the Mac app as $TALOS_APP_HOME/agent-request.json. The agent is never involved. Real inbound over the FakeRelay; the frames that a real relay would refuse are pushed past it.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

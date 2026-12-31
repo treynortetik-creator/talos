@@ -1,8 +1,7 @@
 import Foundation
 
-/// Every `wait` returns as soon as its event happens, so a longer limit costs time only in a failing test. Each limit is stretched
-/// by 3 times TALOS_TEST_TIME_FACTOR (1 when unset or below 1); TALOS_TEST_WAIT_SCALE overrides it. Checks that something does NOT
-/// happen use fixed windows and are not stretched.
+/// Every `wait` returns as soon as its event happens, so a longer limit costs time only in a failing test. Each limit is stretched by 3 times TALOS_TEST_TIME_FACTOR
+/// (1 when unset or below 1); TALOS_TEST_WAIT_SCALE overrides it. Checks that something does NOT happen use fixed windows and are not stretched.
 public let waitScale = readWaitScale(ProcessInfo.processInfo.environment)
 
 public func readWaitScale(_ env: [String: String]) -> Double {

@@ -1,6 +1,5 @@
-// The owner is told in the default thread, silently, when a linked agent is added or removed, an inbox is made or removed, or an
-// approved device is revoked: whoever did it (the agent, a terminal, a hand edit). Fixed templates; a name or label is the only
-// thing that is not ours, and it is a validated name or the label as stored with its odd characters taken out.
+// The owner is told in the default thread, silently, when a linked agent is added or removed, an inbox is made or removed, or an approved device is revoked: whoever did it (the agent, a terminal, a
+// hand edit). Fixed templates; a name or label is the only thing that is not ours, and it is a validated name or the label as stored with its odd characters taken out.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'

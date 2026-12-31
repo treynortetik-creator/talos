@@ -1,6 +1,5 @@
-// #2063: the agent is always told when it read only part of a message. The text is cleaned and capped after the integration cut
-// it, and cleaning can make it longer (a special token becomes a 23-character placeholder), so the "message cut" line is the
-// bridge's own, added after the cleaned text. Live notes and the kept copy of a digest item both go through this.
+// #2063: the agent is always told when it read only part of a message. The text is cleaned and capped after the integration cut it, and cleaning can make it longer (a special token becomes a
+// 23-character placeholder), so the "message cut" line is the bridge's own, added after the cleaned text. Live notes and the kept copy of a digest item both go through this.
 import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { EXTERNAL_END, EXTERNAL_START, type NormalizedEventT, newId } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'

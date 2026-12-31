@@ -1,6 +1,4 @@
-// The land broker's seatbelt (scripts/gate/broker-test.sb, run through scripts/gate/broker-test-wrap.sh): proved with real processes
-// under the real sandbox-exec, against a stand-in "real home" in a temp folder (never the real ~). macOS only: elsewhere there is no
-// sandbox-exec, and the wrapper refuses to run anything (the last test).
+// The land broker's seatbelt, proved with real processes under the real sandbox-exec against a stand-in home in a temp folder. macOS only.
 // gate-reads: scripts/gate/broker-test.sb scripts/gate/broker-test-wrap.sh
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'

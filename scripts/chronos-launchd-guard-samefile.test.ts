@@ -1,7 +1,6 @@
 // gate-reads: apps/chronos/*
-// apps/chronos/launchd-guard.sh compares files, not spellings: the launchctl that would run against the system one, and HOME against
-// the user's real home, by `-ef` (same device and inode). A link, a hard link, and a case-insensitive volume compare equal when they
-// are the same file or folder. Test knobs (CHRONOS_TEST_MODE=1): CHRONOS_SYSTEM_LAUNCHCTL, CHRONOS_REAL_HOME.
+// apps/chronos/launchd-guard.sh compares files, not spellings (`-ef`): a link, a hard link or a case-insensitive volume compare equal when
+// they are the same file. Test knobs (CHRONOS_TEST_MODE=1): CHRONOS_SYSTEM_LAUNCHCTL, CHRONOS_REAL_HOME.
 import { spawnSync } from 'node:child_process'
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

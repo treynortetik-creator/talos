@@ -1,6 +1,5 @@
-// A message or comment longer than the 280-character summary reaches the agent whole, in `body` (#2060): up to 4,000
-// characters, and when the text was cut anywhere the body ends with a plain marker saying so and where the rest is. The
-// summary stays the short line the apps list. An event with a short text carries no body at all.
+// A message or comment longer than the 280-character summary reaches the agent whole, in `body` (#2060): up to 4,000 characters, and when the text was cut anywhere the body
+// ends with a plain marker saying so and where the rest is. The summary stays the short line the apps list. An event with a short text carries no body at all.
 import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { catalog } from '../../src/index.ts'

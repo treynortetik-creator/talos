@@ -37,6 +37,8 @@ type PageRow = {
   created_at: number
   updated_at: number
   source_media: string | null
+  /** The type of a shared file; null for an HTML page. */
+  file_mime: string | null
   current_hash: string
 }
 type VersionRow = { hash: string; bytes: number; created_at: number }
@@ -112,6 +114,7 @@ export function publishPage(
   html: Uint8Array,
   caps: Caps,
   sourceMedia: string | null = null,
+  fileMime: string | null = null,
 ): Published {
   const hash = createHash('sha256').update(html).digest('hex')
   const now = d.clock.now()
@@ -172,9 +175,9 @@ export function publishPage(
     d.db.transaction(() => {
       d.db
         .prepare(
-          'insert into core_pages (page_id, title, thread_id, created_at, updated_at, current_hash, source_media) values (?, ?, ?, ?, ?, ?, ?)',
+          'insert into core_pages (page_id, title, thread_id, created_at, updated_at, current_hash, source_media, file_mime) values (?, ?, ?, ?, ?, ?, ?, ?)',
         )
-        .run(id, q.title, q.thread_id, now, now, hash, sourceMedia)
+        .run(id, q.title, q.thread_id, now, now, hash, sourceMedia, fileMime)
       d.db
         .prepare('insert into core_page_versions (page_id, hash, bytes, created_at) values (?, ?, ?, ?)')
         .run(id, hash, html.length, now)

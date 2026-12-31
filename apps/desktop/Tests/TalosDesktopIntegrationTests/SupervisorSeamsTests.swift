@@ -3,9 +3,8 @@ import Testing
 import TalosDesktopCore
 import TalosSupervisor
 
-/// The seams of the supervisor that decide what the owner sees: a start that never settles, the two off switches, following the
-/// session id the CLI reports and the menu's Restart your agent. Real pty or real private tmux,
-/// the fake `claude`; every wait only caps a hang.
+/// The seams of the supervisor that decide what the owner sees: a start that never settles, the two off switches, following the session id the CLI
+/// reports and the menu's Restart your agent. Real pty or real private tmux, the fake `claude`; every wait only caps a hang.
 @Suite("Supervisor seams (real pty, real tmux)")
 struct SupervisorSeamsTests {
   private static func timings() -> Supervisor.Timings {

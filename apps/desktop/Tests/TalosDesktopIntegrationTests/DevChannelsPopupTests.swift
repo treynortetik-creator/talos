@@ -48,8 +48,7 @@ private func keyed(_ keys: KeyLog) -> [String: String] { ["FAKE_DLG_KEYLOG": key
 
 @Suite("Main's dev-channels warning on the Mac popup", .serialized)
 struct DevChannelsPopupTests {
-  /// Accept by a real click: the key goes after a fresh look at the screen (a second click presses nothing), the launch is sealed,
-  /// and the next start is automatic.
+  /// Accept by a real click: the key goes after a fresh look at the screen (a second click presses nothing), the launch is sealed, and the next start is automatic.
   @Test func aClickOnAcceptSealsTheLaunchAndTheNextStartIsAutomatic() throws {
     let keys = KeyLog()
     defer { keys.remove() }

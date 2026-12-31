@@ -7,9 +7,8 @@ public enum TestTemp {
   public static let base: String = resolve(ProcessInfo.processInfo.environment["TMPDIR"])
   public static var url: URL { URL(fileURLWithPath: base, isDirectory: true) }
 
-  /// `p` with every link resolved, as `realpath` gives it: `/private/var/...` for the default TMPDIR. Not
-  /// `URL.resolvingSymlinksInPath`, which drops `/private` again, so a path made with it is not the one the code under test (which
-  /// asks `realpath`) answers with. For a test root whose paths are compared whole.
+  /// `p` with every link resolved, as `realpath` gives it: `/private/var/...` for the default TMPDIR. Not `URL.resolvingSymlinksInPath`, which drops `/private`
+  /// again, so a path made with it is not the one the code under test (which asks `realpath`) answers with. For a test root whose paths are compared whole.
   public static func real(_ p: String) throws -> String {
     guard let r = realpath(p, nil) else { throw CocoaError(.fileNoSuchFile) }
     defer { free(r) }

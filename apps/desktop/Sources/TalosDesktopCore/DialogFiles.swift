@@ -303,7 +303,7 @@ public enum DialogResult {
 /// the permission hook's waits). Without it the Mac presses no arrow to read the other tabs. It vouches for no answer.
 public enum TabsWanted {
   public static let fileName = "tabs-wanted.json"
-  /// The bridge writes it every 10 s while it stands; one older than this was left behind (`TABS_WANTED_MAX_AGE_MS` in the protocol).
+  /// The bridge writes it every 30 s while it stands; one older than this was left behind (`TABS_WANTED_MAX_AGE_MS` in the protocol).
   public static let maxAge: Double = 45
   public static let maxFuture: Double = 60
 

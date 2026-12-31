@@ -8,9 +8,8 @@ import WebKit
 
 @testable import TalosDesktop
 
-// An agent in Talos never answers a card or a prompt and never reaches a terminal (docs/SECURITY.md "An agent in Talos"): the AppKit
-// half. Events are made here and handed to the windows' own `sendEvent`, never posted to the system. Runs only with TALOS_GUI_TESTS=1
-// (DESKTOP-SPEC 7.2).
+// An agent in Talos never answers a card or a prompt and never reaches a terminal (docs/SECURITY.md "An agent in Talos"): the AppKit half. Events are
+// made here and handed to the windows' own `sendEvent`, never posted to the system. Runs only with TALOS_GUI_TESTS=1 (DESKTOP-SPEC 7.2).
 
 /// `nextEvent` leaves a block behind that stops the run loop it finds, and in a test process that is the outermost one: the run ends with
 /// `exit(0)` in the middle (see `click`). Once this is up, an inner loop takes such a stop, and goes on. Started from a run loop block, not
@@ -60,10 +59,9 @@ func guiMouse(
   cg.setIntegerValueField(.eventSourceUnixProcessID, value: pid)
   cg.setIntegerValueField(.eventSourceStateID, value: state)
   cg.setIntegerValueField(.eventSourceUserData, value: token)
-  // A CGEvent's location is global with a top-left origin; how NSEvent(cgEvent:) maps it into a window that is not on screen depends on
-  // where AppKit thinks the window is. Measure that once (x keeps its direction, y flips), then aim at `p` with it.
-  // Only move it when it misses: in a VM session any write to `cg.location`, even the same point, makes AppKit read the event back at a fixed
-  // spot outside the window, while the untouched event reads back right.
+  // A CGEvent's location is global with a top-left origin; how NSEvent(cgEvent:) maps it into a window that is not on screen depends on where AppKit thinks the
+  // window is. Measure that once (x keeps its direction, y flips), then aim at `p` with it. Only move it when it misses: in a VM session any write to `cg.location`,
+  // even the same point, makes AppKit read the event back at a fixed spot outside the window, while the untouched event reads back right.
   let probe = try #require(NSEvent(cgEvent: cg)).locationInWindow
   if abs(probe.x - p.x) > 0.5 || abs(probe.y - p.y) > 0.5 {
     cg.location = CGPoint(x: cg.location.x + p.x - probe.x, y: cg.location.y - (p.y - probe.y))

@@ -16,6 +16,7 @@ import { MainDebtGate } from '../reply-debt-turn.ts'
 import { limitFromEvent, rememberLimit, type UsageLimitHit } from '../router/stop-reason-words.ts'
 import { withoutCanUseToolShadowedWarning } from '../sdk-thread/ask-wire.ts'
 import { type AccountProblemCode, accountProblem, accountSentence } from '../sdk-thread/checks.ts'
+import { fitContext } from '../sdk-thread/context-meter.ts'
 import { withCronWatch } from '../sdk-thread/cron-hook.ts'
 import { DEFAULT_BOUNDS, stopGroup } from '../sdk-thread/group.ts'
 import { APP_AWAY } from '../sdk-thread/host-gate.ts'
@@ -65,9 +66,10 @@ import { republishDue, tellAuthExpired, tellStopLine } from './main-sdk-lines.ts
 import { MainMcpSignIn } from './main-sdk-mcp.ts'
 import { MainMcpList } from './main-sdk-mcp-list.ts'
 import { mainSdkOptions } from './main-sdk-options.ts'
-import { mainRecorders } from './main-sdk-recorders.ts'
+import { mainContextFile, mainRecorders } from './main-sdk-recorders.ts'
 import { startRefusalLine } from './main-sdk-refusal.ts'
 import { MainInUse, mainSettings } from './main-sdk-settings.ts'
+import { MainMcpSkip } from './main-sdk-skip.ts'
 import { MainSteerMove } from './main-steer-move.ts'
 import { stopHookHasWork, writeNoTasks } from './main-stop-hooks.ts'
 import { API_UNREACHABLE_LINE, MainStreamWatch } from './main-stream-watch.ts'
@@ -140,10 +142,11 @@ export class MainSdkHost {
   private readonly marker: MainTurnMarker
   /** `run/main-sdk-live` (main-wake.ts): the child's pid and when it was last said, for the Mac app. */
   private liveFile: string | undefined
+  private contextFile: string | undefined
   /** SDK Main's tasks and subagents for the Your agent sheet (main-agents-host.ts). */
   private agents: MainAgentsHost | undefined
   private liveAt = 0
-  private readonly stamp = new MainLiveStamp({ wallMs: (...a) => this.d.wallMs(...a), audit: (e) => this.d.audit(e) })
+  private readonly stamp = new MainLiveStamp({ wallMs: () => this.d.wallMs(), audit: (e) => this.d.audit(e) })
   private drained: (() => void) | undefined
   private shutdown: Promise<unknown> | undefined
   private assistantUuid: unknown
@@ -172,6 +175,7 @@ export class MainSdkHost {
     audit: (e, f) => this.d.audit(e, f),
     current: () => this.child,
   })
+  private readonly mcpSkip = new MainMcpSkip({ wallMs: () => this.d.wallMs(), audit: (e, f) => this.d.audit(e, f) })
   private readonly mcpList = new MainMcpList({
     home: () => this.env?.TALOS_APP_HOME ?? this.home,
     session: () => this.state.sessionId ?? undefined,
@@ -330,6 +334,10 @@ export class MainSdkHost {
     if (up) this.state = { ...this.state, phase: 'stopped', stopReason: 'user' }
     return true
   }
+  /** The owner's Start or Restart (main-runtime.ts): the tool servers left out of the last starts are tried again. */
+  restartAsked() {
+    this.mcpSkip.restart()
+  }
   async start() {
     if (this.child || this.halted || this.state.phase === 'starting') return
     if (!(await this.reaping) && !(await this.close())) return
@@ -393,6 +401,7 @@ export class MainSdkHost {
       const bridgeHome = resolve(cfg.agentDir, env.TALOS_APP_HOME ?? this.home)
       readyMainHome(bridgeHome, this.d)
       this.liveFile = join(bridgeHome, MAIN_LIVE_FILE)
+      this.contextFile = mainContextFile(bridgeHome)
       this.agents ??= new MainAgentsHost({
         file: join(bridgeHome, MAIN_AGENTS_FILE),
         wallMs: this.d.wallMs,
@@ -422,6 +431,7 @@ export class MainSdkHost {
       this.reach.env = launch.reachEnv
       const restored = restoredMainMode(bridgeHome, id, () => options.permissionMode ?? 'default', this.d.tell)
       if (restored) options.permissionMode = restored
+      const leftOut = this.mcpSkip.before(options, bridgeHome, cfg.agentDir) // servers the last starts hung on, left out for an hour
       if (mac) {
         const made = mac.prepare(options, cfg.agentDir, bridgeHome)
         if ('reason' in made) return this.hold(made.reason)
@@ -544,10 +554,12 @@ export class MainSdkHost {
       this.authTold = false // nor is its sign-in mark, whether the next child comes from start() or a crash restart
       this.env = { ...env, TALOS_APP_HOME: bridgeHome, TALOS_APP_MAIN_RUNTIME: 'sdk' }
       this.mcp.launched(options.pathToClaudeCodeExecutable, options.env ?? {})
+      this.mcpSkip.listed(child, leftOut)
       this.started = this.d.now()
       const cancelled = Promise.withResolvers<void>()
       this.cancelInit = cancelled.resolve
       const { clock, ms } = this.initWait
+      const since = clock.now()
       const init = bounded(clock, Promise.race([child.initializationResult(), cancelled.promise]), ms)
       this.publish() // still starting, and again while it loads: Health expires run/main-state after 15 s, and the phone would take Main for back
       const loading = beatWhile(clock, 5_000, () => this.publish(), init)
@@ -560,6 +572,15 @@ export class MainSdkHost {
         fileToken: !!options.env?.CLAUDE_CODE_OAUTH_TOKEN,
       })
       this.account = { plan_label: report.planLabel, problem_code: problem }
+      if (!problem)
+        await this.mcpSkip.after({
+          q: child,
+          clock,
+          since,
+          options,
+          say,
+          current: () => child === this.child && !this.halted,
+        })
       if (problem) {
         stage = 'Claude sign-in'
         this.d.audit('main_account_refused', { why: problem })
@@ -1091,6 +1112,8 @@ export class MainSdkHost {
         home: () => this.env?.TALOS_APP_HOME ?? this.home,
         mcp: this.mcp,
         mcpList: this.mcpList,
+        skip: this.mcpSkip,
+        ...(this.contextFile ? { fit: (u) => fitContext(this.contextFile as string, u) } : {}),
       },
       active,
       text,

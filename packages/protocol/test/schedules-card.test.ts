@@ -1,5 +1,4 @@
-// composeScheduleCard() (SCHEDULES S8.2, S9 N4): the whole schedule Card from its inputs, pure. Every S8.2 risk rule has
-// a case here.
+// composeScheduleCard() (SCHEDULES S8.2, S9 N4): the whole schedule Card from its inputs, pure. Every S8.2 risk rule has a case here.
 import { describe, expect, it } from 'vitest'
 import {
   type ComposeScheduleCardOpts,

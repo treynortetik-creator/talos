@@ -43,9 +43,8 @@ it('a calendar look-up says a time with its own offset in the zone beside it, an
 })
 
 describe('permission rule grammar', () => {
-  // The grammar a thread folder's carried permission rules are held to (permissionRuleProblem), against shared vectors: a rule that
-  // fails it refuses the thread session's start (never dropped). Every rule real Claude Code 2.1.322 skipped (with a start-blocking
-  // dialog) fails it.
+  // The grammar a thread folder's carried permission rules are held to (permissionRuleProblem), against shared vectors: a rule that fails it refuses
+  // the thread session's start (never dropped). Every rule real Claude Code 2.1.322 skipped (with a start-blocking dialog) fails it.
   const vectors = JSON.parse(
     readFileSync(join(__dirname, '..', 'fixtures', 'permission-rule-grammar.json'), 'utf8'),
   ) as {

@@ -4,8 +4,7 @@ import Testing
 import TalosTestSupport
 
 /// `workers/<id>/hook-card.json` (issue 1890): which prompts on a thread's pane are already on a card its own PermissionRequest hook raised. The
-/// screens are the real captures; the MCP one is the Bash one
-/// with an MCP call's rows.
+/// screens are the real captures; the MCP one is the Bash one with an MCP call's rows.
 @Suite("Hook card file")
 struct HookCardTests {
   static let at = "2026-12-17T05:44:36.000Z"

@@ -7,8 +7,7 @@ import { createSocketClient, type SocketClient } from '../../src/lib/socketClien
 import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
 import { FakeWs, resetFakeSockets, type SentFrame } from '../helpers/fake-ws.ts'
 
-// The live connection over HTTPS (#2320) and the WebSocket dialled beside it. The real client; the test plays the relay's answers and
-// the WebSockets, on fake time.
+// The live connection over HTTPS (#2320) and the WebSocket dialled beside it. The real client; the test plays the relay's answers and the WebSockets, on fake time.
 describe('https link takeover', () => {
   let sockets: FakeWs[]
   let client: SocketClient

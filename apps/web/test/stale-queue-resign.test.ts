@@ -1,7 +1,6 @@
 // @vitest-environment node
-// The Mac refuses an owner signature older than 8 days. A queued message or voice note that waited that long is signed
-// again by the same device key (new frame id and time, same client message id) before it is sent, so waiting through a
-// long session expiry does not turn into a silent refusal. The fake Mac checks signature, age and repeats like the real one.
+// The Mac refuses an owner signature older than 8 days, so a message or voice note that waited that long is signed again by the same
+// device key (same client message id) before it is sent.
 import { type ThreadT, verifyOwnerFrame } from '@talos-app/protocol'
 import { FakeBridge, FakeRelay, t, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

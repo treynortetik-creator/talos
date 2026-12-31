@@ -1,8 +1,6 @@
 // gate-reads: apps/bridge/test/*.test.ts
-// scripts/gate.sh --fast: the pre-push gate that CI backs up. Of the bridge tests it runs the changed ones, the ones whose own
-// quoted relative paths name a changed bridge file (direct importers only), and the guards that read it; no browser, e2e or
-// old-client step at all (browser tests are cut, 2026-12-11). Anything on the keep-out list, or anything the scan cannot follow, runs the full gate
-// and says why. Every --plan here also goes through the node second count, which must agree or the gate refuses.
+// scripts/gate.sh --fast: of the bridge tests it runs the changed ones, their direct importers and the guards that read the change; no browser,
+// e2e or old-client step. Anything on the keep-out list, or that the scan cannot follow, runs the full gate and says why.
 import { spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

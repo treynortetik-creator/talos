@@ -1,5 +1,4 @@
-// The Mac's key writer (src/term/wiring.ts tmuxKeys) without a tmux: what it asks tmux to run. A key that tmux refuses, or that may
-// have gone (a timeout), is NEVER sent twice.
+// The Mac's key writer (src/term/wiring.ts tmuxKeys) without a tmux: what it asks tmux to run. A key that tmux refuses, or that may have gone (a timeout), is NEVER sent twice.
 import { describe, expect, test } from 'bun:test'
 import type { RunResult } from '../../src/supervisor/proc.ts'
 import { tmuxKeys } from '../../src/term/wiring.ts'

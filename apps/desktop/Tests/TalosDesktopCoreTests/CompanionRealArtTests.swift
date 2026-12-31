@@ -6,9 +6,8 @@ import Testing
 @testable import TalosDesktopCore
 import TalosTestSupport
 
-/// The real bundled art (Resources/companion), not the fixtures. The first failure here was a manifest that said the ember
-/// sheet was one cell wide while the file was eleven: every load came back "corrupt" and the owner saw the app icon on an
-/// orange square. Nothing here skips: if the files are missing, these fail.
+/// The real bundled art (Resources/companion), not the fixtures. The first failure here was a manifest that said the ember sheet was one cell wide while the file
+/// was eleven: every load came back "corrupt" and the owner saw the app icon on an orange square. Nothing here skips: if the files are missing, these fail.
 @MainActor
 @Suite("Companion real art")
 struct CompanionRealArtTests {

@@ -91,8 +91,7 @@ describe('cards fold', () => {
   })
 })
 
-// Tap-to-answer buttons under an agent message: which message shows them, what a tap sends, what Other does, and that a choice
-// is only ever text.
+// Tap-to-answer buttons under an agent message: which message shows them, what a tap sends, what Other does, and that a choice is only ever text.
 describe('choice buttons', () => {
   afterEach(() => {
     cleanup()

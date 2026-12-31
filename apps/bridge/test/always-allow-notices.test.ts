@@ -1,6 +1,5 @@
-// An always-allowed pass is recorded in the thread but never buzzes the phone (owner 2026-11-15: "I got a lot of allowed deploy
-// stuff"), and passes in one thread within ten minutes fold into one line with a count. The message store cannot edit a line, so
-// the first pass posts its own line at once and the later ones in the window come as ONE summary line when the window ends.
+// An always-allowed pass is recorded in the thread but never buzzes the phone (owner 2026-11-15: "I got a lot of allowed deploy stuff"), and passes in one thread within ten minutes fold into one line
+// with a count. The message store cannot edit a line, so the first pass posts its own line at once and the later ones in the window come as ONE summary line when the window ends.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { CONFIG_PROPOSE_FEATURE } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'

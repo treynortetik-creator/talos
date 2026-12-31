@@ -183,10 +183,8 @@ describe('bridge attest', () => {
 })
 
 describe('agent request proof', () => {
-  // The owner's proof in agent-request.json (frames.ts `AgentRequestProof`, built by `buildAgentRequestProof`). The fixtures in
-  // fixtures/agent-request/ are shared with the Mac app's code: a real `agent.recover` signed with the
-  // committed test device key exactly as the web app signs (signOwnerFrame), and the request file the bridge writes from it. Both sides check
-  // the same bytes, so a drift in either one fails here or there. Whoever changes the frame makes new fixtures; the generator that made these is in git at cd08afee5.
+  // The owner's proof in agent-request.json (`AgentRequestProof`). The fixtures in fixtures/agent-request/ are shared with the Mac app's code, so a
+  // drift on either side fails here or there; whoever changes the frame makes new fixtures (generator: git cd08afee5).
   const DIR = join(import.meta.dirname, '..', 'fixtures', 'agent-request')
   const read = (name: string) => JSON.parse(readFileSync(join(DIR, name), 'utf8')) as Record<string, unknown>
   describe("agent-request.json's proof", () => {
@@ -232,9 +230,8 @@ describe('agent recover', () => {
 })
 
 describe('act device swift', () => {
-  // A card Approve signed by the phone's Swift code (TalosPushCore ActDeviceTests, with the throwaway key in the vectors)
-  // passes the same chain the relay and the Mac run. Regenerate after new vectors:
-  // TALOS_WRITE_SWIFT_WIRE=1 swift test --filter ActDeviceTests (in apps/mobile/ios/TalosPushCore).
+  // A card Approve signed by the phone's Swift code (TalosPushCore ActDeviceTests, with the throwaway key in the vectors) passes the same chain the relay
+  // and the Mac run. Regenerate after new vectors: TALOS_WRITE_SWIFT_WIRE=1 swift test --filter ActDeviceTests (in apps/mobile/ios/TalosPushCore).
   describe('a frame signed in Swift', () => {
     it('is accepted', async () => {
       const r = await checkNativeAct(wire, V.device_pub as never, Date.parse(V.now))
@@ -245,9 +242,8 @@ describe('act device swift', () => {
 })
 
 describe('push rich vectors', () => {
-  // The fixed bytes the phone's Swift code is checked against (apps/mobile/ios/TalosPushCore RichPushTests reads the same
-  // file). If the seal format, the signing input or the shown-text hash changes here, this goes red and the file must be
-  // regenerated (`node scripts/gen-push-rich-vectors.ts`), which in turn makes the Swift tests fail until the phone matches.
+  // The fixed bytes the phone's Swift code is checked against (apps/mobile/ios/TalosPushCore RichPushTests reads the same file). If the seal format, the signing input or the shown-text
+  // hash changes here, this goes red and the file must be regenerated (`node scripts/gen-push-rich-vectors.ts`), which in turn makes the Swift tests fail until the phone matches.
   const V = JSON.parse(readFileSync(new URL('../fixtures/push-rich/vectors.json', import.meta.url), 'utf8'))
 
   async function encPrivate(): Promise<CryptoKey> {

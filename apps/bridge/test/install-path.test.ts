@@ -86,8 +86,7 @@ describe('install.sh wrapper: where it goes, and what it leaves alone', () => {
     expect(r.out).toContain('left alone')
   })
 
-  // W1: a wrapper that already points at another TALOS_APP_HOME is somebody's real command; a test or a second checkout
-  // must not repoint it silently.
+  // W1: a wrapper that already points at another TALOS_APP_HOME is somebody's real command; a test or a second checkout must not repoint it silently.
   test('an existing wrapper naming a different TALOS_APP_HOME is left alone with a warning; --replace-wrapper replaces it', () => {
     const bin = stubBunDir()
     const path = `${bin}:/usr/bin:/bin`
@@ -240,8 +239,7 @@ describe('install.sh wrapper: one per user of the Mac', () => {
   })
 })
 
-// #1256: the Mac app's bundled bun lives in <app>.app/Contents/Helpers, inside the user's home. A wrapper written there breaks
-// the app's code seal and Main is held forever.
+// #1256: the Mac app's bundled bun lives in <app>.app/Contents/Helpers, inside the user's home. A wrapper written there breaks the app's code seal and Main is held forever.
 describe('never writes inside an app bundle', () => {
   function bundleBun(home: string) {
     const helpers = join(home, 'Applications', 'X.app', 'Contents', 'Helpers')

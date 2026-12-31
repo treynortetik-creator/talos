@@ -1,7 +1,7 @@
 // The one signed call that publishes a page: POST /bridge/pages with the raw HTML. The live bridge makes it for itself (publish_page,
 // tools/pages.ts) and for a thread session that sends the page over the hub (hub/worker-files.ts); both read the answer the same way.
 import { createHash } from 'node:crypto'
-import { PAGE_LIMITS } from '@talos-app/protocol'
+import { type BridgePageLinksT, PAGE_LIMITS } from '@talos-app/protocol'
 import type { RelayHttp } from './relay-http.ts'
 
 export type PagePost = { status: number; body: unknown }
@@ -25,6 +25,13 @@ export async function postPage(
   const body =
     res.status === 200 || res.status === 201 || res.status === 507 ? await res.json().catch(() => null) : null
   return { status: res.status, body }
+}
+
+/** One call about a thread's share links: `POST /bridge/page-links`. Network failures throw. */
+export async function askPageLinks(http: Pick<RelayHttp, 'request'>, a: BridgePageLinksT): Promise<PagePost> {
+  const type = { 'content-type': 'application/json' }
+  const res = await http.request('POST', '/bridge/page-links', JSON.stringify(a), type, { timeoutMs: 15_000 })
+  return { status: res.status, body: await res.json().catch(() => null) }
 }
 
 /** The largest page, in bytes (the relay's own limit). */

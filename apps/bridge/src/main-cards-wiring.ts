@@ -5,6 +5,7 @@ import type { BridgeOptions } from './bridge-options.ts'
 import { ConfigProposals } from './config-propose/service.ts'
 import type { BridgeContext } from './context.ts'
 import { DialogCards } from './dialog-card.ts'
+import { PageShare } from './page-share.ts'
 import { PeerService } from './peer/service.ts'
 import { HookCards } from './permission/hook-card-file.ts'
 import { QuestionAsks } from './permission/question.ts'
@@ -29,5 +30,6 @@ export function startMainCards(
   ctx.peers = new PeerService(ctx, peers)
   ctx.slackBots = slackBotsFor(ctx, slack)
   ctx.slackReply = new SlackReply(ctx, ctx.slackBots)
+  ctx.pageShare = new PageShare(ctx)
   ctx.secretCards = new SecretCards(ctx)
 }

@@ -3,9 +3,8 @@ import Testing
 import TalosDesktopCore
 import TalosSupervisor
 
-/// The privilege ceiling and main's own `--settings`, through the real seams: the real worker manager, a private tmux server
-/// (`talos-test-…`, never `-L talos`), the fake claude and a fake HOME. The Linux supervisor's cases,
-/// driven from a wake file as the hub writes it.
+/// The privilege ceiling and main's own `--settings`, through the real seams: the real worker manager, a private tmux server (`talos-test-…`, never
+/// `-L talos`), the fake claude and a fake HOME. The Linux supervisor's cases, driven from a wake file as the hub writes it.
 @Suite("Main's own --settings at a thread session's start", .serialized, .enabled(if: Rig.hasTmux))
 struct MainSettingsStartTests {
   func rig(threads: [String] = ["trip"], maxLive: Int = 3) throws -> (r: WorkerRig, log: NoticeLog, own: String, audit: String) {

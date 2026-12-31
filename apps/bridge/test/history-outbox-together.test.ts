@@ -1,6 +1,5 @@
 // A message the bridge posts is written to the Mac's history and to the unsent outbox as one write. A failed outbox insert must
-// not leave a message in the history that nothing will send (a retry would post it twice), and a crash between the two must not
-// either. Real bridge on the FakeRelay, with faults put into its real store.
+// not leave a message in the history that nothing will send (a retry would post it twice), and a crash between the two must not either. Real bridge on the FakeRelay, with faults put into its real store.
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { type MessageT, newId, newUlid } from '@talos-app/protocol'

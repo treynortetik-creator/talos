@@ -1,6 +1,5 @@
-// WP-N0: setup-code sign-in for native shells (POST /api/auth/enroll/session). Everything here runs the REAL relay
-// (startRelay, the real auth module, the real core routes) over real HTTP, with the repo's FakeBridge standing in for the
-// Mac. No test-auth, no always-pinned session: the cookie comes from enroll/session and nothing else.
+// WP-N0: setup-code sign-in for native shells (POST /api/auth/enroll/session). Everything here runs the REAL relay (startRelay, the real auth module, the real core routes) over
+// real HTTP, with the repo's FakeBridge standing in for the Mac. No test-auth, no always-pinned session: the cookie comes from enroll/session and nothing else.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

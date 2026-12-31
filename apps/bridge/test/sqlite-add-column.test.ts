@@ -1,5 +1,4 @@
-// The one helper every column upgrade goes through (WorkerStore is the caller with a backfill): the backfill runs with the ALTER,
-// in the same transaction, and never again.
+// The one helper every column upgrade goes through (WorkerStore is the caller with a backfill): the backfill runs with the ALTER, in the same transaction, and never again.
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { addColumnIfMissing } from '../src/sqlite-add-column.ts'

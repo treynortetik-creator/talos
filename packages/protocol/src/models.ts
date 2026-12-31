@@ -78,6 +78,8 @@ export const Thread = z.object({
   created_at: IsoTs,
   /** Sub-threads (sub-threads.ts): the thread this one sits under, one level deep. A value this build can't read is none. */
   parent_id: ThreadId.optional().catch(undefined),
+  /** A side chat the owner started to throw away: the Mac removes it after a day without a message (SIDE_CHAT_FEATURE). Only the owner's app sets it; `null` in a patch (Keep) clears it. */
+  drops: z.literal(true).optional().catch(undefined),
   /** The thread the owner lets this thread pass tasks to. */
   handoff_to: ThreadId.optional().catch(undefined),
   /** Option C (docs/OPTION-C.md): `dedicated` = this thread's own worker session. Absent = `shared`. */

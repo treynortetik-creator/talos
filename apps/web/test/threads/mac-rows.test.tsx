@@ -13,8 +13,7 @@ vi.mock('../../src/lib/native/detect.ts', async (orig) => ({
   detectShell: () => 'desktop' as const,
 }))
 
-// A hand-off between Talos sessions is a system row whose label is structured data: the body cannot imitate the label or a
-// bridge notice, and does not get the "security check" mascot.
+// A hand-off between Talos sessions is a system row whose label is structured data: the body cannot imitate the label or a bridge notice, and does not get the "security check" mascot.
 describe('handoff row', () => {
   afterEach(cleanup)
 

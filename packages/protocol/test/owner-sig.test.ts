@@ -56,8 +56,7 @@ describe('M5: own __proto__ key is covered by the signature', () => {
       k.privateKey,
     )
     expect(await verifyOwnerFrame(signedWithProto, k.publicJwk)).toBe(true)
-    // Removing the signed key afterwards breaks the signature. (A computed `__proto__: undefined` would keep the key, so the
-    // own property is deleted from a parsed copy instead.)
+    // Removing the signed key afterwards breaks the signature. (A computed `__proto__: undefined` would keep the key, so the own property is deleted from a parsed copy instead.)
     const withoutKey = JSON.parse(JSON.stringify(signedWithProto))
     expect(Object.hasOwn(withoutKey, '__proto__')).toBe(true)
     Reflect.deleteProperty(withoutKey, '__proto__')

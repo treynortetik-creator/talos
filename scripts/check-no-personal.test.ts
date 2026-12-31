@@ -195,10 +195,8 @@ describe('check-no-personal.sh', () => {
     }
   })
 
-  // Bytes, not characters: under a UTF-8 locale grep passes over a line holding a byte that is not UTF-8, so a Latin-1 line with
-  // a value used to read as clean. The scan now matches bytes in the C locale for every caller, and rewrites each rule into bytes
-  // (non-ASCII letters folded as byte alternations, "." as one whole character), so the result is the same in every locale.
-  // The values here are made up.
+  // Bytes, not characters: under a UTF-8 locale grep skips a line holding a non-UTF-8 byte, so a Latin-1 line with a value read as clean. The scan
+  // now matches bytes in the C locale for every caller (non-ASCII letters folded as byte alternations). The values here are made up.
   describe('bytes', () => {
     const rules =
       '.\ti\tquillmoor[ -]ventures\n.\ti\tzoë ventures\n.\ti\tzo. bridges\n.\t-\tnorth[^ ]wind\n^apps/nyx/\t-\tseven blue tiles\n'

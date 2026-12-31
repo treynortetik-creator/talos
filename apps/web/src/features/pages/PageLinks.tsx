@@ -1,4 +1,4 @@
-import type { PageLinkT } from '@talos-app/protocol'
+import { makePagePassword, type PageLinkT } from '@talos-app/protocol'
 import { useId, useState } from 'react'
 import { HttpError } from '../../lib/http.ts'
 import { getPlatform } from '../../lib/platform.ts'
@@ -80,27 +80,6 @@ function Actions({
   )
 }
 
-const words = `acorn air ant arch apple apron arm arrow atlas attic autumn badge bag ball bark barn
-base basin bat beach bean bear bed bee bell belt berry bike bird blue boat book
-boot box bread brick brush bud bug bus cake camp cap card cart cat cave chair
-chalk charm chest chip clay cliff clock cloud coat coin cold comb cone corn crab cup
-dance dark dawn day desk dog door dot dove draw drum duck dust earth egg elk
-fan farm fern field fin fire fish flag flat floor flower fog fork fox frog fruit
-game gate gem gift glass gold grain grape grass green gum hair hand harp hat hill
-home honey hook horn horse house ice ink jar jet jump key kite lake lamp land
-leaf light lime line lion log lunch map milk mint moon moss mouse mud nest night
-north nut oak oat ocean onion orange owl paint palm paper park path pear pen pine
-pink pipe plant plum pond pool post rain red reed ring river road rock roof rope
-sand sea seed shell ship shoe shop sky snow soap sock song spoon star stone sun
-table tail tent tide tile toast tooth town train tree truck tune wall water wave wind
-wing wood wool yard yellow zebra forked bend bench block bowl bridge brown cable cloth coast
-coral crow deer dream drop doorbell dune eagle echo flame float frost glow gray grove heart
-island jewel juice ladder lemon melon metal mist olive patch peach pearl pilot plate sail smile`.split(/\s+/)
-
-function makePassword() {
-  return Array.from(crypto.getRandomValues(new Uint8Array(3)), (n) => words[n]).join(' ')
-}
-
 function MakeLink({
   target,
   make,
@@ -137,11 +116,11 @@ function MakeLink({
       const status = e instanceof HttpError ? e.status : 0
       setError(
         status === 409
-          ? 'This page changed. Reopen it to share the latest version.'
+          ? 'This changed. Reopen it to share the latest version.'
           : status === 507
-            ? 'There’s no room for another page.'
+            ? 'There’s no room for another one.'
             : status === 413
-              ? 'This page is too large to share.'
+              ? 'This is too large to share.'
               : link
                 ? 'Couldn’t save the change. Try again.'
                 : 'Couldn’t make a link. Try again.',
@@ -222,14 +201,14 @@ function MakeLink({
             disabled={busy}
             onClick={() => {
               setGenerated(true)
-              setPassword(makePassword())
+              setPassword(makePagePassword())
             }}
           >
             Make one
           </Button>
         </div>
       )}
-      {!link && (
+      {!link && (!target.attachment || target.attachment.kind === 'html') && (
         <p className="m-0 text-sm text-text-2">
           Only this version is shared. To show later changes, turn off the link and make a new one.
         </p>
@@ -276,6 +255,7 @@ export function PageLinkButton({ target }: { target: LinkTarget }) {
   const [password, setPassword] = useState('')
   if (!enabled) return null
   const link = find(target.id)
+  const file = !!target.attachment && target.attachment.kind !== 'html'
   return (
     <Sheet
       onOpenChange={(open) => {
@@ -298,7 +278,8 @@ export function PageLinkButton({ target }: { target: LinkTarget }) {
         </div>
         <strong className="break-words">{target.title}</strong>
         <SheetDescription className="m-0 text-sm">
-          Anyone with this link can open this page, unless you ask for a password. They see nothing else in Talos.
+          Anyone with this link can open this {file ? 'file' : 'page'}, unless you ask for a password. They see nothing
+          else in Talos.
         </SheetDescription>
         {link ? (
           <>
@@ -312,10 +293,14 @@ export function PageLinkButton({ target }: { target: LinkTarget }) {
               link={link}
               onSaved={setPassword}
             />
-            <p className="m-0 text-sm text-text-2">
-              {link.version === target.version ? 'Later changes stay private.' : 'This link shows an earlier version.'}{' '}
-              Turn off this link and make a new one to share changes.
-            </p>
+            {!file && (
+              <p className="m-0 text-sm text-text-2">
+                {link.version === target.version
+                  ? 'Later changes stay private.'
+                  : 'This link shows an earlier version.'}{' '}
+                Turn off this link and make a new one to share changes.
+              </p>
+            )}
           </>
         ) : failed ? (
           <Button variant="outline" onClick={() => void refresh()}>
@@ -336,15 +321,15 @@ export function SharedPages() {
   if (!enabled) return null
   return (
     <section id="shared-pages" className="flex flex-col gap-3 py-4">
-      <h3 className="m-0 text-base font-medium">Shared pages</h3>
+      <h3 className="m-0 text-base font-medium">Shared by link</h3>
       {failed ? (
         <Button variant="outline" onClick={() => void refresh()}>
-          Couldn’t load shared pages. Try again
+          Couldn’t load your links. Try again
         </Button>
       ) : !links ? (
         <span role="status">Loading…</span>
       ) : !links.length ? (
-        <p className="m-0 text-sm text-text-2">No pages shared by link.</p>
+        <p className="m-0 text-sm text-text-2">Nothing is shared by link.</p>
       ) : null}
       {links?.map((link) => (
         <div key={link.url} className="flex flex-col gap-2 border-t border-line pt-3">

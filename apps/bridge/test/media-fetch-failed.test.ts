@@ -1,6 +1,5 @@
-// media.failed leftover from D4: a signed media.fetch the Mac cannot serve ("not on this Mac", or the upload throws) used to
-// be only a log line, so the app waited out its timeout (20 s + 2 s per MB). Now the Mac answers error{ref} for that frame id
-// at once, with an existing ErrorCode. Real Bridge + FakeRelay + FakeApp, as in production; a served fetch stays silent.
+// media.failed leftover from D4: a signed media.fetch the Mac cannot serve ("not on this Mac", or the upload throws) used to be only a log line, so the app waited out its timeout (20 s + 2 s per MB).
+// Now the Mac answers error{ref} for that frame id at once, with an existing ErrorCode. Real Bridge + FakeRelay + FakeApp, as in production; a served fetch stays silent.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'

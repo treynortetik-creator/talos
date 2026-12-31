@@ -68,6 +68,7 @@ const TALOS_TOOLS: Record<string, string> = {
   peer_send: OTHER_AGENT,
   permission_mode: 'Handling a permission setting',
   publish_page: 'Handling a shared page',
+  share_page: 'Handling a shared page',
   widget_delete: 'Working on a list for you',
   widget_list: 'Looking at your lists',
   widget_save: 'Working on a list for you',

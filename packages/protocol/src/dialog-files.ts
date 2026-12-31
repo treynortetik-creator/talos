@@ -402,7 +402,7 @@ export const DialogResult = z
 export type DialogResultT = z.infer<typeof DialogResult>
 
 export { MAIN_DIALOG_CARD_FILE, MAIN_DIALOG_RESULT_FILE, TABS_WANTED_FILE } from './guard-files.ts'
-export const TABS_WANTED_REFRESH_MS = 10_000
+export const TABS_WANTED_REFRESH_MS = 30_000
 export const TABS_WANTED_MAX_AGE_MS = 45_000
 export type TabsWantedFileT = { v: 1; thread_id: string; at: string }
 

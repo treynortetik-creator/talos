@@ -1,5 +1,4 @@
-// The lead's protected roots: what the OS sandbox and the deny rules are told to keep a lead out of. All names are
-// fictional; no real ~/.claude is read.
+// The lead's protected roots: what the OS sandbox and the deny rules are told to keep a lead out of. All names are fictional; no real ~/.claude is read.
 import { describe, expect, test } from 'bun:test'
 import { defaultLeadRoots } from '../src/lead/fence.ts'
 

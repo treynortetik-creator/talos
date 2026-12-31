@@ -568,6 +568,15 @@ export class ConfigFile {
     if (issue) return { ok: false, code: 'bad_frame', message: issue }
     // the ids this patch deletes are kept, so no later thread takes one (and inherits what is still keyed by it)
     checked.config = withDeletedThreads(cur, checked.config)
+    // no more than the schema reads: past it the config would not load
+    if (checked.config.deleted_threads) checked.config.deleted_threads = checked.config.deleted_threads.slice(-5000)
+    // a side chat that is restored or moved is no longer a throwaway: it never goes by itself (side-chat-drop.ts)
+    checked.config.threads = checked.config.threads.map((t) => {
+      const was = cur.threads.find((x) => x.id === t.id)
+      if (!t.drops || !was || (!(was.archived && !t.archived) && was.parent_id === t.parent_id)) return t
+      const { drops: _gone, ...rest } = t
+      return rest
+    })
     // Option C (docs/OPTION-C.md 9.2), on exactly what gets written: archived threads go back to shared, then the
     // threads this change touches are judged and new thread folders are checked on disk
     // the switch is shown on until it is written: the first thread turned on writes it, so the Mac starts that session; with no
@@ -617,6 +626,27 @@ export class ConfigFile {
     )
     this.runtimeSetBy(cur, this.current, (id) => named.has(id))
     return { ok: true, config: this.current }
+  }
+
+  /**
+   * The Mac's own removal of side chats the owner marked to drop (side-chat-drop.ts): each one is judged again here, as it is now.
+   * The id goes into `deleted_threads` as for a thread the owner deleted; no archive in between, so the person has one step less.
+   * Returns the ids removed.
+   */
+  dropThreads(ids: readonly string[]): string[] {
+    this.reloadIfChanged()
+    const cur = this.config
+    const gone = new Set(
+      cur.threads.filter((t) => ids.includes(t.id) && t.drops === true && t.parent_id && !t.archived).map((t) => t.id),
+    )
+    if (gone.size === 0) return []
+    const threads = cur.threads.filter((t) => !gone.has(t.id))
+    const checked = parseConfig({ ...cur, threads, rev: cur.rev + 1, version: 1 }, this.schema)
+    if (!checked.ok) return []
+    // the record may not pass what the schema reads (5000): past it a config would not load, so the oldest ids go first
+    const kept = withDeletedThreads(cur, checked.config)
+    this.write(kept.deleted_threads ? { ...kept, deleted_threads: kept.deleted_threads.slice(-5000) } : kept)
+    return [...gone]
   }
 
   /**

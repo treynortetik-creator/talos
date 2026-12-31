@@ -24,8 +24,7 @@ test('an outbox row the relay never acks is kept across any number of reconnects
 })
 
 test('a card the relay refuses fails the tool at once, leaves nothing in the outbox and is never resent', async () => {
-  // A fake clock that is never advanced: the 8 s wait for an ack can not run out, so the tool can only fail because the
-  // relay's error{ref} reached it.
+  // A fake clock that is never advanced: the 8 s wait for an ack can not run out, so the tool can only fail because the relay's error{ref} reached it.
   const clock = fakeClock()
   h = await startHarness({
     clock,

@@ -7,10 +7,9 @@ import TalosSupervisor
 @testable import TalosDesktop
 @testable import TalosSupervisor
 
-// #303: setup on a new install whose Main runs on the SDK, through the real controller on a scratch HOME. No pane ever exists there: the
-// supervisor's phase stays idle, so "started", the hello and the start refusal must not hang on a pane. Runs only with TALOS_GUI_TESTS=1.
-// The real `beginSession` is kept (it is the thing under test); on the SDK it launches nothing, and a test that turned the runtime to cli
-// would use the spy.
+// #303: setup on a new install whose Main runs on the SDK, through the real controller on a scratch HOME. No pane ever exists there: the supervisor's
+// phase stays idle, so "started", the hello and the start refusal must not hang on a pane. Runs only with TALOS_GUI_TESTS=1. The real `beginSession`
+// is kept (it is the thing under test); on the SDK it launches nothing, and a test that turned the runtime to cli would use the spy.
 
 @MainActor
 @Suite("Mac: setup on the SDK, through the controller", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))

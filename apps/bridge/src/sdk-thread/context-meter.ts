@@ -56,6 +56,25 @@ export function resultWindow(m: SdkMessage): number | undefined {
   return best
 }
 
+/** Files whose session has named its window through `getContextUsage` since this start (a fresh session's own answer is the model's 1M). */
+const named = new Set<string>()
+
+/**
+ * `/context` of a session that has not named its window yet: the window the file still holds (Claude compacts there) when it is smaller than the
+ * one given and holds the tokens. "Free" is then the window less what is taken (used rows and the kept-for-compacting row), never below 0.
+ */
+export function fitContext(file: string, u: SdkContextUsage): SdkContextUsage {
+  const w = named.has(file) ? undefined : readJsonFile<Partial<SdkContextFile> | null>(file)?.window
+  if (!isWindow(w) || w >= u.maxTokens || u.totalTokens > w) return u
+  const rows = u.categories ?? []
+  const taken = rows.reduce(
+    (n, c) => (c.kind === 'free' || c.kind === 'deferred' || c.isDeferred ? n : n + c.tokens),
+    0,
+  )
+  const categories = rows.map((c) => (c.kind === 'free' ? { ...c, tokens: Math.max(0, w - taken) } : c))
+  return { ...u, maxTokens: w, ...(u.categories ? { categories } : {}) }
+}
+
 export class SdkContextRecorder {
   private readonly last = new Map<string, SdkContextFile>()
   /** The last window a result named, kept across a compaction (the window does not change with the history). */
@@ -81,6 +100,7 @@ export class SdkContextRecorder {
       if (!ThreadId.safeParse(thread).success) return
       if (!isWindow(window)) return
       this.reported.set(thread, window)
+      named.add(this.pathOf(thread))
       const prev = this.last.get(thread)
       if (!prev || prev.session_id !== sessionId || prev.window === window) return
       const next: SdkContextFile = { ...prev, window }
@@ -138,6 +158,7 @@ export class SdkContextRecorder {
       if (!ThreadId.safeParse(thread).success) return
       const sid = typeof m.session_id === 'string' && m.session_id ? m.session_id : sessionId
       if (!sid) return
+      if (m.type === 'system' && m.subtype === 'init') named.delete(this.pathOf(thread)) // a new start has named nothing yet
       if (m.type === 'system' && m.subtype === 'compact_boundary') {
         // The history was replaced: the old figure is wrong and the summarising call's own reply is not the new size. Nothing stands until the
         // next reply, whose usage is the post-compact figure.
@@ -148,8 +169,9 @@ export class SdkContextRecorder {
       const tokens = replyTokens(m)
       const window = resultWindow(m)
       if (tokens === undefined && window === undefined) return
-      if (window !== undefined) this.windows.set(thread, window)
-      else if (this.windowOf(thread) === undefined && !this.last.has(thread)) this.recall(thread)
+      if (this.windowOf(thread) === undefined && !this.last.has(thread)) this.recall(thread)
+      // a result's model window is the larger one: it never lifts what the file or the session already says (no flicker before the session answers)
+      if (window !== undefined) this.windows.set(thread, Math.min(window, this.windows.get(thread) ?? window))
       const prev = this.last.get(thread)
       const kept = prev && prev.session_id === sid ? prev : undefined
       if (!kept && tokens === undefined) return // a window with no reply to go with it says nothing yet

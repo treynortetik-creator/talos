@@ -1,7 +1,8 @@
 # Changelog
 
-## 1.2.1-cli to 1.2.45-cli
+## 1.2.1-cli to 1.2.46-cli
 
+- 1.2.46-cli: the talos-using skill says how to share a page or a file by link (`share_page`).
 - 1.2.45-cli: the setup interview says "Confirm it on the card" for a reminder; the button's name differs from card to card.
 - 1.2.44-cli: fewer and shorter self-tests; hooks, scripts and the installer are unchanged.
 - 1.2.43-cli: leftover code and old comments are gone from hooks, scripts and the installer; they do the same as before.

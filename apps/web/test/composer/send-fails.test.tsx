@@ -9,8 +9,7 @@ import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
 
-// A send that fails after the owner left the thread: the words and attachments wait with the failure and come back in
-// the thread's box, whatever else was put there in the meantime.
+// A send that fails after the owner left the thread: the words and attachments wait with the failure and come back in the thread's box, whatever else was put there in the meantime.
 describe('failed send after leaving', () => {
   afterEach(() => {
     cleanup()
@@ -118,8 +117,7 @@ describe('failed send keeps new typing', () => {
   })
 })
 
-// Edge cases around a send: chips attached while it is in flight, a typed command that fails locally, and a value
-// written onto an unfocused box with no event.
+// Edge cases around a send: chips attached while it is in flight, a typed command that fails locally, and a value written onto an unfocused box with no event.
 describe('a silent edit', () => {
   afterEach(() => {
     vi.useRealTimers()
@@ -161,8 +159,7 @@ describe('a silent edit', () => {
   })
 })
 
-// A reply sent just before the owner leaves the thread: the quote comes back on the next open and the next message
-// goes out as a reply to the same old message.
+// A reply sent just before the owner leaves the thread: the quote comes back on the next open and the next message goes out as a reply to the same old message.
 describe('reply quote left mid send', () => {
   const reset = () => useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {}, sendFailure: {} })
   beforeEach(reset)

@@ -47,8 +47,7 @@ describe('relay connect with a project token', () => {
       auto_update: true,
     })
     expect(statSync(file(w.home)).mode & 0o777).toBe(0o600)
-    // the key store holds the token, under this home's own name
-    // its own item, and the copy of the token that older versions read (account "relay")
+    // the key store holds the token, under this home's own name its own item, and the copy of the token that older versions read (account "relay")
     const own = stored(w).find(([k]) => k.endsWith(`relay:${f.credential_ref}`))
     expect(own?.[1]).toBe(FAKE_PROJECT_TOKEN)
     // under this connection's own account, the ref its file names

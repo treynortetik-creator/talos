@@ -4,8 +4,7 @@ import TalosDesktopCore
 import TalosSupervisor
 import TalosTestSupport
 
-/// The permission mode: the picker's change and the agent's request, each against a real start (real pty, the fake claude, which dumps
-/// its argv, `FAKE_ARGV_DUMP`).
+/// The permission mode: the picker's change and the agent's request, each against a real start (real pty, the fake claude, which dumps its argv, `FAKE_ARGV_DUMP`).
 @Suite("Permission mode (real pty)", .serialized)
 struct PermissionModeIntegrationTests {
   private func rig(_ args: [String], scenario: String = "idle.sh", timings: Supervisor.Timings? = nil) throws -> (Rig, String) {

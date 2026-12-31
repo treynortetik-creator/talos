@@ -2,9 +2,8 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-/// Talos's pointer line in the REAL Claude Code 2.1.319 input box (Tests/Fixtures/real-2.1.319/owed-capture, logged out, nothing
-/// submitted): typed at 120, 40 and 30 columns, then taken out with 53 Backspaces. `<name>.txt` is `capture-pane -p -J`, `<name>.ansi.txt`
-/// the same with `-e` (the colours the draft check reads).
+/// Talos's pointer line in the REAL Claude Code 2.1.319 input box (Tests/Fixtures/real-2.1.319/owed-capture, logged out, nothing submitted): typed at 120, 40 and 30
+/// columns, then taken out with 53 Backspaces. `<name>.txt` is `capture-pane -p -J`, `<name>.ansi.txt` the same with `-e` (the colours the draft check reads).
 @Suite("Our pointer line in the real input box")
 struct OwedLineCaptureTests {
   private static let dir = "real-2.1.319"

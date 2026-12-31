@@ -232,6 +232,20 @@ The Mac app's setup screen has an optional row, Past chats, once Claude is ready
   gives it to the agent as outside text. A reply to one tells the agent it is copied (`reply_author` is
   `copied_chat`), not whose message it was. A new message in the thread goes to the agent as in any thread; the old session is not resumed.
 
+## Side chat
+
+"Side chat" (thread row menu, thread menu, command palette under the default thread) opens the empty new-chat page: no form, the cursor in the box,
+and one quiet line, "Side chat. It's gone after a day without a message." The first message makes the thread exactly as + does (`/new?side=<parent>`,
+`newThread.ts`), with `parent_id`, its own session and `drops: true` in the owner's signed `config.patch`. Only the owner's app sets `drops`; agents never do,
+and existing side chats never have it. While it is set the header has **Keep** (patch `drops: null`) and the list row a small clock.
+
+The Mac (`side-chat-drop.ts`, listed as `side-chat/1` next to `subthreads/1`) looks at start and then about every 15 minutes, only while the relay link has
+been up for 3 minutes. A marked thread whose newest owner or agent message (the thread's creation time when there is none) is over 24 hours old, and which is over
+24 hours old itself, is removed as a deleted thread is: gone from the config, its id in `deleted_threads` (oldest ids go first past 5000), `forgetThreads`, the
+relay and every device. No archive, no notice. Not while its session works or is unclear, a card or question waits, or an owner message is still on its way; a
+newest time in the future skips the round. The session stops because the config no longer lists it (as for an archived thread). The working folder, the
+owner's files and Claude Code's own session files are never touched. Someone who has it open lands on the parent. An older Mac keeps the name form and no mark is sent.
+
 ## Limit and Delete
 
 At most 40 threads may exist (the inbox counts) and, for now, archived threads count too: an archived thread is deleted to make room

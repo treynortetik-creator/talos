@@ -7,6 +7,7 @@ import {
   BUG_WEBHOOK_URL_RULE,
   HEARTBEAT_FEATURE,
   REPLY_PARTIAL_FEATURE,
+  SESSION_LISTS_HELD_FEATURE,
   SESSION_THREAD_COMMANDS_FEATURE,
 } from '@talos-app/protocol'
 import { FakeApp, FakeBridge, t } from '@talos-app/testkit'
@@ -62,9 +63,8 @@ describe('heartbeat frames', () => {
 })
 
 describe('bug webhook setting', () => {
-  // Where bug reports are sent (`bug_webhook_url`) is the owner's setting in the app's Settings: a signed tap (no passkey since
-  // 2026-11-14); an address the webhook would never call is refused before it reaches the Mac; and the address never comes back
-  // to a device, which sees only its host. Real relay, real signed owner frames.
+  // Where bug reports are sent (`bug_webhook_url`) is the owner's setting in the app's Settings: a signed tap (no passkey since 2026-11-14); an address the webhook would never
+  // call is refused before it reaches the Mac; and the address never comes back to a device, which sees only its host. Real relay, real signed owner frames.
   vi.setConfig({ testTimeout: t(20_000) })
 
   async function rig() {
@@ -195,10 +195,11 @@ it('replays tools and supported thread commands only after pairing and only whil
   expect(types('after')).toEqual(['ready'])
 })
 
-it('a list the Mac says is the same is renewed and passed on, and one the relay lacks is asked for', async () => {
+it('a list the Mac says is the same is renewed, sent to an app that holds none, and to one that holds lists only now and then', async () => {
   const r = await startHub()
   const bridge = await r.bridge('mac')
   await r.hello(r.app('live'), { client })
+  await r.hello(r.app('held'), { client: { ...client, features: [...client.features, SESSION_LISTS_HELD_FEATURE] } })
   const list = frame('session.thread_inventory', { thread_id: 'general', inventory })
   const main = frame('session.inventory', { inventory })
   for (const f of [list, main]) await r.bridgeSend(bridge, f)
@@ -207,10 +208,11 @@ it('a list the Mac says is the same is renewed and passed on, and one the relay 
   await r.bridgeSend(bridge, frame('session.inventory_same', { threads: [list.id, gone] }))
   for (const id of [main.id, other]) await r.bridgeSend(bridge, frame('session.inventory_same', { main: id }))
   expect(ofType(r, 'mac', 'replay.request').map((f) => f.ids)).toEqual([[gone], [other]])
-  expect(ofType(r, 'live', 'session.inventory')).toEqual([main, main])
+  expect(ofType(r, 'live', 'session.inventory')).toEqual([main]) // Main's list is never sent again for nothing
   r.clock.advance(100_000)
   await r.hello(r.app('later'), { client })
-  expect([...ofType(r, 'live', list.type), ...ofType(r, 'later', list.type)]).toEqual([list, list, list])
+  await r.bridgeSend(bridge, frame('session.inventory_same', { threads: [list.id] }))
+  expect(['live', 'held', 'later'].map((a) => ofType(r, a, list.type).length)).toEqual([3, 2, 2])
 })
 
 it('sends the thread lists packed and after the missed messages, also when those cannot be read', async () => {

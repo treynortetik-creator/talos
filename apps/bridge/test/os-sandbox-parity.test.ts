@@ -1,7 +1,5 @@
-// The OS sandbox's settings and refusals, built from the recipe the Mac's tests also run (apps/desktop/Tests/Fixtures/os-sandbox/
-// recipe.json) and compared with the golden file beside it. The two fixture files belong to the desktop app's tree: this test READS them
-// from there (never a copy). A mismatch is a bug to settle, never a golden to refresh. The single rules (wrappers, hooks, plugins, clone
-// folder, settings env) are tested here only: a rule that stops refusing turns its named case red.
+// The OS sandbox's settings and refusals, built from the recipe the Mac's tests also run and compared with the golden file beside it. A mismatch
+// is a bug to settle, never a golden to refresh; the single rules are tested here only.
 // gate-reads: apps/desktop/Tests/Fixtures/os-sandbox/recipe.json apps/desktop/Tests/Fixtures/os-sandbox/golden.json
 import { afterEach, describe, expect, test } from 'bun:test'
 import {

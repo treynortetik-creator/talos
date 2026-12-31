@@ -1,5 +1,4 @@
-// Needs-you prompts on the relay: the feature flag, the dialog card carried unchanged, the owner's choice carried signed, and
-// the first answer winning.
+// Needs-you prompts on the relay: the feature flag, the dialog card carried unchanged, the owner's choice carried signed, and the first answer winning.
 import {
   bindingFrom,
   type CardT,

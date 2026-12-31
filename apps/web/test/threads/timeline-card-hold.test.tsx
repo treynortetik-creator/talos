@@ -1,6 +1,5 @@
-// #2336: the thread does not move an answer button the owner has in view, or anything under a finger. jsdom has no layout,
-// so the scroll box, the content height and each card's height in the content are modelled by hand: these tests prove what
-// the thread sets scrollTop to and which taps are sent, not what a real engine paints.
+// #2336: the thread does not move an answer button the owner has in view, or anything under a finger. jsdom has no layout, so the scroll box, the content height and each
+// card's height in the content are modelled by hand: these tests prove what the thread sets scrollTop to and which taps are sent, not what a real engine paints.
 import type { CardT, MessageT } from '@talos-app/protocol'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { createRef } from 'react'

@@ -20,10 +20,9 @@ struct ReviewD5ComposeTests {
     return (popup, try #require(scroll.documentView as? NSTextView))
   }
 
-  /// attach.ts sends "A thread" for every agent-made thread under the DEFAULT `show_thread_names: fixed_only`, so equal
-  /// names are the normal case. `addItems(withTitles:)` keeps one item per title, so the popup's indexes stop matching
-  /// `shown` and the owner picks one thread and Send uses another. The page here is a real web view that records what it is
-  /// handed, so the thread that comes out is the thread Send chose.
+  /// attach.ts sends "A thread" for every agent-made thread under the DEFAULT `show_thread_names: fixed_only`, so equal names are the normal case.
+  /// `addItems(withTitles:)` keeps one item per title, so the popup's indexes stop matching `shown` and the owner picks one thread and Send uses
+  /// another. The page here is a real web view that records what it is handed, so the thread that comes out is the thread Send chose.
   @Test func equalThreadNamesKeepOneRowPerThreadAndSendUsesTheRowPicked() async throws {
     cannotTakeTheKeyboard()
     let s = QuickComposeSendGuiTests()

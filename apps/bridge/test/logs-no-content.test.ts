@@ -1,6 +1,5 @@
 // The bridge's log holds no message text after a session: an owner message, the agent's reply and a card go through the real bridge at
-// debug level, and the lines logged are searched for the text, the device key and the send signatures. (The relay side:
-// apps/relay/test/core/log-privacy.test.ts.)
+// debug level, and the lines logged are searched for the text, the device key and the send signatures. (The relay side: apps/relay/test/core/log-privacy.test.ts.)
 import { expect, test } from 'bun:test'
 import { createLogger } from '../src/log.ts'
 import { HARNESS_START_MS, startHarness } from './helpers.ts'

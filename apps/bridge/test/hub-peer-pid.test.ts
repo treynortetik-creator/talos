@@ -1,5 +1,4 @@
-// The hub reads the pid at the other end of a connected unix socket from the kernel (hub/peer-pid.ts), never from what the caller says.
-// A real child process connects; the pid read is the child's own.
+// The hub reads the pid at the other end of a connected unix socket from the kernel (hub/peer-pid.ts), never from what the caller says. A real child process connects; the pid read is the child's own.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'

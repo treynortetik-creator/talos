@@ -73,9 +73,10 @@ export type BridgeFramesCtx = {
   relabelQueued(): void
 }
 
-/** One SDK thread's `/` list to the apps that listed the feature. */
-function sendThreadList(apps: BridgeFramesCtx['apps'], text: string): void {
-  for (const a of apps.values()) if (a.authed && !a.limited && a.threadCommands) a.conn.send(text, true)
+/** One SDK thread's `/` list to the apps that listed the feature. `again`: the Mac only says it is unchanged, so an app that holds lists is left out. */
+function sendThreadList(apps: BridgeFramesCtx['apps'], text: string, again = false): void {
+  for (const a of apps.values())
+    if (a.authed && !a.limited && a.threadCommands && !(again && a.listsHeld)) a.conn.send(text, true)
 }
 
 export const bridgeFrames = {
@@ -173,11 +174,11 @@ export const bridgeFrames = {
         return sendThreadList(this.apps, text)
       }
       case 'session.inventory_same': {
-        // each kept list counts as sent again, whole, to the apps; the Mac is asked for one that is not here (Main's: session/index.ts)
+        // each kept list is renewed and sent again to the apps that do not hold lists (and to those that do, now and then); the Mac is asked for one that is not here (Main's: session/index.ts)
         const lost: string[] = []
         for (const id of frame.threads ?? []) {
-          const text = this.ephemeral.threadLists.renew(id)
-          if (text) sendThreadList(this.apps, text)
+          const kept = this.ephemeral.threadLists.renew(id)
+          if (kept) sendThreadList(this.apps, kept.text, !kept.resend)
           else lost.push(id)
         }
         if (lost.length) this.sendBridge(mkFrame(this.d.clock, 'replay.request', { ids: lost }))

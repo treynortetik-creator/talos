@@ -1,5 +1,4 @@
-// #2220: a delete Chronos refuses because the job's folder cannot be archived says so, and why, on the card. Runs this
-// checkout's Chronos (apps/chronos), the one that ships.
+// #2220: a delete Chronos refuses because the job's folder cannot be archived says so, and why, on the card. Runs this checkout's Chronos (apps/chronos), the one that ships.
 
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, renameSync, symlinkSync } from 'node:fs'

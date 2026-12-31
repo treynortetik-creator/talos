@@ -78,9 +78,8 @@ struct WorkerSessionSavedTests {
     #expect(t.r.starts.count == 3 && t.start(2).contains("--resume \(sid)"), "\(t.r.starts)")
   }
 
-  /// The review's hole (R1-1): a session that HAD a conversation and whose file is not found (deleted by retention, another
-  /// config folder) must not come back quietly empty under the same id. It is resumed, the CLI says what it says, and the thread
-  /// stops with the Start fresh choice.
+  /// The review's hole (R1-1): a session that HAD a conversation and whose file is not found (deleted by retention, another config folder) must not
+  /// come back quietly empty under the same id. It is resumed, the CLI says what it says, and the thread stops with the Start fresh choice.
   @Test func aSessionThatHadATurnAndLostItsFileIsResumedNotStartedOver() throws {
     let t = try R()
     defer { t.r.teardown() }

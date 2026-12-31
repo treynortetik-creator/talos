@@ -35,6 +35,7 @@ import {
 } from './background-tasks.ts'
 import { overLine, parkLine, roomFor, slotsHeld, waitingLine } from './cap-room.ts'
 import { isNativeMaintenanceCommand } from './command-policy.ts'
+import { fitContext, sdkContextPath } from './context-meter.ts'
 import { notStartedLine, RESTART } from './control-notice.ts'
 import { markSaved, tellGone, turnEnded } from './conversation-gone.ts'
 import { settleFirstTurn, startWithMessage, tookMessage } from './first-turn.ts'
@@ -947,7 +948,11 @@ export class SdkThreadRunner {
       (text) => (rec ? this.typeLine(rec, text) : false),
       rec?.reply,
       undefined,
-      { keepToggle: (n, on) => setMcpOff(this.p.homePaths.home, n, !on), home: this.p.homePaths.home }, // no signIn
+      {
+        keepToggle: (n, on) => setMcpOff(this.p.homePaths.home, n, !on),
+        home: this.p.homePaths.home,
+        ...(rec ? { fit: (u) => fitContext(sdkContextPath(this.p.homePaths.home, rec.id), u) } : {}),
+      }, // no signIn
     )
   }
   /** One user line that is not the pointer goes into an idle session as its own turn (no pointer, no re-run if cut). */

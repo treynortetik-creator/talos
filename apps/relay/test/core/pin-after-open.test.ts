@@ -1,6 +1,5 @@
 // Hunt: a socket opened on a session BEFORE device/verify attached a device (the shell path reconnects right after
-// enroll/session) never leaves the pairing-only mode when the Mac says y: the hub keeps the session snapshot with
-// deviceId null, so sessionPinned() stays false for that socket.
+// enroll/session) never leaves the pairing-only mode when the Mac says y: the hub keeps the session snapshot with deviceId null, so sessionPinned() stays false for that socket.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

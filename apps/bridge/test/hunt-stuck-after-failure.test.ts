@@ -1,6 +1,5 @@
 // A consumable frame whose hand-over failed must be asked for again while the link stays up (not only on the next hello),
-// however long the failure lasts, once, and in few requests. The relay holds it as `delivered`, so only a replay.request
-// (or a new hello) brings it back.
+// however long the failure lasts, once, and in few requests. The relay holds it as `delivered`, so only a replay.request (or a new hello) brings it back.
 
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

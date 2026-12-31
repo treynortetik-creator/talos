@@ -1,6 +1,5 @@
-// With the extra lock on, Main and every thread start with `--strict-mcp-config` and an MCP file Talos writes itself (guards/os-sandbox-mcp.ts,
-// supervisor/locked-mcp.ts): the owner's servers, each one checked, in a place a session can neither read nor write. With the lock off nothing
-// changes. Throwaway trees and fake programs; nothing is started. Fictional servers and fake secrets only.
+// With the extra lock on, Main and every thread start with `--strict-mcp-config` and an MCP file Talos writes itself (guards/os-sandbox-mcp.ts, supervisor/locked-mcp.ts): the owner's servers, each
+// one checked, in a place a session can neither read nor write. With the lock off nothing changes. Throwaway trees and fake programs; nothing is started. Fictional servers and fake secrets only.
 import { afterAll, afterEach, beforeAll, test as bunTest, describe, expect } from 'bun:test'
 import {
   chmodSync,

@@ -1,6 +1,5 @@
 // The bridge's note-privacy rule (src/memory/note-privacy.ts) is a port of the kit's (kit/hooks/_talos_noteprivacy.py): a note
-// one of them hides and the other shows is a private note leaking. Both judge every shared case of
-// kit/scripts/tests/test_note_privacy_*, the kit with and without PyYAML.
+// one of them hides and the other shows is a private note leaking. Both judge every shared case of kit/scripts/tests/test_note_privacy_*, the kit with and without PyYAML.
 import { expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'

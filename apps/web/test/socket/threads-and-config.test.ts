@@ -173,8 +173,7 @@ describe('deleted thread unread', () => {
   })
 })
 
-// Audit O4: a thread patch carries only what the owner changed. Echoing back a value the app read as a fallback would overwrite the
-// Mac's real setting.
+// Audit O4: a thread patch carries only what the owner changed. Echoing back a value the app read as a fallback would overwrite the Mac's real setting.
 describe('wire changed only', () => {
   const at = '2026-11-01T10:00:00.000Z'
   // what a newer Mac stores and sends

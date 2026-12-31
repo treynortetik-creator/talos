@@ -58,7 +58,7 @@ function rig(
     clock,
     queryFn: sdk.queryFn as unknown as SdkQueryFn,
     options: { realFile: (p) => p },
-    ...(connect ? { hubSock: '/nohome/hub.sock', ownerCard: { connect } } : {}),
+    ...(connect ? { hubSock: '/nohome/hub.sock', ownerCard: { connect, clock } } : {}),
   })
   const wake = (thread: string) =>
     writeWake(home, {
@@ -75,7 +75,7 @@ function rig(
 }
 
 describe('the runner beside the lifecycle', () => {
-  it('a planned stop while a card waits: the hub that goes first is no answer, nothing is waited for, and the file says what it waited for', async () => {
+  it('a planned stop while a card waits: the hub that goes first is no answer, even a second before the stop, and the file says what it waited for', async () => {
     const hub = new Socket()
     const x = rig(
       () => [SDK],
@@ -89,10 +89,13 @@ describe('the runner beside the lifecycle', () => {
     const ask = x.sdk.last().canUseTool
     if (!ask) throw new Error('no canUseTool')
     const call = startCanUseTool(ask, 'Bash', { command: 'make' }, { toolUseID: 't1' })
+    hub.emit('close') // the Mac's shutdown ends the hub first; the stop begins a second later
+    x.clock.advance(1000)
     const stop = x.w.stop()
-    hub.emit('close')
     await flush()
-    await stop // no clock moves here: it doesn't wait for the turn
+    await stop
+    x.clock.advance(10_000) // the grace runs out after the stop: the ask is declined by nobody
+    await flush()
     expect(await call.answer).toMatchObject({ message: CANCELLED_MESSAGE }) // the child going, not "no answer"
     expect(fileSdkStore(x.home).load().trip?.turn?.waits).toBe('ok_command')
   })

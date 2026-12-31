@@ -5,8 +5,7 @@ import WebKit
 import TalosDesktopCore
 @testable import TalosDesktop
 
-/// A real WKWebView (never shown) with the relay origin faked by `loadHTMLString(baseURL:)`: no network. Needs
-/// TALOS_GUI_TESTS=1 because it starts WebKit processes.
+/// A real WKWebView (never shown) with the relay origin faked by `loadHTMLString(baseURL:)`: no network. Needs TALOS_GUI_TESTS=1 because it starts WebKit processes.
 @MainActor
 @Suite("WebWindow", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
 struct WebWindowTests {
@@ -52,8 +51,7 @@ struct WebWindowTests {
       </body></html>
       """
     wv.loadHTMLString(html, baseURL: URL(string: "https://relay.example.com/")!)
-    // Wait for the one message that should arrive (bounded; a loaded machine starves WebKit), then let the dropped ones
-    // have their chance to show up.
+    // Wait for the one message that should arrive (bounded; a loaded machine starves WebKit), then let the dropped ones have their chance to show up.
     await until { !got().isEmpty && !wv.isLoading }
     await pump(0.3)
     #expect(got() == [.badge(3)], "got \(got())")

@@ -1,6 +1,5 @@
-// While peers-inbound.json cannot be read (bad JSON, or a shape this version does not know), an arriving peer message must not be
-// treated as "a connection this install does not have" and consumed: the relay would delete it for good, though the connection is
-// real and the file reads fine a moment later. It stays with the relay until the list can be read again.
+// While peers-inbound.json cannot be read (bad JSON, or a shape this version does not know), an arriving peer message must not be treated as "a connection this install does not have" and consumed:
+// the relay would delete it for good, though the connection is real and the file reads fine a moment later. It stays with the relay until the list can be read again.
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

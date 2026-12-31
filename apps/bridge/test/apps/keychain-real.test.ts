@@ -1,6 +1,5 @@
 // The real runner against a real macOS keychain: a throwaway one made for this file, never the login keychain. Every
-// command is pointed at that file by the spawn wrapper below, which also refuses any command it does not know, so a
-// change to the runner cannot reach another keychain through this test.
+// command is pointed at that file by the spawn wrapper below, which also refuses any command it does not know, so a change to the runner cannot reach another keychain through this test.
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'

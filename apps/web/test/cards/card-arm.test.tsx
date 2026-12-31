@@ -1,6 +1,5 @@
-// #2336: a button that answers does nothing for 600 ms after it appears on screen, or after it moves there without the owner
-// scrolling. jsdom has no layout, so a button's place is stubbed by hand and the move is told to the module the way the
-// browser would (a resize). A real-browser run is still needed for what the engine paints.
+// #2336: a button that answers does nothing for 600 ms after it appears on screen, or after it moves there without the owner scrolling. jsdom has no layout, so a button's place is
+// stubbed by hand and the move is told to the module the way the browser would (a resize). A real-browser run is still needed for what the engine paints.
 import { type CardT, composePermissionCard } from '@talos-app/protocol'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'

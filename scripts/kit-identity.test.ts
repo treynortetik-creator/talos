@@ -1,5 +1,4 @@
-// K5c: the agent's identity (name, owner name, timezone, quiet hours) comes from the app's settings via the kit's
-// session-start hook, not from text baked into CLAUDE.md. Fictional data only.
+// K5c: the agent's identity (name, owner name, timezone, quiet hours) comes from the app's settings via the session-start hook, not from CLAUDE.md. Fictional data only.
 // gate-reads: kit/hooks/session-start.py kit/hooks/_talos_session.py examples/config.default.json
 // gate-reads: packages/protocol/src/config.ts packages/protocol/src/settings-table.ts
 import { spawnSync } from 'node:child_process'

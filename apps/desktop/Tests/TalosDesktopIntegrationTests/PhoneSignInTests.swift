@@ -5,10 +5,9 @@ import TalosDesktopCore
 @testable import TalosSupervisor
 import TalosTestSupport
 
-/// A signed-out thread session, signed in from the phone (docs/OPTION-C.md "Signing in from the phone"): the Mac's `PhoneSignIn`
-/// against the FAKE `claude auth login` on a real pty (`FakeTools`), and in the first test against a real private tmux worker.
-/// The real `claude` is never run. The test plays the bridge: it writes signin-app.json and signin-answer.json, signed with the
-/// committed test device key.
+/// A signed-out thread session, signed in from the phone (docs/OPTION-C.md "Signing in from the phone"): the Mac's `PhoneSignIn` against the FAKE
+/// `claude auth login` on a real pty (`FakeTools`), and in the first test against a real private tmux worker. The real `claude` is never run. The
+/// test plays the bridge: it writes signin-app.json and signin-answer.json, signed with the committed test device key.
 private final class FakeClock: @unchecked Sendable {
   private let lock = NSLock()
   private var t: Double = 1000

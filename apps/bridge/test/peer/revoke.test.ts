@@ -1,5 +1,4 @@
-// A revoke is the relay's own 404 `not_found`; anything else with that status is a platform page and is retried. A revoke is
-// remembered: peer_send refuses until `peer add` links it again.
+// A revoke is the relay's own 404 `not_found`; anything else with that status is a platform page and is retried. A revoke is remembered: peer_send refuses until `peer add` links it again.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { t, waitFor } from '@talos-app/testkit'
 import { runCli } from '../../src/cli.ts'

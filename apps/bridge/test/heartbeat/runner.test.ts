@@ -1,6 +1,5 @@
 // HB2: the heartbeat check runner, driven against a REAL bridge context (history store, outbox, transport, FakeRelay) with
-// fake sources (small scripts) and real processes. The agent side is a spy: a heartbeat run must not reach it unless a wake is
-// called for, so "zero notifications" is the bridge's own emit, which `h.notes` records.
+// fake sources (small scripts) and real processes. The agent side is a spy: a heartbeat run must not reach it unless a wake is called for, so "zero notifications" is the bridge's own emit, which `h.notes` records.
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

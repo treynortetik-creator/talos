@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.98
+
+- **Side chat:** a throwaway chat for a quick question. Choose **Side chat** in a thread's menu, type and send: no name, no form. It has its own fresh context, so your main chat stays free of it. A day after its last message it's deleted from Talos on all your devices. **Keep** turns it into a normal chat. Side chats you already have stay.
+- **Your agent can share by link:** ask it to share a page or a file, with a password if you like. A card shows what is shared, the password and when it ends. Tap **Share** and your agent gets the link to pass on. It can also turn its links off. **Always allow publishing** skips the card.
+- **Share a file by link:** a PDF opens in the browser, and any other file, like Word or Excel, gets a small page with a Download button. You'll find **Share link** under files in a chat too, up to 10 MB. **Settings** lists all your links under **Shared by link**, which used to be called Shared pages.
+- **How full a chat is:** the meter and the `/context` card now show the same number. Before, one of them could count against a window Claude doesn't use.
+- **A tool that doesn't answer** no longer costs a chat about 30 seconds at every start, your main chat included. Talos leaves it out for an hour, tells you once, and tries it again.
+- **Lists on an iPhone or iPad:** Return in a list no longer fills the message box with dashes.
+- **Your own server at Railway** with one button: **Use Talos on your phone**, Railway, **Deploy on Railway**. You sign in and pick the plan, the code is filled in, and you paste the server's address into Talos.
+- **After you restart your Mac**, a chat that was waiting for your OK or your answer says so too.
+- **A question card** left open by a power cut now says right away that it has expired, instead of taking an answer that gets lost.
+- An open Talos window or phone gets much less data while nothing changes, and writes far less to your disk.
+- The server uses a newer version of the library that carries its connections.
+
 ## 0.1.96
 
 - **What fills a chat:** type `/context`, or tap "See what's in it" under the meter, and a card shows what takes up the room: the conversation, tools, memory files and more.

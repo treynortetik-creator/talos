@@ -101,6 +101,11 @@ export function mainActivity(ctx: BridgeContext): SessionActivity {
   return { state: 'idle' }
 }
 
+/** Work a thread's session runs beside its turns. Of one that is up only: one that is down keeps the names of what its end cut off (sdk-thread/lost-work.ts). */
+export const worksBeside = (home: string, id: string, t: WorkerEntryT | undefined): boolean =>
+  t?.state === 'live' &&
+  ((readSdkWorkersRaw(home).threads?.[id]?.sdk_background as unknown[] | undefined)?.length ?? 0) > 0
+
 /** No session is in a turn, about to start one, or has work running beside it. What cannot be read counts as working. */
 export function allQuiet(ctx: BridgeContext): boolean {
   const { home } = ctx.paths
@@ -110,11 +115,8 @@ export function allQuiet(ctx: BridgeContext): boolean {
   if ((main !== 'idle' && !noMain) || sdkMainState(home, ctx.clock.now())?.tasks) return false
   const file = new WorkersReader(home).read()
   if (!file) return true
-  // of a session that is up only: one that is down keeps the names of what its end cut off (sdk-thread/lost-work.ts)
-  const kept = readSdkWorkersRaw(home).threads ?? {}
-  const beside = (id: string) => ((kept[id]?.sdk_background as unknown[] | undefined)?.length ?? 0) > 0
   const works = ([id, t]: [string, WorkerEntryT | undefined]) =>
-    t && (WORKER_BUSY.has(t.state) || (t.state === 'live' && beside(id)))
+    t && (WORKER_BUSY.has(t.state) || worksBeside(home, id, t))
   return !file.unavailable.length && !Object.entries(file.threads).some(works)
 }
 

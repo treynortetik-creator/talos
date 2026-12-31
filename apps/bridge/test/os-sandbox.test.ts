@@ -1,6 +1,5 @@
-// The opt-in OS sandbox (guards/os-sandbox.ts): the settings it builds, the hard-link preflight, Main's launch with the switch on and
-// off, a worker's spec, and the `talos-app sandbox` command. Temp folders only; Claude Code is never run here (the real run is the
-// verify step in the change's report). Paths are real paths: a temp folder may sit behind a link (a Mac's /tmp).
+// The opt-in OS sandbox (guards/os-sandbox.ts): the settings it builds, the hard-link preflight, Main's launch with the switch on and off, a worker's spec, and the `talos-app sandbox` command. Temp
+// folders only; Claude Code is never run here (the real run is the verify step in the change's report). Paths are real paths: a temp folder may sit behind a link (a Mac's /tmp).
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import {

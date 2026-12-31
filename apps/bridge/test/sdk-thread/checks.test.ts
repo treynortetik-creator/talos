@@ -13,8 +13,7 @@ describe('loadedBillingSettings', () => {
     if (fixture) rmSync(fixture, { recursive: true, force: true })
     fixture = undefined
   })
-  // real path: git writes a worktree's gitdir already resolved, and the product refuses a pointer with a link on the way
-  // (tmpdir() is /var/folders/..., a link to /private/var/... on macOS)
+  // real path: git writes a worktree's gitdir already resolved, and the product refuses a pointer with a link on the way (tmpdir() is /var/folders/..., a link to /private/var/... on macOS)
   const fixtureRoot = () => (fixture = realpathSync(mkdtempSync(join(tmpdir(), 'billing-settings-'))))
   const write = (path: string, text: string) => {
     mkdirSync(dirname(path), { recursive: true })

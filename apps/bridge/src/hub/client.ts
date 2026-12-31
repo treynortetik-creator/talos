@@ -36,6 +36,8 @@ export const RPC_TIMEOUT_MS = 60_000
 /** slack_reply: main may queue behind other sends (each up to 45 s, one 429 wait up to 30 s), so it is held to SlackReply.RPC_BOUND_MS, below this. */
 export const RPC_TIMEOUT_BY_TOOL: Record<string, number> = {
   slack_reply: 150_000,
+  /** share_page may upload a file first. */
+  share_page: 150_000,
   schedule_run_start: 150_000,
   schedule_run_done: 150_000,
   schedule_propose: 120_000,
@@ -56,6 +58,8 @@ function unansweredText(tool: string, why: string): string {
       "A card may be waiting in this thread: look at it, and don't propose the same thing again until you have.",
     request_secret:
       'A private card may be waiting in this thread: look at it, and ask again with the same name to keep waiting on it; a second card is not made.',
+    share_page:
+      'A card may be waiting in this thread, or the link may be made: use share_page list before you ask again.',
     slack_reply:
       'A card may be waiting in this thread, or the reply may already be in Slack: look before you reply again, and ask the owner if you cannot tell.',
   }

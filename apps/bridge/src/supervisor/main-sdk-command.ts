@@ -2,7 +2,7 @@ import type { SessionInventoryT } from '@talos-app/protocol'
 import { realClock } from '../clock.ts'
 import { setMcpOff } from '../mcp-off.ts'
 import { inventoryFromSdkCommands } from '../sdk-thread/command-inventory.ts'
-import type { SdkQuery } from '../sdk-thread/port.ts'
+import type { SdkContextUsage, SdkQuery } from '../sdk-thread/port.ts'
 import { bounded } from '../sdk-thread/runner-util.ts'
 import { answerSlash, slashSeat } from '../sdk-thread/slash.ts'
 import type { SlashReply } from '../sdk-thread/slash-reply.ts'
@@ -20,6 +20,10 @@ export type MainCommandHost = {
   home: () => string
   mcp: MainMcpSignIn
   mcpList: MainMcpList
+  /** The tool servers left out of Main's starts (main-sdk-skip.ts): reconnecting or enabling one clears the record. */
+  skip: { read(): { names: string[] } | null; clear(): void }
+  /** Fits `/context` to the window Main's context file still holds. */
+  fit?: (u: SdkContextUsage) => SdkContextUsage
 }
 
 /** A slash command typed on the phone for Main: answered by the same rules as an SDK thread's (slash.ts), with this query as the seat. */
@@ -30,6 +34,12 @@ export function answerMainCommand(h: MainCommandHost, active: SdkQuery, text: st
     },
     initCommands: [] as string[],
     q: active,
+    get mcpSkip() {
+      return h.skip.read()
+    },
+    set mcpSkip(v: { names: readonly string[] } | null) {
+      if (v === null) h.skip.clear()
+    },
   }
   const seat = slashSeat(
     rec,
@@ -41,6 +51,7 @@ export function answerMainCommand(h: MainCommandHost, active: SdkQuery, text: st
       keepToggle: (name, enabled) => setMcpOff(h.home(), name, !enabled),
       home: h.home(),
       signIn: h.mcp.seat(),
+      ...(h.fit ? { fit: h.fit } : {}),
     },
   )
   return h.mcpList.after(active, text, h.mcp.after(active, text, answerSlash(seat, text, { owner: true })))

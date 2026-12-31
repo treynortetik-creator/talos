@@ -23,8 +23,7 @@ struct PhoneUpdateTests {
       let d = try JSONSerialization.data(withJSONObject: ["devices": [["id": id, "name": "Alex's phone", "pubkey_jwk": jwk]]])
       try d.write(to: URL(fileURLWithPath: r.home + "/devices.json"))
     }
-    /// What the bridge writes for a tap. `fileAction`: the file claims another action than was signed.
-    /// `ago`: signed this many seconds before it arrives.
+    /// What the bridge writes for a tap. `fileAction`: the file claims another action than was signed. `ago`: signed this many seconds before it arrives.
     func tap(
       _ r: Rig, _ u: AutoUpdater, _ action: String, _ version: String, id c: String, fileAction: String? = nil, ago: Double = 0
     ) throws -> String? {

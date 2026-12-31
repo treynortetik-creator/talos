@@ -1,7 +1,5 @@
-// Chronos with every install (the owner, 2026-11-19: "Chronos runs with Talos every time"). The root ./install.sh sets it up on
-// a Mac by default from the copy in this repository (apps/chronos): no clone of the frozen chronos repository, no flag. The
-// Claude jobs are registered off. Schedules finds it, so a fresh Mac never says "No scheduler". --no-chronos stays, as a test
-// switch only.
+// Chronos with every install (the owner, 2026-11-19: "Chronos runs with Talos every time"): the root ./install.sh sets it up on a Mac by default
+// from apps/chronos, with the Claude jobs registered off, so Schedules never says "No scheduler". --no-chronos stays as a test switch only.
 // gate-reads: install.sh kit/* apps/chronos/* scripts/install-*.sh apps/bridge/src/schedules/*
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'

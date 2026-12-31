@@ -92,10 +92,8 @@ function pushSetup(quote: boolean) {
 }
 
 // ---- the one list (scripts/gate-inputs.txt), matched as a Mac's disk matches names (scripts/path-fold.sh) -------------------
-// A handoff is landed by another machine's gate, so a handoff that changes anything that gate sources, runs or reads its verdict
-// from is refused: by the hook when pushed, by gate.sh --push --from when landed. APFS takes "Scripts/x.sh", a Kelvin-sign
-// "pac<U+212A>age.json" and a long-s "<U+017F>cripts/" for scripts/x.sh, package.json and scripts/: on the landing Mac, checking out
-// such a NEW name writes over the gate's own file. Names are put into commits with git's plumbing (no disk folding on the way in).
+// A handoff that changes anything the landing gate sources, runs or reads its verdict from is refused. APFS folds "Scripts/x.sh", a Kelvin-sign
+// "pac<U+212A>age.json" and a long-s "<U+017F>cripts/" onto the real names, so such a NEW name would overwrite the gate's own file. Commits use git's plumbing.
 const KELVIN = 'K'
 const LONG_S = 'ſ'
 /** A commit of `files` on top of `parent` in `dir`, by plumbing: the names go in exactly as given, whatever the disk folds. */

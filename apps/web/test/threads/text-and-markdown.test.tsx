@@ -239,8 +239,7 @@ describe('mermaid image', () => {
   })
 })
 
-// Which untagged blocks may be run (#1480). The rest of this file was culled in 6caec60c8; these cases pin the
-// untagged-markup rule #1480 added.
+// Which untagged blocks may be run (#1480). The rest of this file was culled in 6caec60c8; these cases pin the untagged-markup rule #1480 added.
 describe('run block', () => {
   describe('which blocks of a message can be run', () => {
     const run = (src: string) => runBlocks(src)

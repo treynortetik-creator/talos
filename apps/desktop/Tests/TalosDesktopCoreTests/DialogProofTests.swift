@@ -3,10 +3,9 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-/// Needs-you prompts: an answer file proves itself. The Mac presses only after the owner's own signature on the tap checks out against a
-/// key in devices.json, for the card the Mac itself made from the dialog on its pane. Built against part A2's goldens
-/// (packages/protocol/fixtures/needs-you): answers signed with the committed test device key, and the tampered ones a Mac must refuse, at the step the
-/// bridge's reference check refuses them.
+/// Needs-you prompts: an answer file proves itself. The Mac presses only after the owner's own signature on the tap checks out against a key in
+/// devices.json, for the card the Mac itself made from the dialog on its pane. Built against part A2's goldens (packages/protocol/fixtures/needs-you):
+/// answers signed with the committed test device key, and the tampered ones a Mac must refuse, at the step the bridge's reference check refuses them.
 @Suite("DialogProofCheck")
 struct DialogProofTests {
   static let pinned: [String: [String: String]] = {

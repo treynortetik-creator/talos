@@ -6,9 +6,8 @@ import TalosSupervisor
 
 @testable import TalosDesktop
 
-// Needs-you prompts, the Mac popup: the window. Real NSPanels are MADE here but never ordered onto the screen (the controller's
-// `orderFront` is a spy): what is checked is how the panel is configured, so a stray key can never answer a dialog. Runs only with
-// TALOS_GUI_TESTS=1 (DESKTOP-SPEC 7.2).
+// Needs-you prompts, the Mac popup: the window. Real NSPanels are MADE here but never ordered onto the screen (the controller's `orderFront` is a spy):
+// what is checked is how the panel is configured, so a stray key can never answer a dialog. Runs only with TALOS_GUI_TESTS=1 (DESKTOP-SPEC 7.2).
 
 private let idA = "AAAAAAAAAAAAAAAAAAAAAA", idB = "BBBBBBBBBBBBBBBBBBBBBB", idC = "CCCCCCCCCCCCCCCCCCCCCC", idD = "DDDDDDDDDDDDDDDDDDDDDD"
 

@@ -40,8 +40,7 @@ const runFrame = (x: Harness, script = SCRIPT, extra: Record<string, unknown> = 
   x.app.buildMessage(thread, runText(script, 'sh') as string, { intent: 'run', run_block: blockRef(), ...extra })
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
 
-// Everything sent before this has been handled when it returns: frames are taken in order, so a note for a plain message sent last means
-// the ones before it are done.
+// Everything sent before this has been handled when it returns: frames are taken in order, so a note for a plain message sent last means the ones before it are done.
 async function afterQueue(x: Harness) {
   const word = `sentinel ${newId('m')}`
   x.app.send(await x.app.buildMessage('general', word))
@@ -182,8 +181,7 @@ describe('once only', () => {
       hh().relay.sendToBridge(f as never) // the relay never saw it consumed, so it sends it again
       const again = await runFrame(hh(), SCRIPT, { client_msg_id: f.client_msg_id })
       hh().relay.sendToBridge(again as never) // and signed again, same message
-      // start point: the bridge has CONSUMED the last replay (its 'delivered' ack only says it arrived; a sentinel message would be a
-      // note, and this test counts notes)
+      // start point: the bridge has CONSUMED the last replay (its 'delivered' ack only says it arrived; a sentinel message would be a note, and this test counts notes)
       await hh().relay.expectFrame('ack', (a) => a.ref === again.id && a.stage === 'consumed', {
         direction: 'from_bridge',
       })

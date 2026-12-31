@@ -20,6 +20,10 @@ Without an invite you then have the whole app on your Mac. Using it on your phon
 someone who runs one sent you an invite link, paste it during setup. For your own, press **Use Talos on your phone…** in Settings, This Mac,
 Accounts: it takes about 10 minutes, or your agent sets it up, and costs from about $5 a month. To run everything by hand, follow [`SETUP.md`](SETUP.md).
 
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template/ENE7Qn)
+
+Install Talos first: the same button in the app fills in the code Railway asks for (`JOIN_CODE`). From here, press **Copy code** in the app and paste it.
+
 <table>
   <tr>
     <td align="center"><img src="docs/screenshots/readme/list.png" alt="The thread list: General, Inbox, App build, Day job, Trips, Garden" width="230"><br><sub>One thread per topic</sub></td>

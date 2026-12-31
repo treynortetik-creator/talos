@@ -8,6 +8,7 @@ import {
   isKnownBuiltin,
   isSdkMainState,
   isShadowedBuiltin,
+  LISTS_HELD_FRESH_MS,
   leadThreadFor,
   type PalettePlan,
   type SessionInventoryT,
@@ -20,8 +21,8 @@ import type { ContextKind, ThreadContext } from './threadContext.ts'
 
 /** Fresh = the bridge heartbeats every 10 s; three missed beats and the mod counts as gone. */
 export const MOD_FRESH_MS = 45_000
-/** An SDK thread's list is sent again every 60 s: one not sent for two beats is gone (the Mac only stops sending it). The relay's KEPT_THREAD_LIST_MS is the same. */
-export const THREAD_LIST_FRESH_MS = 120_000
+/** An SDK thread's list is sent whole again every LISTS_HELD_RESEND_MS (this page lists SESSION_LISTS_HELD_FEATURE): one not sent for two such rounds is gone (the Mac only stops sending it). */
+export const THREAD_LIST_FRESH_MS = LISTS_HELD_FRESH_MS
 /** Above the bridge's 45 s backstop; compact and clear may run for minutes, so their backstop is 5 min (R3, R4). */
 export const CONTROL_TIMEOUT_MS = 60_000
 export const SLOW_CONTROL_TIMEOUT_MS = 330_000

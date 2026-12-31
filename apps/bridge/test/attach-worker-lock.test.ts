@@ -1,5 +1,4 @@
-// A lead's `attach` may send its own files, never one from the Talos home: media/ holds every thread's attachments in one
-// flat folder, so another thread's file would leave through this thread.
+// A lead's `attach` may send its own files, never one from the Talos home: media/ holds every thread's attachments in one flat folder, so another thread's file would leave through this thread.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -171,8 +170,7 @@ describe('attach from a lead: the protected roots in its marker', () => {
   })
 })
 
-// A thread's inbox (~/.talos-inbox/<thread>/, outside the Talos home) holds the files the owner sent that thread. Its own
-// session may send them back; it may not send another thread's.
+// A thread's inbox (~/.talos-inbox/<thread>/, outside the Talos home) holds the files the owner sent that thread. Its own session may send them back; it may not send another thread's.
 describe('attach from a lead: the thread inbox', () => {
   function inboxes() {
     const base = mkdtempSync(join(realpathSync(tmpdir()), 'aw-inbox-'))

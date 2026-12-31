@@ -284,6 +284,11 @@ lists whole on this connection. The relay treats each as sent again: it renews i
 `replay.request` with the ids it does not have, and the bridge sends those lists whole at its next poll. A list the bridge no longer has is
 not named, so it ages out as before.
 
+What an app is sent for such a beat: Main's list (`session.inventory`) is not sent again, since no page lets it go stale and `ready` carries it
+to a new one. `session.mcp_servers` is passed on only when the list changed (the Mac's 20 s repeat stops at the relay; a new app gets the
+kept one). A thread's list is sent again at every beat only to an app whose hello lacks `session-lists-held/1`; one that lists it (it keeps
+a list 360 s) is sent it whole every 180 s. A changed list, and everything on connect, goes out at once.
+
 `session.agents` (the subagent panel, [SUBAGENTS.md](SUBAGENTS.md)) carries one `AgentsSnapshot`, replaced wholesale on
 every frame. It has its own cap below the frame limit: the snapshot's JSON may be at most `AGENT_LIMITS.frameBytes`
 (64,000) UTF-8 bytes, and a larger one is `bad_frame`. The bridge runs `trimAgentsSnapshot` before every send. Every text field is one line (`oneLine`); control characters, line separators and bidi overrides are refused. The

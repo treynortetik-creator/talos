@@ -10,6 +10,7 @@ import {
   clipUnits,
   isAgentCardKind,
   newId,
+  PAGE_SHARE_PAYLOAD_KEY,
   payloadHash,
   validateCard,
 } from '@talos-app/protocol'
@@ -31,6 +32,9 @@ import { confirmedNote, settleAnswered, snapshotUnanswered, uploadAll } from './
 // A card lives a day, background or chat; the relay sends one reminder about an hour before it expires. (An app card's 10 minutes is a different thing: `APP_CARD_EXPIRY_MS`.)
 const DEFAULT_EXPIRY_S = 86_400
 const MAX_EXPIRY_S = 604_800
+
+/** The keys the protocol lists, and the share card's (page-share.ts), which unlike those an Always allow covers. */
+const RESERVED_KEYS = [...BRIDGE_PAYLOAD_KEYS, PAGE_SHARE_PAYLOAD_KEY]
 
 /** Cards a call is replacing right now: a second call cannot replace the same card while the first is in flight. */
 const superseding = new Set<string>()
@@ -167,9 +171,9 @@ export const card: ToolRecord = {
       if (
         typeof args.payload === 'object' &&
         args.payload !== null &&
-        BRIDGE_PAYLOAD_KEYS.some((k) => Object.hasOwn(args.payload as object, k))
+        RESERVED_KEYS.some((k) => Object.hasOwn(args.payload as object, k))
       )
-        throw new ToolError(`payload keys ${BRIDGE_PAYLOAD_KEYS.join(', ')} are reserved for the bridge's own cards`)
+        throw new ToolError(`payload keys ${RESERVED_KEYS.join(', ')} are reserved for the bridge's own cards`)
       const attachmentPaths = args.attachments
       if (
         attachmentPaths !== undefined &&

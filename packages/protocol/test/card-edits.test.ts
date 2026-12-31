@@ -82,8 +82,7 @@ describe('checkEditAllowed', () => {
 })
 
 // A card that repeats a field key (Phase 5 audit): an edit of the editable copy must never reach a read-only field with the
-// same key, because the owner approves the read-only text as shown. New cards with a repeated key are refused; an older stored
-// one is still safe to edit.
+// same key, because the owner approves the read-only text as shown. New cards with a repeated key are refused; an older stored one is still safe to edit.
 describe('a repeated field key', () => {
   const dup = bindingFrom(
     Card.parse({

@@ -53,8 +53,7 @@ describe('after the wake', () => {
     await firstFailure(h)
     await waitFor(() => wakes(h).length === 1, 10_000, 'the wake')
     h = await restartBridge(h)
-    // the deadline survived: two hours on, the alert comes from the new bridge
-    // timing-ok: the product deadline is two hours (and a day) of the fake clock
+    // the deadline survived: two hours on, the alert comes from the new bridge timing-ok: the product deadline is two hours (and a day) of the fake clock
     await h.advance(2 * HOUR + 60_000)
     await settleSchedules(h, 300)
     await waitFor(() => hasAlert(h), 10_000, 'the alert from the new bridge')

@@ -3,8 +3,7 @@ import Testing
 
 @testable import TalosDesktopCore
 
-// The ledger: what the page holds back for him, what he has taken, and how every held reply ends. Pure, so it runs without
-// TALOS_GUI_TESTS. Fictional threads.
+// The ledger: what the page holds back for him, what he has taken, and how every held reply ends. Pure, so it runs without TALOS_GUI_TESTS. Fictional threads.
 
 private func h(_ t: String, _ s: Int) -> HeldReply { HeldReply(thread: t, seq: s) }
 

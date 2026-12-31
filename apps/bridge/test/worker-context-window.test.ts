@@ -2,9 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type SessionStateT, type WorkersFileT, workerContextPath } from '@talos-app/protocol'
-import { transcriptPath, WorkerContextFeed } from '../src/router/worker-context.ts'
-import { SdkContextRecorder } from '../src/sdk-thread/context-meter.ts'
+import { contextText, type SessionStateT, type WorkersFileT, workerContextPath } from '@talos-app/protocol'
+import { keepAskedWindow, transcriptPath, WorkerContextFeed } from '../src/router/worker-context.ts'
+import { fitContext, SdkContextRecorder } from '../src/sdk-thread/context-meter.ts'
 
 const SID = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
 const CWD = '/home/alex/trip'
@@ -83,4 +83,37 @@ test('after a restart or a rewind the first reply keeps the window this thread l
   expect(window()).toBe(1_000_000)
   recorder().onMessage('trip', 'rewound', reply('rewound', 9_000))
   expect(window()).toBe(1_000_000)
+})
+
+test('the meter and the /context card say the same percent for the measured 152k chat (SDK and terminal)', () => {
+  const card = (u: Parameters<typeof contextText>[0]) => /(\d+)% full/.exec(contextText(u) ?? '')?.[1]
+  const cats = (max: number) => [
+    { name: 'Messages', tokens: 152_000 },
+    { name: 'Free space', tokens: max - 152_000, kind: 'free' },
+  ]
+  const usage = (max: number) => ({ totalTokens: 152_000, maxTokens: max, categories: cats(max) })
+  const file = join(mkdtempSync(join(tmpdir(), 'ctx-window-')), 'sdk-context.json') // SDK, no message yet: the file holds 400k
+  dirs.push(join(file, '..'))
+  writeFileSync(file, JSON.stringify({ v: 1, session_id: SID, tokens: 152_000, window: 400_000, at: NOW }))
+  const fit = fitContext(file, usage(1_000_000))
+  expect([fit.maxTokens, fit.categories?.[1]?.tokens]).toEqual([400_000, 248_000])
+  const r = new SdkContextRecorder({ home: '', now: () => NOW, file: () => file })
+  r.onMessage('trip', SID, {
+    type: 'result',
+    session_id: SID,
+    modelUsage: { m: { contextWindow: 1e6, inputTokens: 1 } },
+  } as never)
+  expect(JSON.parse(readFileSync(file, 'utf8')).window).toBe(400_000) // a result's 1M does not lift it
+  r.setWindow('trip', SID, 1_000_000) // once the session names its window, that counts
+  expect(fitContext(file, usage(1_000_000)).maxTokens).toBe(1_000_000)
+  const s = setup(152_000) // terminal chat: the status line says 1M until /context has been read
+  s.writeCtx()
+  expect(s.tick()[0]?.context?.percent).toBe(15)
+  keepAskedWindow(join(s.root, 'talos'), 'trip', s.file.threads.trip as never, 400_000)
+  expect([`${s.tick()[0]?.context?.percent}`, card(usage(400_000)), card(fit)]).toEqual(['38', '38', '38'])
+  s.transcript(SID, 500_000) // above the kept window: the status line's is tried before the guess
+  expect(s.tick()[0]?.context?.percent).toBe(50)
+  s.transcript(SID, 152_000)
+  ;(s.file.threads.trip as { model?: string }).model = 'claude-sonnet-5-5' // a changed model: the kept window is stale
+  expect(s.tick()[0]?.context?.percent).toBe(15)
 })

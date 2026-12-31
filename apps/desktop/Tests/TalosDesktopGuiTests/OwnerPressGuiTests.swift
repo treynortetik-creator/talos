@@ -90,9 +90,8 @@ struct OwnerPressGuiTests {
     try? FileManager.default.removeItem(atPath: pidFile)
     defer { try? FileManager.default.removeItem(atPath: pidFile) }
     let started = Date()
-    // the shell waits on a long sleep it started (a hung bun or node under a wrapper); the sleep inherits the terminal and ignores
-    // the plain stop, so only a kill of the whole group ends it
-    // timing-ok: the 1 s limit is the behaviour under test: it must end the whole group
+    // the shell waits on a long sleep it started (a hung bun or node under a wrapper); the sleep inherits the terminal and ignores the plain stop, so
+    // only a kill of the whole group ends it timing-ok: the 1 s limit is the behaviour under test: it must end the whole group
     let r = pty("(trap '' TERM HUP; exec sleep 300) & echo $! > '\(pidFile)'; wait", timeout: 1)
     var grandchild: Int32 = 0
     defer { if grandchild > 0 { kill(grandchild, SIGKILL) } }  // never leave it, whatever the result

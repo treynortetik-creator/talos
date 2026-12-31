@@ -30,6 +30,7 @@ export function register(services: RelayServices): void {
   let lastInventory: Record<string, unknown> | undefined
   let lastAgents: Record<string, unknown> | undefined
   let lastList: Record<string, unknown> | undefined
+  let lastTools: string | undefined
   const seenResults = new Set<string>()
   const seenControls = new Set<string>()
   const remember = (set: Set<string>, id: string) => {
@@ -67,6 +68,7 @@ export function register(services: RelayServices): void {
     lastAgents = undefined
     lastWorkers = undefined
     lastList = undefined
+    lastTools = undefined
     findRuntime(services)?.sessionWait.update(undefined)
     threadStates.clear()
   })
@@ -100,10 +102,9 @@ export function register(services: RelayServices): void {
     lastInventory = ctx.raw
     return bus.toApps(ctx.raw)
   })
-  // Main's list still holds: the kept one goes to the apps again. Another one here (or none) and the Mac is asked to send it whole.
+  // Main's list still holds: the apps have it (no page lets it go stale). Another one here (or none) and the Mac is asked to send it whole.
   bus.onBridgeFrame('session.inventory_same', (frame, ctx) => {
-    if (!frame.main) return
-    if (lastInventory?.id === frame.main) return bus.toApps(lastInventory)
+    if (!frame.main || lastInventory?.id === frame.main) return
     ctx.reply({ v: 1, type: 'replay.request', id: newUlid(), ids: [frame.main] })
   })
   // the Mac's list of its sessions (`session.list`): kept for `ready` like the inventory, and passed to the apps.
@@ -118,9 +119,20 @@ export function register(services: RelayServices): void {
     lastAgents = { v: 1, type: 'session.agents', id: frame.id, ts: frame.ts, agents: ctx.raw.agents }
     return bus.toApps(lastAgents)
   })
-  bus.onBridgeFrame('session.mcp_servers', (frame) =>
-    bus.toApps({ v: 1, type: 'session.mcp_servers', id: frame.id, ts: frame.ts, servers: frame.servers, at: frame.at }),
-  )
+  // The Mac repeats an unchanged list every 20 s so a late app is filled in; the relay does that itself, so only a change goes on.
+  bus.onBridgeFrame('session.mcp_servers', (frame) => {
+    const key = JSON.stringify(frame.servers)
+    if (key === lastTools) return
+    lastTools = key
+    return bus.toApps({
+      v: 1,
+      type: 'session.mcp_servers',
+      id: frame.id,
+      ts: frame.ts,
+      servers: frame.servers,
+      at: frame.at,
+    })
+  })
   registerRelayFeature(MCP_SERVERS_FEATURE)
   registerRelayFeature(AGENTS_FEATURE)
   // Option C: this relay passes thread.session.control and workers.status (and keeps per-thread states for ready)

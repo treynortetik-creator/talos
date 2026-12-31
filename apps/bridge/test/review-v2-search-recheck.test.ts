@@ -110,8 +110,7 @@ test('an oversized voice note still fits on the returned page', async () => {
     })
     .catch(() => null)
   const hellos = h.relay.frames.filter((r) => r.direction === 'from_bridge' && r.raw.type === 'hello').length
-  // FakeRelay (like the real relay, maxPayload = MAX_FRAME_BYTES) drops the bridge socket: the bridge reconnects and
-  // the page is lost, so the context view spins until the app's 15 s timeout
+  // FakeRelay (like the real relay, maxPayload = MAX_FRAME_BYTES) drops the bridge socket: the bridge reconnects and the page is lost, so the context view spins until the app's 15 s timeout
   expect({ page: page !== null, bridgeReconnected: hellos > 1 }).toEqual({ page: true, bridgeReconnected: false })
   const rec = h.relay.frames.find(
     (r) => r.direction === 'from_bridge' && r.raw.type === 'history.page' && r.raw.request_id === rid,

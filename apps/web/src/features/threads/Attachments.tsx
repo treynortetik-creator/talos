@@ -2,7 +2,7 @@
 // HTML pages and file chips. `/media/*` responses carry their own sandbox CSP (5.4); HTML pages only ever load in an opaque-origin
 // iframe: sandbox="allow-scripts" and never allow-same-origin.
 
-import type { AttachmentRefT, MessageT } from '@talos-app/protocol'
+import { type AttachmentRefT, type MessageT, PAGE_LIMITS } from '@talos-app/protocol'
 import {
   type CSSProperties,
   createContext,
@@ -548,15 +548,7 @@ function AttachmentBody({
       return (
         <>
           <HtmlPageCard att={att} />
-          <PageLinkButton
-            target={{
-              id: att.media_id,
-              title: att.name,
-              version: att.sha256,
-              thread: message.thread_id,
-              attachment: att,
-            }}
-          />
+          <PageLinkButton target={linkTarget(att, message)} />
         </>
       )
     case 'video':
@@ -566,6 +558,14 @@ function AttachmentBody({
       return isTextAtt(att) ? <TextFileCard att={att} fallback={<FileChip att={att} />} /> : <FileChip att={att} />
   }
 }
+
+const linkTarget = (att: AttachmentRefT, message: MessageT) => ({
+  id: att.media_id,
+  title: att.name,
+  version: att.sha256,
+  thread: message.thread_id,
+  attachment: att,
+})
 
 /** A file chip is itself the Share / Download control, so it gets no second one. */
 const hasOwnControl = (att: AttachmentRefT) =>
@@ -578,12 +578,19 @@ export function AttachmentView(props: {
   onOpenImage: (a: AttachmentRefT) => void
 }) {
   const { att } = props
+  // a page has its own Share link (AttachmentBody); a file the server would refuse as too big gets none
+  const share = att.kind === 'file' && att.size <= PAGE_LIMITS.versionBytes && (
+    <PageLinkButton target={linkTarget(att, props.message)} />
+  )
   if (att.mime === 'application/pdf')
     return (
-      <FileChip
-        att={att}
-        preview={(url) => <PdfPreview url={url} id={att.media_id} name={att.name} size={att.size} />}
-      />
+      <>
+        <FileChip
+          att={att}
+          preview={(url) => <PdfPreview url={url} id={att.media_id} name={att.name} size={att.size} />}
+        />
+        {share}
+      </>
     )
   return (
     <>
@@ -591,6 +598,7 @@ export function AttachmentView(props: {
       {hasOwnControl(props.att) ? null : (
         <ShareButton att={props.att} shareOnly={props.att.kind === 'html' || isTextAtt(props.att)} />
       )}
+      {share}
     </>
   )
 }

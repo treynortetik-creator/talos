@@ -1,6 +1,5 @@
-// After its clone was moved or deleted (#2313) the scheduler's launchd file still names the old folder. The plain run must keep the
-// record that proves the job is Talos's; --remove-chronos must remove it, from a clone or the agent folder's kit copy. Another folder's
-// scheduler is left alone. A pretend HOME, stubs before PATH (launchctl a recorder, uname Darwin); mac-list: CI's Macs run it too.
+// After its clone was moved or deleted (#2313) the scheduler's launchd file still names the old folder: the plain run keeps the record that
+// proves the job is Talos's; --remove-chronos removes it. Another folder's scheduler is left alone. Stubs before PATH; mac-list.
 // gate-reads: kit/* apps/chronos/*
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

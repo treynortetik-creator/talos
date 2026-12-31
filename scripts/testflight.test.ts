@@ -1,6 +1,5 @@
-// scripts/testflight.sh builds in a throwaway checkout that has no Local.xcconfig, so the relay host for the push and passkey
-// entitlement has to come from the environment (audit gap 10). The script runs here for real inside a small temp repository
-// (git is real); xcodebuild, xcodegen and pnpm are stubs that record their arguments.
+// scripts/testflight.sh builds in a throwaway checkout that has no Local.xcconfig, so the relay host for the push and passkey entitlement has to come from the environment
+// (audit gap 10). The script runs here for real inside a small temp repository (git is real); xcodebuild, xcodegen and pnpm are stubs that record their arguments.
 import { spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

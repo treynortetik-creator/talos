@@ -10,8 +10,7 @@ import { setMcpOff } from '../src/mcp-off.ts'
 import { fsProbe } from '../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, type WorkerInputs } from '../src/supervisor/worker-spec.ts'
 
-// macOS's tmpdir folds case, so buildWorkerSpec would refuse it as the Talos home (unsafe_talos_home): as in
-// always-allow-settings.test.ts, the spec is built here as it is on Linux
+// macOS's tmpdir folds case, so buildWorkerSpec would refuse it as the Talos home (unsafe_talos_home): as in always-allow-settings.test.ts, the spec is built here as it is on Linux
 const realProbe = fsProbe.stat
 beforeEach(() => {
   fsProbe.stat = () => null

@@ -19,10 +19,9 @@ enum SuggestionScreen {
   static func draft() throws -> String { try escaped().replacingOccurrences(of: esc + "2m", with: "") }
   static func plain(_ s: String) -> String { s.split(separator: "\n", omittingEmptySubsequences: false).map { InputBoxAttributes.stripEscapes(String($0)) }.joined(separator: "\n") }
 
-  /// A tmux that prints `<dir>/plain` for a plain `capture-pane` and `<dir>/escaped` for one with `-e`, when the file exists. A capture
-  /// joined to another command (`;`, the output-time read) goes to the real tmux. `list-clients` prints `<dir>/clients` when it exists
-  /// (rows of "<last key, wall seconds> <session>"), so a test can attach a typing client without a terminal. The pane table (`list-panes -a`)
-  /// fails for the next read while `listfailonce` exists in `dir` (#1484).
+  /// A tmux that prints `<dir>/plain` for a plain `capture-pane` and `<dir>/escaped` for one with `-e`, when the file exists. A capture joined to another command
+  /// (`;`, the output-time read) goes to the real tmux. `list-clients` prints `<dir>/clients` when it exists (rows of "<last key, wall seconds> <session>"), so a
+  /// test can attach a typing client without a terminal. The pane table (`list-panes -a`) fails for the next read while `listfailonce` exists in `dir` (#1484).
   static func shim(dir: String, tmux: String) throws -> String {
     let path = dir + "/tmux-suggestion"
     try """

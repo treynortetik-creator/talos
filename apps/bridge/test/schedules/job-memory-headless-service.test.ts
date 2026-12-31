@@ -1,6 +1,5 @@
 // Job memory for background jobs, end to end: the real bridge, the real Chronos CLI and run script, a stand-in `claude`, an injected
-// clock. Packs follow the memory switch, a run's notepad and result come back through its receipt, and the approval card is plain
-// about who gets what (including a Chronos that is too old).
+// clock. Packs follow the memory switch, a run's notepad and result come back through its receipt, and the approval card is plain about who gets what (including a Chronos that is too old).
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

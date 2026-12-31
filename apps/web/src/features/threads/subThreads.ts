@@ -1,7 +1,13 @@
 // Sub-threads in the thread lists (docs/THREADS.md "Sub-threads"): a thread with a live parent is drawn under it, as an
 // accordion row that opens and closes. Which parents are open is remembered per device (localStorage), like the sidebar's
 // own fold. While a parent is closed, its row counts its sub-threads' unread replies with its own.
-import { otherAgent, SUBTHREADS_FEATURE, type ThreadT, threadSessionsAllowed } from '@talos-app/protocol'
+import {
+  otherAgent,
+  SIDE_CHAT_FEATURE,
+  SUBTHREADS_FEATURE,
+  type ThreadT,
+  threadSessionsAllowed,
+} from '@talos-app/protocol'
 import { useSyncExternalStore } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
@@ -25,7 +31,10 @@ export function groupSubThreads<T extends Pick<ThreadT, 'id' | 'parent_id'>>(thr
   return [...groups.values()]
 }
 
-export const START_SIDE_CHAT = 'Start a side chat'
+export const SIDE_CHAT = 'Side chat'
+
+/** The empty new-chat page of a side chat under `parent`: its first message makes it (newThread.ts). */
+export const sideChatPath = (parent: string) => `/new?side=${encodeURIComponent(parent)}`
 
 /** Said in an open side chat sheet once the rule below stops holding: the Mac would take the chat and could not run it. */
 export const SIDE_CHAT_BLOCKED = 'A side chat can’t be started under this thread right now.'
@@ -34,10 +43,11 @@ export const SIDE_CHAT_BLOCKED = 'A side chat can’t be started under this thre
  * Whether a side chat can be started under `thread`: one rule for the header's menu, the thread row's menu and the sheet's
  * own Start. False with the Mac offline.
  */
-export function useCanStartSideChat(thread: ThreadT): boolean {
+export function useCanStartSideChat(thread: ThreadT | undefined): boolean {
   const subthreads = useFeature(SUBTHREADS_FEATURE)
   const sessionsOn = useTalos((s) => !!s.config && threadSessionsAllowed(s.config))
   return (
+    !!thread &&
     subthreads === 'on' &&
     sessionsOn &&
     otherAgent(thread) === undefined &&
@@ -45,6 +55,13 @@ export function useCanStartSideChat(thread: ThreadT): boolean {
     !thread.archived &&
     thread.kind !== 'system'
   )
+}
+
+/** Where "Side chat" goes under `thread`: the empty page on a Mac that drops them (SIDE_CHAT_FEATURE), else undefined (the form). */
+export function useSideChatPage(thread: ThreadT | undefined): string | undefined {
+  const drops = useFeature(SIDE_CHAT_FEATURE) === 'on'
+  const can = useCanStartSideChat(thread)
+  return drops && can && thread ? sideChatPath(thread.id) : undefined
 }
 
 /** The list in drawn order: each parent followed by its sub-threads. The keyboard's thread numbers follow it. */

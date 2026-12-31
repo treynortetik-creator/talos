@@ -37,8 +37,7 @@ const savedPythonRules = { ...PYTHON_RULES }
 beforeEach(() => Object.assign(PYTHON_RULES, { preferredDir: null, trustedOwner: process.getuid?.() ?? 0 }))
 afterEach(() => Object.assign(PYTHON_RULES, savedPythonRules))
 
-// what the planner fixes for the hook's process (worker-spec.ts HookFixed)
-// what the planner fixes for the hook's process: HOME a folder that exists (world's own)
+// what the planner fixes for the hook's process (worker-spec.ts HookFixed) what the planner fixes for the hook's process: HOME a folder that exists (world's own)
 const FIXED = (talosHome: string, home: string) => ({ talosHome, home, thread: 'trip' })
 
 // the sealed kit releases this file made: writable again and removed (kit-release-fixture.ts)

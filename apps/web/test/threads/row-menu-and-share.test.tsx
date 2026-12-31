@@ -1,5 +1,4 @@
-// D36 (the thread row menu: long press, right-click, swipe, Mark all read) and the D14 leftover (Share on a message), plus
-// the D38 row line, in jsdom against the in-memory client.
+// D36 (the thread row menu: long press, right-click, swipe, Mark all read) and the D14 leftover (Share on a message), plus the D38 row line, in jsdom against the in-memory client.
 import type { MessageT, ThreadT } from '@talos-app/protocol'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'

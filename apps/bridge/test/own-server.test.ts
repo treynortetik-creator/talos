@@ -1,5 +1,4 @@
-// The Talos server inside the Mac app (src/own-server.ts): its keys, who is taken for it, and start and stop. A stand-in launchctl
-// serves the made certificate itself; the real one never runs.
+// The Talos server inside the Mac app (src/own-server.ts): its keys, who is taken for it, and start and stop. A stand-in launchctl serves the made certificate itself; the real one never runs.
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'

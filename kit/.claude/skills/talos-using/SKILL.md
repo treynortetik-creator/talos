@@ -58,12 +58,25 @@ publish_page  thread_id: "trip"
 
 The result gives `page_id`, `version` and `owner_url`. Talos itself posts a page card in the thread ("Published a page: Lisbon trip:
 day by day") with an Open button, so the owner already has it. Follow with a `reply` saying what is in it, and put `owner_url` in
-the text if he asked for the link. Only the owner's own signed-in devices can open that link; you cannot share a page, he can.
+the text if he asked for the link. Only the owner's own signed-in devices can open that link.
 
 A lead answering in one of its sub-threads has only `reply`, `attach`, `card` and `set_status` there, so it cannot publish a page into that sub-thread: publish it in the lead's own thread, or send the HTML file with `attach`.
 
 To change a page, call `publish_page` again with the same `page_id` (a page you published from this thread): the owner sees
 "Updated the page" and the card shows the newest version. Sending the very same HTML again changes nothing.
+
+## Share by link: `share_page`
+
+For people without Talos: `action: "make"` with a `page_id`, or a `file_path` (a PDF opens in the browser, any other file gets a Download
+button; 10 MB at most). `password`: true makes one (the default), a text is used as it is, false is none. `ends_days`: 1, 7, 30 (the default) or 0 for never.
+
+```
+share_page  thread_id: "trip"   action: "make"   page_id: "pg_..."
+```
+
+Talos asks the owner on a card itself, so make no `card` for it. After the tap you get the link, the password and the end in a note. To
+send them on, use the usual way: a mail or a message still needs its own yes. The link shows that one version; a new `make` replaces it.
+`stop` with a `page_id` turns a link off, `list` shows this thread's links; neither needs a card.
 
 ## Ask first: `card`
 

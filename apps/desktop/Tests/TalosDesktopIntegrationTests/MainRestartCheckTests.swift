@@ -26,8 +26,7 @@ private extension Rig {
     sup.tickNow()
   }
 
-  /// `owner`: the phone's request through a current bridge, with the owner's proof (`writeOwnerRequest`); otherwise none, as a session's
-  /// `restart_main` writes it.
+  /// `owner`: the phone's request through a current bridge, with the owner's proof (`writeOwnerRequest`); otherwise none, as a session's `restart_main` writes it.
   func request(_ id: String, owner: Bool = false) throws {
     if owner { return try writeOwnerRequest(id) }
     try writeAgentRequest(id)
@@ -233,8 +232,7 @@ struct MainRestartCheckRound3Tests {
     usleep(300_000)
   }
 
-  /// A forged proof's alert has its own line kind and its own 120 s: a routine refusal line that went a moment before must not make
-  /// the alert "spaced" and drop it.
+  /// A forged proof's alert has its own line kind and its own 120 s: a routine refusal line that went a moment before must not make the alert "spaced" and drop it.
   @Test func aForgedProofAlertGoesEvenWhenARoutineRefusalLineWentSecondsBefore() throws {
     let r = try stoppedRig()
     defer { r.teardown() }

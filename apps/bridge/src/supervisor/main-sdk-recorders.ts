@@ -8,6 +8,9 @@ import { TokenLedger } from '../usage/token-ledger.ts'
 import { createTurnUsageHook } from '../usage/turn-usage.ts'
 import type { MainDeps } from './main-deps.ts'
 
+/** Where Main's context meter file lives: the one place the recorder, the `/context` fit and the reader agree on. */
+export const mainContextFile = (bridgeHome: string) => join(bridgeHome, MAIN_CONTEXT_FILE)
+
 export function mainRecorders(bridgeHome: string, d: Pick<MainDeps, 'wallMs' | 'audit'>, closed: AbortSignal) {
   const deps = { home: mainSessionHome(bridgeHome), now: d.wallMs, audit: d.audit }
   return {
@@ -15,7 +18,7 @@ export function mainRecorders(bridgeHome: string, d: Pick<MainDeps, 'wallMs' | '
     context: new SdkContextRecorder({
       home: bridgeHome,
       now: d.wallMs,
-      file: () => join(bridgeHome, MAIN_CONTEXT_FILE),
+      file: () => mainContextFile(bridgeHome),
     }),
     turnUsage: createTurnUsageHook({ ...deps, ledger: new TokenLedger(deps) }),
   }

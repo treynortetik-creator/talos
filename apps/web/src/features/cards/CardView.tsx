@@ -17,6 +17,7 @@ import {
   isAgentCardKind,
   isAlwaysKind,
   isBodyEditable,
+  isPageShareCard,
   type SessionRuleT,
   SIGNIN_CODE_FIELD,
   sessionRulesHash,
@@ -267,7 +268,7 @@ function CardView({
   const titleId = useId()
   const phone = usePhoneCard()
   const plainYes = phone && isPlainYes(card.kind)
-  const allowShown = plainYes && !namesItsButtons(card.kind) ? 'Allow' : revealHidden(card.primary_label)
+  const allowShown = plainYes && !namesItsButtons(card) ? 'Allow' : revealHidden(card.primary_label)
 
   const altered = useMemo(() => isAltered(card), [card])
   const hash = useMemo(() => renderedHash(card), [card])
@@ -508,8 +509,7 @@ function CardView({
   pushApproveRef.current = approveFromPush
   const killLabel = revealHidden(shownKillLabel(card.kill_label))
   // the words on the button the person pressed: on a phone a permission card and a plain yes/no card say "Deny", whatever the card calls it (not a schedule)
-  const killShown =
-    phone && (card.kind === 'permission' || plainYes) && !namesItsButtons(card.kind) ? 'Deny' : killLabel
+  const killShown = phone && (card.kind === 'permission' || plainYes) && !namesItsButtons(card) ? 'Deny' : killLabel
   // "Deny with a note" on a permission card: the same kill, with the owner's words signed in `note` (none: a plain kill)
   const killWithNote = (note: string | undefined) =>
     run(
@@ -795,6 +795,7 @@ function CardView({
   // prompt diff first (#1763)
   const { head: headFields, detail: detailFields } = splitDetailFields(card)
   const face = plainSchedule(card)
+  const hasDetails = card.payload !== undefined && !isPageShareCard(card) // its rows say all of it
   const msLeft = cardExpiryMs(card) - now
   const showCountdown = msLeft <= COUNTDOWN_WINDOW_MS
   const primaryText = edits ? `${card.primary_label} edited` : card.primary_label
@@ -831,7 +832,7 @@ function CardView({
           onToggle={() => setMenuOpen((v) => !v)}
           onClose={() => setMenuOpen(false)}
         >
-          {card.payload !== undefined ? (
+          {hasDetails ? (
             <MenuItem
               onClick={() => {
                 setDetailsOpen(true)
@@ -919,7 +920,7 @@ function CardView({
         </p>
       ) : null}
 
-      {card.payload !== undefined ? (
+      {hasDetails ? (
         <div className="mt-2">
           <button
             type="button"

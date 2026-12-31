@@ -5,6 +5,7 @@
 import { lstatSync, rmSync, unlinkSync } from 'node:fs'
 import { ThreadId } from '@talos-app/protocol'
 import { OWNER_AT_PREFIX } from './agent-quiet.ts'
+import { dropAgentTexts } from './context.ts'
 import { removeFile } from './fsutil.ts'
 import type { HistoryStore } from './history-store.ts'
 import { liveReplyPath } from './sdk-thread/live-reply.ts'
@@ -37,6 +38,7 @@ export function forgetThreads(
     removeFile(liveReplyPath(home, id)) // a reply half written when its session died
     try {
       store.deleteThread(id)
+      dropAgentTexts(store)
     } catch (e) {
       left.push({ id, why: `history: ${(e as Error).message}` })
     }

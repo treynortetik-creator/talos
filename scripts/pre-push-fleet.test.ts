@@ -1,6 +1,5 @@
-// The pre-push hook's rule for refs/fleet/*: a status line is a parentless commit with ONE regular file (headline, or roster for
-// refs/fleet/_roster), pushed alone, every line 1-160 printable ASCII, personal-data clean. Accepted pushes never start the gate.
-// The real hook, a temp clone and a temp bare origin; scripts/gate.sh is a stand-in that writes down that it was called.
+// The pre-push hook's rule for refs/fleet/*: a status line is a parentless commit with ONE regular file, pushed alone, every line 1-160 printable ASCII,
+// personal-data clean; accepted pushes never start the gate. The real hook, a temp clone and bare origin; scripts/gate.sh is a stand-in.
 // gate-reads: scripts/pre-push.sh scripts/check-no-personal.sh
 import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'

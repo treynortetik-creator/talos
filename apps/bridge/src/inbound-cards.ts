@@ -28,6 +28,7 @@ import type { Inbound } from './inbound.ts'
 import { CLOCK_OFF_MESSAGE, type Item, type Of, oneLine } from './inbound-shared.ts'
 import { cardActionNotification, systemNotification } from './notify.ts'
 import { say } from './owner-words.ts'
+import { isShareRow } from './page-share.ts'
 import { isPeerAddressCard } from './peer/address-ask.ts'
 import { isPermissionModeCard } from './permission-mode.ts'
 import { isPluginAddCard } from './plugins/agent-plugins.ts'
@@ -345,7 +346,8 @@ export const cardsFrames = {
       return this.applyCliCard(it, row, out.resolution, nowMs)
     if (isRunNowRow(row)) return runNowDecided.call(this, it, row, f, out.resolution, nowMs)
     let payloadPath: string | undefined
-    if (f.action === 'primary') {
+    // a share card's yes is carried out by the bridge itself, and the file would only keep its password on the disk
+    if (f.action === 'primary' && !isShareRow(row)) {
       payloadPath = join(ctx.paths.approved, `${f.card_id}.json`)
       try {
         writeJsonAtomic(payloadPath, out.approved, 0o600)
@@ -434,6 +436,15 @@ export const cardsFrames = {
       // in between leaves the durable mark that recovery reads (slack-reply.ts)
       void (ctx.slackReply?.onResolved(row, f.action, out.approved) ?? Promise.resolve()).catch((e) =>
         ctx.log.warn('slack reply card not applied', { card: f.card_id, error: (e as Error).message }),
+      )
+      this.closeDecided(f.card_id, nowMs, out.resolution)
+      return this.done(it)
+    } else if (isShareRow(row)) {
+      // "Share ... by link?": the BRIDGE makes the link, only on the owner's own signed tap (page-share.ts), and tells the agent.
+      this.fire(cardUpdateFrame(nowMs, { card_id: f.card_id, state: 'resolved', resolution: out.resolution }))
+      // not awaited: it may wait for the server and ask again
+      void (ctx.pageShare?.onResolved(row, f.action, out.approved) ?? Promise.resolve()).catch((e) =>
+        ctx.log.warn('share card not applied', { card: f.card_id, error: (e as Error).message }),
       )
       this.closeDecided(f.card_id, nowMs, out.resolution)
       return this.done(it)

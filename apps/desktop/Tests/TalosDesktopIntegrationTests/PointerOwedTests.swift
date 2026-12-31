@@ -78,8 +78,7 @@ extension WorkerRig {
     return m
   }
 
-  /// The copy that comes back: it adopts what the file says, on a wall clock that may be ahead (`ahead`), or that reads a given time
-  /// as it starts (`clock`).
+  /// The copy that comes back: it adopts what the file says, on a wall clock that may be ahead (`ahead`), or that reads a given time as it starts (`clock`).
   func comeBack(ahead: Double = 0, clock: OwedClock? = nil, tmux: String? = nil) -> WorkerManager {
     let c = clock ?? OwedClock(ahead: ahead)
     let m = manager(tmux: tmux, readyTimeout: Self.owedReadyTimeout, now: { c.now })

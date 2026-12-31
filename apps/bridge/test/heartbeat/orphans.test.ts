@@ -1,6 +1,5 @@
 // A heartbeat source runs in its own process group and outlives a bridge crash. The store records its group while it runs;
-// the next bridge start kills a recorded group only if it is still alive AND its leader still has the command we recorded
-// (pids get reused). Every process here is one the test started itself.
+// the next bridge start kills a recorded group only if it is still alive AND its leader still has the command we recorded (pids get reused). Every process here is one the test started itself.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawn } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'

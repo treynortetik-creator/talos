@@ -116,8 +116,7 @@ describe('replay keeps the relay order for settings and device frames', () => {
     expect(indexOfText(told, 'sent after the revoke')).toBe(-1)
   })
 
-  // The revoke cannot be written (a full disk): devices.json still pins the device, so every owner frame it signs after the
-  // revoke is refused, whatever its type and however late it comes.
+  // The revoke cannot be written (a full disk): devices.json still pins the device, so every owner frame it signs after the revoke is refused, whatever its type and however late it comes.
   const diskFull = (br: Bridge) => {
     br.ctx.devices.revoke = () => {
       throw new Error('disk full')

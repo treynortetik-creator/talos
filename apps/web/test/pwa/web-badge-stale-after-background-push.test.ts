@@ -39,8 +39,7 @@ describe('web app badge after a push that arrived while the page slept', () => {
     void w.navigator.setAppBadge(3)
     expect(w.icon.value).toBe(3)
 
-    // The owner reads that reply on the Mac, then opens this app again: the socket reconnects and the relay's snapshot
-    // says two unread, the same as before the page slept.
+    // The owner reads that reply on the Mac, then opens this app again: the socket reconnects and the relay's snapshot says two unread, the same as before the page slept.
     w.store.setState({ connection: 'online', readySeq: 2, unread: { general: 2 } } as never)
     document.dispatchEvent(new Event('visibilitychange'))
 

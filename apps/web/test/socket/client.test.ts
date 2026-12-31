@@ -11,8 +11,7 @@ import {
 import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
 import { FakeWs, resetFakeSockets } from '../helpers/fake-ws.ts'
 
-// The real socket client against the testkit FakeRelay: every frame it sends parses as app->relay and every owner
-// signature verifies on the raw JSON (spec 10.2 "Web contract").
+// The real socket client against the testkit FakeRelay: every frame it sends parses as app->relay and every owner signature verifies on the raw JSON (spec 10.2 "Web contract").
 describe('socketClient', () => {
   let relay: FakeRelay
   let client: SocketClient

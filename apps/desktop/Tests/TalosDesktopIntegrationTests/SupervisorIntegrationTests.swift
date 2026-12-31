@@ -29,10 +29,9 @@ func coldStartConfirmed(_ r: Rig) throws {
   r.start()
   // A real tmux costs a subprocess per read, so on a loaded Mac its caps are longer. Every one only caps a hang.
   let cap: Double = r.kind == .tmux ? 30 : 10
-  // Bounds are generous on purpose: they only cap a hang. Under CI load (parallel swift builds) the supervisor's tick
-  // can be starved for seconds after the dialog is on screen (aSecondSupervisor... failed here once, 2026-10-30).
-  // `tickNow()` asks for a supervision pass now instead of waiting for the 0.2 s timer to be scheduled: on a loaded Mac the
-  // timer and the tmux reads behind each pass are what run late, and the 20 s only caps a pass that never comes.
+  // Bounds are generous on purpose: they only cap a hang. Under CI load (parallel swift builds) the supervisor's tick can be starved for seconds after the dialog is
+  // on screen (aSecondSupervisor... failed here once, 2026-10-30). `tickNow()` asks for a supervision pass now instead of waiting for the 0.2 s timer to be
+  // scheduled: on a loaded Mac the timer and the tmux reads behind each pass are what run late, and the 20 s only caps a pass that never comes.
   #expect(
     r.wait(20) { r.sup.tickNow(); return isRunning(r.phase()) || r.sup.status.needsYou == .confirmColdStart },
     "needsYou \(String(describing: r.sup.status.needsYou)), phase \(r.phase()), audit: \(r.audit)")

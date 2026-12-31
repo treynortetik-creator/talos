@@ -1,6 +1,5 @@
 // A new build is out and the page comes back to the front. What the owner has put in a draft and this page alone holds (a
-// terminal quote, a card answer, a card edit, Settings > Agent edits, a thread's Overview edits, a scheduled job not saved yet)
-// holds the automatic reload; the Reload button stays.
+// terminal quote, a card answer, a card edit, Settings > Agent edits, a thread's Overview edits, a scheduled job not saved yet) holds the automatic reload; the Reload button stays.
 import { AGENTS_MD_FEATURE, AgentConfig, Thread } from '@talos-app/protocol'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'

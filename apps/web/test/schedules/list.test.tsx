@@ -55,8 +55,7 @@ describe('organize', () => {
   })
 })
 
-// Run now on a nightly job just after midnight (#2129), through the button: a run that was done is asked about before it is
-// repeated, a failed one is tried again with one tap.
+// Run now on a nightly job just after midnight (#2129), through the button: a run that was done is asked about before it is repeated, a failed one is tried again with one tap.
 describe('run now after midnight', () => {
   const was = process.env.TZ
   beforeEach(() => {

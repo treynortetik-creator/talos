@@ -4,7 +4,10 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type Harness, startHarness } from './helpers.ts'
+import { actCertAppOnly, type CardT, cardNotice } from '@talos-app/protocol'
+import { mkFrame, waitFor } from '@talos-app/testkit'
+import { PageShare } from '../src/page-share.ts'
+import { type Harness, startHarness, systemNotices } from './helpers.ts'
 
 let h: Harness
 const dirs: string[] = []
@@ -102,4 +105,43 @@ describe('publish_page', () => {
     }
     expect(pageCalls()).toEqual([])
   })
+})
+
+test('share_page makes no link before the owner’s tap, then one; the password reaches the agent and no notification', async () => {
+  h = await startHarness()
+  const ctx = h.bridge.ctx
+  const real = ctx.http.request.bind(ctx.http)
+  const page_id = 'pg_01JBF3V7Q8K2M4N6P8R0S2T4V9'
+  const version = 'a'.repeat(64)
+  const made: Record<string, unknown>[] = []
+  let lose = true
+  ctx.http.request = async (method, path, body, ...rest) => {
+    if (path !== '/bridge/page-links') return real(method, path, body, ...rest)
+    const a = JSON.parse(String(body))
+    if (a.action === 'list') return Response.json({ links: [], page: { title: 'Rota', version } })
+    made.push(a)
+    if (lose) throw new Error('the answer was lost')
+    const at = '2027-01-01T00:00:00.000Z'
+    const url = 'https://relay.example.com/s/abc'
+    return Response.json({ page_id, media_id: null, title: 'Rota', version, shared_at: at, expires_at: null, url })
+  }
+  const args = { thread_id: 'general', action: 'make', page_id, password: 'maple river stone' }
+  const forged = { thread_id: 'general', kind: 'publish', title: 'x', payload: { page_share: {} } }
+  expect((await h.bridge.callTool('card', forged)).isError).toBe(true)
+  expect((await h.bridge.callTool('share_page', args)).content[0]?.text).toContain('pending')
+  const card = h.relay.frames.find((f) => f.raw.type === 'card.create')?.raw.card as CardT
+  expect(card.fields[0]?.value).toBe('maple river stone')
+  expect([cardNotice(card).text.includes('maple'), actCertAppOnly(card), made.length]).toEqual([false, true, 0])
+  const tap = { ...mkFrame('card.resolve'), card_id: card.id, action: 'primary', payload_hash: card.payload_hash }
+  h.relay.sendToBridge((await h.app.sign(tap as never)) as never, { durable: true })
+  await waitFor(() => made.length === 1, 1500, 'the first try')
+  lose = false
+  // a new process has no memory of the try whose answer was lost: only the ledger's yes
+  ctx.pageShare = new PageShare(ctx)
+  await ctx.pageShare.recover()
+  expect(made.map((m) => [m.once, m.version])).toEqual([card.id, card.id].map((id) => [id, version]))
+  expect(h.notes.some((n) => n.content.includes('Password: maple river stone'))).toBe(true)
+  expect(systemNotices(h).join()).toContain('Shared by link: https://relay.example.com/s/abc')
+  expect(systemNotices(h).join()).not.toContain('maple')
+  expect(ctx.ledger.get(card.id)?.state).toBe('done')
 })

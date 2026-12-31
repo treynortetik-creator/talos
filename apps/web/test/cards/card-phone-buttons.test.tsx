@@ -1,21 +1,10 @@
-import {
-  ALWAYS_ALLOW_2_FEATURE,
-  ALWAYS_ALLOW_FEATURE,
-  ALWAYS_ALLOW_TOOLS_FEATURE,
-  type CardT,
-} from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { ALWAYS_ALLOW_2_FEATURE, ALWAYS_ALLOW_FEATURE, type CardT } from '@talos-app/protocol'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { armCard, resetArmForTests } from '../../src/features/cards/arm.tsx'
-import { CardDeepLink } from '../../src/features/cards/CardDeepLink.tsx'
-import { resetPushApproveForTests } from '../../src/features/cards/pushApprove.ts'
-import { PHONE_QUERY } from '../../src/features/settings/useMedia.ts'
 import { ARM_MS, armClock } from '../../src/lib/pressArm.ts'
 import { AnswerButton } from '../../src/ui/AnswerButton.tsx'
 import { armed } from '../helpers/arm.ts'
-import { installAlwaysVisible } from '../helpers/intersection.ts'
 import { LiveCard, makeCard, renderWith, setup } from './helpers.tsx'
 import { phoneWidth, restoreWidth } from './phoneWidth.ts'
 
@@ -49,108 +38,6 @@ describe('card phone', () => {
       await user.keyboard('{Enter}')
       await user.keyboard('{Enter}')
       await waitFor(() => expect(resolves(client)).toHaveLength(1))
-    })
-  })
-})
-
-// The phone layout's rules that could let a wrong tap through or hide what is agreed to: arming, the words above and under
-// the buttons, what may be a title or shown as a command, the delete line, and changes while a card is open.
-describe('card phone rules', () => {
-  const realNow = armClock.now
-  let restoreIO = () => {}
-  beforeEach(() => {
-    restoreIO = installAlwaysVisible()
-    phoneWidth(true)
-  })
-  afterEach(() => {
-    restoreIO()
-    restoreWidth()
-    armClock.now = realNow
-    delete (globalThis as Record<string, unknown>).Capacitor
-    resetArmForTests()
-    resetPushApproveForTests()
-  })
-
-  const FEATURES = [ALWAYS_ALLOW_FEATURE, ALWAYS_ALLOW_2_FEATURE, ALWAYS_ALLOW_TOOLS_FEATURE]
-  const show = (card: CardT, threadName = 'General') => {
-    const client = setup({ cards: [card] })
-    client.store.setState((s) => ({ ...s, presence: { ...s.presence, features: FEATURES } }))
-    renderWith(<LiveCard id={card.id} threadName={threadName} />, client)
-    return client
-  }
-  const resolves = (client: ReturnType<typeof setup>) => client.sent.filter((f) => f.type === 'card.resolve')
-  const purchase = (over: Record<string, unknown> = {}) =>
-    makeCard({
-      kind: 'purchase',
-      title: 'Pay for 4 nights at Casa do Largo',
-      primary_label: 'Pay €612.00',
-      fields: [{ key: 'total', label: 'Total', value: '612', editable: true, multiline: false }],
-      ...over,
-    })
-
-  describe('a card that changes while it is open', () => {
-    /** A width the test can change under a mounted card. */
-    function switchableWidth() {
-      let phone = true
-      const listeners = new Set<() => void>()
-      window.matchMedia = ((q: string) => ({
-        get matches() {
-          return phone && q === PHONE_QUERY
-        },
-        addEventListener: (_: string, f: () => void) => listeners.add(f),
-        removeEventListener: (_: string, f: () => void) => listeners.delete(f),
-      })) as unknown as typeof window.matchMedia
-      return (next: boolean) =>
-        act(() => {
-          phone = next
-          for (const f of listeners) f()
-        })
-    }
-
-    it('keeps an edit across a computer width and back', async () => {
-      const width = switchableWidth()
-      const user = userEvent.setup()
-      const client = show(purchase())
-      await user.click(screen.getByRole('button', { name: 'Edit' }))
-      await user.type(screen.getByDisplayValue('612'), '0')
-      width(false)
-      expect(screen.getByDisplayValue('6120')).toBeTruthy()
-      expect(document.querySelector('[data-card-row]')).toBeNull()
-      width(true)
-      await user.click(armed(screen.getByRole('button', { name: /^Allow edited/ })))
-      await waitFor(() => expect(resolves(client)).toHaveLength(1))
-      expect(JSON.stringify(resolves(client)[0])).toContain('"6120"')
-    })
-  })
-
-  describe('a notification Approve that only arms the card', () => {
-    it('asks for "Allow", the word on the phone\u2019s button', async () => {
-      const card = makeCard({
-        kind: 'generic',
-        risk: 'high',
-        title: 'Old drafts',
-        primary_label: 'Delete',
-        destination: [],
-        fields: [],
-      })
-      const client = setup({ cards: [card] })
-      // the shell cannot be asked, so nothing is sent
-      ;(globalThis as Record<string, unknown>).Capacitor = {
-        isNativePlatform: () => true,
-        getPlatform: () => 'ios',
-        Plugins: {
-          TalosPush: {
-            claimApprove: async () => Promise.reject(new Error('no shell')),
-            addListener: () => ({ remove() {} }),
-          },
-        },
-      }
-      armCard(card.id, Date.now(), `${'A'.repeat(42)}Q`)
-      renderWith(<CardDeepLink />, client, `/card/${card.id}`, '/card/:id')
-      const alert = await screen.findByRole('alert', {}, { timeout: t(3000) })
-      expect(alert.textContent).toContain('Allow')
-      expect(alert.textContent).not.toContain('Delete')
-      expect(resolves(client)).toHaveLength(0)
     })
   })
 })

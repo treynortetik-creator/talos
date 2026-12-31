@@ -1,4 +1,4 @@
-// Quick actions on a thread row (D36): Mark read / Mark unread, Mute, Start a side chat (on a phone this is the only place
+// Quick actions on a thread row (D36): Mark read / Mark unread, Mute, Side chat (on a phone this is the only place
 // for it: the header's "..." is on wider screens) and Archive. A long press or a right-click opens the menu on any row (the
 // Threads list and the phone's left menu); the Threads list rows also swipe (right: read or unread, left: Archive), copied
 // from the inbox rows (inbox/EventRow.tsx).
@@ -21,7 +21,7 @@ import { useThreadPatch } from './manage/useThreadPatch.ts'
 import { notifyAfterUnmute, rememberNotify } from './prevNotify.ts'
 import { readPoint } from './readSeq.ts'
 import { SleepItem, TwoLines } from './sleep.tsx'
-import { START_SIDE_CHAT, useCanStartSideChat } from './subThreads.ts'
+import { SIDE_CHAT, useCanStartSideChat, useSideChatPage } from './subThreads.ts'
 
 const PRESS_MS = 500
 const PRESS_SLOP_PX = 10
@@ -66,6 +66,7 @@ export function ThreadRowMenu({
   const { threads, defaultThread, macOnline, busy, err, apply, setErr } = useThreadPatch()
   const nav = useNavigate()
   const canStartSideChat = useCanStartSideChat(thread)
+  const sidePage = useSideChatPage(thread)
   const [sideChat, setSideChat] = useState(false)
   const sideChatMade = useRef(false)
   const row = useRef<HTMLDivElement>(null)
@@ -300,11 +301,12 @@ export function ThreadRowMenu({
             className="flex min-h-11 items-center rounded-button px-3 text-left hover:bg-surface-2"
             onClick={() => {
               setOpen(false)
+              if (sidePage) return nav(sidePage)
               sideChatMade.current = false
               setSideChat(true)
             }}
           >
-            {START_SIDE_CHAT}
+            {SIDE_CHAT}
           </button>
         )}
         <SleepItem thread={thread} className={ROW} onDone={(ok) => (ok ? setOpen(false) : setNote(unreadFailed))} />

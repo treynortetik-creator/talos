@@ -111,6 +111,8 @@ export type AppConn = {
   cardCode: boolean
   /** The hello listed SESSION_THREAD_COMMANDS_FEATURE: this app is sent `session.thread_inventory` (ephemeral; an older app never sees one). */
   threadCommands: boolean
+  /** The hello listed SESSION_LISTS_HELD_FEATURE: a list the Mac says is the same is sent to this app only now and then. */
+  listsHeld: boolean
   /** The hello listed SECRET_CARD_FEATURE: this page draws the private card, so it may send `secret.give` (an older page never does). */
   secretCard: boolean
   /** The hello listed REPLY_PARTIAL_FEATURE: this app is sent `reply.partial` while it is on screen (ephemeral; an older app never sees one). */

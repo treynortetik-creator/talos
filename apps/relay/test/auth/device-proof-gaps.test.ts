@@ -106,8 +106,7 @@ describe('an open browser proves its key in place', () => {
     // A valid proof with junk padded past the cap must not be acted on: the cap fires while the handler reads it.
     const res = await h.post('/api/auth/device/prove', { nonce, sig, pad }, owner)
     expect(res.status).toBe(413)
-    // The options route never reads its body, so a streamed overrun costs nothing; a declared length over the cap is
-    // still refused up front, before anything is read.
+    // The options route never reads its body, so a streamed overrun costs nothing; a declared length over the cap is still refused up front, before anything is read.
     const declared = await h.post('/api/auth/device/prove/options', {}, owner, {
       'Content-Length': String(1024 * 1024),
     })

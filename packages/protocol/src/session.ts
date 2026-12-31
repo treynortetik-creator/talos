@@ -154,6 +154,14 @@ export const SESSION_TURN_THREAD_FEATURE = 'session-turn-thread/1'
 export const SESSION_THREAD_COMMANDS_FEATURE = 'session-thread-commands/1'
 
 /**
+ * App feature: this page keeps a thread's `/` list for LISTS_HELD_FRESH_MS after it last arrived, so the relay need not send it again at
+ * every beat of the Mac: it sends it whole every LISTS_HELD_RESEND_MS. An app without it is sent the list at every beat, as before.
+ */
+export const SESSION_LISTS_HELD_FEATURE = 'session-lists-held/1'
+export const LISTS_HELD_RESEND_MS = 180_000
+export const LISTS_HELD_FRESH_MS = 360_000
+
+/**
  * Relay feature: this relay reads `session.inventory_same`, the bridge's short word that a `/` list it sent whole on this connection still
  * holds, and answers `replay.request` for a list it does not have. Without it the bridge sends the whole list on every beat. The relay names
  * it to a bridge that lists SESSION_THREAD_COMMANDS_FEATURE; no hello lists it.

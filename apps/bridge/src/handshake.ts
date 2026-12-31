@@ -61,6 +61,7 @@ import {
   SESSION_TYPE_COMMAND_FEATURE,
   SESSION_TYPE_SKILL_FEATURE,
   SETTINGS_LOCK_FEATURE,
+  SIDE_CHAT_FEATURE,
   SPEAK_FEATURE,
   SUBTHREADS_FEATURE,
   signChallenge,
@@ -257,6 +258,8 @@ export function bridgeFeatures(svc: {
     // reads a relay `ready` of up to 64 features (the relay's own list past 20); only the relay reads it. A list over
     // FEATURES_MAX makes room for it (helloFeatures), and test/features-budget.test.ts says so before the list is full
     READY_WIDE_FEATURE,
+    // a side chat marked `drops` is removed after a day without a message (side-chat-drop.ts): newest, so an older page goes without it first
+    ...(svc.config?.subthreadsSupported?.() ? [SIDE_CHAT_FEATURE] : []),
   ]
 }
 

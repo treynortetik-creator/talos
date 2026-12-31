@@ -351,6 +351,7 @@ export class MainRuntime {
         await this.cli.start(opts)
         this.clearCutMarkerOnPane()
       } else {
+        this.sdk.restartAsked()
         await this.sdk.start()
         await this.settleGaveUp()
       }

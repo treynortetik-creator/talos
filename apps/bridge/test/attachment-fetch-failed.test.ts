@@ -1,6 +1,5 @@
 // An owner attachment that cannot be downloaded because the relay does not answer (not because the bytes fail the signed size
-// or sha256 check): the owner sees a note in the thread, the agent is told how to try again, and `retry_attachment` downloads it
-// later against the same signed size and hash. A file that fails the check is still dropped for good.
+// or sha256 check): the owner sees a note in the thread, the agent is told how to try again, and `retry_attachment` downloads it later against the same signed size and hash. A file that fails the check is still dropped for good.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

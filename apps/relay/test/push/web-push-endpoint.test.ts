@@ -1,6 +1,5 @@
-// Where a browser push may be sent. The endpoint comes from a signed-in browser, and the relay then POSTs to it on every
-// notification, from inside the relay's own network. So it must be a public https host: when it is stored, and again when
-// the connection is made (a name can resolve inward, and a row can predate the check).
+// Where a browser push may be sent. The endpoint comes from a signed-in browser, and the relay then POSTs to it on every notification, from inside the relay's own
+// network. So it must be a public https host: when it is stored, and again when the connection is made (a name can resolve inward, and a row can predate the check).
 import { createECDH, randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:net'
 import { buildPushPayload } from '@talos-app/protocol'

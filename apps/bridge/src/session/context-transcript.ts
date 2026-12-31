@@ -3,7 +3,7 @@
 // added since. The transcript is untrusted text: numbers come only from its tables, names are capped and lose control characters.
 import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs'
 import { contextText } from '@talos-app/protocol'
-import { findTranscript, safeClaudeDir } from '../router/worker-context.ts'
+import { findTranscript, keepAskedWindow, safeClaudeDir } from '../router/worker-context.ts'
 import type { SdkContextUsage } from '../sdk-thread/port.ts'
 import { WorkersReader } from '../worker/files.ts'
 
@@ -19,9 +19,12 @@ export function transcriptMark(
 ) {
   try {
     const dir = env && safeClaudeDir(env.userHome, env.claudeConfigDir)
-    const id = new WorkersReader(home).read()?.threads[lead]?.session_id
+    const entry = new WorkersReader(home).read()?.threads[lead]
+    const id = entry?.session_id
     const path = dir && id ? findTranscript(dir, id) : undefined
-    return path ? { path, size: statSync(path).size } : undefined
+    return path && id
+      ? { path, size: statSync(path).size, keep: (w: number) => keepAskedWindow(home, lead, entry, w) }
+      : undefined
   } catch {
     return undefined
   }
@@ -84,7 +87,11 @@ export function parseContextEntry(text: string): SdkContextUsage | undefined {
 }
 
 /** The words for the newest `/context` entry written after `mark.size`, or undefined (nothing readable there). */
-export function contextSince(mark: { path: string; size: number }): string | undefined {
+export function contextSince(mark: {
+  path: string
+  size: number
+  keep?: (window: number) => void
+}): string | undefined {
   let fd: number | undefined
   try {
     fd = openSync(mark.path, 'r')
@@ -99,7 +106,14 @@ export function contextSince(mark: { path: string; size: number }): string | und
       if (!l.includes(HEAD)) continue
       const m = (JSON.parse(l) as { type?: string; message?: { content?: unknown } }).message?.content
       const u = typeof m === 'string' && m.startsWith(HEAD) ? parseContextEntry(m) : undefined
-      if (u) return contextText(u)
+      if (u) {
+        try {
+          mark.keep?.(u.maxTokens) // the window Claude itself named: the meter's from now on
+        } catch {
+          // the answer still goes out
+        }
+        return contextText(u)
+      }
     }
   } catch {
     // a line being written, or a file that went away: today's answer stays

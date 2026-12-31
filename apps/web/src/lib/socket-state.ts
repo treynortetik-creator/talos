@@ -12,8 +12,11 @@ import { deletedIds, isDeletedThread, quietUnread } from './unreadUpdate.ts'
 
 /** The first change after a quiet spell is saved after this long. */
 const SAVE_DEBOUNCE_MS = 250
-/** While changes keep coming, the cache is written at most this often (T3 Code keeps an open thread's cache to one write per interval). */
-const SAVE_STEADY_MS = 5000
+/**
+ * While changes keep coming, the cache is written at most this often: each write is every chat again, megabytes of it. What a crash loses
+ * comes back from the server, an unsent message has its own store, and hiding or closing the page saves at once.
+ */
+const SAVE_STEADY_MS = 60_000
 
 /**
  * The parts of a saved render cache this build takes back, each only when it has the shape the screens read it with: a
@@ -115,16 +118,19 @@ export function createSocketState(c: SocketCtx) {
     s.lastUsed,
     s.threadUse,
     s.missedBefore,
+    s.catchingUp,
+    // these three alone are no reason to write: the server sends them anew at every connect
     s.statuses,
     s.appStates,
     s.lastSeq,
-    s.catchingUp,
   ]
+  const REASONS = 11
+  const nothingNew = (now: ReadonlyArray<unknown>) => !!lastWritten?.slice(0, REASONS).every((v, i) => v === now[i])
   /** Settles when the write has landed; rejects when it could not (a timer's write ignores that). */
   const writeSnapshot = async (sync = false, always = sync): Promise<void> => {
     const s = store.getState()
     const slices = persistedSlices(s)
-    if (!always && lastWritten?.every((v, i) => v === slices[i])) return
+    if (!always && nothingNew(slices)) return
     lastWritten = slices
     lastWriteAt = Date.now()
     // fromEntries defines own keys, so a thread id such as `__proto__` cannot reach the prototype.
@@ -164,8 +170,7 @@ export function createSocketState(c: SocketCtx) {
   const scheduleSave = () => {
     // The store outlives close(): a state change after a sign-out or a 401 wipe must not write the chats back.
     if (c.closed || c.saveTimer) return
-    const slices = persistedSlices(store.getState())
-    if (lastWritten?.every((v, i) => v === slices[i])) return // nothing saved changed: no timer at all
+    if (nothingNew(persistedSlices(store.getState()))) return // no timer at all
     // Quiet for a while: save soon (250 ms). Right after a write: wait until SAVE_STEADY_MS after it.
     const wait = Math.max(SAVE_DEBOUNCE_MS, lastWriteAt + SAVE_STEADY_MS - Date.now())
     c.saveTimer = setTimeout(() => {
@@ -181,8 +186,12 @@ export function createSocketState(c: SocketCtx) {
    * Chromium reload), so `putSync` also leaves a localStorage copy that the next page's first read picks up.
    */
   const flushSave = () => {
-    if (c.closed || !c.saveTimer) return
-    clearTimeout(c.saveTimer)
+    if (c.closed) return
+    if (!c.saveTimer) {
+      // no write is due, but the last status labels go along: an offline start shows them
+      const now = persistedSlices(store.getState())
+      if (!lastWritten || lastWritten.every((v, i) => v === now[i])) return
+    } else clearTimeout(c.saveTimer)
     c.saveTimer = null
     writeSnapshot(true).catch(() => {})
   }

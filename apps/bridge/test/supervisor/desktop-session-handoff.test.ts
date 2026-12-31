@@ -1,5 +1,4 @@
-// On the Mac app's own home Main's new session id and "conversation seen" are left for the app in desktop-session-handoff.json (the bridge
-// never edits desktop.json).
+// On the Mac app's own home Main's new session id and "conversation seen" are left for the app in desktop-session-handoff.json (the bridge never edits desktop.json).
 import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

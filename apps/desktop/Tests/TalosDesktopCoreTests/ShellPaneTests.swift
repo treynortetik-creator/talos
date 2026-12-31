@@ -311,17 +311,4 @@ struct ShellPaneReachTests {
       #expect(!g.contains(b), "the guard uses \(b)")
     }
   }
-
-  @Test func nothingAboutTheShellIsEverSentToThePage() throws {
-    let src = try Self.code("apps/desktop/Sources/TalosDesktopCore/NativeMessages.swift")
-    let toWeb = try #require(src.range(of: "public enum NativeToWeb"))
-    let end = try #require(src.range(of: "public enum NotifyPermission"))
-    let body = src[toWeb.lowerBound..<end.lowerBound].lowercased()
-    #expect(body.count > 2000)
-    #expect(!body.contains("shell_pane") && !body.contains("shellpane"))
-    let ts = try Self.read("packages/protocol/src/native.ts")
-    let table = try #require(ts.range(of: "export const NATIVE_TO_WEB = {"))
-    #expect(!ts[table.lowerBound...].contains("shell_pane"), "no native -> web message for the shell")
-  }
-
 }

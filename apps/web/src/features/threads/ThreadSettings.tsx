@@ -31,7 +31,7 @@ import { focusMenuItem, menuNavigation } from './menu-navigation.ts'
 import { NEW_THREAD_PATH } from './newThread.ts'
 import { overviewPath, useLegacySettingsLink } from './overview/paths.ts'
 import { SleepItem } from './sleep.tsx'
-import { START_SIDE_CHAT, useCanStartSideChat } from './subThreads.ts'
+import { SIDE_CHAT, useCanStartSideChat, useSideChatPage } from './subThreads.ts'
 
 /**
  * The create sheet has no Radix trigger, so on close focus would fall to the page. This hands it back to the button that
@@ -74,6 +74,7 @@ export function ThreadSettings({
   const widthLabel = useChatWidthLabel()
   const [sideChat, setSideChat] = useState(false)
   const canStartSideChat = useCanStartSideChat(thread)
+  const sidePage = useSideChatPage(thread)
   const panes = usePaneMenuItems(thread.id)
   const nav = useNavigate()
   const [menu, setMenu] = useState(false)
@@ -128,11 +129,12 @@ export function ThreadSettings({
                 className={item}
                 onClick={() => {
                   setMenu(false)
-                  setSideChat(true)
+                  if (sidePage) nav(sidePage)
+                  else setSideChat(true)
                 }}
               >
                 <IconPlus width={18} height={18} aria-hidden="true" />
-                {START_SIDE_CHAT}
+                {SIDE_CHAT}
               </button>
             )}
             <SleepItem

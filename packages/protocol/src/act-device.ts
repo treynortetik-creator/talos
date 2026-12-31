@@ -17,6 +17,7 @@ import { CLI_FIELD_KEY } from './config-propose.ts'
 import { b64urlEncode } from './encoding.ts'
 import { DeviceId, IsoTs } from './ids.ts'
 import type { JwkP256T } from './models.ts'
+import { PAGE_SHARE_PAYLOAD_KEY } from './org-pages.ts'
 import { signOwnerFrame, verifyOwnerFrame } from './owner-sig.ts'
 import { type PermissionAllowView, permissionCardAllowsPrimary } from './permission.ts'
 import { permissionOpensOf } from './permission-opens.ts'
@@ -73,6 +74,7 @@ export const APP_SIGNED_PAYLOADS = [
   'screen_allow',
   'slack_send',
   'run_now',
+  PAGE_SHARE_PAYLOAD_KEY,
 ] as const
 
 /**

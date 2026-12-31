@@ -1,5 +1,4 @@
-// The browser panel's input (src/browser/input.ts, view.ts): each event as the DevTools calls it becomes, frame pixels scaled to
-// the page's, and at most once.
+// The browser panel's input (src/browser/input.ts, view.ts): each event as the DevTools calls it becomes, frame pixels scaled to the page's, and at most once.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import type { BrowserEventT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'

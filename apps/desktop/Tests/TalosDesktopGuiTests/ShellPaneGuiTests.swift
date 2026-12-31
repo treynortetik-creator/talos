@@ -6,10 +6,9 @@ import TalosTestSupport
 import WebKit
 @testable import TalosDesktop
 
-/// The owner's shell in the Terminal pane, driven the way the page drives it: JSON through the real decoder into the real
-/// window controller, with real ptys. The stand-in shell is `/bin/sh` running a script that records where it started, what it
-/// inherited and every byte it reads; two tests run a real interactive zsh. The web view is in no window and nothing is shown.
-/// Needs TALOS_GUI_TESTS=1.
+/// The owner's shell in the Terminal pane, driven the way the page drives it: JSON through the real decoder into the real window controller, with
+/// real ptys. The stand-in shell is `/bin/sh` running a script that records where it started, what it inherited and every byte it reads; two tests
+/// run a real interactive zsh. The web view is in no window and nothing is shown. Needs TALOS_GUI_TESTS=1.
 @MainActor
 @Suite("Shell pane and the web window", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
 struct ShellPaneGuiTests {

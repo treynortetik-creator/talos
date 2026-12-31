@@ -1,6 +1,5 @@
 // Sub-threads: `Thread.parent_id` reads tolerantly and survives a partial thread patch; the write rule keeps the tree one
-// level deep, waits for the Mac app, and keeps a sub-thread's folder and MCP list inside its parent's; inheritance fills
-// only what the sub-thread left unset.
+// level deep, waits for the Mac app, and keeps a sub-thread's folder and MCP list inside its parent's; inheritance fills only what the sub-thread left unset.
 import { describe, expect, it } from 'vitest'
 import {
   AgentConfig,

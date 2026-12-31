@@ -59,9 +59,8 @@ describe('redact escaped', () => {
 })
 
 describe('redact log', () => {
-  // #1812 R1-3: the bridge's logger redacts with `redact(text, { log: true })`: only the credential-shaped rules. The generic 32+ character
-  // rule and the connection-id rule stay out, so ids, UUIDs, hashes and long names stay readable in bridge.log. Every other caller of
-  // redact() gets the same bytes as before.
+  // #1812 R1-3: the bridge's logger redacts with `redact(text, { log: true })`: only the credential-shaped rules. The generic 32+ character rule and the
+  // connection-id rule stay out, so ids, UUIDs, hashes and long names stay readable in bridge.log. Every other caller of redact() gets the same bytes as before.
   const CONN = 'cn_0123456789abcdefghijAB'
 
   describe('redact with { log: true }', () => {
@@ -83,9 +82,8 @@ describe('redact log', () => {
 })
 
 describe('redact missed', () => {
-  // Bug hunt (Fable, 2026-11-11), MEDIUM: redact() let these through into bug reports and the relay's bug webhook. Each case is
-  // a secret that must go, beside ordinary text of the same shape that must stay (redaction that eats normal words makes a report
-  // useless). Example values only.
+  // Bug hunt (Fable, 2026-11-11), MEDIUM: redact() let these through into bug reports and the relay's bug webhook. Each case is a secret that must
+  // go, beside ordinary text of the same shape that must stay (redaction that eats normal words makes a report useless). Example values only.
   const gone = (line: string, ...secrets: string[]) => {
     const out = redact(line)
     for (const s of secrets) expect(out, `${JSON.stringify(line)} -> ${JSON.stringify(out)}`).not.toContain(s)

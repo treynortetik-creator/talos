@@ -1,6 +1,5 @@
-// Subagent panel protocol (docs/SUBAGENTS.md, WP-A0): strict outbound rows and snapshots, the 64 KB frame cap and the
-// bridge's trim order, the lenient engine parser, the agent_stop control, and the session.agents frame's place in the
-// frame tables (not durable, not consumable, bridge -> relay -> app only).
+// Subagent panel protocol (docs/SUBAGENTS.md, WP-A0): strict outbound rows and snapshots, the 64 KB frame cap and the bridge's trim order, the lenient engine
+// parser, the agent_stop control, and the session.agents frame's place in the frame tables (not durable, not consumable, bridge -> relay -> app only).
 import { describe, expect, it } from 'vitest'
 import {
   type AgentRowT,

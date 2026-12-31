@@ -1,6 +1,5 @@
-// What the agent reads of an integration message (#2060): the whole text, from `body`, when the event has one, in the same
-// untrusted wrapper and through the same cleaning as the summary; the summary alone when it has none (an older relay or
-// integration). The marker line an integration puts at the end of a cut text reaches the agent inside the wrapper.
+// What the agent reads of an integration message (#2060): the whole text, from `body`, when the event has one, in the same untrusted wrapper and through the same cleaning as the
+// summary; the summary alone when it has none (an older relay or integration). The marker line an integration puts at the end of a cut text reaches the agent inside the wrapper.
 import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { EXTERNAL_END, newId, newUlid } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'

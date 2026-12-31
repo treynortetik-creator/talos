@@ -103,6 +103,7 @@ function linkStore(client: TalosClient) {
   }
   let watchers = 0
   let disconnect: (() => void) | undefined
+  let offCards: (() => void) | undefined
   let timer: ReturnType<typeof setTimeout>
   function schedule() {
     clearTimeout(timer)
@@ -117,12 +118,15 @@ function linkStore(client: TalosClient) {
       disconnect = client.store.subscribe((s, prev) => {
         if (s.readySeq !== prev.readySeq && s.relayFeatures?.includes(PAGE_LINKS_FEATURE)) void refresh()
       })
+      // a card the owner said yes to may have made a link (share_page)
+      offCards = client.onFrame('card.update', (f) => void (f.state === 'done' && refresh()))
       window.addEventListener('focus', refresh)
       void refresh()
     }
     return () => {
       if (--watchers === 0) {
         disconnect?.()
+        offCards?.()
         window.removeEventListener('focus', refresh)
         clearTimeout(timer)
       }

@@ -1,6 +1,5 @@
 // The bug reporter's read through the real Bridge: a signed `bug.context` from a (fake) app returns the bridge version, the
-// errors the Mac filed and the tail of bridge.log, cleaned by the SAME redaction `talos-app report` uses. Only a pinned,
-// unrevoked owner device may ask, once. An unsigned frame, a replay and a revoked device get nothing.
+// errors the Mac filed and the tail of bridge.log, cleaned by the SAME redaction `talos-app report` uses. Only a pinned, unrevoked owner device may ask, once. An unsigned frame, a replay and a revoked device get nothing.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'

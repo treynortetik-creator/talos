@@ -169,6 +169,9 @@ describe('a phone answer is the agent’s answer', () => {
     await x.app.resolveCard(card, 'kill', card.payload_hash) // a Kill is no answer either
     await quiet()
     expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
+    ;(x.bridge.ctx.questions as unknown as { byCard: Map<string, unknown> }).byCard.clear() // as if a new process had just started
+    x.bridge.ctx.questions?.sweepStale() // a card left by a process that died reads as expired at once
+    await eventually(() => expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('expired'))
   })
 })
 

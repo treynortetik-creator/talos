@@ -1,6 +1,5 @@
 // BYOR phase 4: POST /api/bridge/attest. The relay hands a phone's nonce to the live Mac and gives its answer back; it never
-// checks the signature (the phone does). Public, no csrf, never cached, rate limited by address and relay-wide, a paired
-// phone's cookie moves it to a roomier bucket without any side effect.
+// checks the signature (the phone does). Public, no csrf, never cached, rate limited by address and relay-wide, a paired phone's cookie moves it to a roomier bucket without any side effect.
 import { ATTEST_FEATURE, signChallenge } from '@talos-app/protocol'
 import { type FakeClock, fakeClock, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it } from 'vitest'

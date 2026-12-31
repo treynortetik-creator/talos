@@ -11,8 +11,7 @@ import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 
-// Settings, Account, Devices: which row is this session's device, and how "last used" reads. Real components and the real
-// /api/devices parser path; only the network is stubbed.
+// Settings, Account, Devices: which row is this session's device, and how "last used" reads. Real components and the real /api/devices parser path; only the network is stubbed.
 describe('device row', () => {
   afterEach(() => {
     cleanup()

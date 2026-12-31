@@ -48,10 +48,8 @@ function restore(sb: SB) {
   }
 }
 
-/**
- * kill -9 (or a power cut) in the middle of a run: the first call of `tool` whose arguments match the case pattern kills every
- * install.sh above it, up to this test's own process, and then the tool is itself again.
- */
+/** kill -9 (or a power cut) mid-run: the first call of `tool` whose arguments match the case pattern kills every install.sh above it, up to this
+    test's own process, and then the tool is itself again. */
 function killAt(sb: SB, tool: string, match: string) {
   const real = `${tool}.real`
   if (!existsSync(join(sb.bin, real))) renameSync(join(sb.bin, tool), join(sb.bin, real))

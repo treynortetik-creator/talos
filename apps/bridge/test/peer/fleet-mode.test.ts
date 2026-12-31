@@ -1,6 +1,5 @@
 // The caller's mode limit on a fleet TASK (peer/fleet-mode.ts): what a sender stamps, what a receiver accepts, and that nothing a caller
-// writes can make the job run wider than the receiving machine's own mode. A permission boundary: unknown means narrowest (sender) or
-// refused (receiver).
+// writes can make the job run wider than the receiving machine's own mode. A permission boundary: unknown means narrowest (sender) or refused (receiver).
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

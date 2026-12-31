@@ -1,5 +1,4 @@
-// The supervisor half of a slash command for an SDK thread: the runner's tick (wiring.ts) takes the hub's `command` wake, and every answer
-// is posted in the thread.
+// The supervisor half of a slash command for an SDK thread: the runner's tick (wiring.ts) takes the hub's `command` wake, and every answer is posted in the thread.
 import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

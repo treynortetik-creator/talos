@@ -199,8 +199,7 @@ function scanSawRelabel(a: AppsHarness, name: string) {
 }
 const settle = async (a: AppsHarness, id: string) => {
   await a.h.bridge.inbound?.appsIdle()
-  // the outcome travels over the socket after the bridge is idle: an app.response (refused) or the tool-call note
-  // (authorised). Wait for whichever comes, not for a fixed delay.
+  // the outcome travels over the socket after the bridge is idle: an app.response (refused) or the tool-call note (authorised). Wait for whichever comes, not for a fixed delay.
   await a.waitFor(
     () => a.responses(id).length > 0 || a.notesOf('app_tool_call').length > 0,
     4000,

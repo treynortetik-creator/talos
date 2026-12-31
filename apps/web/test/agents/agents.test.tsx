@@ -1,5 +1,4 @@
-// Agents panel WP-A2 (docs/SUBAGENTS.md 6, 7 "Web"): the view contract over the REAL session store, the row helpers,
-// and the list, rail and Stop against the scripted fake session.
+// Agents panel WP-A2 (docs/SUBAGENTS.md 6, 7 "Web"): the view contract over the REAL session store, the row helpers, and the list, rail and Stop against the scripted fake session.
 import { type FrameOf, type FrameType, parseFrame, SessionControlFrame } from '@talos-app/protocol'
 import { defineAgentsViewContract } from '@talos-app/testkit'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'

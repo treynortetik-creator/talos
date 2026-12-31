@@ -35,6 +35,10 @@ final class PhoneServerModel: ObservableObject {
   @Published var address = "" { didSet { defaults.set(address, forKey: Self.addressKey) } }
   @Published private(set) var code: String?
   @Published private(set) var copied = false
+  /// The person asked for another code: a server they already made still has the old one.
+  @Published private(set) var renewed = false
+  /// Their server is one they made with Railway's button, so it has no automatic updates yet.
+  @Published private(set) var updatesByHand = false
   /// What the agent does right now, in the command's words.
   @Published private(set) var agentLine = ""
   private var agentPid: Int32?
@@ -77,7 +81,7 @@ final class PhoneServerModel: ObservableObject {
   func choose(_ host: PhoneHost) {
     defaults.set(host.rawValue, forKey: Self.hostKey)
     problem = nil
-    copied = false
+    (copied, renewed) = (false, false)
     stage = .steps(host)
     pairingHere = false
     if host == .mac { checkMac() } else { Task { await loadCode() } }
@@ -127,7 +131,7 @@ final class PhoneServerModel: ObservableObject {
   }
 
   func makeNewCode() {
-    (copied, problem) = (false, nil)
+    (copied, problem, code, renewed) = (false, nil, nil, true)
     Task { await loadCode(fresh: true) }
   }
 
@@ -137,9 +141,9 @@ final class PhoneServerModel: ObservableObject {
     copied = true
   }
 
-  func openHost(_ host: PhoneHost) { host.page.map(deps.open) }
+  func openHost(_ host: PhoneHost) { host.page(code: code).map(deps.open) }
 
-  func connect() {
+  func connect(byAgent: Bool = false) {
     guard case .steps(let choice) = stage, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     problem = nil
     needsClearing = false
@@ -158,6 +162,7 @@ final class PhoneServerModel: ObservableObject {
         return
       }
       moved = true
+      updatesByHand = choice == .railway && !byAgent
       if let window = deps.draftWindow, await !window.moveDrafts(to: RelayOrigin("https://" + host), expecting: host) {
         problem = JoinServerModel.draftsNotMoved
       }
@@ -177,7 +182,7 @@ final class PhoneServerModel: ObservableObject {
       switch run {
       case .address(let a):
         address = a
-        connect()
+        connect(byAgent: true)
       case .failed(let why): problem = agentStopped ? nil : why
       }
     }

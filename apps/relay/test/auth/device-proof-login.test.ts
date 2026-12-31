@@ -1,6 +1,5 @@
 // Item 3 (device-proof): sign-in must prove the NAMED device by signing the login challenge with its device key.
-// Attack reproduced first: a shared passkey plus a revoked phone let sign-in name the desktop's device id and get a pinned
-// session without the desktop's private key.
+// Attack reproduced first: a shared passkey plus a revoked phone let sign-in name the desktop's device id and get a pinned session without the desktop's private key.
 import { loginProofCodeId, signDeviceProof } from '@talos-app/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { afterEachReset, type Harness, makeHarness, newDevice, registerPasskey } from './helpers.ts'

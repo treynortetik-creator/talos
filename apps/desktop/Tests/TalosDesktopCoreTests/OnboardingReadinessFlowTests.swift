@@ -3,8 +3,7 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// The one readiness screen that replaces the separate Sign in and Starting Talos steps: Claude, and a Start that is
-/// lit only when the Claude row is Ready.
+/// The one readiness screen that replaces the separate Sign in and Starting Talos steps: Claude, and a Start that is lit only when the Claude row is Ready.
 @Suite("Onboarding readiness screen")
 struct OnboardingReadinessFlowTests {
   private func at(_ events: [OnboardingFlow.Event]) -> OnboardingFlow {

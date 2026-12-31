@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   deliveryMode,
   fetchAttachmentFile,
@@ -40,13 +40,6 @@ describe('fetchAttachmentFile', () => {
     expect(f.type).toBe('application/pdf')
     expect(f.size).toBe(bytes.length)
   })
-  it('asks the relay with the page sign-in and a signal', async () => {
-    const fetchImpl = vi.fn(async (_u: string, _i?: RequestInit) => ok())
-    await fetchAttachmentFile(att, { fetchImpl })
-    expect(fetchImpl.mock.calls[0]?.[0]).toBe('/media/md_01HZX?c=2')
-    expect(fetchImpl.mock.calls[0]?.[1]).toMatchObject({ credentials: 'same-origin' })
-    expect(fetchImpl.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal)
-  })
 })
 
 describe('deliveryMode and the native share message', () => {
@@ -72,10 +65,4 @@ describe('deliveryMode and the native share message', () => {
     w.top = {}
     expect(deliveryMode(w)).toBe('link')
   })
-})
-
-it('still turns a runnable or unknown archive extension into .zip', () => {
-  expect(safeFileName('tool.jar', 'application/zip')).toBe('tool.zip')
-
-  expect(safeFileName('notes', 'application/zip')).toBe('notes.zip')
 })

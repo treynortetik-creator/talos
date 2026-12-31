@@ -1,10 +1,10 @@
 // Org pages, phase 1 (docs/ORG-PAGES-SPEC.md, and its "Owner decisions"): an agent publishes an HTML page from a thread; the
 // relay keeps it, versioned, past the 7-day media buffer, and serves it to the owner's own logged-in devices in the sandbox
 // every agent page runs in. A public link opens one frozen version. Company shares wait for viewer sign-in
-// (phase 3). The agent publishes and updates; it never shares: share, unshare, restore and delete are owner frames, signed by
-// the device key.
+// (phase 3). The agent publishes and updates, and may share by link once the owner said yes on a card (bridge page-share.ts); restore,
+// delete and company shares are owner frames, signed by the device key.
 import { z } from 'zod'
-import { DeviceId, IsoTs, MediaId, PageId, ThreadId } from './ids.ts'
+import { CardId, DeviceId, IsoTs, MediaId, PageId, ThreadId } from './ids.ts'
 
 const KIB = 1024
 const MIB = KIB * KIB
@@ -24,6 +24,15 @@ export const PAGE_LIMITS = {
   /** People a share may name. */
   shareEmails: 200,
 } as const
+
+/** The payload key of the bridge's own card "Share ... by link?" (bridge page-share.ts). An agent's card cannot carry it. */
+export const PAGE_SHARE_PAYLOAD_KEY = 'page_share'
+/** That card's field with the password: shown on the card, left out of every notification (card-words.ts). */
+export const PAGE_SHARE_PASSWORD_FIELD = 'link_password'
+export const isPageShareCard = (card: { payload?: unknown }): boolean => {
+  const mark = (card.payload as Record<string, unknown> | null | undefined)?.[PAGE_SHARE_PAYLOAD_KEY]
+  return typeof mark === 'object' && mark !== null
+}
 
 /** A version is named by the SHA-256 of its bytes: immutable, and the same bytes twice are one version. */
 export const PageHash = z.string().regex(/^[0-9a-f]{64}$/)
@@ -96,6 +105,16 @@ button{background:#203f38;color:white;border:none;cursor:pointer}p{color:#983322
 ${message ? `<p role="alert">${message}</p>` : ''}<button>Open</button></form></html>`
 }
 
+/** What a shared link shows for a file a browser does not open itself: its name, its size and a button. Every value is escaped by the caller. */
+export function sharedFilePage(name: string, size: string) {
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${name}</title><style>
+body{font:1rem/1.5 system-ui;margin:0 auto;padding:16vh 1.5rem;max-width:22rem;background:white;color:#202323}
+h1{font-size:1.25rem;line-height:1.35;margin:0;overflow-wrap:anywhere}p{margin:.35rem 0 0;color:#5a6160}
+a{display:block;padding:.7rem;border-radius:.5rem;margin-top:1.5rem;background:#203f38;color:white;text-align:center;text-decoration:none}
+</style><h1>${name}</h1><p>${size}</p><a href="?download" download>Download</a></html>`
+}
+
 // Link details travel only on the owner's link routes. Older readers keep their strict PageInfo shape.
 export const PageLink = z.strictObject({
   page_id: PageId,
@@ -108,6 +127,35 @@ export const PageLink = z.strictObject({
   protected: z.literal(true).optional(),
 })
 export type PageLinkT = z.infer<typeof PageLink>
+
+const PageLinkPassword = z
+  .string()
+  .max(256)
+  .regex(/^[^\r\n]*\S[^\r\n]*$/)
+
+/**
+ * `POST /bridge/page-links`: the links of ONE thread's pages, asked by the Mac (share_page). `make` only after the owner's yes; `once`
+ * is the card's id, so asking twice gives the link already made, and never a second one. `list` with a page_id also says what that page is now.
+ */
+export const BridgePageLinks = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('list'), thread_id: ThreadId, page_id: PageId.optional() }),
+  z.strictObject({ action: z.literal('stop'), thread_id: ThreadId, page_id: PageId }),
+  z.strictObject({
+    action: z.literal('make'),
+    thread_id: ThreadId,
+    page_id: z.union([PageId, MediaId]),
+    version: PageHash,
+    password: PageLinkPassword.optional(),
+    /** 0 = until it is turned off. */
+    ends_days: z.number().int().min(0).max(365),
+    once: CardId,
+  }),
+])
+export type BridgePageLinksT = z.infer<typeof BridgePageLinks>
+export const BridgePageLinksList = z.object({
+  links: PageLink.array(),
+  page: z.object({ title: PageTitle, version: PageHash }).optional(),
+})
 export const PageShareScope = z.enum(['people', 'org', 'link'])
 
 export const PageShare = z.strictObject({
@@ -169,11 +217,7 @@ export const PageOwnerAction = z.union([
     page_id: z.union([PageId, MediaId]),
     thread_id: ThreadId,
     version: PageHash,
-    password: z
-      .string()
-      .max(256)
-      .regex(/^[^\r\n]*\S[^\r\n]*$/)
-      .optional(),
+    password: PageLinkPassword.optional(),
     edit_link: z
       .string()
       .regex(/^[a-f0-9]{64}$/)

@@ -1,7 +1,8 @@
-// The bridge publishes. Only signed owner actions can share, restore or delete a page.
+// The bridge publishes, and shares by link after a yes on its own card. Restore, delete and company shares take a signed owner action.
 import { createHash } from 'node:crypto'
 import {
   appCsp,
+  BridgePageLinks,
   injectFrameLinkScript,
   LOCKED_PAGE_CSP,
   MediaId,
@@ -33,7 +34,7 @@ import {
   smallBodyGuard,
 } from './body-guard.ts'
 import { bridgeAuth } from './index.ts'
-import { escapeHtml, listLinks, makeLink, pageCaps, sharedPage } from './page-links.ts'
+import { bridgeLinks, escapeHtml, listLinks, makeLink, pageCaps, sharedPage, stopLink } from './page-links.ts'
 import {
   type Deps,
   deletePage,
@@ -102,6 +103,21 @@ pageRoutes.post('/bridge/pages', ...publishBodyGuard, async (c) => {
     },
     out.status,
   )
+})
+
+// The Mac makes, ends and lists links for one thread's pages, after the owner's yes on its card (bridge page-share.ts).
+pageRoutes.post('/bridge/page-links', smallBodyGuard(4096), async (c) => {
+  const auth = await bridgeAuth(c, 4096)
+  if (auth instanceof Response) return auth
+  if (lateRequest(c)) return c.json({ error: 'request_timeout' }, 408)
+  let raw: unknown
+  try {
+    raw = JSON.parse(new TextDecoder().decode(auth.body))
+  } catch {
+    raw = null
+  }
+  const parsed = BridgePageLinks.safeParse(raw)
+  return parsed.success ? bridgeLinks(c, deps(c), parsed.data) : c.json({ error: 'bad_request' }, 400)
 })
 
 pageRoutes.post('/s/:token', smallBodyGuard(4096), (c) => sharedPage(c, deps(c)))
@@ -215,8 +231,7 @@ pageRoutes.post('/api/pages/:id/unshare', ...actionGuard, async (c) => {
   const a = await ownerAction(c, 'page.unshare')
   if (a instanceof Response) return a
   const s = c.get('services')
-  if (a.type === 'page.unshare' && a.scope === 'link')
-    s.db.prepare('delete from core_page_links where page_id = ?').run(a.page_id)
+  if (a.type === 'page.unshare' && a.scope === 'link') stopLink(s, a.page_id)
   else s.db.prepare('delete from core_page_shares where page_id = ?').run(a.page_id)
   const info = pageInfo(s.db, a.page_id)
   prunePageCopies(s.db, s.env.DATA_DIR)

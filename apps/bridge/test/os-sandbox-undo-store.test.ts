@@ -1,6 +1,5 @@
-// <Talos home>/undo holds folder copies that the removed Undo feature saved, and they may still lie there. No session gets at
-// them: the OS sandbox denies a turn reading it, a turn can not write it (the home is not in allowWrite), the shell guard names
-// it, and the launch preflight does not walk it. The same for what an earlier Talos left (app-old-<date>). Throwaway homes.
+// <Talos home>/undo holds folder copies that the removed Undo feature saved, and they may still lie there. No session gets at them: the OS sandbox denies a turn reading it, a turn can not write it
+// (the home is not in allowWrite), the shell guard names it, and the launch preflight does not walk it. The same for what an earlier Talos left (app-old-<date>). Throwaway homes.
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

@@ -1,6 +1,5 @@
 // m5/lead-errors-read: a thread's own session may run `errors list` and `errors show` (and nothing else under `errors`)
-// only when the owner turned `session_opts.ops_read` on for THAT thread. The flag is the owner's alone: no app patch, agent
-// proposal or tool turns it on. Every claim in the PR text is one of these tests.
+// only when the owner turned `session_opts.ops_read` on for THAT thread. The flag is the owner's alone: no app patch, agent proposal or tool turns it on. Every claim in the PR text is one of these tests.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

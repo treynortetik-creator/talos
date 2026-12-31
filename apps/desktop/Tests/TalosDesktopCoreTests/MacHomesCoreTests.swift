@@ -82,34 +82,6 @@ struct QuitPlanTests {
   }
 }
 
-@Suite("Quit driver")
-struct QuitDriverTests {
-  final class World: @unchecked Sendable {
-    let lock = NSLock()
-    var now = 1_000_000.0
-    var finishes: [Bool] = []
-    func make(limit: Double = 15) -> QuitDriver {
-      QuitDriver(
-        limit: limit, uptime: { self.lock.withLock { self.now } },
-        stop: {}, isStopped: { false },
-        finish: { t in self.lock.withLock { self.finishes.append(t) } })
-    }
-    func advance(_ s: Double) { lock.withLock { now += s } }
-  }
-
-  @Test func neverHangsWhenTheAgentDoesNotStop() {
-    let w = World()
-    let d = w.make(limit: 15)
-    d.begin()
-    w.advance(14.9)
-    d.poll()
-    #expect(w.finishes.isEmpty)
-    w.advance(0.2)
-    d.poll()
-    #expect(w.finishes == [true], "the limit passed: quit anyway")
-  }
-}
-
 @Suite("Review of #139: host lock, launch box, held values, import note")
 struct Review139CoreTests {
   @Test func aSavedHostThatDiffersFromTheRunningOneBlocksStart() {

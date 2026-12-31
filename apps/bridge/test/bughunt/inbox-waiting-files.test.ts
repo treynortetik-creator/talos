@@ -1,6 +1,5 @@
 // The files of messages that still wait are never pruned (route-prune-waiting.test.ts), so they alone could fill a thread's inbox past
-// its size limit (#2171). A new message whose files do not fit beside them is refused before anything is copied; the router then gives
-// it to the main session with its files still in media/.
+// its size limit (#2171). A new message whose files do not fit beside them is refused before anything is copied; the router then gives it to the main session with its files still in media/.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   existsSync,

@@ -1,6 +1,5 @@
-// HB4 through the REAL bridge and the REAL Chronos CLI: the slot's claim stays open while the agent works, items show only when
-// schedule_run_done ok comes back, a wake that never returns degrades after two tries, and `card` holds the heartbeat rules (test cards
-// recorded, three pending at most, one day to live, a run id believed only when open). The agent is FakeAgent.
+// HB4 through the REAL bridge and the REAL Chronos CLI: the slot's claim stays open while the agent works, items show only when schedule_run_done ok comes back, a wake that never returns degrades
+// after two tries, and `card` holds the heartbeat rules (test cards recorded, three pending at most, one day to live, a run id believed only when open). The agent is FakeAgent.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

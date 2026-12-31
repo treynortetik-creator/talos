@@ -1,5 +1,4 @@
-// The two lead profiles (docs/OPTION-C.md "Leads and the fence"): LIGHT is the default, `--sandbox` adds the locked OS sandbox. A re-run
-// keeps the profile and never weakens it.
+// The two lead profiles (docs/OPTION-C.md "Leads and the fence"): LIGHT is the default, `--sandbox` adds the locked OS sandbox. A re-run keeps the profile and never weakens it.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

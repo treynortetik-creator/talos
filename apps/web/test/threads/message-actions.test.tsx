@@ -139,8 +139,7 @@ describe('quote selection', () => {
   })
 })
 
-// Package C review round (screens): Edit keeps a draft and a reply, a voice note has no Edit, the inbox box keeps what a
-// refused send was carrying.
+// Package C review round (screens): Edit keeps a draft and a reply, a voice note has no Edit, the inbox box keeps what a refused send was carrying.
 describe('review pkg c', () => {
   beforeEach(() => useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {} }))
   afterEach(cleanup)

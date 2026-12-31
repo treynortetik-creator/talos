@@ -60,9 +60,8 @@ struct WorkerUpdateCheckTests {
     """.write(toFile: r.talosHome + "/config.json", atomically: true, encoding: .utf8)
   }
 
-  /// Five sessions the real start launched (two in the agent folder, three in folders of their own) and three records written by hand
-  /// (an older build's, one whose folder is gone, one parked); then the edits that make each state. Every secret-looking string sits
-  /// where a careless report could print it.
+  /// Five sessions the real start launched (two in the agent folder, three in folders of their own) and three records written by hand (an older build's, one whose
+  /// folder is gone, one parked); then the edits that make each state. Every secret-looking string sits where a careless report could print it.
   static func fixture() throws -> (r: WorkerRig, folders: [String: String], launchEnv: [String: String]) {
     let r = try WorkerRig(threads: [], extraEnv: ["MY_TOKEN": "SECRETENV"])
     let launchEnv = ["API_KEY": "SECRETSETTING"]

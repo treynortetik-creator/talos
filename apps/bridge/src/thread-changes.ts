@@ -5,22 +5,26 @@ import type { ThreadT } from '@talos-app/protocol'
 
 const q = (s: string) => JSON.stringify(s)
 
-/** One line per change, or null when nothing the agent routes on changed (order, colour, icon and notify do not count). */
-export function describeThreadChanges(before: readonly ThreadT[], after: readonly ThreadT[]): string | null {
+/**
+ * One line per change, or null when nothing the agent routes on changed (order, colour, icon and notify do not count). A side chat that drops
+ * is nothing to it: the owner opened it so that Main's own conversation stays free of it. Kept, it is news like any new thread.
+ */
+export function describeThreadChanges(was: readonly ThreadT[], is: readonly ThreadT[]): string | null {
+  const [before, after] = [was, is].map((l) => l.filter((t) => !t.drops)) as [ThreadT[], ThreadT[]]
   const old = new Map(before.map((t) => [t.id, t]))
   const lines: string[] = []
   for (const t of after) {
-    const was = old.get(t.id)
-    if (!was) {
+    const prev = old.get(t.id)
+    if (!prev) {
       if (t.archived) continue
       lines.push(`- new thread ${t.id} ${q(t.name)}${t.topic ? `, topic ${q(t.topic)}` : ''}`)
       continue
     }
-    if (was.name !== t.name) lines.push(`- ${t.id} renamed ${q(was.name)} -> ${q(t.name)}`)
-    if ((was.topic ?? '') !== (t.topic ?? ''))
+    if (prev.name !== t.name) lines.push(`- ${t.id} renamed ${q(prev.name)} -> ${q(t.name)}`)
+    if ((prev.topic ?? '') !== (t.topic ?? ''))
       lines.push(t.topic ? `- ${t.id} topic is now ${q(t.topic)}` : `- ${t.id} topic cleared`)
-    if (!was.archived && t.archived) lines.push(`- ${t.id} archived by the owner: stop posting there`)
-    if (was.archived && !t.archived) lines.push(`- ${t.id} restored`)
+    if (!prev.archived && t.archived) lines.push(`- ${t.id} archived by the owner: stop posting there`)
+    if (prev.archived && !t.archived) lines.push(`- ${t.id} restored`)
   }
   const ids = new Set(after.map((t) => t.id))
   for (const t of before) if (!ids.has(t.id)) lines.push(`- ${t.id} removed`)

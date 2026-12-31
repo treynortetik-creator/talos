@@ -1,5 +1,4 @@
-// The last-good history of the agent's Claude Code setup: saved after a healthy start, put back by
-// `talos-app restore-last-good`. Fictional data only; a temp folder per test; the clock is passed in.
+// The last-good history of the agent's Claude Code setup: saved after a healthy start, put back by `talos-app restore-last-good`. Fictional data only; a temp folder per test; the clock is passed in.
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   chmodSync,

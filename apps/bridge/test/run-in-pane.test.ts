@@ -43,8 +43,7 @@ async function afterQueue(x: Harness) {
 }
 
 type Seen = Record<string, unknown>
-// The Mac app, as far as the bridge can tell. Its rule is the same: a pane Run runs only for a message id the owner's own click vouched
-// for (`witnessed`); anything else is refused and says why.
+// The Mac app, as far as the bridge can tell. Its rule is the same: a pane Run runs only for a message id the owner's own click vouched for (`witnessed`); anything else is refused and says why.
 function macApp(witnessed: string[]): Seen[] {
   const seen: Seen[] = []
   const used = new Set<string>()

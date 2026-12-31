@@ -1,6 +1,5 @@
 // Chronos answers in UTF-8, and the pipe hands its answer over in pieces cut at any byte: a letter that takes two to four bytes
-// can arrive in two pieces. It must still be the letter the owner wrote. Real Chronos behind a pipe that hands over 1021 bytes
-// at a time, so the cuts do not depend on this computer's pipe size.
+// can arrive in two pieces. It must still be the letter the owner wrote. Real Chronos behind a pipe that hands over 1021 bytes at a time, so the cuts do not depend on this computer's pipe size.
 import { afterEach, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'

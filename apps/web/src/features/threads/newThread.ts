@@ -64,10 +64,24 @@ const notMade = (e: unknown): string =>
 
 const modelOf = (t: ThreadT) => t.session_opts?.model ?? 'inherit'
 
-/** `agent`: who answers it, when not Claude. `model`: the one chosen for it, when not the default. `note`: what the empty thread says about it, '' when there is nothing to say. */
+/** A thread made for this ask: the same agent and model, and a side chat only for a side chat (a late one must never take an ordinary message, or the reverse). */
+export const sameAsk = (
+  t: ThreadT,
+  a: { agent?: string | undefined; model?: string | undefined; side?: string | undefined },
+) =>
+  t.agent === a.agent &&
+  modelOf(t) === (a.model ?? 'inherit') &&
+  // the Mac files a chat of another agent under a parent of its own: only a side chat's parent counts
+  (a.side === undefined ? t.drops !== true : t.drops === true && t.parent_id === a.side)
+
+/**
+ * `agent`: who answers it, when not Claude. `model`: the one chosen for it, when not the default. `side`: the thread it goes under,
+ * as a side chat that drops after a day (subThreads.ts `sideChatPath`). `note`: what the empty thread says about it, '' when there is nothing to say.
+ */
 export function useThreadStarter(
   agent: OfferedAgentT | null = null,
   model?: string,
+  side?: ThreadT,
 ): { starter: ThreadStarter; note: string } {
   const client = useTalosClient()
   const nav = useNavigate()
@@ -99,7 +113,7 @@ export function useThreadStarter(
         const base = sortThreads(threads)
         const deleted = config?.deleted_threads ?? []
         const tried = late?.client === client && late.resets === composerResets() ? late : null
-        const asWanted = (t: ThreadT) => t.agent === wanted && modelOf(t) === (model ?? 'inherit')
+        const asWanted = (t: ThreadT) => sameAsk(t, { agent: wanted, model, side: side?.id })
         // one asked for with another agent or model is not this one
         let again = tried && asWanted(tried.thread) ? tried.thread : undefined
         const came = again && find(again)
@@ -123,6 +137,7 @@ export function useThreadStarter(
           name: freeThreadName(base, firstName(words, attachments)),
           ...(wanted ? { agent: wanted } : model ? { session: 'dedicated' as const } : {}),
           ...(model ? { session_opts: { model } as ThreadT['session_opts'] } : {}),
+          ...(side ? { parent_id: side.id, session: 'dedicated' as const, drops: true as const } : {}),
         }
         const marked: ThreadT = Object.assign({ ...thread }, { [AUTO_NAME_KEY]: true })
         const resets = composerResets()
@@ -152,6 +167,6 @@ export function useThreadStarter(
         if (here.current) nav(`/t/${id}`, { replace: true })
       },
     }
-  }, [client, nav, rich, full, note, can, away, wanted, wantedName, model])
+  }, [client, nav, rich, full, note, can, away, wanted, wantedName, model, side])
   return { starter, note: starting ? STARTING : full ? note : away }
 }

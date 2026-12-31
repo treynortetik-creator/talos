@@ -86,6 +86,7 @@ function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?
             <span className={cn('flex items-center gap-x-2', bigText && 'flex-wrap')}>
               <ThreadName
                 thread={t}
+                mark
                 className={cn('truncate text-[1.0625rem]', unread > 0 ? 'font-semibold' : 'font-medium')}
               />
               {by && <span className="shrink-0 text-xs text-text-2">by {by}</span>}

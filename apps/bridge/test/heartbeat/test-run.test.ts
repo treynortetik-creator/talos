@@ -1,6 +1,5 @@
 // HB5b through the REAL bridge (live, in process, on an injected clock) and the REAL Chronos CLI: the app's signed
-// `heartbeat.test` is acked at once, the sources really run in dry mode, and `heartbeat.test_result` comes back in the shape the
-// app reads. A pass is remembered by the bridge (and only a real pass).
+// `heartbeat.test` is acked at once, the sources really run in dry mode, and `heartbeat.test_result` comes back in the shape the app reads. A pass is remembered by the bridge (and only a real pass).
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'

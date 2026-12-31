@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { resolveConfigChanges } from '@talos-app/protocol'
 import { fakeSdkQuery, loadExampleConfig } from '@talos-app/testkit'
+import { realClock } from '../../src/clock.ts'
 import { companyRuleSentence, type ManagedRules } from '../../src/company-rules.ts'
 import type { BridgeContext } from '../../src/context.ts'
 import { writeJsonAtomic } from '../../src/fsutil.ts'
@@ -24,6 +25,7 @@ import { systemIdentity } from '../../src/supervisor/proc.ts'
 import { lastFlagValue } from '../../src/supervisor/worker-policy.ts'
 import { WorkerStore } from '../../src/worker/store.ts'
 import { sdkSpawn } from '../sdk-thread/sdk-spawn.ts'
+import { macOf } from './config-dir-world.ts'
 import { cleanFakeMainHosts, FakeHost } from './fake-main-host.ts'
 
 afterEach(cleanFakeMainHosts)
@@ -713,6 +715,22 @@ it('a chat command cannot change the signed-in account', async () => {
   }
 })
 
+it('Main answers /context before its first message with the window its context file holds', async () => {
+  const w = world(true)
+  await w.host.attachOrStart(true)
+  mkdirSync(join(w.home, 'run'), { recursive: true })
+  writeFileSync(
+    join(w.home, 'run/main-sdk-context.json'),
+    JSON.stringify({ v: 1, session_id: w.id, tokens: 152_000, window: 400_000, at: 1 }),
+  )
+  Object.assign(w.sdk.last(), { getContextUsage: async () => ({ totalTokens: 152_000, maxTokens: 1_000_000 }) })
+  try {
+    expect((await mainCommand(w, '/context')).text).toContain('152k of 400k')
+  } finally {
+    await w.host.stop({ quiet: true })
+  }
+})
+
 it('a billing key is refused without starting an account sign-in', async () => {
   const w = world({ ...SIGNED_IN, apiKeySource: 'ANTHROPIC_API_KEY' })
   await w.host.start()
@@ -720,3 +738,57 @@ it('a billing key is refused without starting an account sign-in', async () => {
   expect(w.host.status()).toMatchObject({ phase: 'stopped', stopReason: 'start_failed' })
   await w.host.stop()
 })
+
+for (const mac of [false, true])
+  it(`Main leaves a tool server out for an hour after a slow start, tells once, and brings it back on reconnect (settings as a file path${mac ? ', Mac' : ''})`, async () => {
+    const bad = { name: 'bad', status: 'failed', config: { type: 'stdio', command: 'x' } }
+    const w = world(true, { mcp: [{ name: 'talos-app', status: 'connected' }, bad] })
+    mkdirSync(join(w.home, 'guards'))
+    writeFileSync(join(w.home, 'guards/main-launch.json'), '{"feedbackSurveyRate":0}') // as guards installed leave it: a path, read by the terminal too
+    w.cfg.args.push('--settings', 'guards/main-launch.json')
+    w.save()
+    if (mac)
+      // as the Mac's prepare does (main-mac-host.ts): the settings are copied to run/ and the options point at that file
+      w.deps.macSdk = {
+        ...macOf({ HOME: '/nohome/alex' }),
+        prepare: (o, dir, home) => {
+          const given = String(o.settings)
+          const file = join(home, 'run/main-sdk-settings.json')
+          mkdirSync(join(home, 'run'), { recursive: true })
+          writeFileSync(file, given.startsWith('{') ? given : readFileSync(join(dir, given), 'utf8'))
+          return { options: { ...o, settings: file } }
+        },
+      }
+    w.cfg.session.conversation_seen = true // every start resumes, as the CLI then waits for each server
+    const told: string[] = []
+    w.deps.tell = (e) => void (e.kind === 'sdk_line' && told.push(e.text))
+    let slow = false
+    let calls = 0
+    w.host.initWait = { clock: { ...realClock, now: () => (calls++ === 0 || !slow ? 0 : 31_000) }, ms: 60_000 }
+    const denied = () =>
+      (mac
+        ? readFileSync(join(w.home, 'run/main-sdk-settings.json'), 'utf8')
+        : String(w.sdk.last().options.settings)
+      ).split('"bad"').length - 1
+    await w.host.start()
+    expect([denied(), told]).toEqual([0, []]) // a fast start blames nothing
+    slow = true
+    await w.host.stop({ quiet: true })
+    calls = 0
+    await w.host.start()
+    expect(told).toHaveLength(1)
+    expect(told[0]).toContain('"bad"')
+    expect(readFileSync(join(w.home, 'main-mcp-skip.json'), 'utf8')).toContain('"bad"')
+    await w.host.stop({ quiet: true })
+    calls = 0
+    await w.host.start()
+    expect([denied(), told]).toEqual([1, told]) // left out now, and not told again
+    expect((w.sdk.last().options.systemPrompt as { append: string }).append).toContain('"bad"')
+    await mainCommand(w, '/mcp reconnect bad')
+    await w.host.stop({ quiet: true })
+    calls = 0
+    await w.host.start()
+    expect(denied()).toBe(0) // reconnecting brought it back
+    expect(readFileSync(join(w.home, 'guards/main-launch.json'), 'utf8')).toBe('{"feedbackSurveyRate":0}') // never written
+    await w.host.stop()
+  })

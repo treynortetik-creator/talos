@@ -1,7 +1,5 @@
-// The GitHub account the scripts that run on a person's Mac read and write the repository as (scripts/ci-runner/gh-account.sh):
-// the repository owner's login, chosen by name for each command, never gh's active account (a work login there made the 04:43
-// hostile dispatch fail on 2026-11-19, "HTTP 404: workflow ci-runner.yml not found"). Against a fake gh that logs the token
-// each call ran with: ci-runner.sh untested (and the Linux report), lead-inbox.sh, and scripts/ci-nightly.sh.
+// The GitHub account the scripts on a person's Mac act as (scripts/ci-runner/gh-account.sh): the repository owner's login, chosen by name for
+// each command, never gh's active account. Against a fake gh that logs the token each call ran with.
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -25,8 +23,7 @@ function setup() {
   for (const d of [bin, join(T, 'accounts'), join(r, 'scripts/ci-runner')]) mkdirSync(d, { recursive: true })
   for (const f of ['ci-runner.sh', 'ci-runner/alert.sh', 'ci-runner/gh-account.sh', 'lead-inbox.sh', 'ci-nightly.sh'])
     cpSync(join(here, f), join(r, 'scripts', f))
-  // gh: logs "<GH_TOKEN or (active account)> <args>"; accounts/<user> is a login; fail-reads makes every api read fail;
-  // fail-dispatch makes workflow run fail
+  // gh: logs "<GH_TOKEN or (active account)> <args>"; accounts/<user> is a login; fail-reads makes every api read fail; fail-dispatch makes workflow run fail
   writeFileSync(
     join(bin, 'gh'),
     `#!/bin/sh

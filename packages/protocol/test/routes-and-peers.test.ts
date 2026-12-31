@@ -162,9 +162,8 @@ describe('nyx read', () => {
 })
 
 describe('usage spend', () => {
-  // The company spend meter's data (usage-readings.ts, usage-spend.ts): the get_usage answer of Claude Code read strictly on its figures,
-  // the gateway's spend_limit window from a status line, dollars that travel only to a relay that lists usage-spend/1, and dollars kept
-  // across a newer reading that has only a percent.
+  // The company spend meter's data (usage-readings.ts, usage-spend.ts): the get_usage answer of Claude Code read strictly on its figures, the gateway's spend_limit
+  // window from a status line, dollars that travel only to a relay that lists usage-spend/1, and dollars kept across a newer reading that has only a percent.
   const NOW = Date.parse('2026-12-01T12:00:00.000Z')
   const AT = new Date(NOW).toISOString()
 

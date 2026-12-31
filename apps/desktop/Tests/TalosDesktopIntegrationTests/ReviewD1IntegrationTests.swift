@@ -36,10 +36,9 @@ extension Rig {
 
 @Suite("Review D1: takeover whitelist", .serialized)
 struct ReviewD1TakeoverTests {
-  /// ourPgids = signaller groups ∪ previousChildPgid ∪ launch.childPid, by number only, and neither is cleared after
-  /// Stop. Once that pid number is reused (macOS wraps pids about daily on a busy box), an owner's Terminal session
-  /// that got it, and its Telegram poller in that group, are invisible to 4.2: Start launches a second poller that
-  /// steals Telegram. The just-exited child must be matched by leader start time, not by number.
+  /// ourPgids = signaller groups ∪ previousChildPgid ∪ launch.childPid, by number only, and neither is cleared after Stop. Once that pid number is reused (macOS
+  /// wraps pids about daily on a busy box), an owner's Terminal session that got it, and its Telegram poller in that group, are invisible to 4.2: Start launches a
+  /// second poller that steals Telegram. The just-exited child must be matched by leader start time, not by number.
   @Test func aStoppedChildsRecycledPgidIsNotWhitelisted() throws {
     let kind: HostKind = Rig.hasTmux ? .tmux : .direct
     let r = try Rig(kind, scenario: "dev-dialog.sh", configure: { $0.autoConfirmRestart = false })
@@ -81,8 +80,7 @@ struct ReviewD1TakeoverTests {
 
 @Suite("Review D1: rollback command through a real shell")
 struct ReviewD1RollbackTests {
-  /// Copy Terminal command is pasted into a shell. Metacharacters in any field must reach claude verbatim, and run
-  /// nothing.
+  /// Copy Terminal command is pasted into a shell. Metacharacters in any field must reach claude verbatim, and run nothing.
   @Test func renderedCommandRunsExactlyTheFieldsInZsh() throws {
     let root = Rig.realPath(TestTemp.base) + "/talos-rv61-\(UUID().uuidString.prefix(8))"
     let dir = root + "/agent dir 'q' $(x)"

@@ -1,7 +1,6 @@
 // gate-reads: apps/chronos/* scripts/install-*.sh
-// apps/chronos/install.sh on a Mac (stubs: uname, plutil, a launchctl that remembers what is loaded): a distinct exit code for each
-// way it can fail (documented in its header), and a failed load leaves nothing loaded and nothing launchd would load at the next
-// login. Any other system is refused (exit 1).
+// apps/chronos/install.sh on a Mac (stubs for uname, plutil and launchctl): a distinct exit code for each way it can fail, and a failed load
+// leaves nothing loaded. Any other system is refused (exit 1).
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import {
+  existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -15,13 +16,15 @@ import {
 import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
+import type { CardT } from '@talos-app/protocol'
+import { t, waitFor } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv, paths } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { newStoredKey } from '../src/keys.ts'
 import { nullLogger } from '../src/log.ts'
 import { openSeam } from '../src/safe-open.ts'
+import { forgetThreads } from '../src/thread-forget.ts'
 import { AnswerLostError } from '../src/transport.ts'
 import { fixture, type Harness, startHarness } from './helpers.ts'
 
@@ -383,4 +386,40 @@ test('a page row lost before the hub took it retries the original frame', async 
   expect(attempts).toHaveLength(2)
   expect(attempts[1]).toEqual(attempts[0])
   expect(rows(h, first.page_id, sha(update.html))).toHaveLength(1)
+})
+
+test('a share card asked by a thread session: the link and password go to that session, not to main', async () => {
+  const { h, w } = await start()
+  const ctx = h.bridge.ctx
+  const real = ctx.http.request.bind(ctx.http)
+  ctx.http.request = async (method, path, body, ...rest) => {
+    if (path !== '/bridge/page-links') return real(method, path, body, ...rest)
+    const a = JSON.parse(String(body))
+    if (a.action === 'list') return Response.json({ links: [] })
+    const at = '2027-01-01T00:00:00.000Z'
+    const url = 'https://relay.example.com/s/abc'
+    const link = { page_id: 'pg_01JBF3V7Q8K2M4N6P8R0S2T4V9', media_id: a.page_id, title: 'plan.txt' }
+    return Response.json({ ...link, version: a.version, shared_at: at, expires_at: null, url })
+  }
+  const file_path = join(base, 'inbox', 'trip', 'plan.txt')
+  writeFileSync(file_path, 'a plan')
+  const args = { thread_id: 'trip', action: 'make', file_path }
+  const sent = () => h.relay.frames.filter((f) => f.direction === 'from_bridge' && f.raw.type === 'card.create')
+  const cards = () => sent().map((f) => f.raw.card as CardT)
+  await w.callTool('share_page', args)
+  expect(text(await w.callTool('share_page', args))).toContain('same request')
+  // another password: the card that waits is replaced, not kept
+  await w.callTool('share_page', { ...args, password: 'maple river stone' })
+  const [old, card] = cards() as [CardT, CardT]
+  expect([cards().length, ctx.ledger.get(old.id)?.state]).toEqual([2, 'superseded'])
+  await h.app.resolveCard(card, 'primary', card.payload_hash)
+  await waitFor(() => ctx.ledger.get(card.id)?.state === 'done', t(8000), 'the link')
+  expect(text(await w.callTool('read_inbound', {}))).toContain('Password: maple river stone')
+  expect(JSON.stringify(h.notes)).not.toContain('maple')
+  expect(existsSync(join(ctx.paths.approved, `${card.id}.json`))).toBe(false)
+  expect(ctx.store.getMessage(`m_${card.id.slice(2)}`)?.kind).toBe('card')
+  const texts = () => ctx.store.kvKeys('agent_text:').filter((k) => ctx.store.kvGet(k)?.includes('maple')).length
+  expect(texts()).toBe(1)
+  forgetThreads(h.home, ctx.store, ['trip'])
+  expect(texts()).toBe(0)
 })

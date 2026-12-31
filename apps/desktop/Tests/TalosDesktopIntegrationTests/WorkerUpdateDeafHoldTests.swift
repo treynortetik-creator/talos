@@ -4,10 +4,9 @@ import TalosDesktopCore
 @testable import TalosSupervisor
 import TalosTestSupport
 
-/// #1588: a thread whose pane Talos cannot type into (a row under the input box, listed by the deaf-thread alarm) and whose pane repaints
-/// reads as busy for ever, so the app's updater waited its 2 hours on it and gave up, every cycle. When a message owed to it is what the
-/// guard keeps refusing, and no turn of ours runs and nobody types, that is not work: it does not hold the update. Every other deaf pane
-/// still does (a turn Talos did not start looks the same from outside).
+/// #1588: a thread whose pane Talos cannot type into (a row under the input box, listed by the deaf-thread alarm) and whose pane repaints reads as busy for ever, so
+/// the app's updater waited its 2 hours on it and gave up, every cycle. When a message owed to it is what the guard keeps refusing, and no turn of ours runs and
+/// nobody types, that is not work: it does not hold the update. Every other deaf pane still does (a turn Talos did not start looks the same from outside).
 @Suite("The updater's look: a deaf thread with a refused message is not busy", .serialized, .enabled(if: Rig.hasTmux))
 struct WorkerUpdateDeafHoldTests {
   static let hold: UpdateWaitReason = .thread(id: "trip", .busy)

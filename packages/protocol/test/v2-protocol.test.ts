@@ -1,5 +1,4 @@
-// WP-V0 acceptance, protocol part: the v2 frames, ids, config fields, the pure driving
-// helpers, the share body rule and the FTS5 query builder against a REAL FTS5 (node:sqlite).
+// WP-V0 acceptance, protocol part: the v2 frames, ids, config fields, the pure driving helpers, the share body rule and the FTS5 query builder against a REAL FTS5 (node:sqlite).
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { buildFtsQuery, isSafeRelPath, MemoryPath, stripExternalBlocks, wrapExternal } from '../src/index.ts'

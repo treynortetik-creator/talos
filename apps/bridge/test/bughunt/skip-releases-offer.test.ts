@@ -1,6 +1,5 @@
 // Bug hunt 2026-11-10 #3: a scheduled-job offer that ended in SKIP (the owner paused the job, then resumed it) blocked
-// every later offer of that job and day. The job never ran, and the owner was told "no session was running", which was
-// false. Real bridge, real Chronos, injected clock.
+// every later offer of that job and day. The job never ran, and the owner was told "no session was running", which was false. Real bridge, real Chronos, injected clock.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { t } from '@talos-app/testkit'
 import { eventually } from '../helpers.ts'

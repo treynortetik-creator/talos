@@ -1,6 +1,5 @@
 // The Mac's Nyx client for the Memory view: PKCE sign-in through the relay, the grant kept in the secret store, bounded
-// search and open, and one shared refresh. Nyx and the relay are fakes; the fake Nyx refuses what the real one refuses
-// (a wrong verifier, an old refresh token, which revokes the whole family).
+// search and open, and one shared refresh. Nyx and the relay are fakes; the fake Nyx refuses what the real one refuses (a wrong verifier, an old refresh token, which revokes the whole family).
 import { describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import type { SecretStore } from '@talos-app/protocol'

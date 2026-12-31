@@ -218,8 +218,7 @@ struct WorkerStopLimit {
 
 @Suite("Option C unknowns: two copies", .serialized, .enabled(if: Rig.hasTmux))
 struct WorkerUnknownCopies {
-  /// A passive copy writes nothing when quit; Quit on the running copy keeps the lock until the process ends, so another
-  /// copy can't start what it just stopped.
+  /// A passive copy writes nothing when quit; Quit on the running copy keeps the lock until the process ends, so another copy can't start what it just stopped.
   @Test func aPassiveCopyWritesNothingAndStartsNothingDuringQuit() throws {
     let r = try WorkerRig(scenario: scenario)
     defer { r.teardown() }

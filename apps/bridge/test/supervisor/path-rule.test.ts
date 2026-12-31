@@ -1,5 +1,4 @@
-// The path-rule matcher the planner reads a carried fence with (and the permission tests judge it with): a model of Claude Code's
-// gitignore-style matching of a `//abs` rule, `~` and globs included.
+// The path-rule matcher the planner reads a carried fence with (and the permission tests judge it with): a model of Claude Code's gitignore-style matching of a `//abs` rule, `~` and globs included.
 import { describe, expect, it } from 'bun:test'
 import { ruleNames } from '../../src/supervisor/path-rule.ts'
 

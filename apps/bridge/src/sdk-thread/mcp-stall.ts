@@ -25,7 +25,14 @@ export type StallMode = 'a' | 'c'
 export const MCP_SKIP_MS = 60 * 60_000
 
 /** Kept with the thread's entry (`sdk_mcp_skip`): when, the fingerprint of the servers' settings then, and their names. */
-export type McpSkip = { at: number; key: string; names: string[]; untold?: true }
+export type McpSkip = {
+  at: number
+  key: string
+  names: string[]
+  untold?: true
+  /** Remote servers (web address) that made one start slow, by when: a second slow start in the hour leaves them out, one is not enough. */
+  strikes?: Record<string, number>
+}
 
 const NAMES_SHOWN = 5
 const NAME_MAX = 80
@@ -48,7 +55,47 @@ export function mcpPlan(path: unknown, readFile: (p: string) => string | null = 
   const table = userTable(path, readFile).map(([n, def]) => [n, TALOS_OWNED.has(n) ? null : def] as const)
   // A skip saved before individual status checks covered the whole list. Check it again once.
   const key = createHash('sha256').update('per-server:').update(JSON.stringify(table)).digest('hex')
-  return { key, names: table.map(([name]) => name) }
+  const remote = table.filter(([, d]) => isRemote(d)).map(([name]) => name)
+  return { key, names: table.map(([name]) => name), remote }
+}
+
+/** A server reached over the network (http, sse or a web address), not started by a command on this Mac. */
+export const isRemote = (def: unknown): boolean => {
+  const d = def as { type?: unknown; url?: unknown } | null
+  return d?.type === 'http' || d?.type === 'sse' || (typeof d?.url === 'string' && d.type !== 'stdio')
+}
+
+/**
+ * What a slow start leaves in the thread's record. A server started by a command goes out after one slow start. A remote one goes out
+ * the second time within the hour (a slow network after waking the Mac can fail a healthy one once); several remote servers failing
+ * together is the network, so none gets a strike. A remote server that is not slow now loses its strike.
+ */
+export function afterSlowStart(
+  prev: McpSkip | null,
+  slow: readonly string[],
+  remote: readonly string[],
+  key: string,
+  now: number,
+): McpSkip | null {
+  const far = slow.filter((n) => remote.includes(n))
+  const struck = far.length > 1 ? [] : far
+  const was = prev?.key === key ? (prev.strikes ?? {}) : {}
+  const base = prev?.key === key && now >= prev.at && now - prev.at < MCP_SKIP_MS ? prev.names : [] // a standing skip is kept
+  const added = slow.filter(
+    (n) =>
+      !base.includes(n) &&
+      (!far.includes(n) || (struck.includes(n) && now - (was[n] ?? -Infinity) < MCP_SKIP_MS && now >= (was[n] ?? now))),
+  )
+  const out = [...base, ...added]
+  const strikes = Object.fromEntries(struck.filter((n) => !added.includes(n)).map((n) => [n, now]))
+  if (!out.length && !Object.keys(strikes).length) return null
+  return {
+    at: base.length && prev ? prev.at : now,
+    key,
+    names: out,
+    ...(added.length || (base.length && prev?.untold) ? { untold: true as const } : {}),
+    ...(Object.keys(strikes).length ? { strikes } : {}),
+  }
 }
 
 /** Is what this thread remembers still true: within the hour, the same settings, and no sign-in since? */
@@ -98,6 +145,41 @@ export async function waitForServers(
   return []
 }
 
+/** A start that took longer than this because of a server that then failed is slow enough to leave that server out next time. */
+export const SLOW_START_MS = 25_000
+
+/** A start that seems to have taken longer than this crossed a sleep or a clock jump: nothing is blamed on it. */
+const CLOCK_JUMP_MS = 120_000
+
+/**
+ * The CLI gives up on a server by itself after about 30 s, long before Talos's own limit, and then answers with that server `failed`.
+ * So after a slow start, the servers that report `failed` (or are still `pending`) are the ones that cost the time. A fast failure,
+ * and a server that needs a sign-in, are never named: only the clock tells them apart, so a start under SLOW_START_MS names none (the measured hang is about 30 s).
+ */
+export async function slowRows(q: SdkQuery, clock: Clock, startedAt: number, current: () => boolean) {
+  const took = clock.now() - startedAt
+  if (!q.mcpServerStatus || took < SLOW_START_MS || took > CLOCK_JUMP_MS) return []
+  const rows = await bounded(
+    clock,
+    q.mcpServerStatus().catch(() => null),
+    5000,
+  ).catch(() => null)
+  if (!rows || !current()) return []
+  return rows.filter((r) => r.status === 'failed' || r.status === 'pending')
+}
+
+/** The names of `slowRows` that are in `names`. */
+export async function slowServers(
+  q: SdkQuery,
+  clock: Clock,
+  startedAt: number,
+  names: string[],
+  current: () => boolean,
+) {
+  const slow = new Set((await slowRows(q, clock, startedAt, current)).map((r) => r.name))
+  return names.filter((n) => slow.has(n))
+}
+
 /** Control characters, line and paragraph separators, zero-width marks and the characters that reorder text. */
 const hidden = (c: number): boolean =>
   c < 0x20 ||
@@ -116,8 +198,7 @@ export function safeMcpName(name: string): string {
   return cut === '' ? '(unnamed)' : cut
 }
 
-const AGAIN =
-  'Talos tries again after an hour or when you change the settings or sign in. Restart this thread to try now.'
+const again = (name: string) => `Talos tries again at the first start after an hour. To try now, restart ${name}.`
 
 const OWN_TOOLS = "Talos's own notes tools"
 
@@ -128,15 +209,15 @@ const OWN_TOOLS = "Talos's own notes tools"
 export function mcpDroppedLine(agent: string, names: readonly string[]): string {
   const theirs = names.filter((n) => !TALOS_OWNED.has(n))
   const own = names.filter((n) => TALOS_OWNED.has(n))
-  if (theirs.length === 0) return `${agent} started without ${OWN_TOOLS}. They didn’t connect within a minute. ${AGAIN}`
+  if (theirs.length === 0) return `${agent} started without ${OWN_TOOLS}. They didn’t connect in time. ${again(agent)}`
   const shown = theirs.slice(0, NAMES_SHOWN).map((n) => `"${safeMcpName(n)}"`)
   const rest = theirs.length - shown.length
   const tail = own.length > 0 ? ` ${OWN_TOOLS} were left out too.` : ''
   if (theirs.length === 1)
-    return `${agent} started without the tool server ${shown[0]}. It didn’t connect within a minute. ${AGAIN}${tail}`
+    return `${agent} started without the tool server ${shown[0]}. It didn’t connect in time. ${again(agent)}${tail}`
   const list =
     rest > 0
       ? `${shown.join(', ')} and ${rest} more`
       : `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1] ?? ''}`
-  return `${agent} started without the tool servers ${list}. They didn’t connect within a minute. ${AGAIN}${tail}`
+  return `${agent} started without the tool servers ${list}. They didn’t connect in time. ${again(agent)}${tail}`
 }

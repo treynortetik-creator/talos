@@ -36,6 +36,7 @@ import type { PublicKeyInfo } from '../keys.ts'
 import { ownerIsAsked, restThreads } from '../memory-rest.ts'
 import { nyxHeader } from '../nyx-agents/hub.ts'
 import { removalsOf } from '../owed-removals.ts'
+import { SHARE_ANSWER_MS } from '../page-share.ts'
 import { wakeFleetLead } from '../peer/fleet-arrival.ts'
 import { peerInProcessTree } from '../permission/always-tools.ts'
 import { lockHolderPeer, recordedSupervisor } from '../permission/main-sdk-proof.ts'
@@ -65,7 +66,7 @@ import { recheckSettings } from './settings-recheck.ts'
 import { type BoundSocket, listenOwned, unlinkIfBound } from './socket-bind.ts'
 import { TurnEnds } from './turn-end.ts'
 import { type FenceDeps, workerFrameProblem } from './worker-fence.ts'
-import { dropPage, FILE_TOOLS, runFileTool } from './worker-files.ts'
+import { dropPage, FILE_TOOLS, PROOF_REFUSED, runFileTool } from './worker-files.ts'
 
 /** Frames a worker may hand the hub. */
 export const HUB_OUT_TYPES = new Set(['reply', 'card.create', 'card.update', 'status', 'receipt'])
@@ -321,6 +322,7 @@ export class HubServer {
     const answer = (ok: boolean, text: string) =>
       this.write(c, { t: 'rpc_result', id: msg.id, ok, text: text.slice(0, HUB_RPC_MAX_TEXT) })
     const tell = (r: { ok: boolean; text: string }) => answer(r.ok, r.text)
+    const proven = () => !!c.proof && !this.checkWorkerProof({ thread_id: thread, ...c.proof }, c.peer_pid, 'session')
     // Its files and pages (R0754 step 1b): the session holds no key, so the bridge sends them as the thread this connection proved.
     if (FILE_TOOLS.has(msg.tool)) {
       return tell(
@@ -328,10 +330,7 @@ export class HubServer {
           {
             ctx,
             hasKey: () => Boolean(this.o.keyInfo?.()),
-            prove: () =>
-              c.proof
-                ? (this.checkWorkerProof({ thread_id: thread, ...c.proof }, c.peer_pid, 'session')?.code ?? null)
-                : 'not_owner',
+            prove: () => (proven() ? null : 'not_owner'),
           },
           c,
           thread,
@@ -431,6 +430,21 @@ export class HubServer {
         text: `${msg.tool} is not available on the main bridge right now.`,
       }
       return answer(r.ok, r.text)
+    }
+    // A share link: main makes the card and the link. The call can name a file main reads, so the session is proved again, as for its files.
+    if (msg.tool === 'share_page') {
+      if (threadSessionMode(ctx.config.config, thread) !== 'dedicated') return answer(false, noOwnSession(thread))
+      if (!proven()) return answer(false, PROOF_REFUSED)
+      if (msg.args.thread_id !== thread || !ctx.pageShare)
+        return answer(false, 'share_page works only for its own thread.')
+      try {
+        const from = Date.now()
+        // hung up, or past the time it waits (RPC_TIMEOUT_BY_TOOL): the answer then comes as a note
+        const gone = () => !this.conns.has(c) || Date.now() - from > SHARE_ANSWER_MS
+        return tell(await ctx.pageShare.run(thread, msg.args, gone))
+      } catch (e) {
+        return answer(false, `Nothing was shared: ${(e as Error).message}`.slice(0, 300))
+      }
     }
     // Setting up its sub-threads: the same tools Main has, run as the thread this connection proved (never one the request names).
     if (msg.tool === 'create_thread' || msg.tool === 'set_thread_instructions') {

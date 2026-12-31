@@ -18,6 +18,11 @@ import {
  */
 export const SUBTHREADS_FEATURE = 'subthreads/1'
 
+/** Bridge feature: this Mac knows `drops` on a thread (a side chat that goes after a day without a message) and does the dropping. */
+export const SIDE_CHAT_FEATURE = 'side-chat/1'
+/** A marked side chat goes once this long has passed since its newest message (and since it was made). */
+export const SIDE_CHAT_DROP_MS = 24 * 3600_000
+
 type SubThreadLike = {
   id: string
   kind: string

@@ -1,6 +1,5 @@
 // The MCP allow list of a thread's own session (`session_opts.mcp_allow`) and what the running worker was launched with
-// (`WorkerEntry.launched`). No list is today's behaviour; a list, even an empty one, means only those servers; a list this
-// build cannot read is the empty list, never "no list".
+// (`WorkerEntry.launched`). No list is today's behaviour; a list, even an empty one, means only those servers; a list this build cannot read is the empty list, never "no list".
 import { describe, expect, it } from 'vitest'
 import { McpAllowList, resolveThreadsPatch, ThreadSessionOpts } from '../src/index.ts'
 

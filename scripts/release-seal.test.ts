@@ -1,7 +1,5 @@
-// A kit release is sealed read-only once it is in place. On a stock macOS APFS volume rename(2) of a directory whose own
-// mode is read-only fails (EACCES: it must rewrite the directory's '..'), so a release sealed BEFORE it is renamed into
-// releases/ can never be installed, and a sealed release can never be renamed away to be pruned. Both scripts run here on
-// a temp vendor folder, the way the installer and `talos update` run them.
+// A kit release is sealed read-only once in place. On APFS a directory whose own mode is read-only cannot be renamed (EACCES), so the seal
+// goes on after the rename into releases/ and comes off before a prune. Both scripts run on a temp vendor folder.
 import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

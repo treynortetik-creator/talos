@@ -408,8 +408,7 @@ describe('guard decisions', () => {
   })
 
   describe('the secret files: <home>/secrets/ is never read, written or listed by a session', () => {
-    // with no keyring the secret store keeps its values as files here (secrets/store.ts, the file_0600 backend); a session reads
-    // them through `talos-app peer ...`, never raw
+    // with no keyring the secret store keeps its values as files here (secrets/store.ts, the file_0600 backend); a session reads them through `talos-app peer ...`, never raw
     const f = join(home, 'secrets', 'peer-atlas.txt')
     test('shell forms are refused: cat, cp, bun -e, ~, $TALOS_APP_HOME, a symlinked home, a bare name from inside', () => {
       for (const c of [
@@ -609,8 +608,7 @@ test('withGuardsSettings: the guards and the computer-use deny in one --settings
 })
 
 describe("the Mac app's own folder (app.talos.desktop): a session reads it, never writes it", () => {
-  // The app keeps its git checkout and its update files here. A session that could write
-  // .git/config, a hook or a ref there would get its code run by the updater (docs/SECURITY.md, updater trust).
+  // The app keeps its git checkout and its update files here. A session that could write .git/config, a hook or a ref there would get its code run by the updater (docs/SECURITY.md, updater trust).
   const appDir = join(userHome, 'Library', 'Application Support', 'app.talos.desktop')
   mkdirSync(join(appDir, 'checkout', '.git'), { recursive: true })
 

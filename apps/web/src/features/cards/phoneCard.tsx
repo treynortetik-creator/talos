@@ -1,7 +1,7 @@
 // The phone's drawing of a card that can be approved: two rows of equal buttons and the words around them. Only drawing and words:
 // every button calls the same handler the computer's button calls, so what is signed does not change. A permission card uses the
 // rows at every width.
-import type { AlwaysKind, CardKind, CardT } from '@talos-app/protocol'
+import { type AlwaysKind, type CardKind, type CardT, isPageShareCard } from '@talos-app/protocol'
 import { type ReactNode, useId } from 'react'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { cn } from '../../ui/cn.ts'
@@ -29,8 +29,8 @@ const PLAIN_YES: ReadonlySet<string> = new Set<CardKind>([
   'app_action',
 ])
 export const isPlainYes = (kind: string): boolean => PLAIN_YES.has(kind)
-/** A schedule's two buttons say what they do on a phone too ("Create job", "Don't make it"), in the computer's colors. */
-export const namesItsButtons = (kind: string): boolean => kind === 'schedule'
+/** A schedule's and a share card's buttons say what they do on a phone too ("Create job", "Don't share"), in the computer's colors. */
+export const namesItsButtons = (card: CardT): boolean => card.kind === 'schedule' || isPageShareCard(card)
 
 /** What the kind's Always allow covers, said under the buttons. Keyed like ALWAYS_ALLOW_LABEL, so a kind cannot lack one. */
 export const ALWAYS_COVERS: Record<AlwaysKind, string> = {
@@ -111,7 +111,7 @@ export function PhoneCardButtons({
 }) {
   const coversId = useId()
   const label = revealHidden(card.primary_label)
-  const own = namesItsButtons(card.kind)
+  const own = namesItsButtons(card)
   const removes = isDeleteCard(card)
   const allowText = own ? label : edited ? 'Allow edited' : 'Allow'
   const kill = revealHidden(shownKillLabel(card.kill_label))

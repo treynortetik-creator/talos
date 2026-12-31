@@ -22,6 +22,8 @@ import type { ToolAsk, ToolAskSink, ToolAsks } from './can-use-tool.ts'
 import type { ApprovalState } from './trace.ts'
 
 const LINE_MAX = 600_000
+/** How long a socket that closed with no answer is given before the ask is declined: a host that is about to stop (the Mac shutting down ends the hub first) must tell the agent nothing. */
+export const LOST_HUB_GRACE_MS = 5000
 
 export type OwnerCardDeps = {
   /** The live bridge's hub socket (`run/hub.sock`). */
@@ -47,6 +49,8 @@ export type OwnerCardDeps = {
     ): void
   }
   audit?: (event: string, fields?: Record<string, string>) => void
+  /** Timers for the wait after a lost socket (default: real ones, which never keep the process alive). */
+  clock?: { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void }
   /** Test seam: how the socket is opened (default: node's). */
   connect?: (path: string) => Socket
 }
@@ -170,6 +174,19 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
         })
       const nonce = d.nonce(a.thread)
       let finished = false
+      let lostTimer: unknown
+      const clock = d.clock ?? {
+        setTimeout: (fn: () => void, ms: number) => {
+          const h = setTimeout(fn, ms)
+          h.unref()
+          return h
+        },
+        clearTimeout: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>),
+      }
+      const clearLost = () => {
+        if (lostTimer !== undefined) clock.clearTimeout(lostTimer)
+        lostTimer = undefined
+      }
       const lineId = `sdk-${a.nonce}`.slice(0, 64)
       const finish = (
         decision: SdkApprovalDecisionT,
@@ -180,6 +197,7 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
       ) => {
         if (finished) return
         finished = true
+        clearLost()
         const entry = open.get(k)
         open.delete(k)
         // the ask's own nonce: an answer meant for an ask that was replaced or withdrawn never lands on a newer one
@@ -226,6 +244,7 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
         sock,
         stop: () => {
           finished = true
+          clearLost()
         },
       })
       trace('pending')
@@ -283,8 +302,16 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
           return finish('decline', r.note ?? (r.reason === 'owner' ? undefined : r.reason), r.reason ?? 'owner')
         declined(r.reason ?? r.decision, r.card_id)
       })
-      sock.on('error', () => declined('no_hub'))
-      sock.on('close', () => declined('closed'))
+      // a socket lost with no answer is declined only after a grace: if this host is stopping meanwhile, the agent is told nothing
+      const lost = (why: string) => {
+        if (finished || lostTimer !== undefined) return
+        lostTimer = clock.setTimeout(() => {
+          lostTimer = undefined
+          declined(why)
+        }, LOST_HUB_GRACE_MS)
+      }
+      sock.on('error', () => lost('no_hub'))
+      sock.on('close', () => lost('closed'))
     },
     passed(thread, toolUseID, tool, why) {
       d.audit?.('sdk_no_card', { thread, tool: tool.slice(0, 60), why })

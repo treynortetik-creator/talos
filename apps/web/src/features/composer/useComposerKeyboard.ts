@@ -10,6 +10,7 @@ import { reactEscapeIntent } from '../../ui/keys.ts'
 import type { PickerItem, useSlashPicker } from '../session/SlashPicker.tsx'
 import { scrollTimeline, timelinePageKey, useTimelineScroller } from '../threads/timelineScroll.tsx'
 import { loadDraft, saveDraft } from './composerStore.ts'
+import { replacing } from './editText.ts'
 import { touchOnly } from './fileDrag.ts'
 import { editList } from './listItem.ts'
 import type { ThreadMentionPickerState } from './ThreadMentionPicker.tsx'
@@ -203,6 +204,7 @@ export function useComposerKeyboard(o: {
       composing.current = false
     }
     const before = (e: InputEvent) => {
+      if (replacing) return
       if (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph') return
       if (e.isComposing || composing.current || !e.cancelable || e.defaultPrevented || !touchOnly()) return
       if (editList(ta, 'continue')) {

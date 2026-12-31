@@ -18,8 +18,7 @@ afterEach(async () => {
   h = undefined
 })
 const RELAY = { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] }
-// The card flow: with "Lock Talos settings" on, a change the owner asked for is a card (settings-on-request.test.ts has the
-// direct change the owner gets with the lock off, the default).
+// The card flow: with "Lock Talos settings" on, a change the owner asked for is a card (settings-on-request.test.ts has the direct change the owner gets with the lock off, the default).
 const start = (opts: Parameters<typeof startHarness>[0] = {}) =>
   startHarness({
     relay: RELAY,

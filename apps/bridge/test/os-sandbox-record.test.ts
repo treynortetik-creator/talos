@@ -1,6 +1,5 @@
 // The extra lock's last-good record (guards/os-sandbox-record.ts): it is trusted only as a plain file in a real folder (a pipe, a link or a
-// folder in its place is no record and is never opened), it is never written through a link, and the bridge's own good readings and writes of
-// config.json keep it. Temp folders only.
+// folder in its place is no record and is never opened), it is never written through a link, and the bridge's own good readings and writes of config.json keep it. Temp folders only.
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'

@@ -1,6 +1,5 @@
-// The OS sandbox review's four blockers (guards/os-sandbox.ts, guards/os-sandbox-folder.ts): ways a sandboxed session could run
-// code OUTSIDE the sandbox. 1 Main's hook and script files in its own (writable) folder; 2 workers/** and the permission-hook copy;
-// 3 bridge.env, mod.key and apps/catalog.json; 4 a project or local settings file that weakens the sandbox. Temp folders only.
+// The OS sandbox review's four blockers (guards/os-sandbox.ts, guards/os-sandbox-folder.ts): ways a sandboxed session could run code OUTSIDE the sandbox. 1 Main's hook and script files in its own
+// (writable) folder; 2 workers/** and the permission-hook copy; 3 bridge.env, mod.key and apps/catalog.json; 4 a project or local settings file that weakens the sandbox. Temp folders only.
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'

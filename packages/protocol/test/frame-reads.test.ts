@@ -74,9 +74,8 @@ describe('newer peer', () => {
 })
 
 describe('ready tolerant', () => {
-  // Protocol audit O2: one element an older app cannot read inside `ready` (a thread kind or notify mode it does not know, a
-  // status state, a key a newer Mac added to the strict session state) must cost that element, never the whole frame. A
-  // `ready` that does not parse never arrives, and the app sits on "connecting" for good.
+  // Protocol audit O2: one element an older app cannot read inside `ready` (a thread kind or notify mode it does not know, a status state, a key a newer Mac added to the
+  // strict session state) must cost that element, never the whole frame. A `ready` that does not parse never arrives, and the app sits on "connecting" for good.
   const ready = fixtures.ready as { threads: { id: string }[] }
 
   const parse = (over: Record<string, unknown>) => {
@@ -146,9 +145,8 @@ describe('readiness', () => {
 })
 
 describe('thread id names', () => {
-  // A thread id is used as an object key in the app and the relay. A name that every object already has (`constructor`)
-  // makes `messages[id]` find a function, not "nothing yet". NEW ids avoid such names; ids already stored still parse,
-  // or a config.json written before the rule would stop the bridge and a ready frame would fail as a whole.
+  // A thread id is used as an object key in the app and the relay. A name that every object already has (`constructor`) makes `messages[id]` find a function, not "nothing
+  // yet". NEW ids avoid such names; ids already stored still parse, or a config.json written before the rule would stop the bridge and a ready frame would fail as a whole.
   describe('ThreadId parsing never gets stricter', () => {
     it('a ready frame carrying a thread, an unread count and a read mark called constructor parses whole', () => {
       const t = '2026-10-28T15:00:00.000Z'
@@ -201,8 +199,7 @@ describe('card code frame', () => {
 })
 
 describe('folders', () => {
-  // The folder picker's wire shape (src/folders.ts, `fs.list` and `fs.listing` in frames.ts) and its Mac-shell messages
-  // (`pick_folder`, `folder_picked` in native.ts).
+  // The folder picker's wire shape (src/folders.ts, `fs.list` and `fs.listing` in frames.ts) and its Mac-shell messages (`pick_folder`, `folder_picked` in native.ts).
   const env = { v: 1, id: '01HZZZZZZZZZZZZZZZZZZZZZZZ', ts: '2026-11-08T10:00:00.000Z' }
   const req = '01HZZZZZZZZZZZZZZZZZZZZZZA'
 

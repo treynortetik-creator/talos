@@ -3,6 +3,7 @@ import { mkFrame, waitFor } from '@talos-app/testkit'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createStore } from 'zustand'
 import { AttachmentView, FileChip, ImageAttachment } from '../../src/features/threads/Attachments.tsx'
 import { AUTO_REHYDRATE_MAX_BYTES, fetchTimeoutFor, MEDIA_FETCH_TIMEOUT_MS } from '../../src/features/threads/media.ts'
 import { ClientProvider, type TalosClient } from '../../src/lib/client.ts'
@@ -107,9 +108,8 @@ describe('media fetch refusal', () => {
     }
   })
 })
-// D4: files and HTML cards past the relay's 7-day buffer ask the Mac (signed media.fetch), wait a bounded time, and say
-// truthfully when it does not come back. The relay is a fetch stub that answers 410 until `media.ready`; the client is a
-// stub that records `fetchMedia` and lets the test fire frames, so this runs the real components and hooks.
+// D4: files and HTML cards past the relay's 7-day buffer ask the Mac (signed media.fetch), wait a bounded time, and say truthfully when it does not come back. The relay is a
+// fetch stub that answers 410 until `media.ready`; the client is a stub that records `fetchMedia` and lets the test fire frames, so this runs the real components and hooks.
 describe('old attachments', () => {
   const msg = { id: newId('m'), thread_id: 'general' } as unknown as MessageT
 
@@ -118,6 +118,7 @@ describe('old attachments', () => {
     const listeners: Listener[] = []
     const asked: string[] = []
     const client = {
+      store: createStore(() => ({})),
       onFrame: (type: string, l: Listener) => {
         if (type !== 'media.ready') return () => {}
         listeners.push(l)

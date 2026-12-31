@@ -4,10 +4,9 @@ import TalosDesktopCore
 @testable import TalosSupervisor
 import TalosTestSupport
 
-/// Idle parking follows what the session does, not what the pane repaints (docs/OPTION-C.md, "Idle"). A thread session's status line
-/// ("Talos: Sonnet 5 | 7d: 20%": the one Talos sets, WorkerUsage, under the input box) repaints when usage changes, so tmux's `window_activity` moves
-/// with no turn at all. The fake worker (`review-worker.sh`) repaints such a row on `FAKE_RV_STATUS`. Private tmux (`talos-test-…`,
-/// never `-L talos`) and the fake claude only.
+/// Idle parking follows what the session does, not what the pane repaints (docs/OPTION-C.md, "Idle"). A thread session's status line ("Talos: Sonnet 5 | 7d: 20%":
+/// the one Talos sets, WorkerUsage, under the input box) repaints when usage changes, so tmux's `window_activity` moves with no turn at all. The fake worker
+/// (`review-worker.sh`) repaints such a row on `FAKE_RV_STATUS`. Private tmux (`talos-test-…`, never `-L talos`) and the fake claude only.
 private let scenario = "review-worker.sh"
 
 extension WorkerRig {

@@ -30,9 +30,9 @@ extension WebController {
     }
     let shared = await hasSharedPages()
     guard relay == source else { return false }
-    if shared { notes.append("Pages you shared stay public on the old server. Turn them off there first.") }
+    if shared { notes.append("What you shared by link stays public on the old server. Turn the links off there first.") }
     guard !notes.isEmpty else { return true }
-    let buttons = [JoinCopy.switchButton, "Cancel"] + (shared ? ["Shared pages"] : [])
+    let buttons = [JoinCopy.switchButton, "Cancel"] + (shared ? ["Shared by link"] : [])
     let alert = RemoveTalos.alert("Switch servers?", notes.joined(separator: "\n\n"), buttons)
     let answer: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
       onMainLoop { continuation.resume(returning: alert.runModal()) }

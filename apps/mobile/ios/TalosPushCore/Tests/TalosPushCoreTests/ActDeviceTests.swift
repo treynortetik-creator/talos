@@ -2,9 +2,8 @@ import CryptoKit
 import XCTest
 @testable import TalosPushCore
 
-/// Approve from a notification for every card, checked against bytes the TypeScript side made
-/// (packages/protocol/fixtures/act-device/vectors.json). The act key here is a throwaway software key; on a phone it is made in
-/// the Secure Enclave. `swift-wire.json` beside the vectors is a frame this code signed.
+/// Approve from a notification for every card, checked against bytes the TypeScript side made (packages/protocol/fixtures/act-device/vectors.json). The act key here
+/// is a throwaway software key; on a phone it is made in the Secure Enclave. `swift-wire.json` beside the vectors is a frame this code signed.
 final class ActDeviceTests: XCTestCase {
     private static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

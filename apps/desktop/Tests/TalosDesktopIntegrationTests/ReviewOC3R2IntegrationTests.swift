@@ -10,10 +10,9 @@ private let scenario = "review-worker.sh"
 extension WorkerRig {
   var faultDir: String { root + "/faults" }
 
-  /// The real tmux, except that a verb with a file in `faults/` fails the way an overloaded server does: stderr, exit 1,
-  /// no timeout. File content: `once` (one failure), `hold` (until removed). The verb `-e` is the
-  /// `capture-pane` that reads the colours (the plain one is `capture-pane`). `afterEnter` (for a verb that is read, not sent): once a
-  /// pointer's Enter has gone through, the verb waits, writing `blocked`, until its file is removed: a tick held where it stands.
+  /// The real tmux, except that a verb with a file in `faults/` fails the way an overloaded server does: stderr, exit 1, no timeout. File content: `once` (one
+  /// failure), `hold` (until removed). The verb `-e` is the `capture-pane` that reads the colours (the plain one is `capture-pane`). `afterEnter` (for a verb that
+  /// is read, not sent): once a pointer's Enter has gone through, the verb waits, writing `blocked`, until its file is removed: a tick held where it stands.
   func faultShim() throws -> String {
     try FileManager.default.createDirectory(atPath: faultDir, withIntermediateDirectories: true)
     let p = root + "/tmux-fault"
@@ -59,10 +58,9 @@ extension WorkerRig {
   /// How many sends of `verb` the shim swallowed (`fault(verb, "swallow")`).
   func swallowed(_ verb: String) -> Int { lines(faultDir + "/" + verb + ".swallowed").count }
 
-  /// A live worker, then the app gone: tmux, the worker and `workers.json` stay. `pointerTyped`: not until the first pointer is in too (it
-  /// waits for Claude's input box, which can be drawn after the worker is live; an owed pointer would survive the app, PointerOwedTests).
-  /// The waits are upper bounds on a start, long because the whole suite runs beside it. A worker that never came up throws here, and is never
-  /// handed on as pid 0 for a later check to misread as "killed".
+  /// A live worker, then the app gone: tmux, the worker and `workers.json` stay. `pointerTyped`: not until the first pointer is in too (it waits for Claude's input
+  /// box, which can be drawn after the worker is live; an owed pointer would survive the app, PointerOwedTests). The waits are upper bounds on a start, long because
+  /// the whole suite runs beside it. A worker that never came up throws here, and is never handed on as pid 0 for a later check to misread as "killed".
   func liveWorkerThenAppGone(_ id: String = "trip", tmux: String? = nil, pointerTyped: Bool = false) throws -> Int32 {
     manager(tmux: tmux, readyTimeout: 60)
     mgr.startTicking()

@@ -1,5 +1,4 @@
-// Two bridge processes opening an older history.sqlite at once (the hub and a lead's bridge after an update):
-// the second one's column upgrade must not throw "duplicate column name".
+// Two bridge processes opening an older history.sqlite at once (the hub and a lead's bridge after an update): the second one's column upgrade must not throw "duplicate column name".
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'

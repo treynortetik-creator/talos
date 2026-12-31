@@ -1,7 +1,6 @@
 // ci-requires: tmux
 // (CI deals this file only to a machine that has tmux 3.2+: docs/CI-MACHINES.md, "Tools a test file needs".)
-// The terminal view against a REAL tmux on a private socket (talos-test-<pid>-<n>, never the owner's `talos`). The pane prints what the
-// test writes into a fifo, so a test says exactly what it shows. The clock is a fake one; waits are for data to arrive.
+// The terminal view against a REAL tmux on a private socket (never the owner's `talos`); the clock is fake.
 
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
@@ -52,8 +51,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
-// A tmux server of its own whose pane is in RAW mode with no echo and copies every byte it receives to a file: the file holds what the
-// test types, byte for byte, and nothing else.
+// A tmux server of its own whose pane is in RAW mode with no echo and copies every byte it receives to a file: the file holds what the test types, byte for byte, and nothing else.
 function rawPane() {
   const socket = testTmuxSocket(`${process.pid}-${n++}`)
   sockets.push(socket)

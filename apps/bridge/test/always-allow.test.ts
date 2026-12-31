@@ -1,6 +1,5 @@
 // "Always allow" (owner ruling 2026-11-14), the bridge half. The review question: can anything except the owner's signed tap or
-// his own words create an always-allow? Each way it must not is a test here; then that an allowed kind really skips the card,
-// tells him, and stops the moment he removes it. Real bridge + FakeRelay + a signing FakeApp.
+// his own words create an always-allow? Each way it must not is a test here; then that an allowed kind really skips the card, tells him, and stops the moment he removes it. Real bridge + FakeRelay + a signing FakeApp.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { type CardT, CONFIG_PROPOSE_FEATURE } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'

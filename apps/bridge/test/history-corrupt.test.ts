@@ -112,11 +112,8 @@ function indexCheckOutcome(path: string): { rows?: string[]; code?: string; fts?
   return outcome
 }
 
-/**
- * Garbles 40 bytes inside one block of the search index until the check answers the way `accept` wants, and returns that answer. Each
- * block is read through SQL and found in the file by content, so page headers and cells stay well formed on every SQLite's page layout
- * (SQL cannot write it: Bun opens databases in defensive mode). Each try is put back unless it is the damage wanted.
- */
+/** Garbles 40 bytes inside one block of the search index until the check answers the way `accept` wants, and returns that answer. Blocks are found
+    in the file by content (SQL cannot write it: Bun opens databases in defensive mode); each try is put back unless it is the damage wanted. */
 function garbleSearchIndex<O extends { rows?: string[]; code?: string }>(
   path: string,
   accept: (o: O) => boolean,

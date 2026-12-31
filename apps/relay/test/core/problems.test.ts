@@ -1,6 +1,5 @@
-// Problem reports against the REAL relay (docs/ERRORS.md): the route, the hold until the Mac says it can file them, the
-// two-stage ack, the 500 that stays a 500, and the fatal error that survives a restart. The rate test swaps in the real
-// token bucket, because the test auth's own limiter never refuses anything.
+// Problem reports against the REAL relay (docs/ERRORS.md): the route, the hold until the Mac says it can file them, the two-stage ack, the 500 that stays a 500, and
+// the fatal error that survives a restart. The rate test swaps in the real token bucket, because the test auth's own limiter never refuses anything.
 import {
   newUlid,
   PROBLEMS_FEATURE,

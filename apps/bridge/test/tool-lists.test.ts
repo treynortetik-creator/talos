@@ -4,8 +4,7 @@ import { callTool, toolsFor } from '../src/tools/index.ts'
 
 const names = (l: Array<{ name: string }>) => l.map((t) => t.name)
 
-// A context that cannot do anything: a tool that gets past the checks in callTool fails inside its handler, which is
-// a different message from the ones asserted on.
+// A context that cannot do anything: a tool that gets past the checks in callTool fails inside its handler, which is a different message from the ones asserted on.
 const bare = (extra: Record<string, unknown>) => extra as unknown as BridgeContext
 describe('which tools a headless process may run', () => {
   test('only these are not refused as needing a live session', async () => {
