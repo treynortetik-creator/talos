@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -58,15 +58,12 @@ function setup(tokens: number, model = 'claude-opus-5-5') {
   return { tick, writeCtx, ctxPath, root, clock, transcript, file }
 }
 
-describe('after /clear the file names a new session while workers.json still names the old one', () => {
-  const OTHER = 'a2b3c4d5-0000-4000-8000-000000000000'
-  test('the last good window of the session workers.json names is kept: 190k stays 19%, not 95%', () => {
-    const s = setup(190_000)
-    s.writeCtx()
-    expect(s.tick()[0]?.context).toEqual({ tokens: 190_000, window: 1_000_000, percent: 19 })
-    s.writeCtx({ session_id: OTHER, window: 200_000, pad: 'new' }, NOW - 30_000)
-    expect(s.tick()).toEqual([]) // nothing changed for the owner
-  })
+test('after /clear the last good window of the session workers.json names is kept: 190k stays 19%, not 95%', () => {
+  const s = setup(190_000)
+  s.writeCtx()
+  expect(s.tick()[0]?.context).toEqual({ tokens: 190_000, window: 1_000_000, percent: 19 })
+  s.writeCtx({ session_id: 'a2b3c4d5-0000-4000-8000-000000000000', window: 200_000, pad: 'new' }, NOW - 30_000)
+  expect(s.tick()).toEqual([]) // nothing changed for the owner
 })
 
 test('after a restart or a rewind the first reply keeps the window this thread last had', () => {
@@ -98,11 +95,8 @@ test('the meter and the /context card say the same percent for the measured 152k
   const fit = fitContext(file, usage(1_000_000))
   expect([fit.maxTokens, fit.categories?.[1]?.tokens]).toEqual([400_000, 248_000])
   const r = new SdkContextRecorder({ home: '', now: () => NOW, file: () => file })
-  r.onMessage('trip', SID, {
-    type: 'result',
-    session_id: SID,
-    modelUsage: { m: { contextWindow: 1e6, inputTokens: 1 } },
-  } as never)
+  const result = { type: 'result', session_id: SID, modelUsage: { m: { contextWindow: 1e6, inputTokens: 1 } } }
+  r.onMessage('trip', SID, result as never)
   expect(JSON.parse(readFileSync(file, 'utf8')).window).toBe(400_000) // a result's 1M does not lift it
   r.setWindow('trip', SID, 1_000_000) // once the session names its window, that counts
   expect(fitContext(file, usage(1_000_000)).maxTokens).toBe(1_000_000)
@@ -116,4 +110,8 @@ test('the meter and the /context card say the same percent for the measured 152k
   s.transcript(SID, 152_000)
   ;(s.file.threads.trip as { model?: string }).model = 'claude-sonnet-5-5' // a changed model: the kept window is stale
   expect(s.tick()[0]?.context?.percent).toBe(15)
+  Object.assign(s.file.threads.trip as object, { runtime: 'sdk' }) // the transcript is newer than its own file: the window stays
+  const own = { v: 1, session_id: SID, tokens: 1, window: 400_000, at: NOW - 120_000 }
+  writeFileSync(join(s.root, 'talos', 'workers', 'trip', 'sdk-context.json'), JSON.stringify(own))
+  expect(s.tick()[0]?.context?.percent).toBe(38)
 })

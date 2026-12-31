@@ -55,14 +55,11 @@ function rig(o: { servers?: string[]; hung?: string[] } = {}) {
     clock,
     queryFn: (p) => {
       const q = (sdk.queryFn as unknown as SdkQueryFn)(p)
-      q.mcpServerStatus = async () =>
-        state.servers.map((name) => ({
-          name,
-          status: state.failed.includes(name) ? 'failed' : hung.includes(name) ? 'pending' : 'connected',
-        }))
-      const init = q.initializationResult.bind(q) // the CLI gives up on a failed server after lateMs and then answers
-      if (state.lateMs)
-        q.initializationResult = () => new Promise((ok) => clock.setTimeout(() => ok(init()), state.lateMs))
+      const at = clock.now()
+      // init has answered long before: the CLI gives up on a dead server only after lateMs (measured: init 5 s, `failed` at 30 s)
+      const dead = () => (clock.now() - at < state.lateMs ? 'pending' : 'failed')
+      const status = (n: string) => (hung.includes(n) ? 'pending' : state.failed.includes(n) ? dead() : 'connected')
+      q.mcpServerStatus = async () => state.servers.map((name) => ({ name, status: status(name) }))
       return q
     },
     threads: () => [FAKE_THREAD],
@@ -204,7 +201,7 @@ it('puts no definition value into a post, an audit or an error', async () => {
 
 type Skip = { names: string[]; strikes?: Record<string, number> } | null
 const skipOf = (r: ReturnType<typeof rig>) => (r.rec() as unknown as { mcpSkip: Skip }).mcpSkip
-/** Ends the turn, parks the thread and starts it again (the CLI's init answers after `lateMs`); the number of children it started. */
+/** Ends the turn, parks the thread and starts it again (a dead server is given up after `lateMs`); the number of children it started. */
 async function again(r: ReturnType<typeof rig>) {
   r.sdk.last().finishTurn()
   await flush()
@@ -213,7 +210,7 @@ async function again(r: ReturnType<typeof rig>) {
   const n = r.sdk.children.length
   const started = r.runner.notify(ID)
   await flush()
-  if (r.state.lateMs) await r.tick(r.state.lateMs)
+  for (let ms = 0; ms <= r.state.lateMs; ms += 1000) await r.tick(1000)
   expect(await started).toBe('started')
   return r.sdk.children.length - n
 }

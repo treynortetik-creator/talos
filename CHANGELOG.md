@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.98
+## 0.1.99
 
 - **Side chat:** a throwaway chat for a quick question. Choose **Side chat** in a thread's menu, type and send: no name, no form. It has its own fresh context, so your main chat stays free of it. A day after its last message it's deleted from Talos on all your devices. **Keep** turns it into a normal chat. Side chats you already have stay.
 - **Your agent can share by link:** ask it to share a page or a file, with a password if you like. A card shows what is shared, the password and when it ends. Tap **Share** and your agent gets the link to pass on. It can also turn its links off. **Always allow publishing** skips the card.

@@ -557,7 +557,8 @@ public struct WorkerSpec: Equatable, Sendable {
   }
 
   /// The same tools as in the bridge's CHANNEL_TOOLS, without the inbox, the reply and Help.
-  public static let noteTools = ["no_answer", "job_steps", "card", "card_result", "set_status", "wake_me"].map { "mcp__talos-app__" + $0 }
+  public static let noteTools = ["no_answer", "job_steps", "card", "card_result", "set_status", "wake_me", "publish_page", "share_page"]
+    .map { "mcp__talos-app__" + $0 }
 
   /// The thread's instructions (WORKER.md) as the value of `--append-system-prompt`. Text that starts like a flag or a channel spec
   /// starts on a new line instead, so neither the CLI nor `validate` can read it as one, and the thread still starts.

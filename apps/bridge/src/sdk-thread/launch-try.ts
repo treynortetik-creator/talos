@@ -207,7 +207,7 @@ export async function launchTry(
     ? mcpPlan(options.extraArgs?.['mcp-config'], p.options?.readFile)
     : { names: [], key: '', remote: [] as string[] }
   const key = without?.key ?? planKey
-  const observe = names.length > 1
+  const observe = names.length > 0 // init answers after about 5 s, a dead server gives up after 30 s: only its own state tells
   if (observe) options = { ...options, env: { ...options.env, MCP_CONNECTION_NONBLOCKING: '1' } }
   // the CLI plan's last check (the OS sandbox and MCP file once more), as the last step before the session starts: on every try, for its own bytes
   const refusal = plan.launch.beforeStart?.() ?? null
@@ -266,7 +266,7 @@ export async function launchTry(
     }
   } catch (e) {
     const timedOut = e instanceof TimedOut
-    if (timedOut && (mode === 'c' || names.length === 1) && h.mine(rec) && rec.gen === gen && rec.state === 'starting')
+    if (timedOut && mode === 'c' && h.mine(rec) && rec.gen === gen && rec.state === 'starting')
       return { stalled: [...(without?.names ?? []), ...names], key }
     if (rec.gen === gen && (rec.state === 'starting' || rec.state === 'running'))
       await h.failStart(

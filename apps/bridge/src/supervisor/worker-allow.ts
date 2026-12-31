@@ -28,7 +28,7 @@ export const ownFolderMemoryRules = (i: Pick<WorkerInputs, 'cwd' | 'agentDir' | 
   i.memory !== false && !i.project && i.cwd !== null ? sharedMemoryAllowRules(i.agentDir) : []
 
 /**
- * The worker's channel tools (the talos-app MCP server's inbox read and reply), the plan, the tools that only ask or note, and the
+ * The worker's channel tools (the talos-app MCP server's inbox read and reply), the plan, the tools that only ask, note or show, and the
  * read-only Help lookup (`talos_help`, which must never wait on a card; the SDK Main gets these rules too): exactly these, never the
  * server's other tools.
  * Without an allow rule a headless session has nobody to ask and the call is refused, so the session ends its turn without ever
@@ -46,6 +46,9 @@ export const CHANNEL_TOOLS: readonly string[] = [
   'mcp__talos-app__card_result',
   'mcp__talos-app__set_status',
   'mcp__talos-app__wake_me',
+  // a page only the owner's devices open, and the link to it, which asks with its own card (page-share.ts)
+  'mcp__talos-app__publish_page',
+  'mcp__talos-app__share_page',
 ]
 /** What ChatGPT may call: the messages and Help. Not the plan, because its program reports one of its own (step-jobs/own-plan.ts). */
 export const CHATGPT_TOOLS: readonly string[] = [

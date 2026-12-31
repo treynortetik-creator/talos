@@ -270,7 +270,7 @@ export class WorkerContextFeed {
       }
       if (reading) {
         const status = this.reportedWindow(thread, e.session_id)
-        const reported = askedWindow(this.o.talosHome, thread, e, status) ?? (useOwn ? own.window : undefined) ?? status
+        const reported = askedWindow(this.o.talosHome, thread, e, status) ?? own?.window ?? status
         // the guess comes last: tokens above the kept window try the status line's before it
         const window =
           [reported, status].find((w) => w !== undefined && reading.tokens <= w) ??

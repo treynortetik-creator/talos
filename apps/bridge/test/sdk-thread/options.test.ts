@@ -75,10 +75,10 @@ describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
     const w = world({ main: { permissionArgs: [], defaultMode: 'default', mcpServers: [], denyRules: [] } })
     const o = buildSdkThreadOptions(w.plan, deps())
     expect(o.permissionMode).toBe('default')
-    const names = 'read_inbound reply no_answer talos_help job_steps card card_result set_status wake_me'
+    const names =
+      'read_inbound reply no_answer talos_help job_steps card card_result set_status wake_me publish_page share_page'
     const both = names.split(' ').map((t) => `mcp__talos-app__${t}`)
     expect(o.allowedTools).toEqual(both)
-    // the settings file carries the same rules
     const allow = (JSON.parse(w.plan.settingsJSON) as { permissions: { allow?: string[] } }).permissions.allow ?? []
     for (const t of both) expect(allow).toContain(t)
     expect(allow.filter((r) => r.startsWith('mcp__'))).toEqual(both)
