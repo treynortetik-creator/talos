@@ -64,7 +64,7 @@ it('stores each beat once and counts mod_quiet from the first live beat after re
   expect(r.transport.sent).toHaveLength(0)
   await advanceHeard(clock, 60_000, [r])
   await waitFor(() => bodies().length === 1, 5000, 'mod_quiet')
-  expect(bodies()[0]).toContain('mod stopped reporting')
+  expect(bodies()[0]).toContain('No status updates from ')
   await advanceHeard(clock, 20 * 60_000, [r])
   await sleep(60) // timing-ok: negative window: a second mod_quiet push must not follow
   await vi.waitFor(() => expect(bodies()).toHaveLength(1), { timeout: t(10_000) })

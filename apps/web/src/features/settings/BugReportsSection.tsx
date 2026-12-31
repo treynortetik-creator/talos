@@ -19,10 +19,11 @@ import { useMediaQuery } from './useMedia.ts'
 export const BUG_SETTINGS_TEXT = {
   title: 'Report destination',
   report: 'Report a bug',
-  reportHint: 'Takes a picture of this screen first, so you can mark what is wrong.',
+  reportHint: 'Talos tries to take a screenshot of this screen.',
+  phoneReportHint: 'Talos opens your last chat and tries to take a screenshot. Check it before sending.',
   webhook: 'Send new reports to another service',
   webhookHint:
-    'Paste the web address that service gave you. It gets a short signed notice of each new report. The address is kept on your Talos server and never shown again here.',
+    'Paste the web address that service gave you. It gets each new report with the logs, errors and messages in it, and which of your devices sent it, but not the screenshot. Your Talos server keeps the address; only the site’s name shows here.',
   on: (host: string) => `New reports go to ${host}.`,
   off: 'Off: reports go to your Mac (through your Talos server) and nowhere else.',
   team: 'New reports go to the Talos team, with the screenshot. This was set when your Talos server was set up; an address of your own here takes its place.',
@@ -70,7 +71,9 @@ export function ReportProblem() {
       >
         {BUG_SETTINGS_TEXT.report}
       </Button>
-      <span className="text-xs text-text-2">{BUG_SETTINGS_TEXT.reportHint}</span>
+      <span className="text-xs text-text-2">
+        {phone ? BUG_SETTINGS_TEXT.phoneReportHint : BUG_SETTINGS_TEXT.reportHint}
+      </span>
     </div>
   )
 }

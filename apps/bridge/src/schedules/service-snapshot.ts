@@ -20,6 +20,7 @@ import { say } from '../owner-words.ts'
 import { AdapterError, healthState, issueFor } from './chronos-adapter.ts'
 import { hostLabel, localZone } from './discovery.ts'
 import { doctorCommand } from './doctor-command.ts'
+import { shortWhen } from './format.ts'
 import { withoutJobNames } from './health-issues.ts'
 import { syncBackgroundMemory } from './job-memory-background.ts'
 import { withoutSleptHung } from './run-sleep.ts'
@@ -353,7 +354,7 @@ export function quietMiss(
 }
 
 /** The jobs whose latest run was missed and is worth telling: the heartbeat's "schedule failures" source reads these. */
-export function missedJobs(this: ScheduleService): Array<{ id: string; name: string; ds: string }> {
+export function missedJobs(this: ScheduleService) {
   const snap = this.lastGood
   if (!snap) return []
   const cutoff = noticeCutoff(this)
@@ -361,7 +362,8 @@ export function missedJobs(this: ScheduleService): Array<{ id: string; name: str
     const slot = missOfJob(this, s)
     if (slot === undefined || dateOfRunKey(slot) < cutoff) return []
     if (this.quietMiss(s, snap.health, slot) || this.sidecar.wasNotified(quietMissKey(s.id, slot))) return []
-    return [{ id: s.id, name: s.name, ds: dateOfRunKey(slot) }]
+    const ds = dateOfRunKey(slot)
+    return [{ id: s.id, name: s.name, ds, why: this.missedWhy(s.id, ds, slot, s.when) }]
   })
 }
 
@@ -508,15 +510,13 @@ async function pauseOne(
   this.chronos()?.invalidate()
 }
 
-/**
- * Why a job was missed, from what this bridge did with it that day. "No session was running" is said only when the job was
- * never offered; an offer the session answered with SKIP, or never started, is said as that.
- */
+/** Only a job never offered might have been missed because the computer was asleep. */
 export function missedWhy(
   this: ScheduleService,
   jobId: string,
   day: string | undefined,
   slot = this.missedSlot(jobId),
+  when?: ScheduleT['when'],
 ): string {
   // only the missed slot's own offers speak: an earlier slot that was offered and ran says nothing of this one
   // ...and an offer that did run is not one that "never started" (a one-shot moved to a later time the same day keeps its key)
@@ -525,10 +525,17 @@ export function missedWhy(
     ? this.sidecar.offersOfDay(jobId, day).filter((o) => o.trigger === 'clock' && o.ds === slot && unrun(o))
     : []
   const last = offers.sort((a, b) => a.at - b.at)[offers.length - 1]
-  if (!last) return FAILURE_WORDS.missed as string
+  if (!last) {
+    // These are already local clock readings. Match a multi-time slot only against the job's own times.
+    let time = when && 'time' in when ? when.time : undefined
+    if (when?.type === 'once') time = when.at.slice(11)
+    if (when?.type === 'times') time = when.times.find((t) => slot === `${day}T${t.replace(':', '')}`)
+    const due = day && time ? `It was set for ${shortWhen(`${day}T${time}Z`, 'UTC')}. ` : ''
+    return due + say({ mac: 'Your Mac may have been asleep.', linux: 'Your computer may have been asleep.' })
+  }
   if (last.released)
-    return `it was skipped at its time (${safeLine(last.released.why)}) and did not come due again in its window`
-  return 'the session was asked to run it and never started it'
+    return `It was skipped at its time (${safeLine(last.released.why)}) and did not come due again in its window.`
+  return 'The session was asked to run it and never started it.'
 }
 
 /** A `system` row in the job's own thread (pin-notice path). */
@@ -543,12 +550,13 @@ export async function postFailure(
   slot?: string,
 ) {
   // a run Talos ended itself says by what (chronos_runlog.py INTERRUPT_SUMMARY)
-  const run = this.lastGood?.schedules.find((s) => s.id === jobId)?.last_run
+  const job = this.lastGood?.schedules.find((s) => s.id === jobId)
+  const run = job?.last_run
   const ended = run?.status === status ? /^Interrupted: (.+)\.$/.exec(run.summary ?? '')?.[1] : undefined
   const why = ended ?? FAILURE_WORDS[status] ?? status
   const text =
     status === 'missed'
-      ? `Scheduled job "${safeLine(name)}" was missed: ${this.missedWhy(jobId, ds, slot)}. Open Schedules.`
+      ? `Scheduled job "${safeLine(name)}" was missed. ${this.missedWhy(jobId, ds, slot, job?.when)} Open Schedules.`
       : `Scheduled job "${safeLine(name)}" didn't finish: ${why}. ${repairing ? 'Main is looking into it.' : 'Open Schedules.'}`
   await postSystemNotice(this.ctx, text, { thread: this.threadOfJob(jobId) })
 }

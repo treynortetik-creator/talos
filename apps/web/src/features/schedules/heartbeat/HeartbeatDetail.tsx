@@ -71,7 +71,7 @@ export function SourceBlock({
       <p className="m-0 text-text-2">
         Class: {classWords(src)} · Gives up after {src.timeout_s} s
       </p>
-      {src.kind === 'github' ? <p className="m-0 text-text-2">Repos: {src.args.repos.join(', ')}</p> : null}
+      {src.kind === 'github' ? <p className="m-0 text-text-2">GitHub projects · {src.args.repos.join(', ')}</p> : null}
       {src.kind === 'command' ? (
         <div className="text-text-2">
           <p className="m-0">{placeWords('Runs a fixed task on your Mac.', host)}</p>

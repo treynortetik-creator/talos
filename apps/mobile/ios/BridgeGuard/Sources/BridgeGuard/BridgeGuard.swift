@@ -57,10 +57,10 @@ public struct BridgeGuard: Sendable {
         return !BridgeGuard.isMediaPath(pageURL)
     }
 
-    /// A refused call that may be kept until the Mac has answered: the page asking to hear an event, refused only because its Mac is not
-    /// checked yet. A page asks once, while it loads, so a dropped one would leave it deaf until the next load. Every other call is dropped.
+    /// The page asks for listeners and widget status once per load. Keep these until the Mac passes, even if the first check misses it.
     public func waitsForMacCheck(body: Any, isMainFrame: Bool, frameOrigin: Origin?, pageURL: URL?, trust: RelayTrustState) -> Bool {
-        guard case .unverified = trust, (body as? [String: Any])?["methodName"] as? String == "addListener" else { return false }
+        guard case .unverified = trust, let call = body as? [String: Any], let method = call["methodName"] as? String,
+              method == "addListener" || (call["pluginId"] as? String == "TalosWidgets" && method == "getStatus") else { return false }
         return allowsPluginCall(isMainFrame: isMainFrame, frameOrigin: frameOrigin, pageURL: pageURL, trust: .pass)
     }
 
@@ -70,7 +70,6 @@ public struct BridgeGuard: Sendable {
         "TalosRelay": ["macInfo", "macsShown", "macsHidden"],
         "TalosPush": ["getStatus", "register", "setBadge", "setViewing"],
         "TalosFollow": ["getStatus"],
-        "TalosWidgets": ["getStatus"],
         "TalosCrash": ["drain"],
     ]
 

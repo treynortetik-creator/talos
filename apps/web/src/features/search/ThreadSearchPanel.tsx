@@ -330,7 +330,11 @@ export function ThreadSearchPanel({
   const [all, setAll] = useState(memo?.all ?? false)
   // what the Files tab is narrowed to, so a typed name is narrowed the same way
   const [kept, setKept] = useState(memo?.kept ?? NOTHING_KEPT)
-  const state = useSearchHits(text, { threadId: all ? '' : threadId, limit: 50 })
+  const { state, submit, hold } = useSearchHits(text, {
+    threadId: all ? '' : threadId,
+    limit: 50,
+    ...(all ? {} : { first: 3 }), // the rows above "Show all"
+  })
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const q = text.trim()
@@ -339,7 +343,7 @@ export function ThreadSearchPanel({
 
   // Escape is this panel's and goes no further: in the box it clears the text first and closes on an empty box (ui/keys.ts);
   // on a hit row it closes. A held, modified or input-method Esc closes nothing. Arrow keys walk between the box and the hits.
-  const boxKeys = searchBoxKeys({ value: text, onClear: () => setText(''), onClose })
+  const boxKeys = searchBoxKeys({ value: text, onClear: () => setText(''), onClose, onEnter: submit })
   const onKeyDown = (e: KeyboardEvent) => {
     // a held Enter, or the one that ends an input method's composition, presses no row, link or button
     if (e.key === 'Enter' && (e.repeat || e.nativeEvent.isComposing || e.keyCode === 229)) return e.preventDefault()
@@ -442,6 +446,7 @@ export function ThreadSearchPanel({
           )}
           <div
             ref={listRef}
+            onPointerDown={hold}
             className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
             data-testid="thread-search-results"
           >

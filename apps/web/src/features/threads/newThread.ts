@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router'
 import { create } from 'zustand'
 import { type ClientState, type TalosClient, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { newThread } from '../agent-config/patch.ts'
 import { composerResets } from '../composer/composerStore.ts'
@@ -54,7 +55,7 @@ let late: { client: TalosClient; resets: number; thread: ThreadT; names: string[
 /** Why no thread can be made now, as the page says it. Read from the link as it is: nothing may wait at the relay for a Mac that is away. */
 function awayNote(s: Pick<ClientState, 'connection' | 'presence'>): string {
   if (s.connection !== 'online') return 'You can start a thread once you’re connected.'
-  return s.presence.bridge_online ? '' : 'You can start a thread when your Mac is back.'
+  return s.presence.bridge_online ? '' : macWords('You can start a thread when your Mac is back.')
 }
 
 const notMade = (e: unknown): string =>

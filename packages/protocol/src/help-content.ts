@@ -48,6 +48,9 @@ export const SETUP_GUIDE = 'docs/SETUP.md'
 
 const w = (place: Place, ...path: string[]): Where => ({ place, path })
 
+const CONNECT_PHONE =
+  'On your Mac, open ((Settings → This Mac → Accounts)) and choose [[Use Talos on your phone…]] or [[Connect a phone…]] to get the code. In the iPhone app, tap [[Scan the code on your Mac]] and point the camera at the code. For a browser, open the setup link on that device.'
+
 export const HELP_SECTIONS: Section[] = [
   {
     id: 'which',
@@ -90,7 +93,7 @@ export const HELP_SECTIONS: Section[] = [
           {
             q: 'Connect a phone',
             where: [w('settings', 'Account & devices', 'Your devices', 'Connect a phone')],
-            note: 'On your Mac, in ((Settings → This Mac → Accounts)), press Connect a phone… to get a setup link. If the button there says [[Use Talos on your phone…]], press that one first: a phone needs a small Talos server on the internet, and it leads you to one. On a phone or computer browser, open that link on that device. For the iPhone app, copy the link and paste it into the app ([[Paste a setup link]], on its sign-in screen): opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead. ((Settings → Account & devices → Your devices → Connect a phone)) gives the short version.',
+            note: CONNECT_PHONE,
           },
           {
             q: 'Stop chat notifications on every device',
@@ -115,14 +118,14 @@ export const HELP_SECTIONS: Section[] = [
           {
             q: 'Hide thread names in notifications',
             where: [w('settings', 'Notifications & voice', 'Notifications', 'Show thread names')],
-            note: 'This changes browser notifications. iPhone notifications always show General and Inbox by name and call every other thread “a thread”, whatever it is set to. It does not hide the message text: that has its own switch, below. To hide the names in the Lock Screen box too, choose “Never”.',
+            note: 'This setting applies to browser notifications and iPhone message previews. Without a preview, the iPhone app names only General and Inbox. To hide thread names in the Lock Screen box too, choose [[Never]]. Message text has its own switch.',
           },
           {
             q: 'Hide the message text in browser notifications',
             where: [
               w('settings', 'Notifications & voice', 'Notifications', 'Show message text in browser notifications'),
             ],
-            note: 'It is on by default: a browser or Home Screen notification shows the first 80 characters of each reply, with passwords, keys and link codes hidden. Turn the switch off and it says only “New reply in” the thread. The iPhone app has its own switch for message words, also on by default: Apple never sees the words (they travel sealed, and only the phone opens them), and your Talos server can still read them, as it can your messages.',
+            note: 'It is on by default: browser and Home Screen notifications show up to 80 characters of a reply, with passwords, keys and link codes hidden. Turned off, they can still name the thread and say whether the work finished, failed or needs you. The iPhone app has its own switch, also on by default: Apple never sees the words (they travel sealed, and only the phone opens them), and your Talos server can still read them, as it can your messages.',
           },
           {
             q: 'Turn notifications on for this browser',
@@ -272,7 +275,7 @@ export const HELP_SECTIONS: Section[] = [
           {
             q: 'Quit Talos',
             where: [w('topmenu', 'Talos', 'Quit Talos')],
-            note: 'With tmux your agent keeps running. Without it Talos stops your agent first, waiting at most 15 seconds. Logging out or shutting down never waits.',
+            note: 'In the menu bar, [[Quit Talos and my agent]] stops both. If the menu says [[Quit Talos]], your agent keeps running. To stop it too, open ((Settings → This Mac → Setup)) and choose [[Quit Talos and stop my agent]].',
           },
           {
             q: 'Check for a new version of Talos, or install one that is ready',
@@ -307,7 +310,7 @@ export const HELP_SECTIONS: Section[] = [
           'Connect this Mac: [[Connect this Mac…]] in the Window menu, under the Talos icon when it says this Mac isn’t connected, or in ((Settings → This Mac → Accounts)). Talos shows four words in a small Sign this Mac in window: press The words match when they are the same as the Talos window (They don\u2019t match if they differ). The button does all of it for you.',
           'Allow the macOS permissions in ((Settings → This Mac → Permissions)).',
           'Start Talos: ((Menu bar → Start Talos)). The first start of an agent folder shows a confirmation in a Talos popup that you answer yourself.',
-          'Connect your phone: on your Mac, in ((Settings → This Mac → Accounts)), press Connect a phone… to get a setup link. If the button says [[Use Talos on your phone…]], press it: it leads you to a small server of your own, or takes an invite, and then shows the code for your phone. For a phone browser, open the link on the phone. For the iPhone app, copy the link and paste it into the app with [[Paste a setup link]] on its sign-in screen: opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead.',
+          CONNECT_PHONE,
         ],
       },
       {
@@ -406,17 +409,17 @@ export const HELP_SECTIONS: Section[] = [
         kind: 'steps',
         items: [
           'Tell your agent: opens your agent’s thread with “Set up a scheduled job:” in the message box. Finish the sentence with what to do and when, then send it.',
-          '[[Fill in a form]]: you fill in the name, the time and what the job should do, and Talos shows you what it will save before it counts.',
+          'Choose [[Fill in a form]] and enter the name, time and instructions. Check them before pressing [[Save]]. Talos usually saves the job right away.',
           '[[Heartbeat]]: a check that runs several times a day and wakes your agent only when something needs it. It is offered only when you have no Heartbeat yet and your computer supports it.',
         ],
       },
       {
         kind: 'p',
-        text: 'In the form, Runs in says who does the job. [[With my live agent]] hands it to your running agent, so the agent has to be running. [[In the background (no agent needed)]] runs it without your agent and with no one watching, so use it only for jobs you trust.',
+        text: 'Under Runs in, [[With my live agent]] requires your agent to be running. [[In a separate Claude session]] works even when your main agent is stopped.',
       },
       {
         kind: 'p',
-        text: 'Each job in the list has a switch. Turn it off to pause that one job and on to let it run again; a job that is off has its switch off, and turning it on asks you to approve the change. [[Pause all]] (on a phone, in the [[More]] menu at the top) stops every job at once, after you confirm; the banner at the top then has a [[Resume]] button. Open a job and press [[Run now]] to run it straight away.',
+        text: 'The switch pauses or resumes a job right away. Turning on a disabled job asks for approval. [[Pause all]] (on a phone, in the [[More]] menu at the top) stops every job at once, after you confirm; the banner at the top then has a [[Resume]] button. Open a job and press [[Run now]] to run it straight away.',
       },
       {
         kind: 'p',
@@ -424,7 +427,7 @@ export const HELP_SECTIONS: Section[] = [
       },
       {
         kind: 'p',
-        text: 'If your agent says Talos does not manage this scheduler yet, the scheduler on your computer was set up before Talos took it over, so Talos refuses to change its jobs. The message names the step to take on that computer, outside the app.',
+        text: 'If Talos says it does not manage your jobs yet, open [[Schedules]], choose [[How to fix]], then [[Let Talos run my jobs]]. Talos will tell you if you need to do anything else on your Mac.',
       },
     ],
   },
@@ -602,7 +605,7 @@ export const HELP_SECTIONS: Section[] = [
     blocks: [
       {
         kind: 'p',
-        text: 'Something broke? Choose [[Report a bug]] at the bottom of the screen on a phone (in a thread, tap Open menu, then the gear), in the ⋯ menu at the top of a thread on a computer, in ((Settings → Help & updates → Report a problem)), at the end of this section, or in the command palette (Command-K). Talos takes a picture of the screen you were on. Mark it up with Pen, Arrow, Box or Text, and use Blur to hide anything private: Blur really pixelates that part of the picture before it is sent. Say what went wrong, then press [[Send report]]. Opening the form brings recent errors and log lines from your Mac to your screen, through your Talos server, which doesn’t store them. The report is sent only when you press the button.',
+        text: 'Something broke? Choose [[Report a bug]] at the bottom of the screen on a phone (in a thread, tap Open menu, then the gear), in the ⋯ menu at the top of a thread on a computer, in ((Settings → Help & updates → Report a problem)), at the end of this section, or in the command palette (Command-K). Talos tries to take a screenshot. From Settings on a phone, it opens your last chat first. Check the picture before sending. Mark it up with Pen, Arrow, Box or Text, and use Blur to hide anything private: Blur really pixelates that part of the picture before it is sent. Say what went wrong, then press [[Send report]]. Opening the form brings recent errors and log lines from your Mac to your screen, through your Talos server, which doesn’t store them. The report is sent only when you press the button.',
       },
       {
         kind: 'p',
@@ -610,7 +613,7 @@ export const HELP_SECTIONS: Section[] = [
       },
       {
         kind: 'p',
-        text: 'What goes with it: the versions of the app, Talos on your Mac, the Talos server and Claude Code, which thread and screen you were on, the recent errors, and the last 200 log lines. Keys, tokens and your home folder are taken out first. The last 5 messages of the thread go along only if you turn that on. [[Preview everything that will be sent]] shows every word of it.',
+        text: 'What goes with it: the versions of the app, Talos on your Mac, the Talos server and Claude Code, the thread and screens you were on, the recent errors, and the last 200 log lines. Keys, tokens and your home folder are taken out first. The last 5 messages of the thread go along only if you turn that on. [[Preview everything that will be sent]] shows it first. If you send reports to another service, it gets all of this and which of your devices sent it, but not the screenshot. The Talos team, if your reports go there, gets the screenshot too.',
       },
     ],
   },
@@ -624,7 +627,7 @@ export const HELP_SECTIONS: Section[] = [
       },
       {
         kind: 'p',
-        text: 'Updating. The Mac app can update itself. Choose [[Check for Updates…]] in the Talos menu at the top of the screen. [[About Talos]] in the same menu opens a small Talos window with the version and a Check for Updates button; the answer (up to date, an update ready, or why it cannot update yet) shows right there, with Update now or Allow updates when one is needed. If Talos asks “Allow Talos to update itself?”, it has found a Talos code folder it has not used before: press Allow updates only if it is the folder you installed from (Not now hides it until the next update or the next time Talos starts, and [[Allow updates…]] in the Menu bar menu brings it back). A small window shows what is happening: downloading, waiting for the Talos server, waiting for a quiet moment, restarting your agent, done. If something goes wrong it says so in one line and where the log is. When an update has been downloaded and checked, [[Install update…]] appears in the Menu bar menu. Click Update now to install it as soon as your agent is not in the middle of a turn (the Return key never presses it, and it never installs while you are typing), or Later to keep it for a quiet moment (Talos then installs it by itself when no agent is working, and waits up to 2 hours for that). One update moves the app, the Talos folder and your agent together; your agent restarts and carries on its conversation. The Talos server does not follow releases by itself: if the window says it is behind, redeploy it in Railway. After an update, choose [[Restart my agent]] so it runs the new code: it keeps running the old code until you do. If you build the Mac app yourself, run apps/desktop/scripts/build-app.sh and then apps/desktop/scripts/install.sh from the Talos folder; with tmux the agent keeps running through it. The iPhone app updates through TestFlight.',
+        text: 'Updating. The Mac app can update itself. Choose [[Check for Updates…]] in the Talos menu at the top of the screen. [[About Talos]] shows your version and lets you check for updates too. If Talos asks “Allow Talos to update itself?”, it has found a Talos code folder it has not used before: press Allow updates only if it is the folder you installed from (Not now hides it until the next update or the next time Talos starts, and [[Allow updates…]] in the Menu bar menu brings it back). A small window shows what is happening: downloading, waiting for the Talos server, waiting for a quiet moment, restarting your agent, done. If something goes wrong it says so in one line and where the log is. When an update has been downloaded and checked, [[Install update…]] appears in the Menu bar menu. Press [[Install]] to update now. This can interrupt your agent’s work. [[Later]] closes the window without pausing automatic updates. An automatic update can interrupt work after a three-minute warning. Your own server at Railway updates itself only if Configure Auto Updates is on. At Railway, open talos, then Settings, Source. Talos normally restarts your main agent during the update. If you see [[Finish update]], press it to bring your agent up to date. If you build the Mac app yourself, run apps/desktop/scripts/build-app.sh and then apps/desktop/scripts/install.sh from the Talos folder; with tmux the agent keeps running through it. The iPhone app updates through TestFlight.',
       },
       {
         kind: 'p',

@@ -16,7 +16,7 @@ export const TERM_WORDS = {
   catchingUp: 'Catching up',
   watching: 'Watching',
   needsUpdate: 'Update Talos on your Mac to watch its terminal.',
-  relayNeedsUpdate: 'This relay needs an update before it can show the terminal.',
+  relayNeedsUpdate: 'Update your Talos server to open the terminal.',
   macAway: "Your Mac isn't connected. You can watch its terminal when it is.",
   unpinned: 'Waiting for your Mac to confirm this device.',
   loadFailed: "The terminal couldn't load. Try again.",

@@ -130,9 +130,9 @@ final class GuardedMessageHandler: NSObject, WKScriptMessageHandler {
     private let guardian: BridgeGuard
     let trust: RelayTrust
     private var dropped = 0
-    /// Listeners the page asked for before its Mac was checked (`BridgeGuard.waitsForMacCheck`). None reaches a plugin before the check passes.
+    /// Listeners and widget status wait for a pass, even across a missed check (`BridgeGuard.waitsForMacCheck`).
     private var held: [WKScriptMessage] = []
-    /// What the page asked while it started beside the first check (`BridgeGuard.waitsForFirstCheck`). Counted apart from the listeners.
+    /// Other startup calls wait only for the first check (`BridgeGuard.waitsForFirstCheck`).
     private var heldCalls: [WKScriptMessage] = []
     private static let mostHeld = 32
 
@@ -190,7 +190,7 @@ final class GuardedMessageHandler: NSObject, WKScriptMessageHandler {
         heldCalls = []
     }
 
-    /// The check has answered without a pass: what the page asked stays unanswered. Its listeners still wait.
+    /// The first check missed the Mac. Only listeners and widget status still wait.
     func forgetHeldCalls() { heldCalls = [] }
 
     /// Answers a refused call with an error, so a page that waits for it goes on. The id is the page's own text: it travels as a value,

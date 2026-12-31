@@ -12,6 +12,8 @@ import {
   parseFrame,
   routes as protocolRoutes,
   ReadyFrame,
+  SIGNED_FRAME_TYPES,
+  signedTypesInSchemas,
   storedMime,
 } from '../src/index.ts'
 import { ReadinessReport } from '../src/readiness.ts'
@@ -64,7 +66,8 @@ describe('newer peer', () => {
   })
 
   describe('signed frames', () => {
-    it('looksSigned also catches an unknown type that carries a signature field', () => {
+    it('the table lists all signed schemas and looksSigned catches unknown types with signatures', () => {
+      expect(SIGNED_FRAME_TYPES).toEqual(signedTypesInSchemas())
       expect(looksSigned({ type: 'future.owner.thing', osig: 'x' })).toBe(true)
       expect(looksSigned({ type: 'future.owner.thing', owner_sig: 'x' })).toBe(true)
       expect(looksSigned({ type: 'hologram.show' })).toBe(false)

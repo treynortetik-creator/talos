@@ -182,7 +182,10 @@ public enum PromptDetector {
     return (masked, seconds)
   }
 
-  public static func detect(_ rows: [String]) -> Prompt? {
+  public static func detect(_ rows: [String]) -> Prompt? { prompts.answer(rows) { promptOn(rows) } }
+  private static let prompts = ScreenMemo<Prompt?>()
+
+  private static func promptOn(_ rows: [String]) -> Prompt? {
     var tail = rows
     while let l = tail.last, isBlank(l) { tail.removeLast() }
     guard !tail.isEmpty else { return nil }

@@ -63,6 +63,8 @@ export function buildWorkersFile(o: {
       projects: true,
       // this supervisor's reader takes `control` before `wake` (wake-reader.ts): the bridge may write the owner's taps there (BSUP-5)
       reads_control: true,
+      // and it types a new message into a pane whose switch to the SDK waits (workers.ts): the runner leaves it (paneTakesMessage)
+      takes_switching_messages: true,
       // and it adds Talos's Nyx entry for the agents the owner approved (nyx-agents/entry.ts)
       nyx_agents: true,
       main_pane_pid: o.mainPanePid,

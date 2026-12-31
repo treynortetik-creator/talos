@@ -42,7 +42,6 @@ export type RelayHandle = {
   pinDevice?(deviceId: string): void
   stop(): Promise<void>
 }
-export type RelayHarness = { start(): Promise<RelayHandle> }
 
 /** A running real bridge wired to FakeClaude (WP5). */
 export type BridgeHandle = {

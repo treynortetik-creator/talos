@@ -25,16 +25,11 @@ const EP_A = 'https://fcm.googleapis.com/send/phone-a'
 const EP_B = 'https://fcm.googleapis.com/send/phone-b'
 
 async function subscribe(rel: RealRelay, o: Owner, endpoint: string) {
-  const res = await rel.post('/api/push/subscribe', sub(endpoint), o)
-  expect(res.status).toBe(204)
+  expect((await rel.post('/api/push/subscribe', sub(endpoint), o)).status).toBe(204)
 }
 const endpoints = (rel: RealRelay) => rel.runtime.store.listSubs().map((s) => s.endpoint)
 const stepupRevoke = async (rel: RealRelay, by: Owner, target: Owner) =>
-  rel.post(
-    `/api/devices/${target.device.deviceId}/revoke`,
-    {}, // no passkey step-up since 2026-11-14
-    by,
-  )
+  rel.post(`/api/devices/${target.device.deviceId}/revoke`, {}, by)
 
 describe('an unreadable web push row', () => {
   it('is skipped and reported while the good subscriptions still get the push', async () => {
@@ -48,8 +43,7 @@ describe('an unreadable web push row', () => {
     const counts = await r.runtime.push.notifyCounted({ template: 'reply', thread_id: 'general' })
     expect(r.transport.sent.map((s) => s.endpoint)).toEqual([EP_B])
     // The unreadable row is a failed send, never "nobody to notify".
-    expect(counts?.sent).toBe(2)
-    expect(counts?.ok).toBe(1)
+    expect(counts).toMatchObject({ sent: 2, ok: 1 })
   })
 })
 
@@ -60,7 +54,11 @@ describe('a web push subscription belongs to the device that made it', () => {
     const b = await r.owner()
     await subscribe(r, a, EP_A)
     await subscribe(r, b, EP_B)
+    const test = '/api/push/test?via=web'
+    expect(await (await r.post(test, { endpoint: EP_B }, b)).json()).toEqual({ accepted: true })
+    expect(r.transport.sent.pop()?.payload.notification.body).toBe('Test notification from Talos')
     expect((await stepupRevoke(r, b, a)).status).toBe(204)
+    expect(await (await r.post(test, { endpoint: EP_A }, b)).json()).toEqual({ accepted: false })
     expect((await r.post('/api/push/subscribe', sub(EP_A), a)).status).toBe(401)
     expect(endpoints(r)).toEqual([EP_B])
     await r.runtime.push.notify({ template: 'reply', thread_id: 'general' })
@@ -78,6 +76,7 @@ describe('a web push subscription belongs to the device that made it', () => {
     expect(endpoints(r)).toEqual([EP_A])
     expect((await stepupRevoke(r, c, b)).status).toBe(204)
     expect(endpoints(r)).toEqual([])
+    expect((await r.post('/api/push/test', {}, c)).status).toBe(409)
   })
 
   it('a subscribe whose body is still arriving when its device is revoked stores nothing', async () => {

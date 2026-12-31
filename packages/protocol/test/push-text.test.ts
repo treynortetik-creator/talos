@@ -50,6 +50,7 @@ describe('push', () => {
     const src = readFileSync(mac, 'utf8')
     const rules = src.slice(src.indexOf('phrasePatterns')).split('\n  ]')[0]
     const list = Array.from(rules.matchAll(/#"(.+?)"#/g), (m) => new RegExp(m[1]))
+    expect(list.some((r) => r.test('Relay storage is nearly full'))).toBe(true)
     const ofs = REPLY_OUTCOMES.map((outcome) => ({ template: 'reply' as const, outcome }))
     for (const i of [...PUSH_TEMPLATES.map((template) => ({ template })), ...ofs])
       for (const x of [{}, { thread_id: 'general', count: 2, replies: 3, cards: 1, time: '09:30' }]) {

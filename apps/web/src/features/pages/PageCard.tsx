@@ -29,7 +29,7 @@ export const PAGE_CARD_TEXT = {
   version: (kept: number, newest: boolean) =>
     `${newest ? 'Newest version' : 'Earlier version restored'} \u00b7 ${kept} kept`,
   older: 'This message is about an older version. The card shows the current one.',
-  noDownload: 'Downloading this page needs a relay update.',
+  noDownload: 'This page is unavailable for download. Check for a Talos server update.',
 } as const
 
 /**

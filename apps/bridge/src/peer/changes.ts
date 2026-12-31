@@ -58,10 +58,10 @@ function read(ctx: BridgeContext, before: Seen | undefined): Seen {
   const list = readInboundList(ctx.env.home)
   const inbound = list?.peers ?? []
   // a one-paste link that finished: its rows are "Linked with <name>" (one per side), not "Linked peer added" and "Peer inbox created"
-  // a link this install showed a code for, still open: the inbox row waits for "Linked with"
+  // An open link waits for "Linked with". An unused code has its own expiry notice, even on the first poll back.
   const waiting = (name: string): boolean => {
     const l = inbound.find((p) => p.name === name)?.link
-    return l?.by === 'link' && l.state === 'open'
+    return l?.by === 'link' && (l.state === 'open' || l.expired === true)
   }
   const via = (name: string): { via?: true } =>
     inbound.find((p) => p.name === name)?.link?.state === 'done' ? { via: true } : {}

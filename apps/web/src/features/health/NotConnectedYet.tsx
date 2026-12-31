@@ -9,7 +9,7 @@ import { Mascot } from '../../ui/Mascot.tsx'
 import { useNetworkAsk } from '../settings/thismac/agentNow.ts'
 import { CHECK_SERVER, ConnectionDiagnosis } from './ConnectionDiagnosis.tsx'
 import { macMessage } from './rows.ts'
-import { MOVE_ON_MAC, SERVER_DOWN, useServerHint } from './serverHint.ts'
+import { SERVER_DOWN, useServerHint } from './serverHint.ts'
 import { useHealthStatus } from './useHealthStatus.ts'
 
 export function useNeverConnected(): boolean {
@@ -44,7 +44,8 @@ export function NotConnectedYet() {
     status?.bridge.auth_refused_at && !status.bridge.online ? macMessage('key_refused', { host, ownMac }) : null
   const network = useNetworkAsk()
   const byNetwork = reached ? undefined : network
-  const hint = useServerHint() && !reached && !blocked && !byNetwork && connection !== 'offline'
+  const serverHint = useServerHint(connection === 'unreachable')
+  const hint = !reached && !blocked && !byNetwork && connection !== 'offline' && serverHint
   const headline = byNetwork
     ? byNetwork.reason
     : blocked
@@ -81,7 +82,7 @@ export function NotConnectedYet() {
         <ConnectionDiagnosis
           connection={connection}
           status={status}
-          step={hint ? MOVE_ON_MAC : step}
+          step={hint || step}
           ask={byNetwork?.ask}
           onRetry={() => {
             if (health) refresh()

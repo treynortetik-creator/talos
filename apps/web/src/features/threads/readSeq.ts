@@ -1,6 +1,13 @@
 import { type MessageT, ownValue } from '@talos-app/protocol'
 import type { ClientState } from '../../lib/client.ts'
 
+/** The cursor for older history. Unnumbered rows do not say how far back we have read. */
+export function oldestSeq(list: readonly MessageT[] | undefined): number | undefined {
+  let first: number | undefined
+  for (const m of list ?? []) if (m.seq !== undefined && (first === undefined || m.seq < first)) first = m.seq
+  return first
+}
+
 /** The highest seq the thread holds: what a "mark read" reaches, whatever sits last in the list. */
 export function newestSeq(list: readonly MessageT[] | undefined): number {
   let n = 0

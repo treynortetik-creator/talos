@@ -29,13 +29,13 @@ export const ALWAYS_ALLOWED_TITLE = SETTINGS_PLACES.alwaysAllowed[2]
 export const ALWAYS_ALLOWED_KIND: Record<AlwaysKind, string> = {
   email: 'Emails',
   message: 'Messages',
-  deploy: 'Deploys',
+  deploy: 'Publishing software and sending code',
   publish: 'Publishing',
   purchase: 'Purchases',
   push: 'Pushing code',
   generic: 'Approvals',
-  schedule: 'Schedule changes',
-  config: 'Settings changes',
+  schedule: 'Routine schedule changes',
+  config: 'Routine settings changes',
 }
 export const ALWAYS_ALLOWED_EMPTY = 'Action cards ask every time. Tap “Always allow” on a card to add its kind here.'
 export const ALWAYS_ALLOWED_HELP =

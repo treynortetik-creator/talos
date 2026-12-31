@@ -22,8 +22,10 @@ public struct DeafWatch: Equatable, Sendable {
     case deaf(String)
   }
 
+  private static let refusals = ScreenMemo<String?>()
+
   public static func look(_ rows: [String], escaped: [String]? = nil) -> Look {
-    guard let w = KeyGuard.refusal(rows, intent: .box(.empty))?.why, w != "box_not_empty" else { return .clear }
+    guard let w = refusals.answer(rows, { KeyGuard.refusal(rows, intent: .box(.empty))?.why }), w != "box_not_empty" else { return .clear }
     guard isDeaf(why: w) else { return .none }
     // text in the box under a strange row: whose it is cannot be said, so it says nothing (neither deaf nor fine)
     if w == "row_under_box", let escaped, InputBoxAttributes.draftPresent(escapedRows: escaped) == true { return .none }

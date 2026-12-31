@@ -199,7 +199,6 @@ export function withAudioTrace(steps: string): string {
   return steps.slice(0, Math.max(0, PROBLEM_LIMITS.stepsChars - trailer.length)) + trailer
 }
 
-let clock: () => number = () => Date.now()
 let limiter: AudioTraceLimiter | null = null
 
 /** Records one trace through the page's Problems controller. Does nothing without one; never throws; never blocks playback. */
@@ -207,7 +206,7 @@ export function recordAudioTrace(i: AudioTraceInput): void {
   try {
     const ctl = problems()
     if (!ctl) return
-    limiter ??= new AudioTraceLimiter(() => clock())
+    limiter ??= new AudioTraceLimiter(() => Date.now())
     if (!limiter.allow(i.code)) {
       ctl.throttle.held++ // counted, so Health can say "N held back"
       return
@@ -227,11 +226,4 @@ export function recordAudioTrace(i: AudioTraceInput): void {
 /** The same one line for the console only: an event worth a log line, not (yet) a Problem. */
 export function infoAudioTrace(i: AudioTraceInput): void {
   console.info(traceMessage(i, globalThis.navigator?.userAgent, isNativeShell()))
-}
-
-/** Tests only: a fresh limiter, and optionally the clock it reads. */
-export function __resetAudioTraceForTests(now?: () => number): void {
-  limiter = null
-  recent.length = 0
-  clock = now ?? (() => Date.now())
 }

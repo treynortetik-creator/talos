@@ -1,16 +1,14 @@
 // The plain names of a model and an effort level. The value sent to the Mac is never changed here, only what is shown.
-import { modelUsesCredits, type SessionInventoryT, type SessionStateT } from '@talos-app/protocol'
-import { titleCase } from './logic.ts'
+import {
+  modelDisplayName,
+  modelUsesCredits,
+  type SessionInventoryT,
+  type SessionStateT,
+  titleCase,
+} from '@talos-app/protocol'
 
-/** `opus` is "Opus", `opus[1m]` "Opus (1M)", `claude-sonnet-5-5-20260901` "Sonnet 5.5"; a name of another shape stays as it is. */
 export function modelName(value: string, inventory?: SessionInventoryT): string {
-  const listed = inventory?.models.find((m) => m.value === value)?.label
-  if (listed) return listed
-  const [, base = value, size] = /^([^[\]]+)(?:\[([^\]]+)\])?$/.exec(value) ?? []
-  const id = /^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(base)
-  const name = id ? `${titleCase(id[1] as string)} ${id[2]}${id[3] ? `.${id[3]}` : ''}` : base
-  const words = id || base.startsWith('claude-') ? name : titleCase(name)
-  return size ? `${words} (${size.toUpperCase()})` : words
+  return inventory?.models.find((m) => m.value === value)?.label || modelDisplayName(value)
 }
 
 /** The model a session says it runs, for every screen that names it: its own display name, else the plain name of its id. */

@@ -71,7 +71,7 @@ export function plainChanges(changes: readonly ConfigChange[], config: AgentConf
     const value = field === 'model' && c.new === 'inherit' ? MAIN_MODEL : describeValue(c.path, c.new, config)
     if (c.path === 'keep_awake_on_ac' && typeof c.new === 'boolean')
       return c.new
-        ? `This Mac now stays awake while it's plugged in.`
+        ? `This Mac stays awake while plugged in, and Talos opens when you log in. If macOS asks, approve Talos in System Settings → General → Login Items.`
         : "This Mac may go to sleep again, also while it's plugged in."
     if (!id && typeof c.new === 'boolean') return `${labelOfPath(c.path)}: ${c.new ? 'on' : 'off'} now.`
     if (!id) return ended(`${labelOfPath(c.path)}: now ${value}`)
@@ -92,9 +92,13 @@ export function plainChanges(changes: readonly ConfigChange[], config: AgentConf
   return said.filter(Boolean).join(' ')
 }
 
-/** The way back, with threads by their name and not their id. The app keeps a last line that starts with "To undo: " behind a tap. */
-export function plainUndo(changes: readonly ConfigChange[], config: AgentConfigT, here: string): string {
-  const parts = changes.map((c) => {
+/** The app folds the "To undo" line. In a chat use thread names, in the agent's copy keep the ids. */
+export function plainUndo(changes: readonly ConfigChange[], config: AgentConfigT, here?: string): string {
+  // The agent can move work alerts to another thread, but can't clear the first choice.
+  const reversible = changes.filter((c) => c.path !== 'work.thread' || typeof c.old === 'string')
+  if (!reversible.length) return ''
+  if (here === undefined) return undoText(reversible, config)
+  const parts = reversible.map((c) => {
     const [, id, field] = THREAD_CHANGE.exec(c.path) ?? []
     let part = undoText([c], config).replace(/^To undo: |\.$/g, '')
     if (c.path === 'owner.display_name' && c.old === NO_NAME) part = `${labelOfPath(c.path)} back to none`

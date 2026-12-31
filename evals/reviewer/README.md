@@ -9,7 +9,8 @@ Past changes that hid a real bug, each with the finding a good review produces f
     the finding a review must produce. That is the `file` (or any of a list), an optional `lines` range (with ten lines of
     slack), the minimum `severity`, and `must`, a list of groups of regular expressions. Every group must match the finding's
     `summary` plus `failure_scenario`; any one pattern in a group is enough. `decoys` are things a review should not flag.
-  - `change.patch`: the change, stored, so a history rewrite cannot break the case.
+  - `change.patch` stores the change. Cases that share a change and base can set `patch_from` in `case.json` to the
+    ID of the case that holds the patch. Each case keeps its own scoring rules.
   - `README.md`: what the bug was, and what caught it.
 - Held out: `files-put-unlink-race`, `setting-sources-instructions`, `wsl-interop-vm-wide` and `wsl-mount-propagation`
   were added after `prompt.md`'s two rule lines and cap were tuned on the first eleven, so they measure it on bugs it was

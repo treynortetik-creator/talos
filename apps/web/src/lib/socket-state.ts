@@ -61,6 +61,7 @@ export function pickSnapshot(snap: Partial<ClientState>): Partial<ClientState> {
   if (isRecord(snap.statuses)) out.statuses = snap.statuses
   if (isRecord(snap.appStates)) out.appStates = snap.appStates
   if (typeof snap.lastSeq === 'number') out.lastSeq = snap.lastSeq
+  if (typeof snap.seqRun === 'string') out.seqRun = snap.seqRun
   if (snap.catchingUp === true) out.catchingUp = true // the saved counts include rows the saved messages do not
   return out
 }
@@ -87,16 +88,35 @@ export function mergeSnapshot(saved: unknown, mirror: Partial<ClientState>): Par
   return { ...old, messages, unread, readUpto, lastUsed, lastSeq: old.lastSeq ?? 0, catchingUp: true }
 }
 
-/**
- * The owner's message as it is after what they did while it waited (the Mac's system rows with `waiting_change`, the newest one counts):
- * its new words, or undefined when it was withdrawn. Any other row is itself.
- */
+function mergeMessage(old: MessageT, m: MessageT): MessageT {
+  return { ...old, ...m, ...(!m.receipt && old.receipt ? { receipt: old.receipt } : {}) }
+}
+
+/** The newest change while the owner's message waited: new words, or undefined when it was withdrawn. */
+function changedMessage(m: MessageT, row: MessageT | undefined): MessageT | undefined {
+  if (m.author !== 'owner' || !row?.waiting_change) return m
+  const { text } = row.waiting_change
+  if (text === undefined) return undefined
+  return m.text === text && m.edited_at === row.created_at ? m : { ...m, text, edited_at: row.created_at }
+}
+
 function afterWaitingChange(m: MessageT, rows: readonly MessageT[]): MessageT | undefined {
   if (m.author !== 'owner') return m
-  const row = rows.filter((x) => x.author === 'system' && x.waiting_change?.message_id === m.id).at(-1)
-  if (!row?.waiting_change) return m
-  const { text } = row.waiting_change
-  return text === undefined ? undefined : { ...m, text, edited_at: row.created_at }
+  const row = rows.findLast((x) => x.author === 'system' && x.waiting_change?.message_id === m.id)
+  return changedMessage(m, row)
+}
+
+/** Merge a whole page before ordering it. Either side can hold the newest edit or withdrawal of a row on the other. */
+export function mergeHistory(held: MessageT[], page: MessageT[]): MessageT[] {
+  const byId = new Map(held.map((m) => [m.id, m]))
+  for (const m of page) {
+    const old = byId.get(m.id)
+    byId.set(m.id, old ? mergeMessage(old, m) : m)
+  }
+  const rows = [...byId.values()].sort(byPlace)
+  const changes = new Map<string, MessageT>()
+  for (const m of rows) if (m.author === 'system' && m.waiting_change) changes.set(m.waiting_change.message_id, m)
+  return changes.size ? rows.flatMap((m) => changedMessage(m, changes.get(m.id)) ?? []) : rows
 }
 
 export function createSocketState(c: SocketCtx) {
@@ -149,6 +169,7 @@ export function createSocketState(c: SocketCtx) {
       statuses: s.statuses,
       appStates: s.appStates,
       lastSeq: s.lastSeq,
+      seqRun: s.seqRun,
       catchingUp: s.catchingUp,
     }
     if (!sync || !storage.putSync) return storage.put('cache', SNAPSHOT, body)
@@ -230,11 +251,7 @@ export function createSocketState(c: SocketCtx) {
       let next: MessageT[]
       if (i >= 0) {
         next = list.slice()
-        next[i] = {
-          ...(list[i] as MessageT),
-          ...m,
-          ...(m.receipt ? {} : list[i]?.receipt ? { receipt: list[i]?.receipt } : {}),
-        }
+        next[i] = mergeMessage(list[i] as MessageT, m)
       } else {
         next = [...list, m]
         if (placeSeqOf(m) !== undefined) next.sort(byPlace)

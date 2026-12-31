@@ -385,7 +385,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
         </Section>
 
         <Section title="How it runs">
-          <p className="m-0 text-md">{runnerWords(s.runner)}</p>
+          <p className="m-0 text-md">{placeWords(runnerWords(s), host)}</p>
           <p className="m-0 flex items-start gap-1.5 text-md">
             {s.permissions === 'full' && s.runner === 'headless' ? (
               <IconAlert width={16} height={16} className="mt-1 shrink-0 text-warn" />

@@ -1,7 +1,7 @@
 // The page coming and going: online/offline, the app back in front or focused (the socket probe), and the activity report.
 import { newId, newUlid } from '@talos-app/protocol'
 import { NoAnswerError } from './client.ts'
-import { armRace, linkLooksAlive } from './socket-candidate.ts'
+import { armRace, discardCandidate, linkLooksAlive } from './socket-candidate.ts'
 import { ACTIVITY_REPORT_MS, EAGER_DIAL_MS, RESUME_RACE_AFTER_MS, SEND_PROBE_FRESH_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import { netKey } from './socket-network.ts'
@@ -107,6 +107,16 @@ export function createSocketLifecycle(c: SocketCtx) {
       c.connect() // the wait is cut short; the backoff step is kept (only a link that lasts STABLE_MS starts it over)
       return
     }
+    const slept = awayFor >= RESUME_RACE_AFTER_MS && now() - c.probeBeganAt >= awayFor
+    if (c.wakeTimer && slept && sock.readyState === c.WS?.OPEN) {
+      // Asked before the phone was locked again: that probe, and the socket dialled beside it, slept too. Ask anew. A closing
+      // socket can't be asked: its probe stays, so there is still something to end the wait.
+      clearTimeout(c.wakeTimer)
+      c.wakeTimer = null
+      if (c.raceTimer) clearTimeout(c.raceTimer)
+      c.raceTimer = null
+      discardCandidate(c)
+    }
     if (c.wakeTimer) {
       // A probe of this socket is already out (an 'online' that came first must not swallow the long absence that follows).
       if (reason !== 'back' || awayFor >= RESUME_RACE_AFTER_MS) armRace(c, sock, awayFor)
@@ -117,9 +127,9 @@ export function createSocketLifecycle(c: SocketCtx) {
     if (state === c.WS?.CLOSING || state === c.WS?.CLOSED) return
     if (!c.ready) {
       // Still dialling. It carries nothing, so replacing it loses nothing, but a slow handshake is not a dead one: a trigger
-      // may replace a connecting dial only after DIAL_GIVE_UP_MS. An open socket waiting for `ready` is never cut by the page
-      // coming back (only 'online' may, after that long); otherwise the dial's own timer (HANDSHAKE_GIVE_UP_MS) ends it.
-      if (state === c.WS?.OPEN && reason === 'back') return
+      // may replace a connecting dial only after DIAL_GIVE_UP_MS. An open socket waiting for `ready` is not cut by a short look
+      // away: the dial's own timer (HANDSHAKE_GIVE_UP_MS) ends it. After a long absence it may be: that timer slept as well.
+      if (state === c.WS?.OPEN && reason === 'back' && awayFor < RESUME_RACE_AFTER_MS) return
       if (now() - c.dialAt >= c.dialGiveUpMs) replaceSocket(sock)
       return
     }

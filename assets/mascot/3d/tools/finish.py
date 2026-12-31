@@ -5,7 +5,7 @@
       over the colour pass, area-average SUPER -> cell with premultiplied alpha, write <frames_dir>/<clip>/0001.png...
       Layers (raw/<clip>-glow/) are downsampled the same way, no contours.
   python3 finish.py pack <frames_dir> <web_dir> <render_dir/meta.json> [--web 256]
-      Per clip: sprite sheet (WebP, lossless) + JSON, animated WebP, WebM (VP9 + alpha), all at --web px.
+      Per clip: PNG poster, sprite sheet + JSON, animated WebP and transparent MOV and WebM videos.
   python3 finish.py preview <frames_dir> <out_dir> <proof.sh>        MP4 per clip on terracotta (proof.sh clip, burned label)
   python3 finish.py contact <frames_dir> <out.png>                    contact sheet of every clip, burned labels
 
@@ -183,6 +183,8 @@ def cmd_pack(fdir, wdir, meta_p, web=256):
             frames = sorted(f for f in os.listdir(src) if f.endswith('.png'))
             n = len(frames); assert n == cm['frames'], (layer, n, cm['frames'])
             ims = [Image.open(os.path.join(src, f)).convert('RGBA').crop(box).resize((web, web), Image.LANCZOS) for f in frames]
+            if layer == clip:
+                ims[0].save(os.path.join(wdir, f'talos-{clip}.png'))
             cols = math.ceil(math.sqrt(n)); rows = math.ceil(n / cols)
             sheet = Image.new('RGBA', (cols * web, rows * web), (0, 0, 0, 0))
             for i, im in enumerate(ims):

@@ -359,8 +359,9 @@ export const routes = {
     method: 'POST',
     path: '/api/push/test',
     auth: 'session',
-    req: Empty,
-    note: '204',
+    req: z.object({ endpoint: HttpsUrl.optional() }),
+    res: z.object({ accepted: z.boolean() }).optional(),
+    note: 'via=web requires the browser endpoint and returns its acceptance. Older clients and via=apns get 204 on success.',
   },
   mediaUpload: {
     method: 'POST',

@@ -14,7 +14,10 @@ import { MainTaskTracker } from './supervisor/main-task-tracker.ts'
 /** After a background job ended, the agent is told of it and answers in a turn of its own: this long is left for that turn to begin. */
 export const JOB_END_GRACE_MS = 60_000
 
-/** A message that waits for a job this long after it was read gets one line that the work goes on. A job may never end (a dev server). */
+/**
+ * A message that waits for a job this long after it was read gets one line that the work goes on, and the agent is reminded of it. That is
+ * its extra pass: the job, which may never end (a dev server), holds the message no longer. A sub-agent still does; it ends by itself.
+ */
 export const STILL_AFTER_MS = 30 * 60_000
 
 type ThreadRow = { id?: unknown; name?: unknown; archived?: unknown }
@@ -69,7 +72,8 @@ const nextLook = (heldUntil: HeldUntil, waited: Waited): number =>
 
 /**
  * Once for each message that has waited long enough: the owner's "still working" line, and a reminder typed to the agent. Looked at only
- * while no turn is open, so the reminder never cuts into one; a job in the background is not touched by a turn.
+ * while no turn is open, so the reminder never cuts into one; a job in the background is not touched by a turn. `held`: a sub-agent runs,
+ * so the reminder is not the extra pass.
  */
 class StillLines {
   private asked = new Set<string>()
@@ -77,7 +81,7 @@ class StillLines {
   next(waited: Waited): number {
     return Math.min(...[...waited].filter(([id]) => !this.asked.has(id)).map(([, at]) => at + STILL_AFTER_MS))
   }
-  look(home: string, now: number, waited: Waited, type: (line: string) => boolean): void {
+  look(home: string, now: number, waited: Waited, held: boolean, type: (line: string) => boolean): void {
     if (now < this.next(waited)) return
     const ids = [...waited].filter(([, at]) => now >= at + STILL_AFTER_MS).map(([id]) => id)
     this.asked = new Set(ids)
@@ -88,8 +92,21 @@ class StillLines {
       [],
     )
     if (first.length === 0) return
+    const mark = (state: 'nudged' | 'open') =>
+      withDebt(
+        home,
+        () => now,
+        (d) =>
+          d.set(
+            first.map((r) => r.message_id),
+            state,
+          ),
+        undefined,
+      )
     const threads = threadsIn(home)
-    type(reminderLine(first, (t) => threads.get(t)?.name ?? t)) // after the write: the turn it starts may open the file itself
+    if (!held) mark('nudged')
+    // after the write: the turn it starts may open the file itself
+    if (!type(reminderLine(first, (t) => threads.get(t)?.name ?? t)) && !held) mark('open')
   }
 }
 
@@ -102,6 +119,8 @@ function judgeTurnEnd(i: TurnEndInput): { kind: Decision['kind']; waiting: Waite
   const heldUntil = i.heldUntil ?? (() => null)
   const now = i.now() // once: what is held for the decision is held for the wait that follows it
   const holds = (d: Debt) => now < judgedFrom(heldUntil, d.at)
+  // the agent was reminded of it (StillLines): judged now, though a job runs. One that has just ended still gets the time for its own turn
+  const holdsStill = (d: Debt) => holds(d) && !(d.still && heldUntil(d.at) === Number.POSITIVE_INFINITY)
   const waited = i.waited ?? NOTHING
   return withDebt<{ kind: Decision['kind']; waiting: Waited }>(
     i.home,
@@ -117,7 +136,7 @@ function judgeTurnEnd(i: TurnEndInput): { kind: Decision['kind']; waiting: Waite
           archived: (t) => threads.get(t)?.archived === true,
           superseded: i.superseded,
           held: i.held,
-          holds,
+          holds: holdsStill,
         })
         switch (decision.kind) {
           case 'answered':
@@ -143,7 +162,9 @@ function judgeTurnEnd(i: TurnEndInput): { kind: Decision['kind']; waiting: Waite
         }
         const { kind } = decision
         const wait = kind === 'wait' || kind === 'nudge' || kind === 'row' || (kind === 'none' && waited.size > 0)
-        const rows = wait ? owed.filter((r) => holds(r) && threads.get(r.thread_id)?.archived !== true) : []
+        const judged = new Set('ids' in decision ? decision.ids : [])
+        const waits = (r: Debt) => holds(r) && !judged.has(r.message_id) && threads.get(r.thread_id)?.archived !== true
+        const rows = wait ? owed.filter(waits) : []
         const waiting = new Map(rows.map((r) => [r.message_id, r.at]))
         d.hold(i.session, new Set(waiting.keys()))
         return { kind, waiting }
@@ -323,7 +344,7 @@ export class MainDebtGate {
     const at = nextLook(this.h.heldUntil, this.waiting)
     if (this.d.wallMs() >= at) this.end(undefined, false)
     else if (at === Number.POSITIVE_INFINITY)
-      this.still.look(this.h.home(), this.d.wallMs(), this.waiting, this.h.nudge)
+      this.still.look(this.h.home(), this.d.wallMs(), this.waiting, this.h.held(), this.h.nudge)
   }
 }
 
@@ -397,7 +418,13 @@ export class SdkDebtGate<R extends { id: string; state: string }> {
       return
     }
     if (over === Number.POSITIVE_INFINITY)
-      w.still.look(homePaths.home, clock.now(), w.waited, (line) => !this.h.superseded(rec) && this.h.nudge(rec, line))
+      w.still.look(
+        homePaths.home,
+        clock.now(),
+        w.waited,
+        this.tracker(rec).holdsCompletion(),
+        (line) => !this.h.superseded(rec) && this.h.nudge(rec, line),
+      )
     this.plan(rec)
   }
 

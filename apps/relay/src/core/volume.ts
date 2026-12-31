@@ -35,7 +35,7 @@ export const hasRoomFor = (space: DiskSpace | null, bytes: number): boolean =>
   space === null || space.free - bytes >= UPLOAD_RESERVE_BYTES
 
 /**
- * Why the owner is told "Relay storage is nearly full", or null. `free_low` = little free space on the volume; `cap` = the
+ * Why the server warns about low storage, or null. `free_low` = little free space on the volume; `cap` = the
  * relay's own files passed VOLUME_SOFT_CAP_MB, which counts only when set by hand, or when free space cannot be read.
  */
 export function storageProblem(

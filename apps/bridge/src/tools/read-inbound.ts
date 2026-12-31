@@ -20,7 +20,7 @@ import { isFleetLead, ledgerOf } from '../peer/fleet.ts'
 import { ownFleetMode } from '../peer/fleet-mode.ts'
 import { activeFleetMode } from '../peer/fleet-session.ts'
 import { owesAnswer } from '../reply-debt.ts'
-import { nudgeLine } from '../reply-debt-decide.ts'
+import { nudgeLine, reminderLine } from '../reply-debt-decide.ts'
 import { publishOwnerWaiting } from '../router/owner-waiting.ts'
 import { originalId } from '../sent-again-id.ts'
 import { MAIN_LANE, threadLane } from '../session-lane.ts'
@@ -54,7 +54,9 @@ function mainReceipts(ctx: BridgeContext, messages: ReadonlyArray<{ meta: Notifi
 function nudgeNote(ctx: BridgeContext, thread: string): string | undefined {
   // read in the middle of a turn: nothing is given up here, and no age is asked, as the Mac may have slept since the pass was typed (#2269)
   const rows = (ctx.seen?.debt?.live(thread) ?? []).filter((d) => d.state === 'nudged')
-  return rows.length ? nudgeLine(rows, (t) => ctx.config.thread(t)?.name ?? t) : undefined
+  // asked while its job still runs: the words must not make it start that again
+  const line = rows.some((d) => d.still && d.held_at) ? reminderLine : nudgeLine
+  return rows.length ? line(rows, (t) => ctx.config.thread(t)?.name ?? t) : undefined
 }
 
 export function workerStoreOf(ctx: BridgeContext): WorkerStore {

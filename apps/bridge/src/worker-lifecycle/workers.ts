@@ -9,26 +9,28 @@
 import type { PtyExit, WakeFileT } from '@talos-app/protocol'
 import {
   projectKey,
+  WORKER_LIVE_STATES,
   WORKER_TIMING,
   WORKERS_UNREADABLE_NOTICE,
   type WorkerEntryT,
   type WorkerFailureT,
   type WorkerStateT,
 } from '@talos-app/protocol'
+import { type BgFound, NO_BG } from '../supervisor/bg-work.ts'
 import { detectPrompt } from '../supervisor/dialog-reader.ts'
 import { auditPointerLook } from '../supervisor/enter-check.ts'
 import { liveScreen, type Screen } from '../supervisor/screen.ts'
 import { USAGE_LIMIT_KIND } from '../supervisor/usage-limit.ts'
 import type { CeilingAxis } from '../supervisor/worker-policy.ts'
-import { takeLook, workersJsonPath } from '../worker/files.ts'
+import { readWake, takeLook, workersJsonPath } from '../worker/files.ts'
 import { CutTurns } from './cut-turn-wiring.ts'
 import type { WorkerAsked } from './interface.ts'
 import { checkLaunchChanges } from './launch-changes.ts'
 import { owe, persisted, restored, typeOwedPointer, wakeTooOld } from './owed-pointer.ts'
-import { handOverToSdk, holdForSdk, holdsThread, paneSlots, takeFromSdk } from './switch.ts'
+import { handOverToSdk, holdForSdk, holdsThread, paneSlots, readyForSdk, takeFromSdk } from './switch.ts'
 import { enterAt, legalMove, moveTo } from './transitions.ts'
 import { UpdateRestarts } from './update-restart.ts'
-import { WakeReader } from './wake-reader.ts'
+import { takeWakeFile, WakeReader } from './wake-reader.ts'
 import { blankWorker, newWorker } from './worker-blank.ts'
 import { declinedTrustText, forgetDeclined, type OfferTarget, WorkerDialogs } from './worker-dialogs.ts'
 import { askedOf, exitedEvent, lastWrite, turnEndedEvent } from './worker-events.ts'
@@ -234,19 +236,24 @@ export class WorkerManager {
         }
         await this.wakes.take(t.id, () => this.workers.get(t.id), act) // wake-reader.ts decides, has it done, says what was
       }
-      // a thread no longer dedicated (or gone from config.json) has its session stopped; never before one good list was read
+      // While a switch to the SDK waits, a new message is still the pane's: the runner leaves its wake here (paneTakesMessage). Looked at
+      // first: any other request stays for the runner.
+      for (const id of this.d.sdkThreadIds?.() ?? []) {
+        if (!this.switchingPane(id) || readWake(this.d.home, id)?.action !== 'pointer') continue
+        const got = takeWakeFile(this.d.home, id)
+        if (got && 'wake' in got && got.wake.action === 'pointer')
+          await this.onWake(id, 'pointer', Date.parse(got.wake.at), got.wake.reason)
+      }
+      // A switch to the SDK waits in advance(), outside the ordinary stop's deadline.
       if (this.haveList)
         for (const w of this.workers.values())
           if (
             !pending(w.id) &&
+            !this.d.sdkThreadIds?.().has(w.id) &&
             !this.known.some((t) => t.id === w.id) &&
             (w.entry.state === 'live' || w.entry.state === 'busy' || w.turnWait)
           ) {
-            // as the Mac: after its turn (an owner's switch: the owner's stop limit), never a running tool killed mid-turn
-            if (this.d.sdkThreadIds?.().has(w.id) && !w.turnWait) {
-              // A runtime change can wait through a long turn. If the owner changes back while busy, the pane stays.
-              if (!(await this.slots.isBusy(w))) this.beginEnd(w.id, 'off', 'switched_off')
-            } else if (w.turnWait) {
+            if (w.turnWait) {
               w.endAs = 'off'
               this.dirty = true
             } else this.slots.requestPark(w, 'switched_off', true, 'off')
@@ -436,6 +443,13 @@ export class WorkerManager {
     return true
   }
 
+  /** The pane of a thread that moves to the SDK, while it is still up. */
+  private switchingPane(id: string): WorkerRuntime | undefined {
+    const w = this.workers.get(id)
+    if (!w || this.adoptPending?.has(id) || !this.d.sdkThreadIds?.().has(id)) return undefined
+    return WORKER_LIVE_STATES.includes(w.entry.state) ? w : undefined
+  }
+
   private worker(t: WorkerThread): WorkerRuntime {
     let w = this.workers.get(t.id)
     if (!w) {
@@ -591,7 +605,7 @@ export class WorkerManager {
   }
 
   /** Ends a session: park (kept for a resume) or stop (off). SIGTERM now, SIGKILL after park_grace_s (advance()). */
-  beginEnd(threadId: string, endAs: 'parked' | 'off', why: string, asked?: WorkerAsked): void {
+  beginEnd(threadId: string, endAs: 'parked' | 'off', why: string, asked?: WorkerAsked, checkedBg?: BgFound): void {
     const w = this.workers.get(threadId)
     if (!w) return
     const s = w.entry.state
@@ -621,14 +635,13 @@ export class WorkerManager {
     w.parkAt = null // stamped when the SIGTERM really goes (terminate): the grace is never spent asking for the live id
     w.entry = status.withStopped(w.entry, why, w.afterPark !== null && endAs !== 'off')
     this.dirty = true
-    this.slots.notePark(w, endAs, why) // its log line, the background work it cuts read before the signal
+    this.slots.notePark(w, endAs, why, checkedBg) // its log line, the background work it cuts read before the signal
     // a park keeps the conversation the pane runs NOW (an owner's /clear or /resume moved it off the launch's id): asked before
     // the signal, since the pane's pid answers only while it lives; the next start resumes what was kept (BSUP-6). The read runs
     // off the serial queue, so one pane's slow answer holds up no one else, and it waits LIVE_READ_S at most (advance() sends
     // the signal when the wait is over)
     const env = w.baseEnv ?? this.d.loginEnv.current()
-    const switchingToSdk = why === 'switched_off' && this.d.sdkThreadIds?.().has(threadId)
-    if ((endAs === 'parked' || switchingToSdk) && this.d.liveSessionId && w.entry.pane_pid > 0 && env) {
+    if (endAs === 'parked' && this.d.liveSessionId && w.entry.pane_pid > 0 && env) {
       const pid = w.entry.pane_pid
       w.liveRead = { since: this.d.now(), pid, sent: false }
       void askLiveSession(this.d, pid, env).then((live) =>
@@ -743,8 +756,8 @@ export class WorkerManager {
       }
       case 'pointer': {
         const t = this.known.find((x) => x.id === threadId)
-        if (!t) return
-        const w = this.worker(t)
+        const w = t ? this.worker(t) : this.switchingPane(threadId)
+        if (!w) return
         this.freeClaims([w], () => false) // a folder conflict that is over is no failure to answer nothing for
         const s = stateAfterSignin(w.entry, this.d.mainSignedIn, () => this.move(w, 'off'))
         const nowMs = this.d.wallMs()
@@ -814,7 +827,8 @@ export class WorkerManager {
         const busy = await this.slots.isBusy(w)
         this.move(w, busy ? 'busy' : 'live')
         this.cuts.lookedAt(w, busy) // where the turn began, a new turn, the re-run guard
-        if (await this.notices.deaf.tick(w, () => this.ownerTyping(w.host as WorkerHost))) return // stuck: restarted (deaf-notices.ts)
+        const switching = this.d.sdkThreadIds?.().has(w.id)
+        if (!switching && (await this.notices.deaf.tick(w, () => this.ownerTyping(w.host as WorkerHost)))) return
         const lookedAt = new Date(this.d.wallMs()).toISOString()
         if (status.turnLook(w, busy, lookedAt)) {
           this.dirty = true // the look that ended the turn (last_turn_at is now): told once, not on the quiet looks after it
@@ -830,9 +844,14 @@ export class WorkerManager {
           w.entry = { ...w.entry, turn_session: w.entry.session_id }
           this.dirty = true
         }
+        if (!switching) delete w.sdkWait
+        else if (await readyForSdk(w, this.d, busy, () => this.slots.background(w)?.count !== 0))
+          return this.beginEnd(w.id, 'off', 'switched_off', undefined, NO_BG) // a pointer still owed goes with the hand-over
+        // also while a switch waits: background work may run for hours, and the message must not wait for it
         if (w.owed.pending) {
           if (await this.typePointer(w)) return
         } else this.notices.heldPointer(w.id, w.notes, null, false)
+        if (switching) return
         // no screen, no decision: a failed capture never parks
         if (seen && rows) await this.slots.idleCheck(w, busy || seen.kind !== 'none')
         return
@@ -861,6 +880,7 @@ export class WorkerManager {
 
   /** No pane, no dialog on it: what it showed is over, and nothing stays on offer. */
   private paneGone(w: WorkerRuntime): void {
+    delete w.sdkWait
     w.hold = null // the pane the hold was about is gone
     this.notices.release(w.id, w.notes)
     this.dialogs.end(this.offerTarget(w))

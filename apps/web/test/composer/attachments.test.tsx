@@ -121,24 +121,22 @@ describe('big paste and chips', () => {
 })
 
 describe('drop upload', () => {
-  afterEach(() => {
-    cleanup()
-    vi.unstubAllGlobals()
-  })
+  afterEach(cleanup)
 
   const file = (name: string, type = 'text/plain') => new File(['x'], name, { type })
   describe('drop to attach', () => {
-    it('attaches a pasted image with its caption, and files copied in Finder without their names', async () => {
+    it('pastes an image and caption from the page, then files in the box without their names', async () => {
       const { client } = mount('t1', setup(), true)
       const up = vi.spyOn(client, 'uploadMedia')
-      const message = screen.getByLabelText('Message') as HTMLTextAreaElement
+      const message = box()
       const caption = 'Meeting caption 🌙 שלום'
-      fireEvent.paste(message, {
+      fireEvent.paste(screen.getByTestId('zone'), {
         clipboardData: {
           files: [file('shot.png', 'image/png')],
           getData: (type: string) => (type === 'text/plain' ? caption : ''),
         },
       })
+      expect(document.activeElement).toBe(message)
       await waitFor(() => expect(screen.getByTestId('chip').dataset.state).toBe('ready'))
       expect(message.value).toBe(caption)
       const copied = [file('a.txt'), file('b.pdf', 'application/pdf')]

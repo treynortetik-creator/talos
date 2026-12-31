@@ -25,11 +25,9 @@ assets/mascot/frames/
 assets/mascot/preview/
 assets/mascot/web/*.webp
 assets/mascot/web/*-sheet.json
-# Clips the app never plays
-assets/mascot/web/talos-rounds.*
-assets/mascot/web/talos-thinking.*
-assets/mascot/web/talos-wave.*
-assets/mascot/web/talos-talking-glow.*
+assets/mascot/web/*.mov
+assets/mascot/web/*.webm
+assets/mascot/web/*.png
 .dev/
 # Private design docs whose "## Appendix P" must never appear in the repo (see check-no-personal.sh). Never commit.
 scripts/private-docs.txt

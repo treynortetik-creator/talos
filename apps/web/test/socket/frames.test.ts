@@ -109,14 +109,14 @@ describe('socket frames catchup', () => {
       await waitFor(() => receipt(later) === 'sent', 2000, 'none waits')
     })
 
-    it('catchup.reset puts lastSeq at min_seq - 1 when the device is ahead of a restored relay', async () => {
+    it('catchup.reset of a restored relay goes back to its floor, and a replay cut off is asked for again', async () => {
       deliver(mkFrame('reply', { message: row(newId('m'), 900), ...STAMP(900) }))
       await waitFor(() => client.store.getState().lastSeq === 900, 2000, 'ahead at 900')
       // the relay came back from a backup with nothing below seq 1 to offer and a lower max: it resyncs the device (hub-history.ts sendCatchup, `since > maxSeq`)
       deliver(mkFrame('catchup.reset', { min_seq: 1 }))
       await waitFor(() => client.store.getState().lastSeq === 0, 2000, 'reset to the relay floor')
-      deliver(mkFrame('reply', { message: row(newId('m'), 301), ...STAMP(301) }))
-      await waitFor(() => client.store.getState().lastSeq === 301, 2000, 'live again')
+      socket.ready() // the link dropped before the first page: this connection asks for it
+      expect(socket.of('catchup.request')).toMatchObject([{ since_seq: 0 }])
     })
   })
 })

@@ -13,7 +13,7 @@ import type { EndReason } from './main-sdk-limits.ts'
 export const APP_SPEAKS_WAIT_MS = 35_000
 
 /** The stops the app answers by taking Main back to its pane. */
-const FALLBACK_REASONS: ReadonlySet<string> = new Set(['crash_loop', 'clean_exit_loop', 'start_failed'])
+export const FALLBACK_REASONS: ReadonlySet<string> = new Set(['crash_loop', 'clean_exit_loop', 'start_failed'])
 
 /** Has the app done what it said: its fell-back mark is there, or its fresh heartbeat says Main is on `cli`? */
 export function appFellBack(home: string, nowMs: number): boolean {

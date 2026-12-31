@@ -43,6 +43,11 @@ function cachedWindow(list: MessageT[], start: number, end: number): HistoryWind
   return { messages: list.slice(from, to), hasMore: from > 0, hasNewer: to < list.length, cache: { list, from, to } }
 }
 
+function around(list: MessageT[] | undefined, threadId: string, messageId: string): HistoryWindow {
+  const i = list?.findIndex((m) => m.id === messageId && m.thread_id === threadId) ?? -1
+  return list && i >= 0 ? cachedWindow(list, i - CACHE_PAGE_SIZE, i + 1 + CACHE_PAGE_SIZE) : EMPTY_HISTORY
+}
+
 const NONE: InboxItemT[] = []
 const cachedHistoryNote = {
   get mac_offline() {
@@ -67,7 +72,11 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
   const thread = useTalos((s) => s.threads.find((t) => t.id === threadId))
   const answerer = useAnswererName(threadId)
   const cards = useTalos((s) => s.cards)
-  const [{ messages: msgs, hasMore, hasNewer, cache }, setHistory] = useState(EMPTY_HISTORY)
+  useShownThread(threadId)
+  const cachedList = useTalos((s) => ownValue(s.messages, threadId))
+  const [{ messages: msgs, hasMore, hasNewer, cache }, setHistory] = useState(() =>
+    around(cachedList, threadId, messageId),
+  )
   const [load, setLoad] = useState<Load>('loading')
   const [fallbackReason, setFallbackReason] = useState<keyof typeof cachedHistoryNote>('mac_offline')
   const [attempt, setAttempt] = useState(0)
@@ -79,7 +88,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
   const { viewer, openViewer, closeViewer } = useImageViewer()
   const anchorRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  const prependAnchor = useRef<{ row: Element; top: number } | null>(null)
+  const scrollAnchor = useRef<{ row: Element; top: number } | null>(null)
   const latest = () => nav(`/t/${threadId}`)
   // Back to whatever listed this message. A link opened with nothing behind it goes to the threads, as a thread does. The
   // router numbers its entries from 0; the key alone misses a first entry that was replaced (the sign-in page, for one).
@@ -89,10 +98,9 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
     else nav(-1)
   }
 
-  // Messages cached on this device are the offline fallback: the context works only inside that range.
-  useShownThread(threadId)
-  const cachedList = useTalos((s) => ownValue(s.messages, threadId))
   const pending = useConnectionMeta((s) => s.queuedIds.includes(messageId) || Boolean(ownValue(s.failed, messageId)))
+  const anchor = msgs.find((m) => m.id === messageId && m.thread_id === threadId)
+  const hasAnchor = Boolean(anchor)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: use the cache snapshot from the start of each request
   useEffect(() => {
@@ -102,17 +110,24 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
         if (!client.search) throw new TalosClientError('search_unavailable', 'unavailable')
         const r = await client.search.context(threadId, { aroundId: messageId })
         if (!live) return
-        if (r.messages.length === 0) return setLoad('missing')
+        if (!r.messages.some((m) => m.id === messageId && m.thread_id === threadId)) {
+          setHistory(EMPTY_HISTORY)
+          return setLoad('missing')
+        }
+        rememberRow(anchorRef.current)
         setHistory(r)
         setLoad('ready')
       } catch (e) {
         if (!live) return
-        if (!(e instanceof TalosClientError) || e.code !== 'mac_offline') return setLoad('error')
+        if (!(e instanceof TalosClientError) || e.code !== 'mac_offline') {
+          setHistory(EMPTY_HISTORY)
+          return setLoad('error')
+        }
         const reason = e instanceof SearchFallbackError ? e.reason : 'mac_offline'
-        const list = cachedList ?? []
-        const i = list.findIndex((m) => m.id === messageId)
-        if (i < 0 && reason === 'timeout') return setLoad('error')
-        setHistory(i < 0 ? EMPTY_HISTORY : cachedWindow(list, i - CACHE_PAGE_SIZE, i + 1 + CACHE_PAGE_SIZE))
+        const saved = around(cachedList, threadId, messageId)
+        rememberRow(anchorRef.current)
+        setHistory(saved)
+        if (!saved.messages.length && reason === 'timeout') return setLoad('error')
         setFallbackReason(reason)
         setLoad('offline')
       }
@@ -127,9 +142,9 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
     if (macOnline && load === 'offline') setAttempt((previous) => previous + 1)
   }, [macOnline, load])
 
-  // The anchor scrolls into view and pulses for 1.2 s.
+  // Center and pulse once, even when the Mac replaces a saved window.
   useLayoutEffect(() => {
-    if (load !== 'ready' && load !== 'offline') return
+    if (!hasAnchor) return
     const el = anchorRef.current
     if (!el) return
     el.scrollIntoView?.({ block: 'center' })
@@ -139,28 +154,27 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
       clearTimeout(t)
       el.classList.remove('highlight-pulse')
     }
-  }, [load])
+  }, [hasAnchor])
 
-  // Keep the first existing row at the same viewport offset after inserting older rows.
+  // Keep the same row at its viewport offset through a correction or an older page.
   // biome-ignore lint/correctness/useExhaustiveDependencies: restore only after the message rows have committed
   useLayoutEffect(() => {
     const list = listRef.current
-    const anchor = prependAnchor.current
-    if (!list || !anchor) return
-    prependAnchor.current = null
+    const anchor = scrollAnchor.current
+    scrollAnchor.current = null
+    if (!list || !anchor?.row.isConnected) return
     list.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top
   }, [msgs])
 
-  const rememberFirstRow = () => {
-    const row = listRef.current?.querySelector('[id^="ctx-"]')
-    if (row) prependAnchor.current = { row, top: row.getBoundingClientRect().top }
+  const rememberRow = (row = listRef.current?.querySelector('[id^="ctx-"]')) => {
+    if (row) scrollAnchor.current = { row, top: row.getBoundingClientRect().top }
   }
 
   const page = async (dir: 'older' | 'newer') => {
     if (cache) {
       const { list, from, to } = cache
       if (dir === 'older') {
-        rememberFirstRow()
+        rememberRow()
         setHistory(cachedWindow(list, from - CACHE_PAGE_SIZE, to))
       } else {
         setHistory(cachedWindow(list, from, to + CACHE_PAGE_SIZE))
@@ -174,7 +188,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
     setPageError(null)
     try {
       const r = await client.search.context(threadId, dir === 'older' ? { beforeId: edge.id } : { afterId: edge.id })
-      if (dir === 'older') rememberFirstRow()
+      if (dir === 'older') rememberRow()
       setHistory((cur) => {
         const seen = new Set(cur.messages.map((m) => m.id))
         const add = r.messages.filter((m) => !seen.has(m.id))
@@ -207,7 +221,6 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
     }
   }
 
-  const anchor = msgs.find((m) => m.id === messageId && m.thread_id === threadId)
   const cachedAnchor = cachedList?.find((m) => m.id === messageId && m.thread_id === threadId)
   const target = load === 'offline' ? cachedAnchor : load === 'ready' ? anchor : undefined
   // An owner message can appear locally while it is still being signed, before it joins the outbox.
@@ -282,7 +295,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
         </Button>
       </div>
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto pt-2 pb-4" data-testid="context-list">
-        {load === 'loading' && (
+        {load === 'loading' && !hasAnchor && (
           <p role="status" className="m-0 px-4 py-6 text-text-2">
             Loading…
           </p>
@@ -354,6 +367,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
               )}
               <div
                 id={`ctx-${m.id}`}
+                inert={load === 'loading'}
                 ref={m.id === messageId ? anchorRef : undefined}
                 data-anchor={m.id === messageId ? 'true' : undefined}
               >

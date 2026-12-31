@@ -30,6 +30,8 @@ public enum UpdateStatus: Equatable, Sendable {
   case preparing(version: String)
   /// The new app is being put in place, then the agent restarts.
   case restarting(version: String)
+  /// The agent is answering while the update still has to prove it stays healthy.
+  case finishing(version: String)
   case done(version: String)
   /// A release is waiting, but the Talos code folder it would move was never accepted by the owner (`AllowUpdatesCopy`): the window
   /// offers Allow updates, and nothing runs until the owner really clicks it.
@@ -155,7 +157,7 @@ public enum UpdateStatus: Equatable, Sendable {
   /// Still working: the window shows it is live.
   public var isBusy: Bool {
     switch self {
-    case .checking, .downloading, .verifying, .preparing, .restarting, .fetching, .finishWaiting: return true
+    case .checking, .downloading, .verifying, .preparing, .restarting, .finishing, .fetching, .finishWaiting: return true
     default: return false
     }
   }
@@ -228,7 +230,9 @@ public enum UpdateStatus: Equatable, Sendable {
     case .restarting(let v):
       return Words(
         headline: "Restarting your agent",
-        detail: "Talos \(UpdateStatus.one(v)) is installed. Your agent restarts and picks up its conversation where it left off.")
+        detail: "Installing Talos \(UpdateStatus.one(v)). Your agent then picks up its conversation where it left off.")
+    case .finishing:
+      return Words(headline: "Your agent is ready. Finishing the last checks.", detail: "You can send a message now.")
     case .done(let v):
       return Words(headline: "Done", detail: "Talos is now on \(UpdateStatus.one(v)).")
     case .needsAllow(_, let clone):

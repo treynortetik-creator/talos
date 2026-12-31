@@ -107,15 +107,17 @@ function macHealthRows(s: HealthStatusT, extra: MacRowsExtra, host: Host | null)
 
   // Relay
   const full = s.relay_problems.includes('storage_full')
+  const storageHelp =
+    typeof location !== 'undefined' && location.hostname.endsWith('.up.railway.app')
+      ? "At Railway, open the server's disk (Volume) and make it bigger. This needs the Hobby plan or higher."
+      : 'Make its storage bigger, or free up space on the Mac if it runs there.'
   const since = `up since ${timeLabel(s.relay.up_since, now)}`
   rows.push({
     id: 'relay',
     label: 'Talos server',
     tone: full ? 'bad' : 'ok',
     // timeLabel names the day for a time before today: "up since 2:02 PM" today, "up since Sep 29, 2:02 PM" a month ago
-    detail: full
-      ? `Storage is nearly full, and a full server takes no new files. Make its storage bigger, or free up space on the Mac if it runs there · ${since}`
-      : since,
+    detail: full ? `Storage is nearly full, and a full server takes no new files. ${storageHelp} · ${since}` : since,
   })
 
   // Mac bridge
@@ -283,7 +285,7 @@ export const MAC_GONE_MS = 5 * 60_000
 const lastSeenNote = (lastSeen: string | null | undefined, nowMs: number) => (lastSeen ? agoAt(lastSeen, nowMs) : null)
 
 /** Why a Mac that has been gone for minutes is offline; it opens the next step, so the cause fits a phone's banner. */
-const WHY_ASLEEP = 'It is probably asleep, or your agent has stopped.'
+const WHY_ASLEEP = 'It is probably asleep or has no internet, or your agent has stopped.'
 
 /** The one place the Mac-problem wording lives. Each state says what happened and what to do, with no jargon. */
 export function macMessage(
@@ -362,9 +364,12 @@ const IF_NO_INTERNET = "If this Mac's internet is down, your agent can't reach C
 export const OWN_LINK_DOWN = {
   no_network: {
     cause: 'This Mac has no internet connection.',
-    next: "Your agent can't reach Claude or your phone until it's back. Messages you send here go out then. Check this Mac's Wi-Fi or network cable.",
+    next: "Your agent can't reach Claude or your phone until it's back. You can still read recent messages. What you send here waits on this Mac and goes out then. Check this Mac's Wi-Fi or network cable.",
   },
-  no_server: { cause: "This Mac can't reach your server.", next: IF_NO_INTERNET },
+  no_server: {
+    cause: "This Mac can't reach your server.",
+    next: `${IF_NO_INTERNET} You can still read recent messages. What you send here waits on this Mac and goes out when the server answers.`,
+  },
   /** The server is the one inside the Mac app: the internet has no part in it. */
   own_server: {
     cause: "Talos isn't connected right now.",

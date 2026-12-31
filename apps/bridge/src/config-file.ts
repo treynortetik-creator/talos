@@ -658,6 +658,7 @@ export class ConfigFile {
     // a removed thread's Always allow rules go with it (always-rules.ts)
     let c = withoutGoneThreadRules(given)
     const raw = readJsonFile(this.path)
+    let snoozeOnly = false
     let onDisk: unknown = c // what goes into the file; `this.current` stays what this build reads
     if (existsSync(this.path)) {
       // A file this build cannot read (invalid JSON, or a newer value, an owner typo) is not replaced with
@@ -712,10 +713,16 @@ export class ConfigFile {
       // the file now reads as.
       if (c.library_pins)
         c = { ...c, library_pins: LibraryPinList.parse((onDisk as { library_pins?: unknown }).library_pins) }
+      // Compare the actual settings, so a save that also changes another setting still keeps the previous file.
+      const before = readable.config
+      snoozeOnly =
+        jcs(before.snoozed ?? null) !== jcs(c.snoozed ?? null) &&
+        jcs({ ...before, rev: c.rev, snoozed: c.snoozed }) === jcs(c)
     }
     onDisk = stripRetired(quarantineArchivedSessions(onDisk))
     // the file as it is now becomes a version first; this never throws and never stops the save
-    saveConfigVersion({ configPath: this.path, dir: join(dirname(this.path), 'config-history'), log: this.log })
+    if (!snoozeOnly)
+      saveConfigVersion({ configPath: this.path, dir: join(dirname(this.path), 'config-history'), log: this.log })
     recordedWrite(this.path, 'config', () => writeJsonAtomic(this.path, onDisk, 0o600))
     this.current = c
     this.keepSwitch(c)

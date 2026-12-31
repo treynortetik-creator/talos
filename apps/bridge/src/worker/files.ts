@@ -16,6 +16,7 @@ import {
   WakeTaken,
   type WakeTakenT,
   WORKER_FILES,
+  WORKER_LIVE_STATES,
   WorkerEntry,
   type WorkerEntryT,
   WorkerReady,
@@ -45,6 +46,19 @@ export function workerAwaitingLaunch(home: string, thread: string, runtime: 'cli
     (e === owner && e.state === 'starting') ||
     (e.pane_pid === 0 && (e.state === 'parked' || e.state === 'off' || e.state === 'failed'))
   return !!owner && (!pane || resting(pane)) && (!query || resting(query))
+}
+
+/**
+ * A message for an SDK thread whose pane is still up, its switch waiting for a job or a draft: the pane takes it (worker-lifecycle/workers.ts,
+ * the Mac's WorkerWakes.swift). The runner would hold it until the pane is gone. Only a message, and only from a supervisor that says it
+ * takes one: a control in `wake`, or an older Mac app, is the runner's.
+ */
+export function paneTakesMessage(home: string, thread: string, now: number): boolean {
+  if (readWake(home, thread)?.action !== 'pointer') return false // workers.json is read only when one waits
+  const panes = readSupervisorWorkers(home)
+  if (!panes?.supervisor.takes_switching_messages || panes.unavailable.includes(thread)) return false
+  const state = panes.threads[thread]?.state
+  return supervisorFresh(panes, now) && state !== undefined && WORKER_LIVE_STATES.includes(state)
 }
 
 /**

@@ -2,63 +2,24 @@
 // captured (packages/testkit/fixtures/captured/search). `replay.ts` runs the real createSocketSearch over those frames.
 
 import type { MessageT } from '@talos-app/protocol'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { resetComposer } from '../../src/features/composer/composerStore.ts'
 import { ContextView } from '../../src/features/search/ContextView.tsx'
 import { searchCached } from '../../src/features/search/logic.ts'
 import { SearchScreen } from '../../src/features/search/SearchScreen.tsx'
 import { resetSearchEntries } from '../../src/features/search/searchEntry.ts'
-import {
-  ClientProvider,
-  NoAnswerError,
-  NotSentError,
-  type TalosClient,
-  type TalosClientError,
-} from '../../src/lib/client.ts'
-import { createFakeClient } from '../../src/lib/fakeClient.ts'
+import { NoAnswerError, NotSentError } from '../../src/lib/client.ts'
+import { renderWith, setup } from '../cards/helpers.tsx'
 import { pageOf } from './captured.ts'
 import { replayClient } from './replay.ts'
 
 afterEach(() => {
-  cleanup()
-  vi.useRealTimers()
   localStorage.clear()
   resetComposer()
   resetSearchEntries()
 })
-
-function mountSearch(socketError: TalosClientError) {
-  const client = Object.assign(createFakeClient(), { search: replayClient(socketError) })
-  renderSearch(client)
-  return client
-}
-
-function renderSearch(client: TalosClient) {
-  render(
-    <ClientProvider client={client}>
-      <MemoryRouter initialEntries={['/search']}>
-        <Routes>
-          <Route path="search" element={<SearchScreen />} />
-          <Route path="t/:thread" element={<ContextOrThread />} />
-        </Routes>
-      </MemoryRouter>
-    </ClientProvider>,
-  )
-}
-function ContextOrThread() {
-  const l = useLocation()
-  const m = new URLSearchParams(l.search).get('m')
-  const thread = l.pathname.split('/')[2] ?? ''
-  return m ? <ContextView threadId={thread} messageId={m} /> : <p data-testid="live">live timeline</p>
-}
-
-const type = async (text: string) => {
-  const box = await screen.findByRole('searchbox', { name: 'Search messages' })
-  await userEvent.type(box, text)
-}
 
 describe('logic', () => {
   it('searchCached folds case and accents, needs every word, and newest first', () => {
@@ -92,39 +53,34 @@ describe('search screen on the captured frames', () => {
   it.each([new NotSentError('internal', "You're offline."), new NoAnswerError('internal', 'Connection lost')])(
     'searches this device when the socket reports $message despite Mac presence',
     async (socketError) => {
-      const client = mountSearch(socketError)
+      const client = Object.assign(setup(), { search: replayClient(socketError) })
       await client.sendMessage({ threadId: 'general', text: 'Pick up the release balloons' })
       expect(client.store.getState().presence.bridge_online).toBe(true)
-      await type('balloons')
-      const results = within(await screen.findByTestId('search-results'))
-      expect((await results.findAllByText('balloons', { selector: 'mark' })).length).toBeGreaterThan(0)
+      renderWith(<SearchScreen />, client, '/search')
+      const box = screen.getByRole('searchbox')
+      fireEvent.change(box, { target: { value: 'balloons' } })
+      expect(screen.getByText('balloons', { selector: 'mark' })).toBeTruthy()
+      fireEvent.keyDown(box, { key: 'Enter' })
+      await screen.findByText(/You're offline. Showing matches/)
     },
   )
 })
 
 describe('context view on the captured pages', () => {
-  function mountContext(thread: string, id: string, threadRoute = <ContextOrThread />) {
-    const replay = replayClient()
-    const client = Object.assign(createFakeClient(), { search: replay })
-    const before = JSON.stringify(client.store.getState().messages)
-    render(
-      <ClientProvider client={client}>
-        <MemoryRouter initialEntries={[`/t/${thread}?m=${id}`]}>
-          <Routes>
-            <Route path="t/:thread" element={threadRoute} />
-          </Routes>
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-    return { client, before }
-  }
-
   it('opens around the anchor, highlights it, pages Older and Newer, and leaves the live timeline alone', async () => {
-    const anchor = (pageOf('06-context', 1).anchor_id ?? '') as string
-    expect(anchor).toMatch(/^m_/)
-    const { client, before } = mountContext('general', anchor)
-    const list = await screen.findByTestId('context-list', undefined, { timeout: 3000 })
-    await waitFor(() => expect(within(list).getByText('The needle is in this message.')).toBeTruthy())
+    const page = pageOf('06-context', 1)
+    const anchor = page.messages.find((m) => m.id === page.anchor_id)!
+    const client = Object.assign(setup(), { search: replayClient() })
+    client.store.setState({ messages: { general: [{ ...anchor, text: 'Saved copy' }] } })
+    const before = JSON.stringify(client.store.getState().messages)
+    renderWith(<ContextView threadId="general" messageId={anchor.id} />, client)
+    const list = screen.getByTestId('context-list')
+    const row = within(list).getByText('Saved copy').closest('[data-anchor]')
+    expect(row?.hasAttribute('inert')).toBe(true)
+    expect(screen.queryByText('Reply in thread')).toBeNull()
+    expect((await within(list).findByText('The needle is in this message.')).closest('[data-anchor]')).toBe(row)
+    expect(row?.hasAttribute('inert')).toBe(false)
+    expect(screen.getByText('Reply in thread')).toBeTruthy()
     const shown = () => list.querySelectorAll('[id^="ctx-"]').length
     const n0 = shown()
     await userEvent.click(screen.getByRole('button', { name: 'Older' }))

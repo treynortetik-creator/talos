@@ -24,13 +24,11 @@ import { type SdkInput, userText } from '../sdk-thread/input.ts'
 import { LiveReply } from '../sdk-thread/live-reply.ts'
 import { type MainAskCards, MainAsks } from '../sdk-thread/main-asks.ts'
 import { claudeInput } from '../sdk-thread/next-message.ts'
-import { SdkOptionsRefused } from '../sdk-thread/options.ts'
 import type { SdkQuery, SdkQueryFn } from '../sdk-thread/port.ts'
 import { withReplyHold } from '../sdk-thread/reply-hold.ts'
 import { bounded, exitOf } from '../sdk-thread/runner-util.ts'
 import { SlashReply } from '../sdk-thread/slash-reply.ts'
 import { type StartDiag, startFailureFields } from '../sdk-thread/start-diag.ts'
-import { ClaudeResumeMissingError, classifyClaudeStartError } from '../sdk-thread/start-errors.ts'
 import { echoedUuids } from '../sdk-thread/steer.ts'
 import { emptyTaskNotification } from '../sdk-thread/stop-reason.ts'
 import { mainTraceStore } from '../sdk-thread/trace-service.ts'
@@ -42,7 +40,7 @@ import { keepMainReset } from '../wake-me/limit-reset.ts'
 import { buildMainEnv } from './launch-env.ts'
 import { AddedMcpSync } from './main-added-mcp.ts'
 import { MainAgentsHost } from './main-agents-host.ts'
-import { AppSpeaksWatch } from './main-app-speaks.ts'
+import { AppSpeaksWatch, FALLBACK_REASONS } from './main-app-speaks.ts'
 import { MainBridge } from './main-bridge.ts'
 import { cutMarkerFresh, MainContinuation } from './main-continuation.ts'
 import type { MainDeps } from './main-deps.ts'
@@ -67,7 +65,7 @@ import { MainMcpSignIn } from './main-sdk-mcp.ts'
 import { MainMcpList } from './main-sdk-mcp-list.ts'
 import { mainSdkOptions } from './main-sdk-options.ts'
 import { mainContextFile, mainRecorders } from './main-sdk-recorders.ts'
-import { startRefusalLine } from './main-sdk-refusal.ts'
+import { adoptFresh, type FreshStart, freshStart, START_AGAIN, startFailure, stillWanted } from './main-sdk-recovery.ts'
 import { MainInUse, mainSettings } from './main-sdk-settings.ts'
 import { MainMcpSkip } from './main-sdk-skip.ts'
 import { MainSteerMove } from './main-steer-move.ts'
@@ -187,6 +185,7 @@ export class MainSdkHost {
   private started = 0
   private due = 0
   private attempt = -1
+  private fresh?: FreshStart
   private cleanExits: number[] = []
   private seen = false
   /** The plan's usage limit the running turn ran into (a rejected rate_limit_event): read at its result. */
@@ -337,12 +336,17 @@ export class MainSdkHost {
   /** The owner's Start or Restart (main-runtime.ts): the tool servers left out of the last starts are tried again. */
   restartAsked() {
     this.mcpSkip.restart()
+    if (this.d.macSdk?.recovery?.()) {
+      this.loop.restarts = []
+      this.cleanExits = []
+    }
   }
   async start() {
     if (this.child || this.halted || this.state.phase === 'starting') return
     if (!(await this.reaping) && !(await this.close())) return
     this.blockedStop = undefined
     this.attempt = -1
+    this.fresh = undefined
     this.recheckUntil = 0
     this.refusal = undefined
     await this.launch()
@@ -370,6 +374,7 @@ export class MainSdkHost {
     delete this.state.blockers
     this.state = { ...this.state, phase: 'starting', bridgeLive: false, startId: randomUUID() }
     delete this.state.stopReason
+    delete this.state.sdkRecoveryFailed
     this.spoke.clear()
     delete this.state.stage
     delete this.state.needsYou
@@ -377,6 +382,7 @@ export class MainSdkHost {
     if (!this.heldWhy && previousPhase !== 'blocked') this.publish() // a start that waits asks again every few seconds: it says so once, not each time
     let stage = 'launch settings'
     let launchClaim: string | undefined
+    let resumeEnv: Record<string, string> | undefined
     try {
       if ('error' in cfg) throw new Error(cfg.error)
       const mac = this.d.macSdk
@@ -419,17 +425,24 @@ export class MainSdkHost {
       const refused = await this.mayLaunch?.()
       if (this.halted) return
       if (refused) return this.hold(refused)
-      const id = cfg.session.id ?? this.d.newSessionId()
+      if (this.fresh && !stillWanted(this.d, this.fresh, cfg)) this.fresh = undefined
+      const fresh = this.fresh
+      const id = fresh?.id ?? cfg.session.id ?? this.d.newSessionId()
       if (!cfg.session.id) this.d.saveSessionId(id)
       if (!cfg.session.id) keepMainReset(bridgeHome, undefined) // a new conversation has nothing cut off
-      const saved = this.d.sessionSaved(cfg.agentDir, id, env)
+      const saved = !fresh && this.d.sessionSaved(cfg.agentDir, id, env)
       if (saved && !cfg.session.conversationSeen) this.d.markConversationSeen?.(id)
-      this.seen = saved || !!cfg.session.conversationSeen
+      this.seen = saved || (!fresh && !!cfg.session.conversationSeen)
       this.state.sessionId = id
       const launch = mainSdkOptions(this.d, bridgeHome, cfg, id, this.seen, env)
       let options = launch.options
       this.reach.env = launch.reachEnv
-      const restored = restoredMainMode(bridgeHome, id, () => options.permissionMode ?? 'default', this.d.tell)
+      const restored = restoredMainMode(
+        bridgeHome,
+        fresh?.from ?? id,
+        () => options.permissionMode ?? 'default',
+        this.d.tell,
+      )
       if (restored) options.permissionMode = restored
       const leftOut = this.mcpSkip.before(options, bridgeHome, cfg.agentDir) // servers the last starts hung on, left out for an hour
       if (mac) {
@@ -456,7 +469,9 @@ export class MainSdkHost {
       await this.bridge.attach(options, bridgeHome, this.pendingStops > 0) // a Stop may have come during the checks above
       stage = 'launch settings'
       const had = !cfg.session.id || this.seen // a new id replaces an earlier conversation, if any turn is left to settle
-      await this.first.settle(bridgeHome, cfg.agentDir, id, claudeDir, had)
+      // Don't release a message on a failed resume: the file itself may be damaged.
+      const settleAfterInit = !!fresh || (this.seen && mac?.recovery?.())
+      if (!settleAfterInit) await this.first.settle(bridgeHome, cfg.agentDir, id, claudeDir, had)
       const trust = await trusting
       if (this.halted) {
         await this.bridge.close()
@@ -543,10 +558,10 @@ export class MainSdkHost {
       this.queueAge = new MainQueueAge(bridgeHome)
       this.watch = new MainStreamWatch()
       this.owed = this.queueAge.hasUnread()
-      this.first.begin(fewer?.first === true, this.owed)
       this.debt.begin(bridgeHome)
       this.startedWallMs = this.d.wallMs()
       stage = 'SDK initialization'
+      if (this.seen) resumeEnv = env
       this.diag = undefined
       this.input = input
       const child = withoutCanUseToolShadowedWarning(() => this.queryFn({ prompt: input.iterable, options }))
@@ -605,6 +620,17 @@ export class MainSdkHost {
           return
         }
       }
+      if (settleAfterInit) {
+        await this.first.settle(bridgeHome, cfg.agentDir, fresh?.from ?? id, claudeDir, fresh ? 'damaged' : had)
+        if (this.halted || this.pendingStops || child !== this.child) return
+        this.owed ||= this.queueAge.hasUnread()
+      }
+      if (fresh) {
+        adoptFresh(this.d, bridgeHome, fresh)
+        this.fresh = undefined
+        this.marker.clear()
+      }
+      this.first.begin(fewer?.first === true, this.owed)
       this.state.phase = 'running'
       this.newTurnState()
       this.releaseHold()
@@ -640,35 +666,33 @@ export class MainSdkHost {
         stage === 'SDK initialization'
           ? startFailureFields(error, this.diag, { home: this.env?.TALOS_APP_HOME ?? this.home })
           : undefined
-      const initError =
-        stage === 'SDK initialization' ? classifyClaudeStartError(error, this.diag?.stderrTail() ?? '') : undefined
-      if (
-        stage === 'SDK initialization' &&
-        !(error instanceof SdkOptionsRefused) &&
-        initError?.retry !== false &&
-        !('error' in cfg) &&
-        cfg.autoRestart &&
-        !this.halted
-      ) {
+      const recovery = this.d.macSdk?.recovery?.() === true
+      const stderr = stage === 'SDK initialization' ? this.diag?.stderrTail() : undefined
+      const { retry, broken, note, missing } = startFailure(error, stage, stderr ?? '', recovery)
+      if (retry && !this.fresh && !('error' in cfg) && cfg.autoRestart) {
         if (!(await this.close())) return this.finish('start_failed')
         const now = this.d.now()
         this.d.audit('main_sdk_init_failed', failure)
-        if (!this.loop.mayRestart(now)) return this.finish('crash_loop')
+        const exhausted = !this.loop.mayRestart(now) || (recovery && this.attempt + 1 >= MAIN_RESTART.backoff_s.length)
+        if (exhausted) {
+          if (recovery && (this.pendingStops || this.halted)) return
+          if (broken && resumeEnv) this.fresh = freshStart(this.d, cfg, resumeEnv, missing)
+          if (!this.fresh) return this.finish(recovery ? 'start_failed' : 'crash_loop')
+        }
         this.clean = false
-        this.attempt++
-        this.due = now + backoffDelay(this.attempt, this.d.random())
+        this.due = this.fresh ? now : now + backoffDelay(++this.attempt, this.d.random())
         this.state.phase = 'waiting_to_restart'
         this.publish()
         return
       }
-      if (initError instanceof ClaudeResumeMissingError) this.missingFor = this.state.sessionId
-      const note = initError?.message ?? startRefusalLine(error, stage)
+      if (missing && !recovery) this.missingFor = this.state.sessionId
       this.state.note = note
       this.state.stage = stage
       const problem = stage === 'Claude sign-in' ? this.account?.problem_code : null
       const signIn = problem === 'not signed in' || problem === 'no account report'
-      this.d.tell?.({ kind: 'sdk_line', text: note, stopped: true, ...(signIn ? { signIn: true as const } : {}) })
       this.d.audit('main_sdk_start_refused', { stage })
+      if (recovery && !problem) return this.finish('start_failed')
+      this.d.tell?.({ kind: 'sdk_line', text: note, stopped: true, ...(signIn ? { signIn: true as const } : {}) })
       const wakeHome = this.env?.TALOS_APP_HOME ?? this.home
       await this.finish('start_failed')
       if (this.state.phase === 'stopped') this.refusal = { home: wakeHome, wake: mainWake(wakeHome) }
@@ -898,7 +922,7 @@ export class MainSdkHost {
       this.cleanExits = this.cleanExits.filter((t) => now - t < 3600)
       this.cleanExits.push(now)
       if (this.cleanExits.length > MAIN_RESTART.clean_exits_per_hour) return this.finish('clean_exit_loop')
-      this.attempt = -1
+      this.attempt = this.d.macSdk?.recovery?.() ? nextAttempt(this.attempt, this.started, now) : -1
     } else {
       if (!this.loop.mayRestart(now)) return this.finish('crash_loop')
       this.attempt = nextAttempt(this.attempt, this.started, now)
@@ -944,7 +968,7 @@ export class MainSdkHost {
       return
     }
     if (this.state.phase === 'waiting_to_restart' && this.d.now() >= this.due) {
-      if (!this.clean) this.loop.recordRestart(this.d.now())
+      if (!this.clean && !this.fresh) this.loop.recordRestart(this.d.now())
       this.state.restarts = [...this.state.restarts, new Date(this.d.wallMs()).toISOString()].slice(-10)
       this.d.audit('main_sdk_restart', { session: this.state.sessionId ?? '' })
       await this.launch()
@@ -1185,6 +1209,17 @@ export class MainSdkHost {
     if (reason === 'model_changed') return this.start()
     this.state.phase = 'stopped'
     this.state.stopReason = reason
+    if (this.fresh) this.state.sessionId = this.fresh.from
+    this.fresh = undefined
+    if (FALLBACK_REASONS.has(reason) && this.d.macSdk?.recovery?.()) {
+      if (this.state.stage !== 'Claude sign-in' && !this.pendingStops && !this.halted) {
+        this.state.sdkRecoveryFailed = true
+        this.d.tell?.({ kind: 'sdk_line', text: START_AGAIN, stopped: true })
+        this.refusal = { home: this.home, wake: mainWake(this.home) } // no pane answers: the owner's next message tries a failed start again
+      }
+      return this.publish()
+    }
+    delete this.state.sdkRecoveryFailed
     this.publish()
     const appSpeaks = await this.spoke.expect(this.d, this.env?.TALOS_APP_HOME ?? this.home, reason, this.state)
     if (reason !== 'user' && !appSpeaks && !(reason === 'start_failed' && this.state.note))

@@ -51,7 +51,8 @@ extension SettingsView {
         .accessibilityLabel(title)
         .accessibilityIdentifier("keep-awake")
       }
-      SettingsCaption(cfg.awakeMode.detail, size: 12).padding(.horizontal, 18).padding(.bottom, 10)
+      SettingsCaption(cfg.awakeMode.detail + " Turning this on also sets Talos to open when you log in.", size: 12)
+        .padding(.horizontal, 18).padding(.bottom, 10)
       if let note = KeepAwake.stateNote(awake.status) {
         SettingsCaption(note, color: SP.orange, size: 12).padding(.horizontal, 18).padding(.bottom, 10)
       }

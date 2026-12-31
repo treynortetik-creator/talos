@@ -3,7 +3,7 @@ import type { MAC_QUIT_SHORTCUTS, MacSettingKey, MacSettingNote } from '@talos-a
 import type { MacFailure } from './store.ts'
 
 export const MAC_NOTE_WORDS: Record<MacSettingNote, string> = {
-  login_needs_approval: 'Your Mac still has to allow this. Open System Settings, then Login Items.',
+  login_needs_approval: 'Approve Talos in System Settings → General → Login Items so it can open when you log in.',
   on_battery: 'Your Mac is on battery, so it may go to sleep.',
   awake_refused: 'Your Mac did not allow this. It may go to sleep.',
   character_snoozed: 'Snoozed for now.',

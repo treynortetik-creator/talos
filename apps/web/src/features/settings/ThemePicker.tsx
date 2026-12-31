@@ -11,6 +11,7 @@ import {
 import { useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
 import type { Failure } from '../../lib/failure.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import {
   getStockTheme,
   isStockThemeApplied,
@@ -127,7 +128,7 @@ export function ThemePicker() {
       await client.patchConfig({ theme: next === 'talos' ? null : next })
     } catch (e) {
       if (e instanceof TalosClientError && e.code === 'mac_offline') {
-        setNote({ kind: 'saved', text: SAVED_OFFLINE })
+        setNote({ kind: 'saved', text: macWords(SAVED_OFFLINE) })
         return
       }
       // Roll back only our own pick: a theme synced in from another device meanwhile is newer, so it stays.

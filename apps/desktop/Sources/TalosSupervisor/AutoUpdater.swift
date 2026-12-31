@@ -859,7 +859,8 @@ public final class AutoUpdater: @unchecked Sendable {
     var back = true  // the app and the code are together again (checked, not assumed)
     switch AutoUpdate.settle(pending: p, result: result, running: options.appVersion, helperAlive: alive, healthy: healthy) {
     case .waiting:
-      setStatus(.restarting(version: p.version))
+      // A bad look clears the healthy run, even after the first bridge_up.
+      setStatus(healthyRun == nil ? .restarting(version: p.version) : .finishing(version: p.version))
       return false
     case .updated:
       audit("updated", ["version": p.version, "from": p.old_version])

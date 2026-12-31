@@ -117,23 +117,25 @@ function parseArgs(argv: string[]): { cmd: string; rest: string[]; o: Opts; flag
   return { cmd, rest, o, flags }
 }
 
-export function loadCases(dir: string): Array<{ dir: string; c: Case; problems: string[] }> {
+export function loadCases(dir: string): Array<{ patch: string; c: Case; problems: string[] }> {
   if (!existsSync(dir)) return []
   return readdirSync(dir)
     .filter((d) => existsSync(join(dir, d, 'case.json')))
     .sort()
-    .map((d) => {
+    .map((d, _i, ids) => {
       const at = join(dir, d)
       let c: Case
       try {
         c = JSON.parse(readFileSync(join(at, 'case.json'), 'utf8')) as Case
       } catch (e) {
-        return { dir: at, c: { id: d } as Case, problems: [`case.json does not parse: ${(e as Error).message}`] }
+        return { patch: '', c: { id: d } as Case, problems: [`case.json does not parse: ${(e as Error).message}`] }
       }
       const problems = caseProblems(c)
       if (c.id !== d) problems.push(`id ${c.id} is not its folder's name ${d}`)
-      if (!existsSync(join(at, 'change.patch'))) problems.push('no change.patch')
-      return { dir: at, c, problems }
+      const source = c.patch_from ?? d
+      const patch = ids.includes(source) ? join(dir, source, 'change.patch') : ''
+      if (!existsSync(patch)) problems.push('no change.patch')
+      return { patch, c, problems }
     })
 }
 
@@ -342,15 +344,15 @@ function cmdRun(o: Opts): number {
     selected?: string[]
     incomplete?: string
   }> = []
-  for (const { dir, c } of chosen) {
+  for (const { patch, c } of chosen) {
     const t0 = Date.now()
     let at: string | undefined
     let selection: Selection | undefined
     let r: Reviewed | undefined
     let reason: string | undefined
     try {
-      at = stage(o.repo, c.base, join(dir, 'change.patch'))
-      selection = o.select ? select(readFileSync(join(dir, 'change.patch'), 'utf8'), catalog, standards) : undefined
+      at = stage(o.repo, c.base, patch)
+      selection = o.select ? select(readFileSync(patch, 'utf8'), catalog, standards) : undefined
       r = review(o, at, buildPrompt(basePrompt, standards, selection?.markdown))
       reason = r.incomplete
       writeFileSync(join(out, `${c.id}.raw.txt`), r.raw)

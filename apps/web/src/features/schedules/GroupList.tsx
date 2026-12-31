@@ -17,7 +17,6 @@ import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { COPY, fill } from './constants.ts'
 import {
-  BACKGROUND_RUNNER,
   countdownText,
   isUpkeep,
   type JobFilter,
@@ -31,6 +30,7 @@ import {
   type RowStatus,
   RUNNER_WORDS,
   type Runner,
+  separateSession,
   UPKEEP_GROUP,
 } from './logic.ts'
 import { ProposalSheet } from './Proposal.tsx'
@@ -119,7 +119,7 @@ function Row({
     agent,
   ).text
   // on a phone when it runs has that line instead of the background sentence, which most jobs share (the job page says it too)
-  const differs = who.text !== normal && !(phone && who.text === BACKGROUND_RUNNER)
+  const differs = who.text !== normal && !(phone && separateSession(s))
   const word = st.short ?? st.word
   // the word of a job that is held today is "On hold" already: the label beside it is only for the other words
   const repeatsHold = held && word.startsWith(COPY.onHold)
@@ -156,7 +156,7 @@ function Row({
             data-runner={who.own ? runner : 'main'}
             className={differs ? 'block truncate text-xs text-text-2' : 'sr-only'}
           >
-            {who.text}
+            {placeWords(who.text, host)}
           </span>
         </span>
         <span data-testid="row-status" className={cn('shrink-0 text-xs', TONE[st.tone])}>

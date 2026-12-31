@@ -51,7 +51,7 @@ function pendingWords(card: CardT): string {
 
 /** An agent's own card speaks for itself, also about why it failed. What a tool or the computer answered is left to the card. */
 function cardReason(card: CardT): string {
-  if (card.state === 'pending' && isAltered(card)) return 'Altered in transit. Do not approve.'
+  if (isAltered(card)) return 'It changed on its way here. Ask for a new card.'
   if (card.kind === 'permission') {
     if (card.state === 'pending') return pendingWords(card)
     if (card.state === 'failed' || card.result?.ok === false) return endedReason(card)

@@ -250,7 +250,7 @@ function connOf(ws: WSContext): Conn {
   }
 }
 
-function ipOf(c: Context<AppEnv>): string {
+export function ipOf(c: Context<AppEnv>): string {
   const incoming = (c.env as { incoming?: IncomingMessage } | undefined)?.incoming
   const { TRUST_PROXY_HOPS: hops, IGNORE_X_REAL_IP: ignore } = c.get('services').env
   const headers = forwardedHeaders((n) => c.req.header(n), c.get('services').env)
@@ -611,14 +611,20 @@ routes.post(
 )
 
 routes.post('/api/push/test', requireSession, requireCsrf, async (c) => {
-  const res = await rt(c).push.notifyCounted({ template: 'reply' }, { force: true })
-  // 204 only when something was accepted (or there was nothing to send to). "Sent" must not mean "Apple said no" (L2).
-  if (res && res.sent > 0 && res.ok === 0) return c.json({ error: 'push_failed' }, 502)
-  // The iPhone row asks about the phone alone (`?via=apns`): a browser that took the push must not hide Apple's refusal (R6).
-  if (c.req.query('via') === 'apns') {
-    if (!res || res.native.sent === 0) return c.json({ error: 'no_device' }, 409)
-    if (res.native.ok === 0) return c.json({ error: 'push_failed' }, 502)
+  const via = c.req.query('via')
+  if (via === 'web') {
+    const body = protocolRoutes.pushTest.req.safeParse(await c.req.json().catch(() => null))
+    if (!body.success || !body.data.endpoint) return c.json({ error: 'bad_request' }, 400)
+    if (!sessionActive(getSession(c))) return c.json({ error: 'unauthorized' }, 401)
+    const result = await rt(c).push.sendNotificationTest(body.data.endpoint)
+    return c.json({ accepted: result.ok > 0 })
   }
+  // Older browsers and the iPhone app expect a status code. Count only the transport they asked about.
+  const res = await rt(c).push.sendNotificationTest()
+  const sent = via === 'apns' ? res.native.sent : res.sent - res.native.sent
+  const ok = via === 'apns' ? res.native.ok : res.ok - res.native.ok
+  if (sent === 0) return c.json({ error: 'no_device' }, 409)
+  if (ok === 0) return c.json({ error: 'push_failed' }, 502)
   return c.body(null, 204)
 })
 
@@ -631,8 +637,7 @@ function maxMediaBytes(c: Context<AppEnv>): number {
 // /api/media authenticates (session + CSRF) before it reads a byte, so a slow phone upload may use an idle timeout.
 // 45 s: the phone waits 30 s for a byte (apps/web composerStore UPLOAD_STALL_MS) before it gives up, so the relay must wait longer.
 const mediaBodyGuard = [limitBody(maxMediaBytes), idleBodyTimeout(45_000)] as const
-// /bridge/* reads the whole body BEFORE it can verify the signature: a fixed deadline, never an idle one. The media one
-// matches the bridge's own deadline for a full-size file (15 s + 2 s per MB, 115 s at 50 MB).
+// Fixed deadlines for the bridge. The media one covers the Mac's full-size file deadline (115 s at 50 MB).
 const bridgeMediaBodyGuard = [limitBody(maxMediaBytes), bodyTimeout(120_000)] as const
 const frameBodyGuard = [limitBody(() => MAX_FRAME_BYTES), bodyTimeout()] as const
 
@@ -847,13 +852,9 @@ export async function bridgeAuth(c: Context<AppEnv>, maxBytes: number): Promise<
   if (!pre.ok) return c.json({ error: 'unauthorized' }, 401)
   const declaredHeader = c.req.header('content-length')
   const declared = declaredHeader === undefined ? undefined : Number(declaredHeader)
-  if (declared !== undefined && declared > maxBytes) return c.json({ error: 'too_large' }, 413)
   // Only a method that carries a body has anything to hold. A GET reads nothing, so it never waits on the gate.
   const hasBody = c.req.method !== 'GET' && c.req.method !== 'HEAD'
-  // The signature covers sha256(body). A request that carries that hash (the Mac sends `x-talos-sha256` with every
-  // upload) is proven before a body byte is read; the body is then checked against the hash it was signed with. A
-  // stranger with a junk signature is turned away here and never occupies a slot. No hash (an older peer, a frame post)
-  // = the old path: read first, check after, with only a few such reads in flight.
+  // Every public Mac version signs and sends the hash for media and pages. Frame posts can omit the header.
   const claimed = c.req.header('x-talos-sha256')?.trim().toLowerCase()
   let provenHash: string | null = null
   let provenKey = ''
@@ -866,6 +867,8 @@ export async function bridgeAuth(c: Context<AppEnv>, maxBytes: number): Promise<
       provenKey = proof.keyId
     }
   }
+  const readLimit = provenHash ? maxBytes : Math.min(maxBytes, MAX_FRAME_BYTES)
+  if (declared !== undefined && declared > readLimit) return c.json({ error: 'too_large' }, 413)
   let release: (() => void) | null = () => undefined
   if (hasBody && !provenHash && !(declared !== undefined && declared <= SMALL_BODY_BYTES)) {
     const services = c.get('services')
@@ -874,7 +877,7 @@ export async function bridgeAuth(c: Context<AppEnv>, maxBytes: number): Promise<
   if (!release) return c.json({ error: 'rate_limited' }, 429, { 'Retry-After': '5' })
   try {
     // Stops waiting when the request's 408 deadline fires, so the `finally` below always runs and the slot comes back.
-    const read = await readBodyWithDeadline(c, maxBytes)
+    const read = await readBodyWithDeadline(c, readLimit)
     if (!read.ok)
       return read.why === 'timeout' ? c.json({ error: 'request_timeout' }, 408) : c.json({ error: 'too_large' }, 413)
     const body = read.body

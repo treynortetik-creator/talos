@@ -14,7 +14,11 @@ extension SettingsView {
             .accessibilityIdentifier("switch-account")
         }
         SettingsDivider()
-        SettingsMacRow(.connectThisMac, line: macDetail) { connectButtons }
+        SettingsMacRow(.connectThisMac, line: macDetail) {
+          connectButtons
+        } below: {
+          if web.onRailway { SettingsCaption(PhoneServerCopy.updates, size: 12) }
+        }
         SettingsDivider()
         SettingsMacRow(.signOutWindow, line: web.pageState == .signedIn ? nil : "The Talos window isn't signed in.") {
           Button("Sign out\u{2026}") { SignOutAction.run(web: web) }

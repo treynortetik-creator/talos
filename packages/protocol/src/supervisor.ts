@@ -192,6 +192,8 @@ export const MAIN_START = {
 export interface MainStatus {
   phase: MainPhase
   stopReason?: MainStopReason
+  /** The Mac's SDK recovery ended. The host already tells the owner how to try again. */
+  sdkRecoveryFailed?: true
   /** Changes at every start attempt (the SDK host's launch) and stays on what that attempt ends as; a republish of an old stop keeps it. The Mac's setup wait compares it with the one read when its own wait began. */
   startId?: string
   /** With a start_failed: the step that refused ("bridge", "launch settings", "SDK initialization", "Claude sign-in"), for Copy details. */

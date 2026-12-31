@@ -16,7 +16,7 @@ import { type CreateOptions, createRelayServices, findRuntime, runtimeOf } from 
 import { loadEnv, type RelayEnv } from './env.ts'
 import { registerModules } from './modules.ts'
 import { ownDataLost, watchOwnData } from './own-data.ts'
-import { socketServer, watchPhone } from './own-phone.ts'
+import { shouldUpgradeCallback, socketServer, watchPhone } from './own-phone.ts'
 import { fillEnv, SetupRefused } from './own-setup.ts'
 import { buildApp } from './routes.ts'
 import type { PushTransport, RelayServices } from './services.ts'
@@ -89,7 +89,7 @@ export async function startRelay(
     // Node's default `requestTimeout` (300 s) counts the WHOLE request however steadily bytes flow, and answers 400 on
     // expiry, which cut a slow 50 MB upload short of the body guard's 10 min ceiling (core/body-guard.ts). Kept as a
     // backstop for every other route, just above that ceiling.
-    serverOptions: { requestTimeout: REQUEST_TIMEOUT_MS, ...tls },
+    serverOptions: { requestTimeout: REQUEST_TIMEOUT_MS, shouldUpgradeCallback, ...tls },
     websocket: { server: wss },
   })
   // Every socket needs an 'error' listener for as long as it lives. Node drops the HTTP server's own on 'upgrade', and

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import {
   type AgentConfigT,
@@ -9,7 +9,7 @@ import {
   ModelValue,
 } from '@talos-app/protocol'
 import { desktopJsonPath, readDesktopSettings } from '../app-managed.ts'
-import { readJsonFile } from '../fsutil.ts'
+import { readJsonFile, readJsonKept } from '../fsutil.ts'
 import { fleetLeadIsMain } from '../peer/fleet-lead.ts'
 import { readSdkDefault } from '../sdk-thread/default-runtime.ts'
 import { withFlagValue } from './flag-value.ts'
@@ -46,6 +46,15 @@ function phoneFlags(args: string[], phone: Record<string, unknown>, warn: (messa
   return out
 }
 
+/** config.json as it stands (never changed here), or undefined when it cannot be read. */
+const configIn = (home: string): unknown => {
+  try {
+    return readJsonKept(join(home, 'config.json'))
+  } catch {
+    return undefined
+  }
+}
+
 type RuntimeRead = { runtime: 'cli' | 'sdk'; explicit: boolean } | { error: string }
 
 /**
@@ -77,7 +86,7 @@ export function readSupervisorConfig(
   const path = join(home, 'supervisor.json')
   let raw: unknown
   try {
-    raw = JSON.parse(readFileSync(path, 'utf8'))
+    raw = readJsonKept(path)
   } catch {
     return { error: existsSync(path) ? `${path} is not valid JSON` : `no ${path} (it needs at least "agent_dir")` }
   }
@@ -124,16 +133,19 @@ export function readSupervisorConfig(
   const mac = desktop ? readDesktopSettings(desktop, warn) : undefined
   const app = macDesktop === desktop ? mac : macDesktop ? readDesktopSettings(macDesktop, warn) : undefined
   const read = mainRuntime(macDesktop ? app : o.main, path, () =>
-    desktop ? mac?.sdkDefault === true : readSdkDefault(readJsonFile(join(bridgeHome, 'config.json'))),
+    desktop ? mac?.sdkDefault === true : readSdkDefault(configIn(bridgeHome)),
   )
   if ('error' in read) return read
   const { runtime, explicit } = read
-  const config = runtime === 'sdk' ? readJsonFile<AgentConfigT>(join(bridgeHome, 'config.json')) : undefined
+  const config = runtime === 'sdk' ? (configIn(bridgeHome) as AgentConfigT | undefined) : undefined
   // Linux: `workers: false` leaves no thread to lead. A Mac has no such switch (the app's MainRuntimeChoice knows none), so only config.json says
   // the app's home on a Mac has no workers switch (MainRuntimeChoice.swift); a second home keeps the Linux rule
   const noWorkers = !macDesktop && o.workers === false
   const fleetMain = fleetLeadIsMain(config, noWorkers)
-  const args = (o.args as string[] | undefined) ?? ['--dangerously-load-development-channels', 'server:talos-app']
+  const args = (o.args as string[] | undefined)?.slice() ?? [
+    '--dangerously-load-development-channels',
+    'server:talos-app',
+  ]
   // The Mac owns its launch settings in desktop.json. An independent supervisor with its own
   // launch arguments or agent folder keeps that choice. Only the explicit permission mode crosses over.
   if (
@@ -166,7 +178,7 @@ export function readSupervisorConfig(
     workers: o.workers !== false,
     session: (macDesktop && app?.session ? pendingSession(home, app.session) : app?.session) ?? {
       id: (session.id as string | null | undefined) ?? null,
-      previousIds: (session.previous_ids as string[] | undefined) ?? [],
+      previousIds: (session.previous_ids as string[] | undefined)?.slice() ?? [],
       conversationSeen: session.conversation_seen === true,
     },
   }

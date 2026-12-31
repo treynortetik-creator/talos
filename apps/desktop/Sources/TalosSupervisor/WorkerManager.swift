@@ -171,6 +171,7 @@ public final class WorkerManager: @unchecked Sendable {
     /// A stop gives up waiting for the turn at this time, on the awake clock: an owner's (`stopLimit` from the tap), or one found
     /// `stopping` after a relaunch (`adoptedStopLimit` from `stopping_since`). The governor's own, in the copy that asked for it, has none.
     var stopDeadline: Double?
+    var sdkWaitSince: Double?  // awake clock, independent of a Stop (WorkerSdkHandover.swift)
     /// The stop was found in the file after a relaunch: if its limit cuts the turn, the thread is told (`cutNote`).
     var stopAdopted = false
     /// The line for a turn that limit cut, until it has gone (a clear failure is tried again, as every notice is).
@@ -501,8 +502,9 @@ public final class WorkerManager: @unchecked Sendable {
     if let settings {
       for (id, r) in rt where settings.threads[id] == nil {
         if WorkersFile.liveStates.contains(r.entry.state) {
+          if settings.sdkThreads[id] != nil { continue }  // parkForSdk never arms a stop limit
           requestPark(id, reason: "switched_off", byOwner: true)
-        } else if r.entry.state == "stopping" {
+        } else if r.entry.state == "stopping", settings.sdkThreads[id] == nil {
           armStopLimit(id)
         } else if WorkersFile.restingStates.contains(r.entry.state) {
           // no session of its own any more: the generated file with its servers' credentials goes (looked at each tick, so quietly)
@@ -557,7 +559,7 @@ public final class WorkerManager: @unchecked Sendable {
         pid: getpid(), heartbeat_at: ISOTime.string(now()), workers_supported: true, main_pane_pid: mainPanePid(),
         main_dialog: mainDialog?(), subthreads_supported: true, subthreads_own_folder: true,
         subthreads_shared_folder: true, subthreads_folderless_parent: true, nyx_agents: true,
-        app_features: WebPolicy.shellFeatures + [WebPolicy.macSettings], projects: true),
+        app_features: WebPolicy.shellFeatures + [WebPolicy.macSettings], projects: true, takes_switching_messages: true),
       threads: threads)
   }
 
@@ -925,7 +927,7 @@ public final class WorkerManager: @unchecked Sendable {
       rt[id] = r
       let busy = readsBusy(id, ps, now: t)
       tickReads.states[id] = ps  // the screen has been looked at: `isBusy` of this tick may take it as it is
-      noteDeafScreen(id, rows: rows, busy: busy)  // the deaf-thread alarm (WorkerDeaf.swift)
+      if settings.sdkThreads[id] == nil { noteDeafScreen(id, rows: rows, busy: busy) }
       noteTurnState(id, busy: busy, now: t)  // a quiet pane ends the turn (a re-run's, only once it has been seen running)
       if r.entry.state == "stopping" {
         // here, after the pane and the screen were read: a failed read never gets this far
@@ -945,6 +947,13 @@ public final class WorkerManager: @unchecked Sendable {
       let next = busy ? "busy" : "live"
       if r.entry.state != next { dirty = true }
       rt[id]?.entry.state = next
+      if settings.sdkThreads[id] != nil {
+        parkForSdk(id, busy: busy, now: t)
+        // a pointer still owed goes with the hand-over; while that waits (background work may run for hours) it is typed as ever
+        if r.pendingPointer, rt[id]?.entry.state == next { _ = typeOwedPointer(id, rows: rows, screen: scr, now: t) }
+        return
+      }
+      rt[id]?.sdkWaitSince = nil
       if !r.pendingPointer { noteHeldPointer(id, .none) }
       if r.pendingPointer, typeOwedPointer(id, rows: rows, screen: scr, now: t) { return }
       let idle = options.idleSecondsOverride ?? Double((settings.threads[id]?.idleParkMin ?? 30) * 60)

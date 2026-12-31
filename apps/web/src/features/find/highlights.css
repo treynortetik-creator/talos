@@ -1,0 +1,8 @@
+/* Every match, and the one the bar stands on. */
+::highlight(talos-find) {
+  background-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+::highlight(talos-find-active) {
+  color: var(--on-accent);
+  background-color: var(--accent);
+}

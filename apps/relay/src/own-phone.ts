@@ -2,7 +2,7 @@
 // protected own-server folder. A check alone can never turn it on. No persistent Serve rule can outlive this launchd job.
 import { execFile, spawn } from 'node:child_process'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import type { Server } from 'node:http'
+import type { IncomingMessage, Server } from 'node:http'
 import type { Socket } from 'node:net'
 import { dirname, join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -107,6 +107,9 @@ export const requestOrigin = (c: Context<AppEnv>) => {
 }
 export const requestRP = (c: Context<AppEnv>) => phoneName(c) ?? c.get('services').env.RP_ID
 
+// Hono's one upgrade listener handles only WebSockets. Leave everything else with the HTTP request handler.
+export const shouldUpgradeCallback = (req: IncomingMessage) => req.headers.upgrade?.toLowerCase() === 'websocket'
+
 export function socketServer() {
   return new WebSocketServer({
     noServer: true,
@@ -122,7 +125,7 @@ export function servePhone(app: Hono<AppEnv>, name: string, live: () => boolean,
     hostname: '127.0.0.1',
     port: 0,
     websocket: { server: wss },
-    serverOptions: { requestTimeout },
+    serverOptions: { requestTimeout, shouldUpgradeCallback },
     fetch: phoneListener(app, name, live),
   }) as Server
   return { http, wss }

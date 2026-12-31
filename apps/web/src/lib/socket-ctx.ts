@@ -26,6 +26,7 @@ import {
 import { type ConnectionMeta, createMetaStore } from './connectionMeta.ts'
 import { createHttp } from './http.ts'
 import type { BlockedWatch } from './socket-blocked.ts'
+import type { SavedQueues } from './socket-client-session.ts'
 import { DIAL_GIVE_UP_MS, HANDSHAKE_GIVE_UP_MS, INBOX_ANSWER_GRACE_MS, WAKE_PROBE_MS } from './socket-constants.ts'
 import { netKey } from './socket-network.ts'
 import type {
@@ -337,7 +338,7 @@ export type SocketCtx = {
   /** After a `ready` is applied: squares the read marks still waiting with the relay's counts, then sends them. */
   readsOnReady: (frame: FrameOf<'ready'>) => void
   // socket-outbox-queue.ts
-  loadOutbox: (deviceId?: string) => Promise<void>
+  loadOutbox: (saved: SavedQueues) => Promise<void>
   mergeSharedOutbox: () => Promise<void>
   noticeRemoved: (n: number) => string
   removeUnsentRows: (ids: Set<string>, noticeId?: string) => Promise<void>

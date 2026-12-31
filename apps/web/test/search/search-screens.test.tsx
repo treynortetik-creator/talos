@@ -1,7 +1,7 @@
 import type { MessageT, SearchHitT } from '@talos-app/protocol'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { BrowserRouter, Link, MemoryRouter, Route, Routes, useNavigate } from 'react-router'
+import { BrowserRouter, Link, Route, Routes, useNavigate } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clearLocalData } from '../../src/features/auth/session.ts'
 import { searchCached } from '../../src/features/search/logic.ts'
@@ -12,7 +12,7 @@ import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import type { SearchClient } from '../../src/lib/v2Client.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
-import { resultsOf } from './captured.ts'
+import { pageOf, resultsOf } from './captured.ts'
 
 function Links() {
   const navigate = useNavigate()
@@ -72,19 +72,10 @@ describe('search filters', () => {
           return { messages: [], hasMore: false, hasNewer: false }
         },
       }
-      const client = Object.assign(createFakeClient(), { search })
-      render(
-        <ClientProvider client={client}>
-          <MemoryRouter initialEntries={['/search']}>
-            <Routes>
-              <Route path="search" element={<SearchScreen />} />
-            </Routes>
-          </MemoryRouter>
-        </ClientProvider>,
-      )
-      await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Time' }), 'week')
-      await userEvent.type(screen.getByRole('searchbox', { name: 'Search messages' }), 'transfer')
-      await screen.findAllByTestId('hit-row', undefined, { timeout: 3000 })
+      renderWith(<SearchScreen />, Object.assign(setup(), { search }), '/search')
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'transfer' } })
+      fireEvent.change(screen.getByRole('combobox', { name: 'Time' }), { target: { value: 'week' } })
+      expect(asked).toHaveLength(1)
       vi.setSystemTime(Date.now() + 60_000)
       await userEvent.click(await screen.findByRole('button', { name: 'Show more' }))
       await waitFor(() => expect(asked.length).toBe(2))
@@ -194,11 +185,52 @@ describe('search recents and names', () => {
   it('a half-typed word is not kept as Recent; Enter keeps it', async () => {
     const search = vi.fn().mockResolvedValue({ hits: [], nextCursor: null, totalEstimate: 0, index: 'ready' })
     renderWith(<SearchScreen />, Object.assign(setup(), { search: { search } }), '/search')
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'invo' } })
-    await vi.waitFor(() => expect(search).toHaveBeenCalled())
+    const box = screen.getByRole('searchbox')
+    fireEvent.change(box, { target: { value: 'inv' } })
+    await screen.findByTestId('search-empty')
+    fireEvent.change(box, { target: { value: 'invo' } })
+    expect(search).toHaveBeenCalledTimes(1)
     expect(localStorage.getItem('talos.search.recent')).toBeNull()
-    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Enter' })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(search).toHaveBeenCalledTimes(2)
     expect(localStorage.getItem('talos.search.recent')).toBe('["invo"]')
+    await screen.findByTestId('search-empty')
+  })
+  it('keeps a pressed match still and replaces saved hits in place when the Mac answers', async () => {
+    const c = setup()
+    const messages = pageOf('06-context', 1)
+      .messages.slice(0, 3)
+      .map((m, i) => ({ ...m, text: `note ${i}` }))
+    c.store.setState({ messages: { general: messages } })
+    const hits = searchCached({ general: messages }, 'note', {
+      thread_ids: [],
+      from: 'any',
+      has_file: null,
+      after: null,
+      before: null,
+    })
+      .slice(0, 2)
+      .reverse()
+      .map((h) => ({ ...h, snippet: `${h.snippet} updated` }))
+    const search = vi.fn().mockResolvedValue({ hits, nextCursor: null, totalEstimate: 2, index: 'ready' })
+    renderWith(<ThreadSearchPanel threadId="general" onClose={() => {}} />, Object.assign(c, { search: { search } }))
+    const box = screen.getByLabelText('Search this thread', { selector: 'input' })
+    fireEvent.change(box, { target: { value: 'note' } })
+    const [first, second, last] = screen.getAllByTestId('hit-row')
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter' })
+      fireEvent.pointerDown(last!)
+      last!.focus()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(search).toHaveBeenCalledTimes(1)
+    expect(screen.getAllByTestId('hit-row')).toHaveLength(3)
+    fireEvent.pointerUp(last!)
+    await waitFor(() => expect(first?.textContent).toContain('updated'))
+    const updated = screen.getAllByTestId('hit-row')
+    expect(updated).toHaveLength(2)
+    expect(updated[0]).toBe(first)
+    expect(updated[1]).toBe(second)
   })
   it('both searches name a hit by its own thread, and an app the same way', async () => {
     const c = setup()

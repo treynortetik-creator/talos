@@ -3,6 +3,13 @@ import { DedicatedConfig, type RateLimitT } from '@talos-app/protocol'
 import { governor } from '../src/router/governor.ts'
 import { SpendMeter } from '../src/usage/spend-meter.ts'
 import type { UsageRun } from '../src/usage/spend-runner.ts'
+import { resolveSpendClaude } from '../src/usage/spend-wiring.ts'
+
+test('flag:TALOS_APP_NO_SPEND_METER keeps the meter from using the executable on PATH', () => {
+  const { PATH } = process.env
+  expect(resolveSpendClaude({ PATH })).toBeDefined()
+  expect(resolveSpendClaude({ PATH, TALOS_APP_NO_SPEND_METER: '1' })).toBeUndefined()
+})
 
 const T0 = Date.parse('2026-12-01T12:00:00.000Z')
 

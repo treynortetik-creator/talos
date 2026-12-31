@@ -29,7 +29,6 @@ import { useInRouterContext, useLocation } from 'react-router'
 import { announce } from '../../lib/announce.ts'
 import { ANNOUNCE, SOURCE } from '../../lib/announceText.ts'
 import { NoAnswerError, NotSentError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
-import { formatBytes } from '../../lib/format.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { HttpError } from '../../lib/http.ts'
 import { startTyping } from '../../lib/keyboardViewport.ts'
@@ -38,7 +37,7 @@ import { claimNativeApprove } from '../../lib/nativePush.ts'
 import { usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { cn } from '../../ui/cn.ts'
-import { IconAlert, IconClip } from '../../ui/icons.tsx'
+import { IconAlert } from '../../ui/icons.tsx'
 import { Button, Textarea } from '../../ui/index.ts'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import type { CardViewProps } from '../contracts.ts'
@@ -53,12 +52,11 @@ import {
 } from './answerDrafts.ts'
 import { macApproved, PushApprovedLine, primaryLook } from './approveParts.tsx'
 import { armToken, spendArm, takeArm, useArmedCard } from './arm.tsx'
-import { CardBody } from './CardBody.tsx'
+import { CardContent, FinishedCardContent } from './CardContent.tsx'
 import { DestinationRows } from './CardDestination.tsx'
-import { CardFieldList, splitDetailFields } from './CardFieldList.tsx'
 import { MenuItem, OverflowMenu } from './CardOverflowMenu.tsx'
 import { DialogCard, dialogFolded } from './DialogCard.tsx'
-import { loadEditDraft, saveEditDraft } from './editDrafts.ts'
+import { loadEditDraft, rememberSentEdits, saveEditDraft } from './editDrafts.ts'
 import { KindIcon } from './KindIcon.tsx'
 import {
   awaitingConfirmation,
@@ -103,13 +101,13 @@ const NO_ANSWER_COPY = "Didn't hear back. Check whether it ran before trying aga
 export const ALWAYS_ALLOW_LABEL: Record<AlwaysKind, string> = {
   email: 'Always allow emails',
   message: 'Always allow messages',
-  deploy: 'Always allow deploys',
+  deploy: 'Always allow publishing software and sending code',
   publish: 'Always allow publishing',
   purchase: 'Always allow purchases',
   push: 'Always allow pushing code',
   generic: 'Always allow approvals',
-  schedule: 'Always allow schedule changes',
-  config: 'Always allow settings changes',
+  schedule: 'Always allow routine schedule changes',
+  config: 'Always allow routine settings changes',
 }
 
 /** The longest revision note the signed card.resolve frame takes. */
@@ -459,6 +457,7 @@ function CardView({
               }
             : {}),
         })
+        if (edits && editedHash) rememberSentEdits(editedHash, edits)
         setEditing(false)
         sent('primary')
       },
@@ -691,7 +690,7 @@ function CardView({
             {card.resolution?.note ? (
               <p className="[overflow-wrap:anywhere]">Note: {revealHidden(card.resolution.note)}</p>
             ) : null}
-            <DestinationRows card={card} />
+            <FinishedCardContent card={card} hash={hash} />
           </div>
         ) : null}
         {lapsed || retry ? (
@@ -703,8 +702,11 @@ function CardView({
                     ? "Queued. It sends when you're back online."
                     : `Asked ${agent} to try again.`
                   : ask.kind === 'queued'
-                    ? placeWords(`Queued. ${agent} will ask again when your Mac is back.`, host)
-                    : `Asked. ${agent} will send it again.`}
+                    ? placeWords(
+                        `Queued. ${agent} will be asked for a new card when your Mac is back. Nothing was approved.`,
+                        host,
+                      )
+                    : 'Asked for a new card. Nothing was approved.'}
               </p>
             ) : (
               <Button
@@ -769,7 +771,8 @@ function CardView({
           {revealHidden(card.title)}
         </h3>
         <p role="alert" className="mt-2 text-sm font-medium text-danger">
-          ⚠ This card was altered in transit. Don't approve it.
+          ⚠ This card changed on its way here, so it was blocked. Nothing was sent from this device. Ask your agent for
+          a new card.
         </p>
       </article>
     )
@@ -791,9 +794,6 @@ function CardView({
 
   // ---- live pending card ----------------------------------------------------------------------------------------
   const body = card.body ?? ''
-  // the whole text a cut schedule body points to reads after the body it continues, so a phone owner reaches the guard and
-  // prompt diff first (#1763)
-  const { head: headFields, detail: detailFields } = splitDetailFields(card)
   const face = plainSchedule(card)
   const hasDetails = card.payload !== undefined && !isPageShareCard(card) // its rows say all of it
   const msLeft = cardExpiryMs(card) - now
@@ -875,42 +875,7 @@ function CardView({
       {card.summary ? <p className="mt-1 text-sm text-text-2">{revealHidden(card.summary)}</p> : null}
       {face ? <ScheduleFace card={card} face={face} /> : <DestinationRows card={card} />}
 
-      <CardFieldList card={card} fields={headFields} editing={editing} draft={draft} setDraft={setDraft} />
-
-      {!face && (card.body !== undefined || (editing && bodyEditable)) ? (
-        <div className="mt-2 border-t border-line pt-2">
-          {editing && bodyEditable ? (
-            <Textarea
-              aria-label="Message body"
-              spellCheck={macSpellCheck()}
-              rows={8}
-              value={draft.body ?? body}
-              onChange={(e) => setDraft((d) => ({ ...d, body: e.target.value }))}
-            />
-          ) : (
-            <CardBody text={body} markdown={card.body_format === 'markdown'} />
-          )}
-        </div>
-      ) : null}
-
-      <CardFieldList card={card} stacked fields={detailFields} editing={editing} draft={draft} setDraft={setDraft} />
-
-      {card.attachments.length > 0 ? (
-        <ul className="mt-2 flex flex-wrap gap-2" aria-label="Attachments">
-          {card.attachments.map((a) => (
-            <li
-              key={a.media_id}
-              className="inline-flex max-w-full items-center gap-1.5 rounded-pill border border-line px-2.5 py-1 text-xs text-text-2"
-            >
-              <IconClip width={14} height={14} className="shrink-0" />
-              <span className="min-w-0 [overflow-wrap:anywhere]" title={revealHidden(a.name)}>
-                {revealHidden(a.name)}
-              </span>
-              <span className="shrink-0 font-mono">{formatBytes(a.size)}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <CardContent card={card} hideBody={!!face} editor={editing ? { draft, setDraft } : undefined} />
 
       {card.kind === 'config' && themeOfCard(card.payload) ? <ThemePreview theme={themeOfCard(card.payload)} /> : null}
       {card.warning && (!face || face.alone) ? (

@@ -1,40 +1,46 @@
 // D4: an attachment must outlive the file the agent named. `upload` keeps its own copy in the media folder, `media.fetch`
 // re-uploads from it after the agent's temp file is gone, and retention follows the history window, not 7 days.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { describe, expect, test } from 'bun:test'
+import { readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { paths } from '../src/config.ts'
 import { MediaStore } from '../src/media.ts'
+import { uploadAll } from '../src/tools/send.ts'
 import { pruneTtsFiles } from '../src/tts.ts'
 import { tempHome } from './helpers.ts'
 
 const DAY = 24 * 3600_000
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 
 function setup(writeCopy?: (path: string, bytes: Uint8Array, mode: number) => void) {
   const base = realpathSync(tempHome('talos-last-'))
-  dirs.push(base)
-  const home = join(base, 'home')
-  const p = paths(home)
-  mkdirSync(p.media, { recursive: true })
+  const p = paths(join(base, 'home'))
   const sent: { id: string; bytes: Uint8Array }[] = []
   const warnings = { msgs: [] as string[], log: { warn: (m: string) => void warnings.msgs.push(m) } as never }
-  const store = new MediaStore(
-    p,
-    {
-      putMedia: async (id: string, bytes: Uint8Array) => void sent.push({ id, bytes }),
-    } as never,
-    warnings.log,
-    writeCopy,
-  )
-  return { base, p, store, sent, warnings }
+  const http = { putMedia: async (id: string, bytes: Uint8Array) => void sent.push({ id, bytes }) }
+  const store = new MediaStore(p, http as never, warnings.log, writeCopy)
+  return { base, p, store, sent, warnings, http }
 }
 
+test('a reply uploads three files at once, tries a failed one again alone and keeps their order', async () => {
+  const { base, store, http } = setup()
+  const names = ['a.txt', 'b.txt', 'c.txt', 'd.txt']
+  const files = names.map((name) => join(base, name))
+  for (const file of files) writeFileSync(file, 'report')
+  const first = Promise.withResolvers<void>()
+  let started = 0
+  http.putMedia = async () => {
+    if (++started === 1) await first.promise
+    if (started === 2) throw new Error('timed out')
+  }
+  const pending = uploadAll({ media: store } as never, files)
+  expect(started).toBe(3)
+  first.resolve()
+  expect((await pending).map((ref) => ref.name)).toEqual(names)
+  expect(started).toBe(5)
+})
+
 describe('upload keeps its own copy', () => {
-  test('a temp file deleted before the relay buffer ends can still be re-uploaded by media.fetch', async () => {
+  test('a private copy can be re-uploaded by media.fetch after the temp file is deleted', async () => {
     const { base, p, store, sent } = setup()
     const tmp = join(base, 'report.csv')
     writeFileSync(tmp, 'a,b\n1,2\n')
@@ -44,15 +50,7 @@ describe('upload keeps its own copy', () => {
     expect(await store.rehydrate(ref.media_id)).toBe(true)
     expect(sent).toHaveLength(1)
     expect(Buffer.from(sent[0]?.bytes ?? []).toString()).toBe('a,b\n1,2\n')
-    expect(readdirSync(p.media).some((f) => f.startsWith('up-') && f.endsWith('.csv'))).toBe(true)
-  })
-
-  test('the copy is private (0600)', async () => {
-    const { base, p, store } = setup()
-    const tmp = join(base, 'k.txt')
-    writeFileSync(tmp, 'x')
-    await store.upload(tmp)
-    const f = readdirSync(p.media).find((n) => n.startsWith('up-')) as string
+    const f = readdirSync(p.media).find((n) => n.startsWith('up-') && n.endsWith('.csv')) as string
     expect(statSync(join(p.media, f)).mode & 0o777).toBe(0o600)
   })
 })
@@ -79,7 +77,6 @@ describe('retention follows the history window', () => {
   }
   test('8-day-old audio and upload copies survive a 90-day window; 100-day-old ones go; other files stay', () => {
     const dir = tempHome()
-    dirs.push(dir)
     for (const f of ['tts-8.m4a', 'up-8.zip', 'tts-100.m4a', 'up-100.zip', 'md_download.png'])
       writeFileSync(join(dir, f), 'x')
     age(join(dir, 'tts-8.m4a'), 8)

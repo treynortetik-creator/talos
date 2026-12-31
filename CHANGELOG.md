@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.101
+
+- **Back on your phone:** new messages now usually show up a second or two after your phone has signal, instead of 10 to 20. Your saved chats appear sooner, too.
+- **Chats open faster**, and scrolling back through older messages is smoother.
+- **Search** shows and opens messages saved on this device right away, while your Mac checks the full conversation.
+- **Just type:** on a computer, you can start typing or paste text or a picture in an open chat without clicking the message box first.
+- **Replies with several smaller files**, like a few screenshots, arrive sooner.
+- **After an update**, you can see when your agent is ready to chat while your Mac finishes the last checks.
+- **Less idle work:** Talos uses less of your Mac while it waits.
+- **Chat commands** tell you where to go in Talos or when you need Claude Code itself, and `/status` shows what your agent is doing and how full the chat is. Chats that run in a terminal window stay as they were.
+- **iPhone widgets** no longer stay empty when your Mac was asleep as you opened Talos. This part comes with the next iPhone app.
+- **Approve on iPhone notifications:** Settings now says what to set on your iPhone so that it shows.
+- **Your own server at Railway:** setup says exactly where to find the plan, the address and the code. If the server stops answering, Talos tells you to check your plan and payment. If you remove Talos from your Mac, it reminds you that the server keeps costing money.
+- **Your server** stays steady when many large files arrive at once.
+- **After a server backup is put back**, your phone and browser fetch what they missed by themselves. Your server needs this version too.
+- **No internet on your Mac:** the window now says that your message waits on this Mac and goes out later.
+- **A message left without an answer:** if your agent starts something for it that never ends, like a test website that stays on, your agent is asked again after 30 minutes, and then you are told.
+- **Keep my Mac awake** also sets Talos to open when you log in. Talos gives clearer next steps for a lost Tailscale connection, a missed reminder, and a long wait for your usage limit.
+- **Finished cards** open again to their text, details and files, and a blocked card tells you what to do next.
+- **Clearer words** in about 30 places, for example what a forwarded bug report includes, when an update can interrupt work, and what "Always allow" covers.
+- **Test notifications** say whether the test went out to the browser you are using.
+- A model you choose by typing its name stays chosen after a restart. A link code for another agent that expires unused now sends you a message. Snoozing no longer pushes older settings out of your backups.
+
 ## 0.1.100
 
 - **Updates finish sooner:** Talos now unpacks a new version before it offers it to you, and after you update, your agent answers again a few seconds earlier.

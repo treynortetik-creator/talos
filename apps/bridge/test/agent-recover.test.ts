@@ -153,6 +153,9 @@ describe('agent.recover at the bridge', () => {
     expect(macUpdateBeat(hh.home, Date.now())).toEqual(mac as never)
     // an app that stopped writing offers nothing
     expect(macUpdateBeat(hh.home, Date.now() + 200_000)).toEqual({ installed: '1.4.0', state: 'none', closed: true })
+    const back = { v: 1, at: Date.now(), ...mac, state: 'updating', agent_ready: true } // said only while the report is fresh
+    writeFileSync(join(folder, 'phone-status.json'), JSON.stringify(back))
+    expect([0, 200_000].map((ms) => macUpdateBeat(hh.home, back.at + ms)?.agent_ready)).toEqual([true, undefined])
   })
 
   test('replaying a restart interrupted after publication reports uncertainty without writing it again', async () => {

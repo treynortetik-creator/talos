@@ -1,5 +1,6 @@
 {
   "id": "win-scripts-from-clone",
+  "patch_from": "win-gnu-sed",
   "title": "The Windows logon task and the owner's scripts ran from the clone, which a thread can write",
   "base": "38cea9a54b662ad35b849a9a274e6ac49d33ed0a",
   "buggy": "3714c08b7406482fbc27861b393fc2b64c8bef91",

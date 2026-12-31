@@ -144,6 +144,7 @@ export class Hub implements Bus {
       timezone: () => this.agentConfig()?.timezone,
     })
     this.upSince = d.clock.now()
+    d.store.wentBack.onStart(d.log)
     this.config = d.store.getConfig()
     this.sentConfig = d.store.getSentConfig()
     this.bridgeFeatures = new BridgeFeatures(d.store)

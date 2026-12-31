@@ -12,7 +12,6 @@ export const FAILURE_WORDS: Record<string, string> = {
   timed_out: 'it ran out of time',
   launch_stalled: 'it never started (macOS may be waiting for permission)',
   session_ended: 'the session restarted mid-run',
-  missed: 'no session was running in its window',
 }
 
 /**

@@ -19,7 +19,7 @@ export const BUG_TEXT = {
   expected: 'What did you expect?',
   optional: '(optional)',
   attached: 'Attached automatically',
-  versions: 'Versions: app, bridge, relay, Claude Code',
+  versions: 'Versions of Talos, your Mac connection, your server and Claude Code',
   threadScreen: 'This thread and screen',
   recentErrors: (n: number | null) => `Recent errors (${n ?? '…'})`,
   logs: 'Logs, last 200 lines, cleaned',
@@ -34,7 +34,7 @@ export const BUG_TEXT = {
     if (d.to === 'relay')
       return 'Goes to: your Talos server and your Mac, with the screenshot. It is not sent anywhere else.'
     if (d.to === 'team') return 'Goes to: your Talos server and your Mac, then the Talos team, with the screenshot.'
-    return `Goes to: your Talos server and your Mac, then ${d.host} (the words and details, not the screenshot).`
+    return `Goes to: your Talos server and your Mac, then ${d.host}: everything you attach except the screenshot, and which of your devices sent it.`
   },
   close: 'Close',
   done: 'Done',

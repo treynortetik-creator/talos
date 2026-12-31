@@ -47,6 +47,11 @@ final class RelayTrustTests: XCTestCase {
         for (plugin, method) in [("TalosRelay", "openAddRelay"), ("TalosPush", "clearGrant"), ("TalosPush", "claimApprove"), ("TalosShare", "macInfo")] {
             XCTAssertFalse(waits(plugin, method), "\(plugin).\(method)")
         }
+        for (method, keep) in [("getStatus", true), ("setKey", false), ("clear", false)] {
+            XCTAssertEqual(guardian.waitsForMacCheck(
+                body: ["pluginId": "TalosWidgets", "methodName": method], isMainFrame: true, frameOrigin: relay, pageURL: page,
+                trust: .unverified(lastVerified: t0, reason: .macOffline)), keep, method)
+        }
     }
 
     func testHardBlockAt24HoursFromTheLastVerifiedNotFromPairing() {

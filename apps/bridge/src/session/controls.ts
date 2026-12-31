@@ -343,6 +343,7 @@ export class SessionControls {
     typeCommand(ctx, {
       thread_id: f.thread_id,
       command: f.command ?? '',
+      ...(f.source !== undefined ? { source: f.source } : {}),
       ...(f.args !== undefined ? { args: f.args } : {}),
     })
       .then((o) => done(o.result, o.after))

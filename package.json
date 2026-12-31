@@ -2,7 +2,7 @@
   "name": "talos-app",
   "private": true,
   "license": "MIT",
-  "version": "0.1.100",
+  "version": "0.1.101",
   "type": "module",
   "description": "Talos app: an installable web app for talking to a Claude Code agent running on your own Mac.",
   "packageManager": "pnpm@10.33.0",
@@ -31,7 +31,6 @@
     "knip": "npx knip@6.44.1"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.14.0",
     "@biomejs/biome": "2.6.3",
     "@playwright/test": "1.64.1",
     "@types/node": "24.19.2",

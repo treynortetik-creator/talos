@@ -4,7 +4,6 @@
 import { messageFilesFit, ownValue } from '@talos-app/protocol'
 import {
   type ChangeEvent,
-  type ClipboardEvent,
   type Dispatch,
   type RefObject,
   type SetStateAction,
@@ -47,6 +46,7 @@ import {
   tooBigNote,
 } from './uploadError.ts'
 import { useNativePick } from './useNativePick.ts'
+import type { ComposerPaste } from './usePageInput.ts'
 
 /** The first text file is message.txt, the next message-2.txt, and so on: the lowest name no chip has. */
 function nextTextName(taken: string[]): string {
@@ -232,7 +232,7 @@ export function useComposerAttachments(o: {
     }
     if (chipsNow().some((c) => c.key === key)) await uploadChip(client, threadId, file, key, words)
   }
-  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+  const onPaste = (e: ComposerPaste) => {
     let copied: File[] = [] // folders among them, by name only
     try {
       copied = Array.from(e.clipboardData.files)

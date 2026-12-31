@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import defaultConfig from '../../../examples/config.default.json' with { type: 'json' }
-import { AgentConfig, checkConfigPatch, verifyConfigPayload } from '../src/index.ts'
+import {
+  AgentConfig,
+  checkConfigPatch,
+  SETTINGS_TABLE,
+  settingsTableProblems,
+  verifyConfigPayload,
+} from '../src/index.ts'
 
 const config = AgentConfig.parse(defaultConfig)
 
 it('phone settings allow explicit trust only and reject protected and unknown paths', () => {
+  expect(settingsTableProblems(SETTINGS_TABLE)).toEqual([])
   expect(checkConfigPatch({ trust_mode: true }).ok).toBe(true)
   for (const patch of [
     { trust_mode: 'yes' },

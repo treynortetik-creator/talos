@@ -28,7 +28,7 @@ const lostKey = (threadId: string) => `lost:${threadId}`
 const notesKey = (threadId: string) => `notes:${threadId}`
 const DAY_MS = 86_400_000
 const STATUS_WAIT_MS = 4000
-export const EXPIRED_NOTE = 'No longer on the relay. Attach it again.'
+export const EXPIRED_NOTE = 'This attachment expired. Attach it again.'
 export const UNFINISHED_NOTE = "Didn't finish uploading. Attach it again."
 /** An older relay sends no `limits`; its window was the fixed 7. Remembered so the status is not read again per thread. */
 let fallbackDays: number | undefined

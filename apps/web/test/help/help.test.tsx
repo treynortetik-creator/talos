@@ -1,3 +1,4 @@
+import type { MacUpdateBeatT } from '@talos-app/protocol'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
@@ -17,16 +18,10 @@ import { statusOf } from '../health/status.ts'
 // Ask on the Help page must never cost the owner an unsent draft. It is driven from the real button, through the real
 // router, into the real composer with a draft already stored for the default thread.
 describe('ask draft', () => {
-  const json = (body: unknown) =>
-    new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
-
   beforeEach(() => {
     useComposerStore.setState({ prefill: {} })
     Element.prototype.scrollIntoView = vi.fn()
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => json(statusOf())),
-    )
+    vi.stubGlobal('fetch', async () => Response.json(statusOf()))
   })
   afterEach(() => {
     cleanup()
@@ -81,14 +76,15 @@ describe('Mac updates', () => {
     vi.unstubAllGlobals()
   })
 
-  describe('Your Mac on the About page (#1672)', () => {
-    it('Update Mac asks for exactly the version shown', async () => {
-      const mac_update = { installed: '1.4.0', state: 'ready' as const, version: '1.5.0' }
-      vi.stubGlobal('fetch', async () => Response.json(statusOf({ beat: { mac_update } })))
-      const client = setup()
-      renderWith(<SettingsScreen />, client, '/settings/about', '/settings/:section')
-      await userEvent.click(await screen.findByRole('button', { name: 'Update Mac' }))
-      await waitFor(() => expect(client.sent.at(-1)).toMatchObject({ action: 'update_mac', update_version: '1.5.0' }))
-    })
+  it('About asks for the version shown and reports when the agent is back during checks', async () => {
+    let mac_update: MacUpdateBeatT = { installed: '1.4.0', state: 'ready', version: '1.5.0' }
+    vi.stubGlobal('fetch', async () => Response.json(statusOf({ beat: { mac_update } })))
+    const client = setup()
+    renderWith(<SettingsScreen />, client, '/settings/about', '/settings/:section')
+    const button = await screen.findByRole('button', { name: 'Update Mac' })
+    mac_update = { installed: '1.5.0', state: 'updating', version: '1.5.0', agent_ready: true }
+    await userEvent.click(button)
+    await waitFor(() => expect(client.sent.at(-1)).toMatchObject({ action: 'update_mac', update_version: '1.5.0' }))
+    await screen.findByText('Your agent is ready. Finishing the last checks.')
   })
 })

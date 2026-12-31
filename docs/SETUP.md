@@ -61,8 +61,8 @@
    passkey registration, the list of devices and your integration connections. If it were lost you would have to
    enroll your devices and reconnect your integrations again; your Mac still has your messages (all of them, unless you chose a time).
    After a backup is put back, your phones get every new message once the Mac has reconnected. (If the Mac was off from the
-   backup until the restore, a phone that was in use then can miss some.) Messages from between the backup and the restore are
-   on your Mac only.
+   backup until the restore, a phone that had not yet connected with Talos 0.1.101 or later, on the phone and on the server,
+   can miss some.) Messages from between the backup and the restore are on your Mac only.
    A phone you removed after the backup was made can get in again until your Mac has reconnected. Until then it can read what
    the backup holds and remove your other phones. So make sure your Mac is on before you put a backup back.
 
@@ -539,18 +539,18 @@ your agent reads them when the Mac wakes and the session reconnects.
 
 What the app tells you, and what to do:
 
-| The banner says                                                | What happened                                            | What to do                                                                                                                                                                                             |
-| -------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Its connection to the server just dropped                      | Under 5 minutes offline: a network blip or a quick sleep | Wait a few minutes. It usually comes back by itself.                                                                                                                                                   |
-| It is probably asleep, or your agent has stopped               | Offline for more than 5 minutes                          | Wake the Mac and open Talos on it: if your agent has stopped, choose **Start Talos** in its menu; if a popup is waiting, answer it.                                                                    |
-| Your Mac can't connect: your Talos server doesn't recognize it | The relay refused the bridge's key                       | Run `talos-app doctor --key-details` on the Mac. Copy its `BRIDGE_PUBKEY=` line into Railway and deploy. After a `talos-app rotate`, also set `BRIDGE_PUBKEY_FORCE=1` for that deploy, then remove it. |
-| Your agent may have stopped                                    | The Mac is on but the Talos mod stopped sending          | Check that Claude is running with the mod loaded.                                                                                                                                                      |
+| The banner says                                                     | What happened                                            | What to do                                                                                                                                                                                             |
+| ------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Its connection to the server just dropped                           | Under 5 minutes offline: a network blip or a quick sleep | Wait a few minutes. It usually comes back by itself.                                                                                                                                                   |
+| It is probably asleep or has no internet, or your agent has stopped | Offline for more than 5 minutes                          | Wake the Mac, check its internet and open Talos on it: if your agent has stopped, choose **Start Talos** in its menu; if a popup is waiting, answer it.                                                |
+| Your Mac can't connect: your Talos server doesn't recognize it      | The relay refused the bridge's key                       | Run `talos-app doctor --key-details` on the Mac. Copy its `BRIDGE_PUBKEY=` line into Railway and deploy. After a `talos-app rotate`, also set `BRIDGE_PUBKEY_FORCE=1` for that deploy, then remove it. |
+| Your agent may have stopped                                         | The Mac is on but the Talos mod stopped sending          | Check that Claude is running with the mod loaded.                                                                                                                                                      |
 
 Say yes when your agent asks after your first reminder, or choose **Always while plugged in** under
 **Keep my Mac awake** in Settings, This Mac, General. **Only while your agent works** keeps your Mac awake while your agent or one
 of its scripts works and for one more hour. On battery, this applies only above 20%. Each background task counts for up to
 12 hours from its start. Waiting messages count for 15 minutes. **Never** lets your Mac sleep as usual. These choices apply while Talos
-is open. Closing the lid can still put your Mac to sleep. A missed schedule runs after your Mac wakes if there’s still time to catch up.
+is open, so turning one on also sets Talos to open when you log in. Closing the lid can still put your Mac to sleep. A missed schedule runs after your Mac wakes if there’s still time to catch up.
 Without the Mac app, keep the Mac plugged in and stop it sleeping in System Settings (Battery, or Lock
 Screen). A message you send while the Mac sleeps waits; the relay pushes
 "Mac session stopped" after 5 minutes outside your quiet window. If the session died while a message was being handled, the

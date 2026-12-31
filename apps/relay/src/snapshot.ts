@@ -16,7 +16,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
-import { SEQ_BEFORE_MAC_KEY, WENT_BACK_KEY } from './core/went-back.ts'
+import { SEQ_BEFORE_MAC_KEY, SEQ_RUNS_KEY, WENT_BACK_KEY } from './core/went-back.ts'
 
 export const SNAPSHOT_KEEP = 2
 export const SNAPSHOT_DIR = 'snapshots'
@@ -390,15 +390,18 @@ function carryWentBack(live: Database.Database, db: Database.Database): void {
     live.prepare('select value from core_state where key = ?').get(key) as { value: Buffer } | undefined
   let stretches: { value: Buffer } | undefined
   let before: { value: Buffer } | undefined
+  let runs: { value: Buffer } | undefined
   try {
     stretches = read(WENT_BACK_KEY)
     before = read(SEQ_BEFORE_MAC_KEY)
+    runs = read(SEQ_RUNS_KEY)
   } catch {
     return
   }
   if (db.prepare("select 1 from sqlite_master where type = 'table' and name = 'core_state'").get() === undefined) return
   const write = db.prepare('insert or replace into core_state (key, value) values (?, ?)')
   if (stretches) write.run(WENT_BACK_KEY, stretches.value)
+  if (runs) write.run(SEQ_RUNS_KEY, runs.value)
   if (before) write.run(SEQ_BEFORE_MAC_KEY, before.value)
   else db.prepare('delete from core_state where key = ?').run(SEQ_BEFORE_MAC_KEY) // the snapshot's own is out of date
 }

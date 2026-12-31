@@ -309,7 +309,7 @@ function MenuBody({
           editing={managing}
           onEditing={setManaging}
         />
-        {search.searching && <ThreadSearchResults query={search.query} onHit={search.park} onPick={onClose} />}
+        {search.searching && <ThreadSearchResults search={search} onHit={search.park} onPick={onClose} />}
         {managing && !search.searching && <ThreadManageList tone="chrome" moveButtons onOpen={onClose} />}
         {!search.searching && (
           <>

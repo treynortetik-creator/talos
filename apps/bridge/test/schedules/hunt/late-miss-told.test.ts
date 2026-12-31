@@ -3,6 +3,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
+import type { RunnerDeps } from '../../../src/heartbeat/runner.ts'
 import { ChronosBox, draft, longTimeouts, REPO, SCHED_START_MS, type SchedHarness, startSched } from '../harness.ts'
 
 longTimeouts()
@@ -20,17 +21,14 @@ const missedRows = () =>
     .map((r) => r.body)
     .filter((text) => /(was|were) missed/.test(text ?? ''))
 
-/** What the heartbeat's "schedule failures" source is told was missed. */
 function heartbeatMissed() {
-  const svc = h.bridge.ctx.schedules as unknown as {
-    heartbeat: { d: { builtin(self: string): { missed(): Array<{ id: string; name: string; ds: string }> } } }
-  }
-  return svc.heartbeat.d.builtin('some-heartbeat').missed()
+  const runner = h.bridge.ctx.schedules?.heartbeat as unknown as { d: RunnerDeps }
+  return runner.d.builtin('some-heartbeat').missed()
 }
-/** The owner is told once: one row in the thread, and the job with its missed day in the heartbeat's list. */
 function expectTold() {
-  expect(missedRows()).toHaveLength(1)
-  expect(heartbeatMissed()).toEqual([{ id: 'daily-digest', name: 'Night backup', ds: '2026-10-05' }])
+  const why = 'It was set for Mon 10:00 PM. Your Mac may have been asleep.'
+  expect(missedRows()).toEqual([expect.stringContaining(why)])
+  expect(heartbeatMissed()).toEqual([{ id: 'daily-digest', name: 'Night backup', ds: '2026-10-05', why }])
 }
 function expectQuiet() {
   expect(missedRows()).toEqual([])
@@ -53,7 +51,6 @@ async function look() {
   await h.bridge.ctx.schedules?.refresh(true)
   await h.bridge.ctx.schedules?.idle()
 }
-/** A bridge that comes up at `up` with nobody having run the job. */
 async function comeUp(box: ChronosBox, up = TUE_0800) {
   h = await startSched({ box, now: up })
   await look()

@@ -89,6 +89,8 @@ export interface Platform {
     /** Call from a tap handler: it may show the permission prompt. Resolves null when denied or unsupported. */
     subscribe(vapidPublicKey: string): Promise<PushSubscriptionJson | null>
     unsubscribe(): Promise<void>
+    /** Read the active browser subscription without creating one or asking for permission. */
+    currentEndpoint?(): Promise<string | null>
     /** Re-registers an existing grant on every open (no prompt). Resolves null unless permission is already granted. */
     resubscribe(vapidPublicKey: string): Promise<PushSubscriptionJson | null>
   }
@@ -183,6 +185,11 @@ export const webPlatform: Platform = {
         applicationServerKey: urlBase64ToBytes(vapidPublicKey),
       })
       return sub.toJSON() as PushSubscriptionJson
+    },
+    async currentEndpoint() {
+      if (this.permission() !== 'granted') return null
+      const reg = await navigator.serviceWorker.getRegistration()
+      return (await reg?.pushManager.getSubscription())?.endpoint ?? null
     },
     async unsubscribe() {
       if (this.permission() === 'unsupported') return

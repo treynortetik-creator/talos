@@ -167,7 +167,7 @@ async function handle(note: ChannelNote): Promise<void> {
       kind: 'decision',
       title,
       primary_label: 'Yes',
-      kill_label: 'No, drop it',
+      kill_label: 'Not now',
       risk: 'low',
       origin: 'chat',
     })

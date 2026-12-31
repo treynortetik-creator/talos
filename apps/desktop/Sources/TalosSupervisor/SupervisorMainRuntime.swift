@@ -7,6 +7,7 @@ struct MainRuntimeState {
   var active: MainRuntime = .cli
   /// What the config names now (desktop.json, read again every `Supervisor.mainRuntimeReadEvery` seconds and at every start).
   var desired: MainRuntime = .cli
+  var sdkRecovery = false
   /// The warning for a mistyped `main` or `main.runtime` (it names the field, not the value), so it is audited once per change.
   var skippedWarning: String?
   /// A start or an attach has asked for the runtime: before that the tick decides nothing.
@@ -130,6 +131,11 @@ extension Supervisor {
     guard options.readsMainRuntime else { return }
     mainRuntime.lastReadAt = clock.now()
     let desktop = probe.readFile(options.configPath)
+    let recovery = MainAppPane.sdkRecovery(desktop)
+    if recovery != mainRuntime.sdkRecovery {
+      mainRuntime.sdkRecovery = recovery
+      mainRuntime.paneFile = nil  // publish the changed fallback promise this tick
+    }
     let outcome = MainRuntimeChoice.read(desktop: desktop, bridgeConfig: probe.readFile(talosAppHome + "/config.json"))
     let warning = MainRuntimeChoice.warning(desktop: desktop)
     if warning != mainRuntime.skippedWarning, let warning { audit("main_runtime_skipped", ["field": warning.contains("\"main.runtime\"") ? MainRuntimeChoice.field : "main"]) }
@@ -147,7 +153,7 @@ extension Supervisor {
     }
     if mainRuntime.fellBack {
       // the SDK gave up: cli until the config itself says otherwise (cli, or a setting that is not the one it gave up under)
-      if next == .cli || mainRuntime.fellBackStamp.map({ $0 != stamp }) == true { setFellBack(false) } else { next = .cli }
+      if recovery || next == .cli || mainRuntime.fellBackStamp.map({ $0 != stamp }) == true { setFellBack(false) } else { next = .cli }
     }
     if next != mainRuntime.desired { audit("main_runtime_read", ["runtime": next.rawValue]) }
     mainRuntime.desired = next
@@ -300,7 +306,8 @@ extension Supervisor {
     let same = mainRuntime.paneFile.map { $0.active == mainRuntime.active && $0.pid == pid } ?? false
     guard force || !same || now < mainRuntime.paneFileAt || now - mainRuntime.paneFileAt >= MainAppPane.everySeconds else { return }
     do {
-      try AtomicFile.write(MainAppPane.encode(active: mainRuntime.active, panePid: pid, atMs: options.wallClock()), to: appPanePath, mode: 0o600)
+      let data = MainAppPane.encode(active: mainRuntime.active, panePid: pid, atMs: options.wallClock(), fallback: !mainRuntime.sdkRecovery)
+      try AtomicFile.write(data, to: appPanePath, mode: 0o600)
       mainRuntime.paneFile = (mainRuntime.active, pid)
       mainRuntime.paneFileAt = now
     } catch { audit("main_app_pane_failed", [:]) }

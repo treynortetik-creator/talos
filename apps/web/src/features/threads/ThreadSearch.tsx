@@ -1,7 +1,7 @@
 // Search inside the thread list (the sidebar and the phone menu): the row with the magnifier, + and the pencil turns into a
 // search box, and the results take the place of the threads until Escape on an empty box or the cross puts the list back (Escape with text clears it first, ui/keys.ts).
 import type { SearchHitT } from '@talos-app/protocol'
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { clockTime, dayLabel } from '../../lib/format.ts'
@@ -22,6 +22,7 @@ export type ThreadSearch = {
   searching: boolean
   query: string
   setQuery: (q: string) => void
+  submit: RefObject<(() => void) | null>
   /** Opens the box; with a parked search, on its results. */
   start: (parked?: ParkedListSearch) => void
   /** Keeps the search for Back, before a hit is opened. */
@@ -35,6 +36,7 @@ export type ThreadSearch = {
 export function useThreadSearch(initial: ParkedListSearch | null = null): ThreadSearch {
   const [searching, setSearching] = useState(initial !== null)
   const [query, setQuery] = useState(initial?.query ?? '')
+  const submit = useRef<(() => void) | null>(null)
   const run = useRef<ListSearchRun>(initial?.run ?? { ended: false })
   const parkHere = useParkListSearch()
   // stable: an effect that lists them (the sidebar folding) must not rerun on every keystroke
@@ -54,7 +56,7 @@ export function useThreadSearch(initial: ParkedListSearch | null = null): Thread
     run.current.ended = true
     stop()
   }, [stop])
-  return { searching, query, setQuery, start, park, stop, close }
+  return { searching, query, setQuery, submit, start, park, stop, close }
 }
 
 const tool =
@@ -109,6 +111,7 @@ export function ThreadTools({
               value: search.query,
               onClear: () => search.setQuery(''),
               onClose: search.close,
+              onEnter: () => search.submit.current?.(),
             })}
             className="min-h-11 w-full appearance-none rounded-button border border-chrome-line bg-transparent pr-2 pl-9 [&::-webkit-search-cancel-button]:hidden text-sm text-on-chrome placeholder:text-on-chrome-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus"
           />
@@ -158,15 +161,17 @@ export function ThreadTools({
 /** The threads by name and the hits for what was typed, in the place of the thread list. `onPick` runs when one is opened, or
  *  the full search; `onHit` runs before it, for a thread or a hit only. */
 export function ThreadSearchResults({
-  query,
+  search,
   onHit,
   onPick,
 }: {
-  query: string
+  search: ThreadSearch
   onHit?: () => void
   onPick: () => void
 }) {
-  const state = useSearchHits(query)
+  const { query } = search
+  const { state, submit, hold } = useSearchHits(query)
+  useImperativeHandle(search.submit, () => submit, [submit])
   const named = useThreadsNamed(query)
   const nav = useNavigate()
   const agent = useAgentName()
@@ -191,7 +196,7 @@ export function ThreadSearchResults({
     </p>
   )
   return (
-    <div data-testid="thread-search-results" className="flex flex-col gap-1 pt-1">
+    <div onPointerDown={hold} data-testid="thread-search-results" className="flex flex-col gap-1 pt-1">
       <ThreadNames
         key={query}
         named={named}

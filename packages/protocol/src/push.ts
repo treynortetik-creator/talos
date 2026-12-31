@@ -43,9 +43,9 @@ export const PUSH_TEMPLATES = [
   'needs_you', // Needs you in {thread}
   'overnight', // Overnight: {n} items
   'session_stopped', // {agent}'s Mac session stopped
-  'device_pinned', // New device pinned
-  'bridge_key', // Your bridge key may be in use somewhere else
-  'bridge_takeover', // Another Mac took over your Talos bridge at {HH:MM}
+  'device_pinned', // New device connected
+  'bridge_key', // Another computer may be using your Mac's Talos connection
+  'bridge_takeover', // Another Mac took over your Talos connection at {HH:MM}
   'new_mac', // A new Mac wants to take over {agent}: answered in the app, within ten minutes
   'agent_moved', // {agent} moved to a new Mac
   'sign_in', // New sign-in to Talos
@@ -54,7 +54,7 @@ export const PUSH_TEMPLATES = [
   'schedule_failed', // A scheduled job failed (never names the job; docs/SCHEDULES.md S2.2)
   'scheduler_stuck', // Your scheduler needs you
   // Health alarms; all navigate to /settings/health
-  'mod_quiet', // {agent}'s mod stopped reporting
+  'mod_quiet', // No status updates from {agent}
   'mac_back', // {agent}'s Mac is back
   'disk_low', // {agent}'s Mac disk is nearly full (docs/HEALTH.md)
   // Relay-sent: the relay drops what the Mac has not passed to the agent at 7 days; this is the day-6 warning. Not a Mac phrase.
@@ -314,17 +314,16 @@ export function buildPushPayload(intent: PushIntent, config: PushConfig, openOnl
     needs_you: { body: `Needs you in ${thread}`, kind: 'card' },
     overnight: { body: `Overnight: ${n} ${n === 1 ? 'item' : 'items'}`, kind: 'digest' },
     session_stopped: { body: `${agent}'s Mac session stopped`, kind: 'system' },
-    // Becomes 'New device connected' (as in the chat) once every Mac app accepts it; an older one shows "New activity" for it
-    device_pinned: { body: 'New device pinned', kind: 'system' },
-    bridge_key: { body: 'Your bridge key may be in use somewhere else', kind: 'system' },
+    device_pinned: { body: 'New device connected', kind: 'system' },
+    bridge_key: { body: "Another computer may be using your Mac's Talos connection", kind: 'system' },
     settings_changed: { body: `${agent} changed a setting that affects your alerts`, kind: 'system' },
     sent_always_allowed: { body: `${agent} sent something you always allow`, kind: 'system' },
     shell_opened: { body: 'A shell on your Mac was opened', kind: 'system' },
     bridge_takeover: {
       body:
         intent.time && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(intent.time)
-          ? `Another Mac took over your Talos bridge at ${intent.time}`
-          : 'Another Mac took over your Talos bridge',
+          ? `Another Mac took over your Talos connection at ${intent.time}`
+          : 'Another Mac took over your Talos connection',
       kind: 'system',
     },
     new_mac: { body: 'A new Mac wants to take over your agent', kind: 'system' },
@@ -334,10 +333,10 @@ export function buildPushPayload(intent: PushIntent, config: PushConfig, openOnl
     },
     sign_in: { body: 'New sign-in to Talos', kind: 'system' },
     sign_in_unproven: { body: 'Sign-in on a device that did not prove its key', kind: 'system' },
-    storage_full: { body: 'Relay storage is nearly full', kind: 'system' },
+    storage_full: { body: 'Your Talos server is nearly full', kind: 'system' },
     schedule_failed: { body: 'A scheduled job failed', kind: 'system' },
     scheduler_stuck: { body: 'Your scheduler needs you', kind: 'system' },
-    mod_quiet: { body: `${agent}'s mod stopped reporting`, kind: 'system' },
+    mod_quiet: { body: `No status updates from ${agent}`, kind: 'system' },
     mac_back: { body: `${agent}'s Mac is back`, kind: 'system' },
     disk_low: { body: `${agent}'s Mac disk is nearly full`, kind: 'system' },
     action_failed: { body: 'That tap did not go through. Open Talos to check.', kind: 'system' },

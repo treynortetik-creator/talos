@@ -33,7 +33,7 @@ import { DeviceStore } from '../src/devices.ts'
 import { buildGuardConfig, denyRules, guardDecision } from '../src/guards/rules.ts'
 import { candidatePath, joinServer, repairSwap } from '../src/join-cli.ts'
 import { takeLock } from '../src/join-lock.ts'
-import { JOIN_WHY } from '../src/join-text.ts'
+import { JOIN_WHY, ownJoinWhy } from '../src/join-text.ts'
 import { commitRotation, ensureBridgeKey, keyWriteTestSeam, prepareRotation, writeKeyFile } from '../src/keys.ts'
 import { tempHome } from './helpers.ts'
 
@@ -45,17 +45,9 @@ type Seen = {
   envFileAtCall: string
 }
 
-/** What  asks a relay by default in these tests: a good descriptor (never the network). */
-const relayDescriptor = (async () =>
-  new Response(
-    JSON.stringify({
-      protocol: 1,
-      relay_version: '1.0.0',
-      relay_id: 'r_abcdefghijklmnopqrst',
-      kind: 'self',
-      min_app: '0.0.0',
-    }),
-  )) as unknown as typeof fetch
+/** A good descriptor (never the network). */
+const info = { protocol: 1, relay_version: '1.0.0', relay_id: 'r_abcdefghijklmnopqrst', kind: 'self', min_app: '0.0.0' }
+const relayDescriptor = (async () => new Response(JSON.stringify(info))) as unknown as typeof fetch
 
 async function run(
   argv: string[],
@@ -136,6 +128,12 @@ const link = (host: string, ...more: string[]) => [
 const UNDO = ['join', '--undo', '--json']
 
 describe('talos-app join', () => {
+  test('only a Railway server sends the owner to Variables to fix a code', () => {
+    for (const why of [JOIN_WHY.notInvite, JOIN_WHY.expired, JOIN_WHY.revoked]) {
+      expect(ownJoinWhy(why, 'example.up.railway.app')).toMatch(/talos, then Variables, JOIN_CODE.*Deploy/)
+      expect(ownJoinWhy(why, 'example.org')).toContain('your host asks for JOIN_CODE')
+    }
+  })
   test('--link: redeems first, saves the relay URL only after ok, answers {ok, host, fp}; the signature is the relay-host-and-code string', async () => {
     const home = tempHome()
     const relay = fakeRelay(

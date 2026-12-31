@@ -84,7 +84,8 @@ export interface SocketClient extends TalosClient {
   readonly meta: ReturnType<typeof createMetaStore>
   /** Loads the cache and the device key, then connects (when a key exists). */
   /** `known`: the saved chats are read at once, and nothing connects before this settles. */
-  start(opts?: { pinned?: boolean; known?: Promise<unknown> }): Promise<void>
+  /** `reuseKey`: the session gate just read this device's key and no wipe ran since. */
+  start(opts?: { pinned?: boolean; known?: Promise<unknown>; reuseKey?: boolean }): Promise<void>
   /**
    * Creates the device key if this storage jar has none. Used by enrollment. `replace` throws the stored key away and
    * makes a new one: for a device the Mac revoked, whose old key the relay will never accept again.

@@ -7,12 +7,7 @@
     "typecheck": "node ../scripts/typecheck.mjs"
   },
   "dependencies": {
-    "@talos-app/integrations": "workspace:*",
     "@talos-app/protocol": "workspace:*",
     "@talos-app/testkit": "workspace:*"
-  },
-  "devDependencies": {
-    "@modelcontextprotocol/server-basic-vanillajs": "2.0.3",
-    "@modelcontextprotocol/server-system-monitor": "2.0.3"
   }
 }

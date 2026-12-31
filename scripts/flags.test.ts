@@ -1,4 +1,4 @@
-// Check declared defaults through the bridge and relay readers.
+// gate-reads: apps/bridge/src/*.ts apps/relay/src/*.ts apps/desktop/Sources/*.swift
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { mainHook } from '../apps/bridge/src/apps/hook-cli.ts'
 import { loadEnv as loadBridgeEnv } from '../apps/bridge/src/config.ts'
 import { loadEnv as loadRelayEnv } from '../apps/relay/src/env.ts'
-import { readRegistry } from './flags-check.ts'
+import { checkFlags, readRegistry } from './flags-check.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const dirs: string[] = []
@@ -23,7 +23,8 @@ const tmp = () => {
 const expected = (d: string): unknown => (d === 'off' ? false : d === 'on' ? true : d)
 
 describe('flags.json, the kill-switch registry', () => {
-  it('every bridge switch with a config key comes out at its declared default with nothing set', () => {
+  it('flag:TALOS_APP_TTS_SERVE and other bridge switches with config keys have their declared defaults', () => {
+    expect(checkFlags(root)).toEqual([])
     const home = tmp()
     const env = loadBridgeEnv({ TALOS_APP_HOME: home, HOME: home, PATH: '' }) as unknown as Record<string, unknown>
     const keyed = readRegistry(root).filter((f) => f.surface === 'bridge' && f.key)

@@ -279,7 +279,7 @@ export async function runDoctorChecks(
   await modDoctorChecks(
     {
       cwd: agentDir,
-      bin: deps.modClaudePath ?? launch.path,
+      bin: launch.path,
       env: launch.launchEnv,
       claudeDir: opts.claudeDir ? resolve(opts.claudeDir) : undefined,
     },

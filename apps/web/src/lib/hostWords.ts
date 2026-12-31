@@ -94,8 +94,9 @@ const ownMacWindowWords = (text: string) =>
     .replace(/\b(?:[Yy]our Mac|The Mac|Your computer) is offline\b/g, "Talos on this Mac isn't connected")
     .replace(/\bYour Mac may be offline\b/g, 'Talos on this Mac may not be connected')
     .replace(/\byour Mac, which is offline\b/g, "this Mac, which isn't connected")
-    .replace(/\bYour Mac isn't reachable\b/g, "Talos on this Mac isn't connected")
+    .replace(/\bYour Mac (?:isn't (?:reachable|connected)|can't be reached)\b/g, "Talos on this Mac isn't connected")
     .replace(/\bwait for your Mac to be reachable\b/g, 'wait until Talos on this Mac is connected')
+    .replace(/\bwhen your Mac is back\b/g, 'when Talos on this Mac is connected')
     .replace(/^.+'s Mac is offline\b/, "Talos on this Mac isn't connected") // named after the agent, on a card
     .replace(/\bMac (?:is )?offline\b/g, 'Not connected')
 
@@ -159,7 +160,7 @@ const MAC_STEPS: HostSteps = {
   keyDetail: `${OWNER_ADVANCED_STEP} on your Mac, ${SEND_KEY_LINE}`,
   superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, this Mac’s key is probably in use elsewhere, so it needs a new one. ${ADVANCED_STEP} on this Mac, run talos-app rotate.`,
   asleep: (days) =>
-    `Wake the Mac and open Talos on it: if your agent has stopped, choose Start Talos in the Talos menu bar. Your messages wait on the server for up to ${days}.`,
+    `Wake the Mac, check its internet and open Talos on it: if your agent has stopped, choose Start Talos in the Talos menu bar. Your messages wait on the server for up to ${days}.`,
   modQuiet:
     "If it doesn't answer you: on your Mac, click the Talos icon at the top of the screen and choose Restart my agent. That stops what it is doing and starts it again.",
   loginProof: "This device couldn't prove its key. Open Talos on your Mac and connect this device again.",
@@ -205,7 +206,7 @@ export function hostSteps(host: Host | null): HostSteps {
     keyDetail: `${OWNER_ADVANCED_STEP} on your computer, ${SEND_KEY_LINE}`,
     superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, that computer’s key is probably in use elsewhere, so it needs a new one. ${ADVANCED_STEP} on that computer, run talos-app rotate.`,
     asleep: (days) =>
-      `Wake your computer and check that Talos is still running on it. Your messages wait on the server for up to ${days}.`,
+      `Wake your computer, check its internet and that Talos is still running on it. Your messages wait on the server for up to ${days}.`,
     modQuiet:
       "If it doesn't answer you, restart Talos on your computer. That stops what it is doing and starts it again.",
     loginProof: `This device couldn't prove its key. Set it up again: ${PAIR_WAYS}.`,

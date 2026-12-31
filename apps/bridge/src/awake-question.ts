@@ -8,7 +8,7 @@ const ASKED_KV = 'awake_question'
 const QUESTION = 'Shall this Mac stay awake so that I can remind you?'
 
 /** What the agent is told to do; the note says when. */
-export const ASK_AWAKE = `ask once: "${QUESTION}" with the choices "Yes, keep it awake" and "No, let it sleep". On yes, set \`keep_awake_on_ac\` to true with \`config_propose\`, and when it says it is saved: "Done. While it's plugged in, this Mac stays awake. Closing the lid can still put it to sleep." If that doesn't work, tell them where it is: Settings, This Mac, General.`
+export const ASK_AWAKE = `ask once: "${QUESTION} Talos will also open when you log in." with the choices "Yes, keep it awake" and "No, let it sleep". On yes, set \`keep_awake_on_ac\` to true with \`config_propose\`, and when it says it is saved: "While it's plugged in, this Mac stays awake. Closing the lid can still put it to sleep. If macOS asks, approve Talos in System Settings → General → Login Items." If that doesn't work, tell them where it is: Settings, This Mac, General.`
 
 // The plugged-in idle timer and the system-wide switch, independent of temporary sleep assertions.
 function powerSettings(...args: string[]): string {

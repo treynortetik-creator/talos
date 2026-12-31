@@ -13,17 +13,20 @@ const ENOUGH_VIEWS = 2
 const MAX_WAITS = 60
 
 /**
- * How many of the oldest rows are not drawn yet; `drawAll` draws them now. `whole`: something needs every row. `wait`: not in this frame.
+ * How many of the oldest rows are not drawn yet; `drawAll` draws them now. `drawFrom` can bring earlier rows in. `wait`: not in this frame.
  * `atEnd`: the thread stands at its end; for a reader who left it the rest comes in one go.
  */
 export function useNewestFirst(
   scroller: RefObject<HTMLElement | null>,
   content: RefObject<HTMLElement | null>,
   rows: number,
-  { whole, wait, atEnd }: { whole: (left: number) => boolean; wait: () => boolean; atEnd: () => boolean },
+  { drawFrom, wait, atEnd }: { drawFrom: (left: number) => number; wait: () => boolean; atEnd: () => boolean },
 ): { left: number; drawAll: () => void } {
   const [left, setLeft] = useState(() => Math.max(0, rows - FIRST_ROWS))
-  if (left > 0 && whole(left)) setLeft(0)
+  if (left > 0) {
+    const from = drawFrom(left)
+    if (from < left) setLeft(from)
+  }
   const asked = useRef({ wait, atEnd })
   asked.current = { wait, atEnd }
   const [step] = useState(() => Math.max(ROWS_A_FRAME, Math.ceil(left / MOST_FRAMES)))

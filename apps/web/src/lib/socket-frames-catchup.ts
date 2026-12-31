@@ -1,12 +1,13 @@
 // What happens after a connection: `ready`, catch-up batches (the lastSeq logic), the reset, and history pages.
 // Handlers of the frame switch in socket-dispatch.ts, which dispatches to them. Each reads the closure through ctx.
-import { cardExpiryMs, type FrameOf, hostOf, parseFrame } from '@talos-app/protocol'
+import { cardExpiryMs, type FrameOf, hostOf, ownValue, parseFrame } from '@talos-app/protocol'
 import { useLiveReply } from '../features/threads/liveReply.ts'
 import { cardSeqOf, cardsAfterReset, guessExpired, withCardSeq } from './cardCache.ts'
 import { placePage, placeSeqOf } from './historyPlace.ts'
 import { rememberHost } from './hostWords.ts'
 import { firstFrameMs, lastUsedAtReset } from './lastUsed.ts'
 import type { FrameContext } from './socket-frames-context.ts'
+import { mergeHistory } from './socket-state.ts'
 import { unknownOfFrame } from './unknownFrames.ts'
 import { quietUnread, withoutDeleted } from './unreadUpdate.ts'
 
@@ -60,6 +61,8 @@ export function onReady(ctx: FrameContext, frame: FrameOf<'ready'>): void {
     ...(frame.statuses ? { statuses: Object.fromEntries(frame.statuses.map((x) => [x.thread_id, x])) } : {}),
     cards,
     lastSeq: Math.max(st.lastSeq, 0),
+    // none here: an older relay, or a reset comes next and names it
+    ...(frame.seq_run ? { seqRun: frame.seq_run } : {}),
     serverSeq: frame.server_seq,
     catchingUp: replay || (st.lastSeq > 0 && st.lastSeq !== frame.server_seq),
   }))
@@ -131,8 +134,12 @@ export function onCatchupReset(ctx: FrameContext, frame: FrameOf<'catchup.reset'
       // higher lastSeq would make the next hello ask from there once the relay passes it, skipping the rows in between.
       // A device behind the floor gets the same value as before.
       lastSeq: frame.min_seq - 1,
+      ...(frame.seq_run ? { seqRun: frame.seq_run } : {}),
+      catchingUp: true,
     }
   })
+  // Until the replay has ended. A link that drops first leaves this device at zero, and only `catchingUp` tells it from a new one.
+  ctx.awaitCatchup(true)
 }
 
 export function onCatchupSummary(ctx: FrameContext, frame: FrameOf<'catchup.summary'>): void {
@@ -148,7 +155,7 @@ export function onCatchupSummary(ctx: FrameContext, frame: FrameOf<'catchup.summ
 }
 
 export function onHistoryPage(ctx: FrameContext, frame: FrameOf<'history.page'>): void {
-  const { upsertMessage, historyGen, historyAsked, contextRequests, latestRequests, historyWaiters } = ctx
+  const { historyGen, historyAsked, contextRequests, latestRequests, historyWaiters } = ctx
   const resetGen = ctx.getResetGen()
   const gen = historyGen.get(frame.request_id)
   historyGen.delete(frame.request_id)
@@ -160,7 +167,11 @@ export function onHistoryPage(ctx: FrameContext, frame: FrameOf<'history.page'>)
   const stale = gen !== undefined && gen !== resetGen
   if (!contextRequests.has(frame.request_id) && !stale) {
     ctx.batch(() => {
-      for (const m of placePage(frame.messages.filter((x) => x.thread_id === asked))) upsertMessage(m)
+      const page = placePage(frame.messages.filter((x) => x.thread_id === asked))
+      if (page.length)
+        ctx.set((s) => ({
+          messages: { ...s.messages, [asked]: mergeHistory(ownValue(s.messages, asked) ?? [], page) },
+        }))
       // A page with no `before_seq` is the thread's newest. On a device that has never caught up (`lastSeq` 0) the
       // relay sends no catch-up on the next hello (relay hub-app-conn appHello: only when last_seq > 0), so what this page
       // holds is where the device now stands. Only a request made at lastSeq 0 is in `latestRequests`, and it counts only

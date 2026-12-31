@@ -50,11 +50,8 @@ const start = async () => {
     transport: new NoopTransport(),
   })
 }
-const closeAll = async () => {
-  for (const c of open.splice(0)) await c.close().catch(() => {})
-}
 const stop = async () => {
-  await closeAll()
+  for (const c of open.splice(0)) await c.close().catch(() => {})
   await relay?.stop()
   relay = null
   resetAuthImplementation()
@@ -77,9 +74,10 @@ async function pair(): Promise<Phone> {
   core.setPinned(device.deviceId, true)
   return { device, cookie: `${COOKIE_NAME}=${core.createSession('cred', device.deviceId)}` }
 }
-async function connectPhone(p: Phone, lastSeq = 0): Promise<FakeApp> {
+async function connectPhone(p: Phone, lastSeq = 0, seqRun?: string): Promise<FakeApp> {
   const headers = { Cookie: p.cookie, Origin: ORIGIN }
   const a = new FakeApp({ relayWs: ws(), headers, deviceKey: p.device, lastSeq })
+  a.seqRun = seqRun
   open.push(a)
   await a.connect()
   return a
@@ -126,13 +124,10 @@ const relayStores = (text: string, into = store()) =>
     threadId: 'general',
   })
 
-const restart = async () => {
-  await stop()
-  await start()
-}
+const restart = () => stop().then(start)
 
 /** One reply, then the backup, then five more: the phone (its number is returned) and the Mac have seen all six. */
-async function lastNight(): Promise<{ phone: Phone; seen: number }> {
+async function lastNight(): Promise<{ phone: Phone; seen: number; run: string | undefined }> {
   await start()
   const phone = await pair()
   const mac = await connectMac()
@@ -145,7 +140,7 @@ async function lastNight(): Promise<{ phone: Phone; seen: number }> {
     await a.expectFrame('reply', (f) => f.message.text === `lost day ${i}`)
     await mac.expectFrame('ack', (f) => f.ref === sent.id, { direction: 'in' })
   }
-  return { phone, seen: a.lastSeq }
+  return { phone, seen: a.lastSeq, run: a.seqRun }
 }
 
 beforeEach(async () => {
@@ -158,13 +153,13 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-it('a catch-up of several pages after the restore ends, and holds every row', async () => {
-  const { phone, seen } = await lastNight()
+it.each(['the Mac', 'only the phone'])('a long catch-up after the restore holds every row, told by %s', async (who) => {
+  const { phone, seen, run } = await lastNight()
   await putBack()
   const n = CATCHUP_PAGE + 20
   for (let i = 0; i < n; i++) relayStores(`early ${i}.`)
-  await connectMac()
-  const back = await connectPhone(phone, seen)
+  await connectMac(who === 'the Mac' ? macState : new BridgeState())
+  const back = await connectPhone(phone, seen, run)
   for (;;) {
     const page = back.rec.of('catchup.batch', 'in').at(-1) ?? (await back.expectFrame('catchup.batch', () => true))
     if (!page.more) break
@@ -174,6 +169,12 @@ it('a catch-up of several pages after the restore ends, and holds every row', as
     await waitFor(() => back.rec.of('catchup.batch', 'in').length > pages, t(5000))
   }
   expect(missingFrom(frames(back), 'early', n)).toEqual([])
+})
+
+it('a full disk does not keep the server from starting', async () => {
+  await start()
+  store().db.exec("create trigger full before insert on core_state begin select raise(abort, 'disk is full'); end")
+  await expect(restart()).resolves.toBeUndefined()
 })
 
 it('a backup taken while the Mac was away, put back, is still noticed', async () => {
@@ -194,5 +195,4 @@ it('a backup taken while the Mac was away, put back, is still noticed', async ()
   expect(readyOf(await connectMac()).went_back).toBeDefined()
   const back = await connectPhone(phone, seen)
   await waitFor(() => missingFrom(frames(back), 'early', 8).length === 0, t(5000))
-  expect(missingFrom(frames(back), 'early', 8)).toEqual([])
 })

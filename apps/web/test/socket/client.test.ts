@@ -136,8 +136,8 @@ describe('socketClient', () => {
         expect(client.store.getState().lastSeq).toBeGreaterThan(before)
         const hello = relay.frames.filter((f) => f.direction === 'from_app' && f.raw.type === 'hello')
         expect(hello.length).toBeGreaterThanOrEqual(2)
-        const lastHello = hello[hello.length - 1]?.raw as { last_seq: number } | undefined
-        expect(lastHello?.last_seq).toBe(before)
+        const lastHello = hello[hello.length - 1]?.raw
+        expect(lastHello).toMatchObject({ last_seq: before, seq_run: relay.seqRun })
       } finally {
         await bridge.close()
       }

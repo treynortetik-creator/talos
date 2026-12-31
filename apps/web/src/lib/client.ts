@@ -143,6 +143,8 @@ export type ClientState = {
   inboxCountOffsets?: RouteRes<'inboxList'>['counts']
   catchup: CatchupSummary | null
   lastSeq: number
+  /** The relay's run `lastSeq` was counted in (`ready.seq_run`), saved with it. Absent from an older relay. */
+  seqRun?: string
   /**
    * Per thread, the newest seq here when its older rows last went (a `catchup.snapshot`, or threadWindow.ts): what the
    * timeline knew about older rows is void then.
@@ -299,8 +301,10 @@ export interface TalosClient {
   markThreadDone(threadId: string, since: string): void
   /** Puts threads to sleep or wakes them, on every device. False when it could not be sent: nothing changes then. */
   setThreadsAsleep(threadIds: string[], asleep: boolean): boolean
-  /** Older messages from the relay buffer, or the Mac when beyond it. */
+  /** The last page has already arrived for the rows still held on this connection. */
+  historyComplete?(threadId: string): boolean
   /**
+   * Older messages from the relay buffer, or the Mac when beyond it.
    * `stale`: the relay wiped the cache window while the request was out, so the page was dropped and the caller should ask
    * again from what it holds now.
    */

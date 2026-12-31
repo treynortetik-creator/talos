@@ -23,11 +23,13 @@ export const MacVersion = z.string().regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/)
  */
 export const MacUpdateState = z.enum(['none', 'ready', 'waiting', 'held', 'updating', 'failed', 'went_back'])
 
-/** What the health beat carries: version numbers and one word. */
+/** What the health beat carries about the Mac update. */
 export const MacUpdateBeat = z.object({
   installed: MacVersion,
   state: MacUpdateState,
   version: MacVersion.optional(),
+  /** The agent is answering on the new version while the Mac finishes checking it. */
+  agent_ready: z.literal(true).optional().catch(undefined),
   /** The Mac app is not open, so it does not update. `state` is then `none`. Left out while it is open, and by an older bridge. */
   closed: z.literal(true).optional().catch(undefined),
   /** For a week now a newer public release has been out and this Mac still runs `installed`, with automatic updates on. */

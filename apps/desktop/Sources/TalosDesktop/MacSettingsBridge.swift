@@ -55,10 +55,11 @@ enum MacSettingsBridge {
     return f
   }
 
-  /// Changes one setting. `MacSettingsGate.refusal` has said it may; `then` is told once whether it was kept.
+  /// Changes one setting. `MacSettingsGate.refusal` has said it may; `then` is told once whether it was kept. `pressed` spends a person's
+  /// press on the keep-awake row: without one (an older page has no mark there) only the sleep changes, never the login item.
   static func apply(
     _ key: MacSettingKey, _ value: MacSettingValue, model: SupervisorController?, companion: CompanionController = .shared,
-    defaults: UserDefaults = .standard, then: @escaping @MainActor @Sendable (Bool) -> Void
+    defaults: UserDefaults = .standard, pressed: () -> Bool = { false }, then: @escaping @MainActor @Sendable (Bool) -> Void
   ) {
     guard let model else { return then(false) }
     /// A field of desktop.json; an open Mac settings window reads it again.
@@ -70,6 +71,12 @@ enum MacSettingsBridge {
     }
     func flip(_ key: DesktopHandoff.Key, _ on: Bool) {
       model.setSwitch(key, on) { [weak model] kept in
+        if kept { model?.configRevision += 1 }
+        then(kept)
+      }
+    }
+    func awake(_ mode: DesktopConfig.AwakeMode) {
+      model.setAwakeMode(mode, login: pressed()) { [weak model] kept in
         if kept { model?.configRevision += 1 }
         then(kept)
       }
@@ -86,12 +93,8 @@ enum MacSettingsBridge {
       ActivationPolicyController.shared.refresh()
       then(true)
     case (.quitShortcut, .quit(let choice)): keep(choice.rawValue, QuitShortcut.defaultsKey)
-    case (.keepAwakeOnAC, .on(let on)): flip(.keepAwakeOnAC, on)
-    case (.keepAwakeOnAC, .whileWorking):
-      model.setAwakeMode(.working) { [weak model] kept in
-        if kept { model?.configRevision += 1 }
-        then(kept)
-      }
+    case (.keepAwakeOnAC, .on(let on)): awake(on ? .pluggedIn : .never)
+    case (.keepAwakeOnAC, .whileWorking): awake(.working)
     case (.autoUpdate, .on(let on)):
       let was = model.configNow.autoUpdate
       model.setSwitch(.autoUpdate, on) { [weak model] kept in
@@ -135,7 +138,10 @@ extension WebController {
         facts: { MacSettingsBridge.facts(changing: $0, model: .current) },
         windowIsKey: { [weak self] in self?.windowIsKey == true },
         takePress: { [weak self] in (self?.window as? WebNSWindow)?.takeSettingPress($0) == true },
-        apply: { MacSettingsBridge.apply($0, $1, model: .current, then: $2) },
+        apply: { [weak self] key, value, then in
+          let pressed = { (self?.window as? WebNSWindow)?.takeSettingPress(key) == true }
+          MacSettingsBridge.apply(key, value, model: .current, pressed: pressed, then: then)
+        },
         send: { [weak self] in self?.deliver($0) },
         after: { seconds, run in
           Task { @MainActor in

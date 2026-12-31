@@ -24,6 +24,7 @@ import { getPlatform } from './lib/platform.ts'
 import { createSocketClient } from './lib/socketClient.ts'
 import { createIdbStorage } from './lib/storage.ts'
 import { applyTheme, resetThemeFromUrl } from './lib/theme.ts'
+import { guardTranslatedText } from './lib/translatedText.ts'
 import './theme/app.css'
 
 // The iPhone shell swaps in its adapter before anything reads the platform (haptics, audio session, install state).
@@ -110,6 +111,7 @@ addEventListener('load', () => prefetchThreadScreens(), { once: true })
 
 const root = document.getElementById('root')
 if (root) {
+  guardTranslatedText()
   createRoot(root).render(
     <StrictMode>
       <App client={client} storage={storage} />

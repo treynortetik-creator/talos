@@ -93,7 +93,7 @@ export function dedupeSlashCommands(
 const MAX_ROWS = 400
 
 /** Answered by Talos itself through the SDK's own calls (slash.ts), so they work whatever the session lists. */
-const TALOS_ANSWERS: ReadonlySet<string> = new Set(['context', 'mcp'])
+const TALOS_ANSWERS: ReadonlySet<string> = new Set(['context', 'mcp', 'status'])
 /** Claude Code keeps a command it took out in its list, marked so in the description; typing it only says it is gone. */
 const isRemoved = (c: SdkSlashCommand) =>
   c?.builtin === true && /^\(removed\)/i.test(nonEmptyProbeString(c.description) ?? '')
@@ -130,14 +130,18 @@ export function inventoryFromSdkCommands(
   at: string,
   supported?: SupportedModelT[],
 ): SessionInventoryT {
-  const fixed: ProviderSlashCommand[] = runnableBuiltins(raw).map((c) => ({
-    name: c.name,
-    description: c.description,
-    builtin: true,
-  }))
+  const listed = parseClaudeInitializationCommands(raw?.filter((c) => !isRemoved(c)))
+  // /status fills a missing command only. A skill already using that name keeps its own source.
+  const hasStatus = listed.some((c) => c.name.toLowerCase() === 'status')
+  const fixed: ProviderSlashCommand[] = runnableBuiltins(raw)
+    .filter((c) => c.name !== 'status' || !hasStatus)
+    .map((c) => ({
+      name: c.name,
+      description: c.description,
+      builtin: true,
+    }))
   // the names of an init message carry no marks, so there a name the host owns cannot be told from a skill's: it counts as the host's
   const marks = raw?.some((c) => c?.builtin === true) === true
-  const listed = parseClaudeInitializationCommands(raw?.filter((c) => !isRemoved(c)))
   const rows: InventoryCommandT[] = []
   for (const c of dedupeSlashCommands([...fixed, ...listed])) {
     if (!CommandName.safeParse(c.name).success) continue

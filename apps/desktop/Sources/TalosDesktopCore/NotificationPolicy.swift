@@ -37,7 +37,7 @@ public enum NotificationPolicy {
     case .resumeFailed: (body, tag, quiet, opensTerminal) = ("\(name) can't resume its conversation", "sup:resume_failed", false, false)
     case .confirmFailed: (body, tag, quiet, opensTerminal) = ("\(name)'s restart wasn't confirmed", "sup:confirm_failed", false, true)
     case .blocked:
-      (body, tag, quiet, opensTerminal) = ("Another agent is already using this account, so \(name) did not start", "sup:blocked", false, false)
+      (body, tag, quiet, opensTerminal) = ("\(name) couldn't start. Open Talos to see why.", "sup:blocked", false, false)
     case .couldNotStart: (body, tag, quiet, opensTerminal) = ("\(name) couldn't start", "sup:start_failed", false, true)
     case .crashedNoRestart: (body, tag, quiet, opensTerminal) = ("\(name) crashed and auto-restart is off", "sup:crashed", false, true)
     case .autoRestored:
@@ -72,17 +72,19 @@ public enum NotificationPolicy {
   static let phrasePatterns: [String] = [
     #"^New reply in [^\n\r]{1,40}$"#, #"^Needs you in [^\n\r]{1,40}$"#, #"^Answer ready in [^\n\r]{1,40}$"#,
     #"^Overnight: (1 item|[0-9]{1,5} items)$"#, #"^[^\n\r]{1,40}'s Mac session stopped$"#, #"^New device (pinned|connected)$"#,
-    #"^Your bridge key may be in use somewhere else$"#, #"^Relay storage is nearly full$"#, #"^A scheduled job failed$"#,
+    #"^Another computer may be using your Mac's Talos connection$"#, #"^No status updates from [^\n\r]{1,40}$"#,
+    #"^Your bridge key may be in use somewhere else$"#, #"^A scheduled job failed$"#,
+    #"^Relay storage is nearly full$"#, #"^Your Talos server is nearly full$"#,
     #"^Your scheduler needs you$"#, #"^[^\n\r]{1,40}'s mod stopped reporting$"#, #"^[^\n\r]{1,40}'s Mac is back$"#,
     #"^New sign-in to Talos$"#, #"^Sign-in on a device that did not prove its key$"#,
-    #"^Another Mac took over your Talos bridge( at ([01][0-9]|2[0-3]):[0-5][0-9])?$"#,
+    #"^Another Mac took over your Talos (bridge|connection)( at ([01][0-9]|2[0-3]):[0-5][0-9])?$"#,
     #"^A new Mac wants to take over your agent$"#, #"^Your agent moved to a new Mac\. To remove a device: Settings, Account & devices$"#,
     #"^(Done|Failed) in [^\n\r]{1,40}$"#, #"^[^\n\r]{1,40} changed a setting that affects your alerts$"#,
     #"^[^\n\r]{1,40} sent something you always allow$"#, #"^A shell on your Mac was opened$"#, #"^[^\n\r]{1,40}'s Mac disk is nearly full$"#,
     #"^That tap did not go through\. Open Talos to check\.$"#, #"^Your messages have not reached [^\n\r]{1,40} yet\. Wake its Mac today\.$"#,
     #"^Messages are waiting for a device to be paired with your Mac\. Pair it today\.$"#, #"^A card in [^\n\r]{1,40} expires soon$"#,
     #"^(Nothing new|[0-9]{1,5} repl(y|ies)(, [0-9]{1,5} cards? waiting)?|[0-9]{1,5} cards? waiting)$"#,
-    #"^[0-9]{1,5} sessions are waiting on you$"#, #"^A session in [^\n\r]{1,40} is waiting on you$"#, #"^Test alert from Talos$"#,
+    #"^[0-9]{1,5} sessions are waiting on you$"#, #"^A session in [^\n\r]{1,40} is waiting on you$"#, #"^Test (alert|notification) from Talos$"#,
   ]
 
   public static func isPushPhrase(_ body: String) -> Bool {

@@ -196,7 +196,7 @@ describe('a good delivery', () => {
   })
 })
 
-it('withholds private attachments disabled by the recipient', async () => {
+it('flag:BUG_INBOX_NO_MESSAGES flag:BUG_INBOX_NO_LOGS flag:BUG_INBOX_NO_THREAD flag:BUG_INBOX_NO_SCREENSHOT withhold private attachments', async () => {
   const { r, bridge } = await world({
     BUG_INBOX_NO_MESSAGES: '1',
     BUG_INBOX_NO_LOGS: '1',

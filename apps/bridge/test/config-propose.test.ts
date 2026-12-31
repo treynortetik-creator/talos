@@ -8,7 +8,7 @@ import {
   payloadHash,
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { eventually, type Harness, pushCardResolvePastRelay, startHarness, waitFor } from './helpers.ts'
+import { configCards, eventually, type Harness, pushCardResolvePastRelay, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(45_000))
 
@@ -27,10 +27,7 @@ const start = (opts: Parameters<typeof startHarness>[0] = {}) =>
   })
 const text = (r: { content: Array<{ text?: string }> }) => r.content[0]?.text ?? ''
 const cfg = (x: Harness) => x.bridge.ctx.config.config
-const cards = (x: Harness) =>
-  x.relay.frames
-    .filter((r) => r.direction === 'from_bridge' && r.raw.type === 'card.create')
-    .map((r) => r.raw.card as CardT)
+const cards = (x: Harness) => configCards<CardT>(x)
 
 async function ownerAsks(x: Harness, thread = 'general', msg = 'please change my settings') {
   await x.app.sendMessage(thread, msg)
@@ -58,7 +55,7 @@ const cardStates = (x: Harness, id: string) =>
     .filter((r) => r.direction === 'from_bridge' && r.raw.type === 'card.update' && r.raw.card_id === id)
     .map((r) => r.raw.state as string)
 const approve = async (x: Harness, card: CardT) => x.app.resolveCard(card, 'primary', card.payload_hash)
-const noCardMinted = (x: Harness) => expect(cards(x).filter((c) => c.kind === 'config')).toHaveLength(0)
+const noCardMinted = (x: Harness) => expect(cards(x)).toHaveLength(0)
 
 test("kind 'config' is bridge-only: not in AGENT_CARD_KINDS, so the card tool and headless posts cannot mint it", async () => {
   h = await start()
@@ -94,6 +91,7 @@ describe('approval applies it, through ConfigFile.applyPatch, and syncs like an 
     const card = await proposeOk(h, [
       { path: 'agent.name', value: 'Hal' },
       { path: 'timezone', value: 'Europe/Paris' },
+      { path: 'work.thread', value: 'general' },
       { path: 'quiet_window', value: { start: '21:30', end: '06:30' } },
     ])
     expect(cfg(h).rev).toBe(rev0)
@@ -107,6 +105,8 @@ describe('approval applies it, through ConfigFile.applyPatch, and syncs like an 
       direction: 'from_bridge',
     })
     expect(upd.result?.ok).toBe(true)
+    expect(upd.result?.text).toMatch(/Work alert thread.*To undo:.*Timezone/)
+    expect(upd.result?.text).not.toContain('Work alert thread back to not set')
   })
 
   test('a value that changed since the card was drawn fails the card in words and writes nothing, not even the untouched ones', async () => {
@@ -116,7 +116,6 @@ describe('approval applies it, through ConfigFile.applyPatch, and syncs like an 
       { path: 'agent.name', value: 'Hal' },
       { path: 'timezone', value: 'Europe/Paris' },
     ])
-    // the owner changes the name from the app after the card was drawn
     const rev = cfg(h).rev
     await h.app.sendConfigPatch(rev, { agent: { name: 'Owner picked' } })
     await h.relay.expectFrame('config.sync', (s) => s.config.agent.name === 'Owner picked', {

@@ -102,7 +102,7 @@ describe('the websocket upgrade, for a session cookie and an Origin', () => {
   afterEach(afterEachReset)
 
   it('refuses no cookie, a forged cookie and a foreign Origin, with or without a real cookie; only the real pair upgrades', async () => {
-    // the real /ws of the real relay (the harness below replaces its auth)
+    expect(await upgrade('/healthz', { Upgrade: 'h2c' })).toBe(200)
     const core = authState(relay.services).core
     const key = await createDeviceKey()
     core.addCredential({ credentialId: 'c1', publicKey: new Uint8Array([1]), counter: 0, deviceName: 'p' })

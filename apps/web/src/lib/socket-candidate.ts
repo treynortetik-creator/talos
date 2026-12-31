@@ -83,6 +83,7 @@ export function sendHello(c: SocketCtx, sock: WebSocket) {
       role: 'app',
       device_id: c.key?.deviceId,
       last_seq: c.store.getState().lastSeq,
+      seq_run: c.store.getState().seqRun,
       visible: c.isVisible(),
       // this build reads a features list of up to FEATURES_MAX: the relay then sends the bridge's whole list; and it draws a pairing code
       // (CardCodeSheet), so the relay may send this socket a `card.code` after its own tap

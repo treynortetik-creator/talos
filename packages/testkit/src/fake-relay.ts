@@ -290,6 +290,8 @@ export class FakeRelay {
   swallowAcks = false
   /** Once set, every `ready` to the bridge says so: this relay lost its data, or an earlier copy was put back. */
   wentBack?: { from_seq: number; to_seq: number }
+  /** This run, as an app's `ready` names it. */
+  readonly seqRun = newUlid()
   /** The real relay forgets its seen ids after 8 days: this is that, without waiting. */
   forgetSeen() {
     this.seenClientMsg.clear()
@@ -629,6 +631,7 @@ export class FakeRelay {
   private appReady(full: boolean, helloFeatures: readonly string[]) {
     return this.ready({
       ...appReadyFeatures(this.opts, helloFeatures, full),
+      ...(full ? { seq_run: this.seqRun } : {}),
       ...(full ? appReadyState(this.config, this.sentConfig, this.lastAgents) : {}),
     })
   }

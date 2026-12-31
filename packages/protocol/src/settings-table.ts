@@ -900,7 +900,7 @@ export function phoneValueIssue(patch: Record<string, unknown>): string | null {
  * What is wrong with a table, in words; empty when it is sound. Each line names a row whose rule the derived lists would
  * ignore. The types catch most of these; this catches the rest, and a test runs it on `SETTINGS_TABLE`.
  */
-export function settingsTableProblems(table: Readonly<Record<string, SettingRow>>): string[] {
+export function settingsTableProblems(table: SettingsTableShape): string[] {
   const out: string[] = []
   const entries = Object.entries(table)
   const sectionsOpen = new Set(entries.filter(([, r]) => r.phone === 'section').map(([p]) => topOf(p)))

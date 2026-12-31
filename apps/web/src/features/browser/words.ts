@@ -38,7 +38,7 @@ export const BROWSER_WORDS = {
     return macWords('Your Mac is offline.')
   },
   needsUpdate: 'Update Talos on your Mac to see its browser.',
-  relayNeedsUpdate: 'This relay needs an update before it can show the browser.',
+  relayNeedsUpdate: 'Update your Talos server to open the browser.',
   unpinned: 'Waiting for your Mac to confirm this device.',
   loadFailed: "The browser view couldn't load. Try again.",
   noAnswer: 'Your Mac did not answer.',

@@ -41,7 +41,10 @@ extension WorkerManager {
     let base = options.talosHome + "/workers"
     guard let ids = try? FileManager.default.contentsOfDirectory(atPath: base) else { return }
     for id in ids.sorted() where WorkerSpec.isThreadId(id) {
-      if settings.sdkThreads[id] != nil { continue }  // the runner's: its wake and nudge files stay for it, never taken here
+      if settings.sdkThreads[id] != nil {
+        takeSwitchingWake(id, now: t)
+        continue  // the runner's: its other files stay for it, never taken here
+      }
       // the hub's nudge carries nothing: taken once and deleted whatever the thread is, and only a look follows, when the thread may be touched
       let nudged = takeLookFile(id)
       // a thread whose saved entry could not be read is never started under a new id: its wake waits for the file to be fixed
@@ -52,17 +55,36 @@ extension WorkerManager {
       }
       wakeStep("look")
       if nudged { lookAtPane(id, settings, why: .nudge, now: t) }
-      let wake = base + "/" + id + "/wake"
-      let taken = wake + ".taken"
-      guard rename(wake, taken) == 0 else { continue }  // taken atomically: a rewrite by the hub lands in a new file
-      let data = FileManager.default.contents(atPath: taken)
-      unlink(taken)
-      guard let data, let w = WakeFile.decode(data), w.thread_id == id else { continue }
+      guard let w = takeWakeFile(id) else { continue }
       guard let s = settings.threads[id] else { continue }  // not dedicated (any more): the hub won't route to it
       if rt[id] == nil { rt[id] = Runtime(entry: .init(threadId: id, cwd: s.cwd ?? options.agentDir, model: s.model)) }
       wakeStep("apply." + w.action)  // the decoder refuses any action outside `WakeFile.actions`
       perform(w.action, reason: w.reason, id, s, settings, t, wakeAt: ISOTime.parse(w.at))
     }
+  }
+
+  /// Taken atomically: a rewrite by the hub lands in a new file. nil: none, or one that is not this thread's.
+  private func takeWakeFile(_ id: String) -> WakeFile? {
+    let wake = options.talosHome + "/workers/" + id + "/wake"
+    let taken = wake + ".taken"
+    guard rename(wake, taken) == 0 else { return nil }
+    let data = FileManager.default.contents(atPath: taken)
+    unlink(taken)
+    guard let data, let w = WakeFile.decode(data), w.thread_id == id else { return nil }
+    return w
+  }
+
+  /// While a switch to the SDK waits (a job, a draft), a new message is still the pane's: the runner leaves its wake here (the bridge's
+  /// `paneTakesMessage`). Looked at first: any other request, and once the pane is on its way out the message too, stays for the runner.
+  private func takeSwitchingWake(_ id: String, now t: Double) {
+    guard let r = rt[id], !r.adoptPending, WorkersFile.liveStates.contains(r.entry.state) else { return }
+    let wake = options.talosHome + "/workers/" + id + "/wake"
+    guard let data = FileManager.default.contents(atPath: wake), WakeFile.decode(data)?.action == "pointer" else { return }
+    guard let w = takeWakeFile(id), w.action == "pointer" else { return }
+    let at = ISOTime.parse(w.at)
+    if let at, t - at > PointerTyper.longestClaim { return }
+    oweFromWake(id, cold: r.entry.state == "starting", now: t, wakeAt: at)
+    dirty = true
   }
 
   func perform(

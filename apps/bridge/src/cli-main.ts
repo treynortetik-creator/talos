@@ -696,7 +696,6 @@ async function cmdStatus(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
 export type CliDeps = {
   /** `own-server`: a test's launchctl, folders and server. */
   ownServer?: Omit<import('./own-server.ts').OwnServerDeps, 'init' | 'publicKey'>
-  modClaudePath?: string
   readReadiness?: typeof import('./readiness.ts').readReadiness
   processes?: () => string[]
   codexTimeoutMs?: number

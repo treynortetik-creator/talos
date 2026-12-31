@@ -10,7 +10,7 @@ bash assets/mascot/3d/build.sh                 # model + rig + all clips -> talo
 CLIPS=idle,wave bash assets/mascot/3d/build.sh # just some clips
 ```
 
-Needs Blender 5.x (headless), Python 3 with numpy, Pillow and scipy, ffmpeg (with libvpx-vp9) and `img2webp` (libwebp).
+Needs Blender 5.x (headless), Python 3 with numpy, Pillow and scipy, ffmpeg (with libvpx-vp9 and hevc_videotoolbox on macOS) and `img2webp` (libwebp).
 Optional: `PROOF=/path/to/proof.sh` for labelled preview MP4s; without it the previews are plain ffmpeg MP4s.
 A full build takes a few minutes on an M-series Mac.
 
@@ -19,7 +19,7 @@ A full build takes a few minutes on an M-series Mac.
 | `talos_build.py` | Blender script: builds the model, the rig and every clip action, saves `talos.blend`, renders the colour and ID passes |
 | `talos_clips.py` | the clip library: one pose function per clip (pure Python, no Blender) |
 | `talos.blend` | the saved scene: model, armature, one action per clip (fake-user), camera |
-| `tools/finish.py` | composes the cream contours, downsamples, packs sprite sheets, animated WebP, WebM, previews and the contact sheet |
+| `tools/finish.py` | composes the cream contours, downsamples, packs PNG posters, sprite sheets, animated WebP, MOV, WebM, previews and the contact sheet |
 | `tools/round.sh <dir>` | renders the three stills in the icon poses, scores them against the brand icons and writes side-by-side boards |
 
 ## Method
@@ -42,8 +42,8 @@ The clips, their frames and whether they loop are the `CLIPS` table in `talos_cl
   All clips share one crop, so clips can be swapped in place.
 - `../web/talos-<clip>.webm` (VP9 + alpha, Chrome/Edge/Firefox) and `../web/talos-<clip>.mov` (HEVC + alpha, Safari): the lightest way to play a clip.
   Use `<video autoplay muted playsinline loop>` with both as `<source>`s, `.mov` first (`type="video/mp4; codecs=hvc1"`).
-  `thinking`, `wave` and `talking-glow` are build output, not committed: the app does not play them.
-- `../web/talos-<clip>.webp` (build output, not committed): animated WebP at 192 px, a fallback for `<img>`. `../web/sizes.json`: the size of every web asset.
+  The build also saves the first frame as `../web/talos-<clip>.png`. These videos and posters are ignored build outputs.
+- `../web/talos-<clip>.webp` (build output, not committed): animated WebP at 192 px, a fallback for `<img>`. `../web/sizes.json`: the sizes of the sheets, animations and videos.
 - `../preview/talos-<clip>-preview.mp4`: each clip on terracotta, labelled.
 - `../contact-sheet.png`: every clip, six frames each.
 
@@ -131,4 +131,17 @@ The Christmas idle has its own gaze sheet, `talos-christmas-head-angles.webp`: t
 
 Preview one Christmas sample with `TALOS_SEASONAL=1 CLIPS=christmas_idle bash assets/mascot/3d/build.sh` in a render checkout. Get the owner's approval on that sample before rendering the set. The optional actions are `christmas_idle`, `christmas_present`, `lie_down`, `sleep_breathe` and `get_up`. Christmas hat variants of the transitions and two of the idles are `christmas_lie_down`, `christmas_get_up`, `christmas_sleep_breathe`, `christmas_idle_nod` and `christmas_idle_stretch` (the hat version of `idle_glance` is `christmas_idle`); each is the plain clip with the crest hidden and the Santa hat shown (`santa()` in `talos_clips.py`).
 
-The web picker in `apps/web/src/ui/mascotClips.ts` plays a pose or a seasonal look only if its stem is listed in `mascotArt`; otherwise it plays the ordinary pose, never another pose's clip. Keep `mascotArt` equal to the posters under `apps/web/public/brand/mascot`. To publish approved art, add its PNG poster and alpha MOV/WebM files there as `talos-<stem>.*` (and the same WebM, MOV and WebP under `assets/mascot/web`, with a row in `sizes.json`), then add the stem to `mascotArt`. To add a season, add a row with inclusive local month/day bounds and pose overrides; the switch in Appearance appears once any season has art. A window can cross New Year's Day.
+## Publish a web clip
+
+Run the build above on a Mac. For a shared crop, render the set together with `TALOS_SEASONAL=1`.
+From the repository root, copy only the approved clips into the app. For example, to publish the idle clip in Bash, run
+
+```bash
+cp assets/mascot/web/talos-idle.{png,mov,webm} apps/web/public/brand/mascot/
+```
+
+Commit the posters and videos only under `apps/web/public/brand/mascot/`. Keep `mascotArt` in
+`apps/web/src/ui/mascotClips.ts` equal to the poster names without `talos-` or `.png`. The picker uses the ordinary
+pose when a seasonal clip is missing.
+
+To add a season, add a row with inclusive local month/day bounds and pose overrides; the switch in Appearance appears once any season has art. A window can cross New Year's Day.

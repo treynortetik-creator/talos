@@ -32,7 +32,7 @@
       "read": { "sessionId": null, "owed": false }
     },
     {
-      "name": "the folder it ran in, which only the bridge writes and reads",
+      "name": "the folder it ran in",
       "text": "{\"session_id\":\"0b6f6e0e-1c4e-4a39-9d7a-3f2f0c1d9a11\",\"owed\":false,\"folder\":\"/srv/site\"}\n",
       "read": { "sessionId": "0b6f6e0e-1c4e-4a39-9d7a-3f2f0c1d9a11", "owed": false, "folder": "/srv/site" }
     },

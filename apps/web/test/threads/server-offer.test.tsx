@@ -18,7 +18,7 @@ it('the Mac offers Join while unreachable and clears the offer on the next updat
   renderWith(<Banners />, client)
   const now = { type: 'mac_agent_now', stopped: false }
   act(() => void shell.bridge.receive({ ...now, offers_another_server: true }))
-  expect(screen.getByText(/your messages, threads and schedules stay/)).toBeTruthy()
+  expect(screen.getByText(/plan and payment.*gone for good.*Your messages, threads and schedules stay/)).toBeTruthy()
   expect(screen.getByText('Retry now')).toBeTruthy()
   fireEvent.click(screen.getByText('Use another server…'))
   expect(postMessage).toHaveBeenCalledWith({

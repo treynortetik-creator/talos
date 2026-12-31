@@ -9,12 +9,20 @@
 // down the number its first one followed, in the database: more restarts before the Mac is back change nothing. A process that
 // had a hello has settled the question for this database, so whatever number it tells the Mac makes that note void (another
 // process may have written it while the two overlapped in a deploy).
-import { type Frame, seqSeenIn, type WentBackT } from '@talos-app/protocol'
+//
+// A Mac that saw nothing between the backup and the restore cannot tell. The phone that did can: every start of the relay is
+// written down in the database with the number it started from, and a phone says which run its number is from. A number above
+// where the next run started was handed out in a time this database no longer holds.
+import { type Frame, newUlid, seqSeenIn, type WentBackT } from '@talos-app/protocol'
+import type { Logger } from '../services.ts'
 import type { Store } from './store.ts'
 
 export const WENT_BACK_KEY = 'went_back'
 /** The seq before the first row stored since the Mac was last told a number, by a process that has had no bridge hello. */
 export const SEQ_BEFORE_MAC_KEY = 'seq_before_mac'
+/** The starts of the relay on this database, oldest first: `[{ id, from }]`. */
+export const SEQ_RUNS_KEY = 'seq_runs'
+const KEEP_RUNS = 200
 /** How many times are remembered. One matters only while a phone may still come with a number from before it. */
 const KEEP = 20
 /**
@@ -26,7 +34,39 @@ export const WENT_BACK_ROOM = 100_000
 export class WentBack {
   /** A verified bridge hello came in during this run. */
   private helloSeen = false
+  /** This run of the relay, as phones are told it. */
+  readonly run = newUlid()
   constructor(private store: Store) {}
+
+  /**
+   * Once per start of the relay, before anything is stored. A write that fails (a full disk) never stops the relay from
+   * starting: its first sweep is what makes room. A run that is not written down is read like any other this database lacks.
+   */
+  onStart(log: Pick<Logger, 'warn'>): void {
+    const { store } = this
+    try {
+      store.db
+        .transaction(() =>
+          store.setState(
+            SEQ_RUNS_KEY,
+            JSON.stringify([...this.runs(), { id: this.run, from: store.maxSeq() }].slice(-KEEP_RUNS)),
+          ),
+        )
+        .immediate()
+    } catch (e) {
+      log.warn({ err: e instanceof Error ? e.name : 'error' }, 'this start of the relay not written down')
+    }
+  }
+
+  /** A phone's number that this database never handed out in that run: rows it has not seen may carry lower ones. */
+  phoneIsAhead(lastSeq: number, run: string | undefined): boolean {
+    if (run === undefined || run === this.run) return false
+    const runs = this.runs()
+    const at = runs.findIndex((r) => r.id === run)
+    // a run this database does not know began after the backup was made; ids sort by time
+    const next = at >= 0 ? runs[at + 1] : (runs.find((r) => r.id > run) ?? runs.at(-1))
+    return next !== undefined && lastSeq > next.from
+  }
 
   /** Inside the transaction that stores event `seq`. */
   onAppend(seq: number): void {
@@ -79,6 +119,10 @@ export class WentBack {
     const { db } = this.store
     const set = db.prepare("update sqlite_sequence set seq = ? where name = 'core_events'").run(seq)
     if (set.changes === 0) db.prepare("insert into sqlite_sequence (name, seq) values ('core_events', ?)").run(seq)
+  }
+
+  private runs(): Array<{ id: string; from: number }> {
+    return JSON.parse(this.store.getState(SEQ_RUNS_KEY) ?? '[]') as Array<{ id: string; from: number }>
   }
 
   private all(): WentBackT[] {

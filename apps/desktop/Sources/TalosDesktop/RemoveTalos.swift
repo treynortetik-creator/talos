@@ -25,7 +25,12 @@ final class RemoveTalos: ObservableObject {
 
   static func question(serverHere: Bool = false, ownServer: Bool = false) -> NSAlert {
     let moved = MovedAwayController.shared.moved != nil && serverHere
-    let a = alert(MacWords.removeTitle, MacWords.removeBody + (moved ? "\n\n" + MovedAway.removeServer : "") + (ownServer ? "\n\n" + MacWords.removeOwnServer : ""), [MacWords.removeButton, "Cancel"])
+    var body = MacWords.removeBody
+    if moved { body += "\n\n" + MovedAway.removeServer }
+    if ownServer { body += "\n\n" + MacWords.removeOwnServer }
+    // after a move the server works for the other Mac: nothing here may say to delete it
+    if MovedAwayController.shared.moved == nil, WebController.shared.onRailway { body += "\n\n" + MacWords.removeRailway }
+    let a = alert(MacWords.removeTitle, body, [MacWords.removeButton, "Cancel"])
     a.buttons[0].hasDestructiveAction = true
     return a
   }

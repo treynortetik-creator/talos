@@ -3,9 +3,7 @@ import Testing
 import TalosDesktopCore
 import TalosSupervisor
 
-/// The Mac's side of the pane/SDK hand-over (WorkerSdkHandover.swift), against the contract in the bridge's switch.ts: a live pane thread goes
-/// to the runner at idle (`session-handoff` is written, then the entry goes), and back (the pane resumes the same id). Never two processes
-/// on one session. Real private tmux (`talos-test-...`, never `-L talos`) and the fake claude; no runner and no bridge here, only its files.
+/// A private tmux and fake worker stand in for the pane. Only files stand in for the SDK runner.
 @Suite("The pane and SDK hand-over", .serialized, .enabled(if: Rig.hasTmux))
 struct SdkHandoverTests {
   private func ticks(_ r: WorkerRig, _ timeout: Double, _ cond: () -> Bool) -> Bool {
@@ -28,8 +26,16 @@ struct SdkHandoverTests {
   }
 
   private func liveTrip(_ r: WorkerRig) throws -> String {
+    let box = r.root + "/show-box"
+    r.env["FAKE_RV_BOX_FILE"] = box
+    r.env["FAKE_RV_ECHO_BOX"] = "1"
+    r.makeManager()
     try r.wake("trip")
-    #expect(ticks(r, 20) { r.up("trip") }, "\(r.why("trip"))")
+    try #require(ticks(r, 20) { r.up("trip") }, "\(r.why("trip"))")
+    try "".write(toFile: box, atomically: true, encoding: .utf8)
+    try #require(ticks(r, 20) {
+      r.state("trip") == "live" && r.entry("trip")?.pointer_owed_until == nil && r.typedLines.count == 1
+    }, "\(r.why("trip"))")
     return try #require(r.entry("trip")?.session_id)
   }
 
@@ -38,21 +44,26 @@ struct SdkHandoverTests {
   @Test func aLivePaneGoesToTheRunnerAtIdleWithItsIdAndTheEntryGoesLast() throws {
     let r = try WorkerRig(scenario: "review-worker.sh")
     defer { r.teardown() }
-    // The worker can report ready before its input box is on screen.
-    let box = r.root + "/show-box"
-    r.env["FAKE_RV_BOX_FILE"] = box
-    r.makeManager()
     let sid = try liveTrip(r)
-    try "".write(toFile: box, atomically: true, encoding: .utf8)
-    try #require(ticks(r, 20) {
-      guard let trip = r.entry("trip") else { return false }
-      return trip.state == "live" && trip.pointer_owed_until == nil && r.typedLines.count == 1
-    }, "pane never settled its wake: \(r.why("trip"))")
-    try config(r, trip: ",\"runtime\":\"sdk\"")
+    r.ownerTypes("draft")
+    try #require(r.wait(5) { r.screen().contains("draft") })
+    try config(r, trip: ",\"runtime\":\"sdk\",\"session_opts\":{\"cwd\":\"\(r.root)/home/elsewhere\"}")
+    try #require(ticks(r, 5) { r.state("trip") == "live" && r.screen().contains("draft") })
+    let pid = try #require(r.entry("trip")?.pane_pid)
+    r.mgr.procArgv = { _ in nil }
+    r.mgr.procTable = { [.init(pid: pid, ppid: 1, name: "claude"), .init(pid: pid + 1, ppid: pid, name: "bash")] }
+    r.ownerBackspaces(5)
+    try #require(ticks(r, 5) { r.state("trip") == "live" && !r.screen().contains("draft") })
+    #expect(r.fileOnDisk?.supervisor.takes_switching_messages == true)
+    try r.wake("trip")
+    try #require(ticks(r, 20) { r.typedLines.count == 2 }, "the new message was not typed: \(r.typedLines)")
+    try r.wake("trip", action: "restart")
+    r.ticksPass(6)
+    #expect(FileManager.default.fileExists(atPath: r.talosHome + "/workers/trip/wake"), "a Restart is the runner's")
+    WorkerRig.noBackgroundLook(r.mgr)
     #expect(ticks(r, 30) { r.entry("trip") == nil }, "never handed over: \(r.why("trip"))")
     let h = try #require(SdkHandoff.peek(talosHome: r.talosHome, thread: "trip"), "no session-handoff")
-    #expect(h.sessionId == sid, "one conversation id")
-    #expect(!h.owed)
+    #expect(h == .init(sessionId: sid, owed: false, folder: r.agentDir))
     #expect(paneGone(r), "a pane still runs beside the runner's session")
     #expect(r.wait(3) { r.fileOnDisk.map { $0.threads["trip"] == nil } ?? false }, "still in workers.json")
     #expect(r.liveCount("trip") == 1, "no second start")
@@ -71,22 +82,10 @@ struct SdkHandoverTests {
     try "{\"v\":1,\"sdk_default\":\(on)}".write(toFile: r.desktopJson, atomically: true, encoding: .utf8)
   }
 
-  /// R1-5: the way back with the runner's registry still holding the thread: the switch is off and its hand-over is waiting, but no pane starts
-  /// until the registry lets go; then exactly one start on the same id, the owed message typed once, and nobody woke the thread by hand.
   @Test func theWayBackWaitsForTheRunnersRegistryAndThenStartsOnePaneWithTheOwedMessage() throws {
     let r = try WorkerRig(scenario: "review-worker.sh")
     defer { r.teardown() }
-    // The worker can report ready before its input box is on screen.
-    let box = r.root + "/show-box"
-    r.env["FAKE_RV_BOX_FILE"] = box
-    r.makeManager()
     let sid = try liveTrip(r)
-    try "".write(toFile: box, atomically: true, encoding: .utf8)
-    // Let the first wake settle, so the typed-line count below is the first wake's and not a late one.
-    try #require(ticks(r, 20) {
-      guard let trip = r.entry("trip") else { return false }
-      return trip.state == "live" && trip.pointer_owed_until == nil && r.typedLines.count == 1
-    }, "pane never settled its wake: \(r.why("trip"))")
     try switchFile(r, true)
     #expect(ticks(r, 30) { r.entry("trip") == nil }, "never handed over: \(r.why("trip"))")
     #expect(paneGone(r))
@@ -95,7 +94,7 @@ struct SdkHandoverTests {
     // the switch goes off; the runner has written its hand-over (a message is owed) but its registry still lists the thread
     try switchFile(r, false)
     try registry(r, ["trip"])
-    #expect(SdkHandoff.give(talosHome: r.talosHome, thread: "trip", sessionId: sid, owed: true))
+    #expect(SdkHandoff.give(talosHome: r.talosHome, thread: "trip", sessionId: sid, owed: true, folder: r.agentDir))
     r.ticksPass(10)
     #expect(r.starts.count == startsBefore, "a pane started while the runner still held the thread: \(r.starts)")
     #expect(!r.up("trip"))

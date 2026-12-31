@@ -21,7 +21,7 @@ enum AddRelayError: Error, Equatable {
     case notARelay(host: String)
     /// No attest could be made: the Mac did not answer (the relay's words, or none).
     case macUnreachable(host: String, why: AttestUnreachable)
-    /// The relay answered, and it is not the Mac in the QR (a wrong key, a bad signature or a key change at pairing).
+    /// The relay answered, but the Mac could not be verified against the scanned code.
     case notYourMac(host: String)
 
     var message: String {
@@ -31,7 +31,7 @@ enum AddRelayError: Error, Equatable {
         case .link(.badFp): return "This setup link is damaged. Show the code again on your Mac and scan it."
         case .link(.dupFp): return "This setup link is not valid. Show the code again on your Mac."
         case .noFp: return "This code can't be used in the app. Make a new code on your Mac and scan that one. If it happens again, update Talos on your Mac."
-        case let .unreachable(host): return "Couldn't reach \(host). Check that your Mac is online, then scan again."
+        case let .unreachable(host): return "Couldn't reach \(host). Check your internet connection and scan again. If that fails, check your Talos server."
         case let .notARelay(host): return "\(host) did not answer like a Talos server. Nothing was saved."
         case let .macUnreachable(host, why):
             let reason: String
@@ -44,7 +44,7 @@ enum AddRelayError: Error, Equatable {
             }
             return "Couldn't confirm your Mac through \(host). \(reason) Nothing was saved and no code was sent. Check that your Mac is online, then scan again."
         case let .notYourMac(host):
-            return "\(host) is not the Mac in this QR code: its key does not match. Nothing was saved and no code was sent. Do not continue unless you trust the address."
+            return "Talos couldn't verify your Mac through \(host). Nothing was saved and no code was sent. Show a new code on your Mac and tap Scan again."
         }
     }
 }

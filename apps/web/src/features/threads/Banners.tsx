@@ -27,7 +27,7 @@ import { CopyForIT } from '../health/CopyForIT.tsx'
 import { HealthLink, useHealthBannerInfo } from '../health/HealthBanner.tsx'
 import { useRelayLimits } from '../health/limits.ts'
 import { macMessage, OWN_LINK_DOWN, presenceMacState } from '../health/rows.ts'
-import { MOVE_ON_MAC, SERVER_DOWN, useServerHint } from '../health/serverHint.ts'
+import { SERVER_DOWN, useServerHint } from '../health/serverHint.ts'
 import { useNetworkAsk, useOffersAnotherServer } from '../settings/thismac/agentNow.ts'
 import { type BannerEntry, BannerLine } from './BannerLine.tsx'
 import { StartAgentButton } from './StartAgentButton.tsx'
@@ -74,7 +74,7 @@ export function Banners() {
   const ownMac = shell !== null
   const offer = useOffersAnotherServer()
   const ownDown = OWN_LINK_DOWN[onOwnServer() ? 'own_server' : 'no_server']
-  const hint = useServerHint()
+  const hint = useServerHint(connection === 'unreachable')
   const entries: BannerEntry[] = []
 
   if (netOffline || connection === 'offline') {
@@ -99,7 +99,8 @@ export function Banners() {
       cause: (
         <span className="flex flex-wrap items-center gap-2 py-1">
           <span className="min-w-0 grow basis-[32rem]">
-            {SERVER_DOWN} If it's gone for good, you can move to another one; your messages, threads and schedules stay.
+            {SERVER_DOWN} If it runs at Railway, sign in there and check your plan and payment. If it's gone for good,
+            you can move to another one. Your messages, threads and schedules stay.
           </span>
           <span className="flex flex-wrap gap-2">
             <Button
@@ -148,8 +149,8 @@ export function Banners() {
       key: 'relay',
       icon: 'worried',
       cause: SERVER_DOWN,
-      note: MOVE_ON_MAC,
-      detail: MOVE_ON_MAC,
+      note: hint,
+      detail: hint,
       action: retryButton('Retry now', () => client.reconnect()),
     })
   } else if (connection === 'unreachable') {

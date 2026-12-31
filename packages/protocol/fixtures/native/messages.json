@@ -2213,7 +2213,7 @@
         "tab": "general",
         "draw": "page",
         "title": "Automatic updates",
-        "line": "Installs new versions while your agent is not working.",
+        "line": "Installs new versions. A busy agent gets three minutes, then it is interrupted.",
         "press": true
       },
       {

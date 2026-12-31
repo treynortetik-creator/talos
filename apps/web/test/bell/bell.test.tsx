@@ -85,7 +85,7 @@ describe('the popup', () => {
     const user = userEvent.setup()
     show(world([altered()]))
     await user.click(button(2))
-    expect(screen.getByText(/Do not approve/)).toBeTruthy()
+    expect(screen.getByText(/Ask for a new card/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'More actions for Altered' })).toBeNull()
   })
 })

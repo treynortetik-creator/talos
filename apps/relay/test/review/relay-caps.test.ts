@@ -1,10 +1,5 @@
-import { createHash } from 'node:crypto'
-
-const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
-const MEDIA = '/bridge/media/md_0000000000000000000000000A'
-
 import { request } from 'node:http'
-import { generateBridgeKey, signBridgeHttp } from '@talos-app/protocol'
+import { generateBridgeKey, MAX_FRAME_BYTES, sha256Hex, signBridgeHttp } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
 import { afterEach, expect, it, vi } from 'vitest'
 import { pickClientIp, pickLockoutKey } from '../../src/client-ip.ts'
@@ -77,22 +72,16 @@ it('no session + no content type + a huge body: 401 and the body is not read', a
   expect(res.status).toBe(401)
   expect(body.pulled()).toBeLessThanOrEqual(SLACK)
 })
+const MEDIA = '/bridge/media/md_0000000000000000000000000A'
 const put = (app: ReturnType<typeof buildApp>, headers: Record<string, string>, body: BodyInit) =>
-  send(app, '/bridge/media/md_00000000000000000000000000', { method: 'PUT', headers, body })
+  send(app, MEDIA, { method: 'PUT', headers, body })
 
 it('no Authorization, an unknown key id, and a stale time are all 401 with the body untouched', async () => {
   r = await startRealRelay()
   const app = buildApp(r.relay.services)
   const stranger = await generateBridgeKey()
   const sign = (key: typeof stranger, ts?: number) =>
-    signBridgeHttp({
-      privateKey: key.privateKey,
-      keyId: key.keyId,
-      method: 'PUT',
-      pathWithQuery: '/bridge/media/md_00000000000000000000000000',
-      body: '',
-      ...(ts ? { ts } : {}),
-    })
+    signBridgeHttp({ ...key, method: 'PUT', pathWithQuery: MEDIA, body: '', ...(ts ? { ts } : {}) })
   const stale = Math.floor(Date.now() / 1000) - 3600
   const cases: Array<[string, Record<string, string>]> = [
     ['no header', {}],
@@ -166,10 +155,8 @@ it('a signed post whose body stalls is cut with 408 after 15 s and gives its slo
   const clock = fakeClock(new Date().toISOString())
   r = await startRealRelay({ clock })
   const gate = frameGate(r.relay.services)
-  const { privateKey, keyId } = r.bridgeKey
   const authorization = await signBridgeHttp({
-    privateKey,
-    keyId,
+    ...r.bridgeKey,
     method: 'POST',
     pathWithQuery: '/bridge/post',
     body: '',
@@ -192,32 +179,26 @@ it('an IPv4 visitor a dual-stack socket reports as ::ffff: keeps a budget and a 
   const input = { hops: 0, ignoreRealIp: false, remote: '::ffff:192.0.2.4', realIp: undefined, xff: undefined }
   expect([pickClientIp(input), pickLockoutKey(input)]).toEqual(['192.0.2.4', '192.0.2.4'])
 })
-it('a hash the body does not match is refused, and the header cannot be replayed', async () => {
+it('large pictures require a signed hash that matches the body and cannot be replayed', async () => {
   r = await startRealRelay()
   const app = buildApp(r.relay.services)
-  const real = r.bridgeKey
-  const signedFor = png(80 * 1024)
-  const authorization = await signBridgeHttp({
-    privateKey: real.privateKey,
-    keyId: real.keyId,
-    method: 'PUT',
-    pathWithQuery: MEDIA,
-    body: signedFor,
-  })
-  const other = png(80 * 1024)
+  const signedFor = png(MAX_FRAME_BYTES + 1)
+  const signed = { ...r.bridgeKey, method: 'PUT', pathWithQuery: MEDIA, body: signedFor }
+  const authorization = await signBridgeHttp(signed)
+  const other = signedFor.slice()
   other[100] = 7 // a different body under the same signed hash
-  const headers = {
-    authorization,
-    'content-type': 'image/png',
-    'x-talos-sha256': sha(signedFor),
-    'X-Real-IP': '198.51.100.10',
-  }
+  const headers = { authorization, 'content-type': 'image/png', 'x-talos-sha256': sha256Hex(signedFor) }
+  const big = counting(MiB)
+  expect((await put(app, { authorization, 'content-length': String(MiB) }, big.stream)).status).toBe(413)
+  expect(big.pulled()).toBeLessThanOrEqual(SLACK)
+  expect((await put(app, { authorization }, signedFor)).status).toBe(413)
   const gate = uploadGate(r.relay.services)
   for (let i = 0; i < UNVERIFIED_READS_MAX; i++) gate.enter(String(i))
-  expect((await send(app, MEDIA, { method: 'PUT', headers: { authorization }, body: signedFor })).status).toBe(429)
-  expect((await send(app, MEDIA, { method: 'PUT', headers, body: other })).status).toBe(401)
+  expect((await put(app, { authorization }, png(MAX_FRAME_BYTES))).status).toBe(429)
+  expect((await put(app, headers, other)).status).toBe(401)
   // the nonce is spent on the proof; the genuine body under the same header is a replay
-  expect((await send(app, MEDIA, { method: 'PUT', headers, body: signedFor })).status).toBe(401)
+  expect((await put(app, headers, signedFor)).status).toBe(401)
+  expect((await put(app, { ...headers, authorization: await signBridgeHttp(signed) }, signedFor)).status).toBe(200)
 })
 it('a host rotating through its /64 spends one sign-in budget, through the real route', async () => {
   r = await startRealRelay()

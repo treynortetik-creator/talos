@@ -8,6 +8,7 @@ import { releaseAllAcks } from './reloadHold.ts'
 import { createBlockedWatch } from './socket-blocked.ts'
 import {
   adoptCandidate,
+  armRace,
   detachCandidate,
   discardCandidate,
   forgetCandidate,
@@ -15,7 +16,7 @@ import {
   sendHello,
   startCandidate,
 } from './socket-candidate.ts'
-import { MAX_CLOCK_OFFSET_MS } from './socket-constants.ts'
+import { MAX_CLOCK_OFFSET_MS, RESUME_RACE_AFTER_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import { probeSession, scheduleReconnect } from './socket-retry.ts'
 import { armStable } from './socket-stable.ts'
@@ -290,12 +291,16 @@ export function createSocketConnection(c: SocketCtx) {
   }
 
   /**
-   * The candidate closed by itself. Usually it only failed to dial and the live socket's probe decides alone. A 4401 or 4403 is the
+   * The candidate closed by itself. Usually it only failed to dial (a phone just unlocked has no network for a second or two):
+   * while the live socket still owes its pong, another is dialled after the longer grace. A 4401 or 4403 is the
    * session ending: the live socket is let go (it is as dead as the session) and the client stops, as for that code on any socket.
    */
   function candidateClosed(ev: { code: number; reason: string }) {
     forgetCandidate(c)
-    if (ev.code !== 4401 && ev.code !== 4403) return
+    if (ev.code !== 4401 && ev.code !== 4403) {
+      if (c.ws && c.probeNonce !== null) armRace(c, c.ws, RESUME_RACE_AFTER_MS)
+      return
+    }
     const old = c.ws
     c.ws = null
     if (old) {

@@ -14,18 +14,18 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-const names = () =>
-  readdirSync(join(dir, 'config-history')).sort(
-    (a, b) => statSync(join(dir, 'config-history', a)).mtimeMs - statSync(join(dir, 'config-history', b)).mtimeMs,
-  )
-
-test('a version is private to the owner and is the previous file byte for byte', () => {
+test('snoozing keeps the one private, byte-for-byte version from a settings change', () => {
   const file = new ConfigFile(join(dir, 'config.json'))
   file.load()
   const before = readFileSync(join(dir, 'config.json'), 'utf8')
-  file.update((c) => ({ ...c, agent: { ...c.agent, name: 'Atlas' } }))
-  const [only] = names()
-  expect(names()).toHaveLength(1)
+  const snoozed = { general: { until: new Date(Date.now() + 60_000).toISOString() } }
+  expect(file.applyPatch(file.config.rev, { theme: 'paper', snoozed }).ok).toBe(true)
+  expect(file.config.snoozed).toEqual(snoozed)
+  expect(file.applyPatch(file.config.rev, { snoozed: { general: null } }).ok).toBe(true)
+  expect(file.applyPatch(file.config.rev, { snoozed }).ok).toBe(true)
+  const names = readdirSync(join(dir, 'config-history'))
+  expect(names).toHaveLength(1)
+  const [only] = names
   const p = join(dir, 'config-history', only as string)
   expect(readFileSync(p, 'utf8')).toBe(before)
   expect(statSync(p).mode & 0o777).toBe(0o600)

@@ -120,7 +120,8 @@ export function NativePushRow({ http, scope }: { http?: Http; scope?: unknown })
       )}
       {(view.kind === 'off' || view.kind === 'on') && canChooseText && (
         <p className="m-0 text-sm text-text-2" data-testid="native-push-shared">
-          On a shared phone, set Show Previews to Never for Talos: iPhone Settings, Notifications, Talos, Show Previews.
+          {view.kind === 'on' && rich && 'Approve only shows when Show Previews is set to Always. '}On a shared phone,
+          set Show Previews to Never for Talos: iPhone Settings, Notifications, Talos, Show Previews.
         </p>
       )}
       {(view.kind === 'off' || view.kind === 'on') && (

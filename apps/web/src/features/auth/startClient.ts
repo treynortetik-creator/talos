@@ -10,7 +10,7 @@ export type StartResult = 'started' | 'no-key' | 'key' | 'storage' | 'wipe' | 'g
 
 export interface StartableClient {
   deviceKey(): Promise<unknown>
-  start(opts: { pinned: boolean; known?: Promise<unknown> }): Promise<unknown>
+  start(opts: { pinned: boolean; known?: Promise<unknown>; reuseKey?: boolean }): Promise<unknown>
 }
 
 /** How long to wait before each further read of a key that did not come back. */
@@ -59,10 +59,12 @@ export async function startOwnerClient(args: {
   const key = await readKey(client, pinned, isGone, pause)
   if (key !== 'found') return key
   // A sign-out whose wipe did not finish is finished first: a queue the owner removed must never be loaded and sent.
-  if (pendingWipe() && !(await retryPendingWipe(storage))) return isGone() ? 'gone' : 'wipe'
+  const wipe = pendingWipe()
+  if (wipe && !(await retryPendingWipe(storage))) return isGone() ? 'gone' : 'wipe'
   if (isGone()) return 'gone'
   try {
-    await client.start({ pinned, ...(args.known ? { known: args.known } : {}) })
+    // A wipe can move the stores to another database. Only reuse the read on an uninterrupted start.
+    await client.start({ pinned, reuseKey: !wipe, ...(args.known ? { known: args.known } : {}) })
   } catch {
     return isGone() ? 'gone' : 'storage'
   }

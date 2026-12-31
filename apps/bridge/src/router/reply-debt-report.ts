@@ -1,9 +1,10 @@
 // The hub's half of the reply debt (#2058), read from the reply_debt table and workers.json: a row marked `due` becomes one row in the
 // thread ("<name> read your message but didn't answer", with the Ask again action); a thread that runs in a terminal pane (no stream
 // for the bridge to watch) is judged from workers.json: a turn ended after the message was read and nothing answered it. While a job
-// the agent started for the message runs, the pane thread is not judged: what runs is read from the list the kit's Stop hook writes at
-// each turn's end (kit/hooks/mod-fallback.py). A job's end starts a turn of its own, whose end writes the list again (#2484). The
-// nudge's words reach the session in read_inbound's note (tools/read-inbound.ts).
+// the agent started for the message runs, the pane thread is not judged (a command or monitor, which may never end, holds it for
+// STILL_AFTER_MS at most): what runs is read from the list the kit's Stop hook writes at each turn's end (kit/hooks/mod-fallback.py). A
+// job's end starts a turn of its own, whose end writes the list again (#2484). The nudge's words reach the session in read_inbound's
+// note (tools/read-inbound.ts).
 import { join } from 'node:path'
 import { supervisorFresh, type WorkerEntryT, type WorkersFileT } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
@@ -36,7 +37,8 @@ export type DebtReportDeps = {
   warn?: (msg: string, f?: Record<string, unknown>) => void
 }
 
-type Jobs = { at: number; ids: string[] }
+/** `helpers`: those of `ids` that are no command or monitor. They end by themselves. */
+type Jobs = { at: number; ids: string[]; helpers: string[] }
 
 /** The list the kit's Stop hook wrote for this session; null when there is none or it does not fit. */
 function readJobs(home: string, sessionId: string): Jobs | null {
@@ -44,8 +46,9 @@ function readJobs(home: string, sessionId: string): Jobs | null {
     const text = smallText(join(home, 'state', 'agents-stop', `${sessionId}.json`), 256 * 1024, true)
     const o = JSON.parse(text ?? 'null') as { v?: unknown; at?: unknown; background_tasks?: unknown } | null
     if (o?.v !== 1 || typeof o.at !== 'number' || !Array.isArray(o.background_tasks)) return null
-    const ids = o.background_tasks.map((t: { id?: unknown } | null) => t?.id)
-    return { at: o.at, ids: ids.filter((id): id is string => typeof id === 'string') }
+    const tasks = o.background_tasks.filter((t): t is { id: string; type?: unknown } => typeof t?.id === 'string')
+    const helpers = tasks.filter((t) => typeof t.type === 'string' && !/bash|shell|monitor/i.test(t.type))
+    return { at: o.at, ids: tasks.map((t) => t.id), helpers: helpers.map((t) => t.id) }
   } catch {
     return null
   }
@@ -99,16 +102,17 @@ export class ReplyDebtReport {
         this.d.debt.set([row.message_id], 'abandoned')
         continue
       }
-      const jobRuns = this.jobRuns(row, e) // before the next line: it notes what ran while the turn that read the message still goes on
+      const running = this.running(row, e) // before the next line: it notes what ran while the turn that read the message still goes on
       // a turn in progress, a wait on the owner or a usage limit is not an end
       if (e.state !== 'live' || e.turn_started_at || e.needs_you || e.dialog || e.limit_wait) continue
       if (this.d.unclaimed(row.session)) continue // its wake reads this message too; ours would overwrite it
       const waiting = held.get(row.session) ?? new Set<string>()
       held.set(row.session, waiting)
-      if (jobRuns) {
+      if (running) {
         waiting.add(row.message_id)
-        if (now - row.at >= STILL_AFTER_MS && !row.still) this.d.debt.askStill([row.message_id])
-        continue
+        const long = now - row.at >= STILL_AFTER_MS
+        if (long && !row.still) this.d.debt.askStill([row.message_id])
+        if (!long || running === 'helper') continue
       }
       const ended = e.last_turn_at ? Date.parse(e.last_turn_at) : Number.NaN
       if (!Number.isFinite(ended)) continue
@@ -119,16 +123,18 @@ export class ReplyDebtReport {
     for (const [session, ids] of held) this.d.debt.hold(session, ids)
   }
 
-  /** Did the last turn since this message was read leave a job running that was not there before it? Not known: no. */
-  private jobRuns(row: Debt, e: WorkerEntryT): boolean {
+  /** What the last turn since this message was read left running that was not there before it. Not known: null. */
+  private running(row: Debt, e: WorkerEntryT): 'job' | 'helper' | null {
     const jobs = e.session_id ? (this.d.jobs?.(e.session_id) ?? null) : null
     const since = jobs !== null && jobs.at >= row.at
     // a message already held when the bridge started again stays held; one first seen after its turn ended is judged as always
     if (!this.before.has(row.message_id) && (!since || row.held_at))
       this.before.set(row.message_id, since ? [] : (jobs?.ids ?? []))
     const before = this.before.get(row.message_id)
-    if (!since || !before || jobs.at < ms(e.started_at)) return false // a session started since took its jobs with it
-    return jobs.ids.some((id) => !before.includes(id))
+    if (!since || !before || jobs.at < ms(e.started_at)) return null // a session started since took its jobs with it
+    const own = jobs.ids.filter((id) => !before.includes(id))
+    if (own.some((id) => jobs.helpers.includes(id))) return 'helper'
+    return own.length > 0 ? 'job' : null
   }
 
   private nudgePane(row: Debt): void {

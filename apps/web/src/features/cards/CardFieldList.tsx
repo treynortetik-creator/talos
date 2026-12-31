@@ -23,21 +23,19 @@ export function splitDetailFields(card: CardT): { head: Field[]; detail: Field[]
   }
 }
 
+export type FieldEditor = { draft: EditDraft; setDraft: Dispatch<SetStateAction<EditDraft>> }
+
 export function CardFieldList({
   card,
   fields,
   stacked,
-  editing,
-  draft,
-  setDraft,
+  editor,
 }: {
   card: CardT
   fields: Field[]
   /** Whole texts, not short facts: under their label on a phone, where a column beside it would be too narrow to read. */
   stacked?: boolean | undefined
-  editing: boolean
-  draft: EditDraft
-  setDraft: Dispatch<SetStateAction<EditDraft>>
+  editor?: FieldEditor | undefined
 }) {
   if (fields.length === 0) return null
   return (
@@ -49,12 +47,12 @@ export function CardFieldList({
           // biome-ignore lint/suspicious/noArrayIndexKey: the field list of a card never reorders
           <FactRow key={`${i}:${f.key}`} card={card} label={f.label} stacked={stacked}>
             <dd className="min-w-0 flex-1 whitespace-pre-wrap break-words text-text">
-              {editing && f.editable ? (
+              {editor && f.editable ? (
                 <Control
                   spellCheck={macSpellCheck()}
                   aria-label={revealHidden(f.label)}
-                  value={draft.fields[f.key] ?? f.value}
-                  onChange={(e) => setDraft((d) => ({ ...d, fields: { ...d.fields, [f.key]: e.target.value } }))}
+                  value={editor.draft.fields[f.key] ?? f.value}
+                  onChange={(e) => editor.setDraft((d) => ({ ...d, fields: { ...d.fields, [f.key]: e.target.value } }))}
                 />
               ) : (
                 <bdi>{revealHidden(f.value)}</bdi>

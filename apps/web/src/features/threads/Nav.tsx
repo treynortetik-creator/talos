@@ -292,7 +292,7 @@ export function Sidebar() {
           )}
         </div>
         {search.searching && !collapsed && (
-          <ThreadSearchResults query={search.query} onHit={search.park} onPick={search.stop} />
+          <ThreadSearchResults search={search} onHit={search.park} onPick={search.stop} />
         )}
         {editing && !search.searching && <ThreadManageList tone="chrome" />}
         {!editing &&

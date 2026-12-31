@@ -28,6 +28,7 @@ import { bothTimes, nextFire } from './clocks.ts'
 import { PROMPT_CAP_BYTES } from './constants.ts'
 import { toolsOf } from './formLogic.ts'
 import {
+  BACKGROUND_RUNNER,
   blankForm,
   draftFromForm,
   type FormState,
@@ -540,7 +541,7 @@ export function ScheduleForm(p: Props) {
                   {(
                     [
                       ['session', 'With my live agent'],
-                      ['headless', 'In the background (no agent needed)'],
+                      ['headless', BACKGROUND_RUNNER],
                     ] as const
                   ).map(([id, label]) => (
                     <label key={id} className="flex min-h-11 items-center gap-2 text-md">
@@ -551,8 +552,8 @@ export function ScheduleForm(p: Props) {
                 </div>
                 {f.runner === 'headless' ? (
                   <p className="m-0 text-sm text-text-2" data-testid="background-note">
-                    Runs without your agent, with no one watching. macOS can block background runs after Claude Code
-                    updates.
+                    Claude runs the job even if your main agent is stopped. macOS can block background runs after Claude
+                    Code updates.
                   </p>
                 ) : null}
               </fieldset>

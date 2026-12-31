@@ -4,6 +4,7 @@ import { HANDOVER_MAX, projectOf, type ThreadT } from '@talos-app/protocol'
 import { useId, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import { useHoldUnsaved } from '../../lib/useHoldUnsaved.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Textarea } from '../../ui/index.ts'
@@ -110,7 +111,7 @@ function MakeProject({ thread }: { thread: ThreadT }) {
     : can === undefined
       ? "This thread can't become a project."
       : can.why
-  const stuck = why ?? (macOnline ? null : 'You can do this when your Mac is back.')
+  const stuck = why ?? (macOnline ? null : macWords('You can do this when your Mac is back.'))
   const ready = stuck === null && !busy && !asking && place.path !== null
   const waiting = note === null && draft?.askedId !== undefined
   const late = waiting && now - (draft?.askedAt ?? now) > NOTE_LATE_MS

@@ -155,6 +155,31 @@ export const realOrSame = (p: string): string => {
   }
 }
 
+const parsed = new Map<string, { stamp: string; value: unknown }>()
+/** Some file systems stamp a write only every second or two: a file touched this recently could change once more under the same stamp. */
+const SETTLED_MS = 2500
+/**
+ * A JSON file that a loop asks for every second: read and parsed again only when its stamp (inode, size, both times) has changed, so an
+ * edit is seen at the very next call, as with a plain read. The value is shared between the callers: never change it. Throws when it cannot
+ * be read, is no regular file or is not JSON.
+ */
+export function readJsonKept(path: string): unknown {
+  const asked = Date.now()
+  const s = statSync(path, { bigint: true })
+  if (!s.isFile()) throw new Error('not a regular file')
+  const stamp = `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`
+  const last = parsed.get(path)
+  if (last?.stamp === stamp) return last.value
+  parsed.delete(path)
+  const value: unknown = JSON.parse(readFileSync(path, 'utf8'))
+  const age = asked - Math.max(Number(s.mtimeMs), Number(s.ctimeMs))
+  if (age > SETTLED_MS) {
+    if (parsed.size >= 16) parsed.clear() // a handful of settings files; many paths is a test run
+    parsed.set(path, { stamp, value })
+  }
+  return value
+}
+
 export function readJsonFile<T = unknown>(path: string): T | undefined {
   try {
     return JSON.parse(readFileSync(path, 'utf8')) as T

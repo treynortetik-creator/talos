@@ -13,6 +13,7 @@ import {
   type PalettePlan,
   type SessionInventoryT,
   type SessionStateT,
+  sdkCommandHint,
   type ThreadT,
 } from '@talos-app/protocol'
 import { dayForm } from '../../lib/format.ts'
@@ -197,19 +198,17 @@ export function typedPlan(pick: { name: string; args: string }): Extract<Palette
 
 /**
  * What a hand-typed "/name args" runs, or null when it goes out as a message. A built-in the list holds only as a built-in; and on
- * SDK Main also a name its session lists once as a skill or custom command (runPalette types it). A built-in the session's list
- * leaves out (`/status` on the SDK) is still a command, whatever Main's state says at that moment: runPalette says it isn't available,
- * and the agent never gets it as text.
+ * an SDK session also a name it lists once as a skill or custom command. A missing built-in is still a command, never inbox text.
  */
-export function typedPick(text: string, inv: SessionInventoryT | undefined, sdkMain: boolean) {
+export function typedPick(text: string, inv: SessionInventoryT | undefined, sdk: boolean) {
   const m = /^\/(\S+)(?:\s+(.*))?$/s.exec(text.trim())
   if (!m) return null
   const name = m[1] as string
   const same: InventoryCommandT[] = (inv?.commands ?? fixedBuiltinCommands()).filter((c) => c.name === name)
-  const only = sdkMain && same.length === 1 ? same[0] : undefined
+  const only = sdk && same.length === 1 ? same[0] : undefined
   const builtin =
     (same.some((c) => c.source === 'builtin') && !same.some((c) => c.source !== 'builtin')) ||
-    (inv !== undefined && same.length === 0 && isKnownBuiltin(name))
+    (same.length === 0 && ((inv !== undefined && isKnownBuiltin(name)) || (sdk && sdkCommandHint(name))))
   if (!only && !builtin) return null
   return { source: only?.source ?? 'builtin', name, args: (m[2] ?? '').trim() }
 }
@@ -300,5 +299,3 @@ export function filterCommands(cmds: readonly InventoryCommandT[], query: string
   }
   return [...same, ...sameLetters, ...starts, ...has].slice(0, limit)
 }
-
-export const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)

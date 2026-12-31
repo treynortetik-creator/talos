@@ -2,7 +2,8 @@
 # Archive the iPhone app from a clean checkout and upload it to TestFlight.
 #
 #   ASC_KEY_PATH=... ASC_KEY_ID=... ASC_ISSUER_ID=... DEVELOPMENT_TEAM=... TALOS_BUNDLE_ID=... \
-#   TALOS_RELAY_URL=https://... [TALOS_RELAY_HOST=relay-host] scripts/testflight.sh [--dry-run]
+#   TALOS_RELAY_URL=https://... [TALOS_RELAY_HOST=relay-host] TALOS_APP_ENTITLEMENTS=App/AppPush.entitlements \
+#   scripts/testflight.sh [--dry-run] [--allow-no-push]
 #
 # Everything private comes from the environment, never from git: the App Store Connect API key (path, Key ID, Issuer ID),
 # the team, the bundle id and the relay origin. The key file must live OUTSIDE this repo. See docs/ios.md.
@@ -18,12 +19,14 @@
 set -euo pipefail
 set +x
 
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
 DRY_RUN=0
+ALLOW_NO_PUSH=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
+    --allow-no-push) ALLOW_NO_PUSH=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "testflight: unknown argument: $arg" >&2; usage >&2; exit 64 ;;
   esac
@@ -53,6 +56,11 @@ if [ -n "$relay_host" ]; then
 fi
 [ -n "$url_host" ] || { echo "testflight: could not read a host from TALOS_RELAY_URL ($TALOS_RELAY_URL)" >&2; exit 64; }
 relay_host="$url_host"
+
+if [ -z "${TALOS_APP_ENTITLEMENTS:-}" ] && [ "$ALLOW_NO_PUSH" = 0 ]; then
+  echo "testflight: set TALOS_APP_ENTITLEMENTS=App/AppPush.entitlements or pass --allow-no-push to build without push notifications." >&2
+  exit 64
+fi
 
 repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 key="$(cd "$(dirname "$ASC_KEY_PATH")" 2>/dev/null && pwd -P)/$(basename "$ASC_KEY_PATH")" || {

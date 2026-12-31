@@ -1,7 +1,7 @@
 // The composer `/` picker (docs/CLAUDE-CODE.md C4.3). Typing "/" at the start of the box lists the short list
 // (shortList.ts); choosing one goes through planPaletteRun (via the controller): a skill becomes
 // the ordinary text message "/name", a built-in control becomes a signed session.control.
-import { fixedBuiltinCommands, type InventoryCommandT, isSdkMainState } from '@talos-app/protocol'
+import { fixedBuiltinCommands, type InventoryCommandT, isSdkMainState, sdkCommandHint } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 import { cn } from '../../ui/cn.ts'
@@ -78,8 +78,12 @@ export function useSlashPicker(text: string, threadId: string) {
     () => (open && query !== '' ? searchShort(rows, commands, query) : undefined),
     [open, rows, commands, query],
   )
-  /** No command name holds what was typed: the rows are only near it, so Enter must not run one unseen. */
-  const guessing = searched?.named.length === 0
+  // Enter on an unavailable /plugin must not run /plugin:some-skill (or another partial match).
+  const guessing =
+    searched?.named.length === 0 ||
+    (host === 'sdk' &&
+      (query === 'status' || !!sdkCommandHint(query)) &&
+      !searched?.named.some((c) => c.name === query))
   const items: PickerItem[] = useMemo(() => {
     if (!open) return []
     const found = !searched

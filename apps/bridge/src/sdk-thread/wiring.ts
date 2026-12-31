@@ -1,6 +1,6 @@
 // The SDK runner as the supervise command builds it, beside the pane lifecycle: the same pieces (the launch plan, the login
 // environment, the thread list, the governor, the notices), the runner's own file, and a tick that takes the hub's wakes for the
-// threads whose runtime is `sdk` (the pane engine's reader skips those threads, so nobody else would). Nothing starts for a thread
+// threads whose runtime is `sdk` (the pane engine's reader takes only a message for a pane that is still up). Nothing starts for a thread
 // that is not `sdk`: the runner is built always, and `runtime()` is read from config.json through the same thread list.
 
 import { join } from 'node:path'
@@ -10,6 +10,7 @@ import {
   WAKE_MAX_AGE_MS,
   WAKE_MAX_FUTURE_MS,
   type WakeFileT,
+  WORKER_FILES,
   type WorkerPort,
   type WorkerThread,
   wakeAudit,
@@ -19,7 +20,7 @@ import { BACKFILL_EVERY_MS, backfillAllThreads } from '../usage/ledger-backfill.
 import { SdkUsageRecorder } from '../usage/sdk-usage-recorder.ts'
 import { TokenLedger } from '../usage/token-ledger.ts'
 import { createTurnUsageHook } from '../usage/turn-usage.ts'
-import { readNonce, takeRest, takeWarm } from '../worker/files.ts'
+import { paneTakesMessage, readNonce, takeRest, takeWarm } from '../worker/files.ts'
 import { endStoppedTurn } from '../worker/first-reads.ts'
 import { goneOn, holdsOpen, messageWaits } from '../worker/waiting.ts'
 import {
@@ -332,7 +333,12 @@ export function createSdkRunner(p: SdkWiringPieces) {
           for (await runner.adopt(id); !stopping && port.runtime(id) === 'sdk'; await runner.adopt(id)) {
             // a file change or the timer can call this right behind a slash command: until that is typed, only a Stop or another command
             const typing = p.clock.now() - (typedAt.get(id) ?? Number.NEGATIVE_INFINITY) < TYPING_MS
-            const wake = takeWake(p.home, id, typing ? SDK_COMMAND_FILES : undefined)
+            const files = typing
+              ? SDK_COMMAND_FILES
+              : paneTakesMessage(p.home, id, p.clock.now())
+                ? [...SDK_COMMAND_FILES, WORKER_FILES.control]
+                : undefined
+            const wake = takeWake(p.home, id, files)
             if (!wake) break
             if (wake.action === 'rewind') {
               const deadline = Date.parse(wake.at) + REWIND_WAKE_MS

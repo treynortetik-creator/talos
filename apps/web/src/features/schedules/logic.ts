@@ -300,24 +300,26 @@ export function runnerOf(o: {
 /** The group key of Main. A thread id starts with a letter (ThreadId), so no thread can ever have this key. */
 export const MAIN_GROUP = '__main__'
 
+type RunnerFields = Pick<ScheduleT, 'runner' | 'kind' | 'permissions'>
+
+/** A restricted job runs separately even when the saved runner says "session". */
+export const separateSession = (s: RunnerFields) => s.kind !== 'command' && s.runner !== 'both' && !runsInSession(s)
+
 /** What a background job's row says about who runs it. */
-export const BACKGROUND_RUNNER = 'Runs in the background, no agent needed'
+export const BACKGROUND_RUNNER = 'In a separate Claude session'
 
 /**
  * Who runs ONE job, from the job's own runner first: only a session job (not a command) runs in a thread's own session. A job
  * that runs in the background, or in the session with a background backup, never reads as "own session".
  */
 export function jobRunnerText(
-  s: Pick<ScheduleT, 'runner' | 'kind' | 'permissions'>,
+  s: RunnerFields,
   group: Runner,
   threadName: string,
   /** The agent's own name. */
   agent: string,
 ): { text: string; own: boolean } {
-  if (s.kind === 'command') return { text: 'Runs by itself on the Mac, no agent needed', own: false }
-  // a restricted job is always headless, whatever its runner field says (runsInSession)
-  if (s.runner === 'headless' || (s.runner === 'session' && !runsInSession(s)))
-    return { text: BACKGROUND_RUNNER, own: false }
+  if (s.kind === 'command' || separateSession(s)) return { text: runnerWords(s), own: false }
   if (s.runner === 'both') return { text: `Run by ${agent}, with a background backup`, own: false }
   return group === 'main'
     ? { text: `Run by ${agent}`, own: false }
@@ -497,15 +499,16 @@ export function organize(
 }
 
 /** Words for the run kind: S5.3 "How it runs". */
-export function runnerWords(runner: ScheduleT['runner']): string {
-  if (runner === 'session') return 'With your live agent (a helper agent does the work)'
-  if (runner === 'headless') return 'In the background, with no agent'
+export function runnerWords(s: RunnerFields): string {
+  if (s.kind === 'command') return 'Runs a fixed task on your Mac'
+  if (separateSession(s)) return BACKGROUND_RUNNER
+  if (s.runner === 'session') return 'With your live agent (a helper agent does the work)'
   return 'Your agent, with a background backup (set outside Talos)'
 }
 export function permissionWords(s: Pick<ScheduleT, 'permissions' | 'allowed_tools' | 'runner'>): string {
   if (s.permissions === 'full')
     return s.runner === 'headless' ? 'Full permissions, nobody watching' : 'As your live agent (its permissions)'
-  if (s.permissions === 'command') return 'Runs a fixed task (view only here)'
+  if (s.permissions === 'command') return 'View only here'
   // the same words as the approval card (#1761): the page and the card never disagree about what a job can do
   return cardPermissionWords('restricted', s.allowed_tools, Number.POSITIVE_INFINITY)
 }

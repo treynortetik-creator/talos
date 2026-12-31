@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import type { HttpBindings } from '@hono/node-server'
 import {
   type BridgePageLinksT,
   injectFrameLinkScript,
@@ -19,12 +20,21 @@ import type { Context } from 'hono'
 import type { AppEnv, RelayServices } from '../services.ts'
 import { readBodyWithDeadline } from './body-guard.ts'
 import { openJson, sealJson } from './crypto.ts'
-import { APP_PERMISSIONS_POLICY } from './index.ts'
+import { APP_PERMISSIONS_POLICY, ipOf } from './index.ts'
 import { dispositionHeader } from './media.ts'
 import { hashPassword, lookup, unlock } from './page-password.ts'
-import { type Caps, type Deps, pageRow, prunePageCopies, publishPage, readVersion } from './pages-store.ts'
+import {
+  type Caps,
+  type Deps,
+  pageRow,
+  prunePageCopies,
+  publishPage,
+  readVersion,
+  versionBytes,
+} from './pages-store.ts'
 import { findRuntime, runtimeOf } from './runtime.ts'
 import { burnNonce } from './signed-nonce.ts'
+import { pageGate, SMALL_PAGE_BYTES } from './upload-gate.ts'
 
 type LinkAction = Extract<PageOwnerActionT, { type: 'page.share'; scope: 'link' }>
 type Row = {
@@ -243,7 +253,7 @@ function sharedFile(c: Context<AppEnv>, name: string, mime: string, bytes: Uint8
   c.header('Content-Security-Policy', download ? LOCKED_PAGE_CSP : FILE_PAGE_CSP)
   c.header('Content-Disposition', dispositionHeader(download ? 'attachment' : 'inline', name))
   c.header('Content-Type', pdf ? 'application/pdf' : 'application/octet-stream')
-  return c.body(new Uint8Array(bytes))
+  return c.body(bytes as Uint8Array<ArrayBuffer>)
 }
 
 export async function sharedPage(c: Context<AppEnv>, d: Deps) {
@@ -273,14 +283,49 @@ export async function sharedPage(c: Context<AppEnv>, d: Deps) {
     const answer = await unlock(c, d, { ...r, password_hash: r.password_hash }, password)
     if (answer) return answer
   } else if (password !== undefined) return c.redirect(c.req.path, 303)
+  // The handler returns before Node finishes sending. A direct app.request() has no socket to wait for.
+  const outgoing = (c.env as HttpBindings | undefined)?.outgoing
+  if (outgoing) {
+    if (outgoing.destroyed || outgoing.writableFinished) return missing()
+    if (versionBytes(d, r.page_id, r.hash) >= SMALL_PAGE_BYTES) {
+      const release = pageGate(c.get('services')).enter(ipOf(c))
+      if (!release) return c.text('Try again in a moment.', 503, { 'Retry-After': '5' })
+      outgoing.once('finish', release)
+      outgoing.once('close', release)
+    }
+    // A visitor who went away without a word gives the place back: nothing taken for a minute ends the send.
+    outgoing.setTimeout(60_000)
+  }
   const bytes = readVersion(d, r.page_id, r.hash)
   if (!bytes) return missing()
   const file = pageRow(d.db, r.page_id)?.file_mime
-  if (file) return sharedFile(c, r.title, file, bytes)
-  // Keep untrusted scripts out of the top window. The parent's default-src blocks frame navigation off the page.
-  const html = new TextDecoder().decode(injectFrameLinkScript(bytes))
-  const srcdoc = html.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
-  return c.html(
-    `${head}${pageTitle(html)}<iframe title="Shared page" sandbox="${PAGE_SANDBOX_ATTR}" referrerpolicy="no-referrer" style="position:fixed;inset:0;width:100%;height:100%;border:0" srcdoc="${srcdoc}"></iframe><script>${openLink}</script>`,
-  )
+  return file ? sharedFile(c, r.title, file, bytes) : sharedHtml(c, bytes)
+}
+
+// Keep scripts inside the sandbox. Escape srcdoc as the socket drains so we never hold a full expanded copy.
+function sharedHtml(c: Context<AppEnv>, bytes: Uint8Array) {
+  const page = injectFrameLinkScript(bytes)
+  const title = pageTitle(new TextDecoder().decode(page))
+  const decoder = new TextDecoder()
+  let at = 0
+  const body = new ReadableStream<Uint8Array>({
+    start(out) {
+      out.enqueue(
+        Buffer.from(
+          `${head}${title}<iframe title="Shared page" sandbox="${PAGE_SANDBOX_ATTR}" referrerpolicy="no-referrer" style="position:fixed;inset:0;width:100%;height:100%;border:0" srcdoc="`,
+        ),
+      )
+    },
+    pull(out) {
+      const part = page.subarray(at, at + 64 * 1024)
+      at += part.length
+      const text = decoder.decode(part, { stream: at < page.length })
+      out.enqueue(Buffer.from(text.replaceAll('&', '&amp;').replaceAll('"', '&quot;')))
+      if (at === page.length) {
+        out.enqueue(Buffer.from(`"></iframe><script>${openLink}</script>`))
+        out.close()
+      }
+    },
+  })
+  return c.body(body, 200, { 'Content-Type': 'text/html; charset=UTF-8' })
 }

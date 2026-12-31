@@ -2,6 +2,7 @@
 import { offeredStockThemes, THEMES_V2_FEATURE, THEMES_V3_FEATURE } from '@talos-app/protocol'
 import { useMemo } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import {
   currentThemeMode,
   getStockTheme,
@@ -59,7 +60,7 @@ export function useLook(setNote: (text: string) => void): {
     const next = withStockTheme(before, currentThemeMode(), set.value)
     const wasReset = pickStockTheme(next)
     client.patchConfig({ theme: next === 'talos' ? null : next }).catch((e: unknown) => {
-      if (e instanceof TalosClientError && e.code === 'mac_offline') return setNote(SAVED_OFFLINE) // the relay keeps it for the Mac
+      if (e instanceof TalosClientError && e.code === 'mac_offline') return setNote(macWords(SAVED_OFFLINE)) // the relay keeps it for the Mac
       if (isStockThemeApplied(next)) {
         setStockTheme(before)
         restoreStockThemeReset(wasReset)

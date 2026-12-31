@@ -733,7 +733,7 @@ export class RestartActor {
       if (!f.stallSaid) {
         f.stallSaid = true
         this.d.audit('restart_stalled', { detail: stall })
-        this.say('stalled', stalledLine(stall))
+        if (!st.sdkRecoveryFailed) this.say('stalled', stalledLine(stall))
       }
       // a start that could not be made is over; a dialog may still be answered, and is followed on
       if (stall === STALL.notStarted) this.restart = null

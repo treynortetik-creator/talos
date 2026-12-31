@@ -261,7 +261,9 @@ export function ReportProblem({
             ))}
           </ul>
         </details>
-        <p className="m-0 text-xs text-text-2">Your messages and cards are never included.</p>
+        <p className="m-0 text-xs text-text-2">
+          Talos adds none of your messages or cards. Your note or screenshot can still show them.
+        </p>
       </section>
       {outcome.kind === 'saved' && (
         <p ref={done} tabIndex={-1} role="status" className="m-0 text-sm text-text-2" data-testid="report-saved">

@@ -18,9 +18,7 @@ describe('CardView: pending card', () => {
     await userEvent.click(armed(screen.getByRole('button', { name: 'Kill draft' })))
     await waitFor(() => expect(client.store.getState().cards[0]?.state).toBe('done'))
     const frame = client.sent.at(-1) as Record<string, unknown>
-    expect(frame.type).toBe('card.resolve')
-    expect(frame.action).toBe('kill')
-    expect(frame.payload_hash).toBe(payloadHash(bindingFrom(card)))
+    expect(frame).toMatchObject({ type: 'card.resolve', action: 'kill', payload_hash: payloadHash(bindingFrom(card)) })
   })
 
   it('a high-risk primary sends a verifiable card.resolve from the tap', async () => {
@@ -77,20 +75,24 @@ describe('CardView: reconnect', () => {
 })
 
 describe('CardView: editing', () => {
-  it('sends edited + edited_hash and the fake Mac accepts them', async () => {
+  it('sends edited + edited_hash and shows the approved words when reopened', async () => {
     const card = makeCard()
     const client = setup({ cards: [card] })
-    renderWith(view(card), client)
+    const { unmount } = renderWith(view(card), client)
     await userEvent.click(armed(screen.getByRole('button', { name: 'Edit' })))
-    const body = screen.getByRole('textbox', { name: 'Message body' })
-    await userEvent.type(body, ' Thanks!')
+    await userEvent.type(screen.getByRole('textbox', { name: 'Message body' }), ' Thanks!')
     await userEvent.click(armed(screen.getByRole('button', { name: 'Send edited' })))
     await waitFor(() => expect(client.store.getState().cards[0]?.resolution?.edited).toBe(true))
     const frame = client.sent.at(-1) as Record<string, unknown>
     expect(frame.payload_hash).toBe(payloadHash(bindingFrom(card)))
-    expect(frame.edited_hash).toBe(
-      editedHash(bindingFrom(card), { fields: [], body: 'Hi, thanks for holding the room. Thanks!' }),
-    )
+    const body = 'Hi, thanks for holding the room. Thanks!'
+    expect(frame.edited_hash).toBe(editedHash(bindingFrom(card), { fields: [], body }))
+    unmount()
+    renderWith(view(card), client)
+    await userEvent.click(screen.getByTestId('collapse-line'))
+    expect(screen.getByTestId('card-body').textContent).toBe(body)
+    expect(screen.getByText('Re: Saturday booking')).toBeTruthy()
+    expect(screen.queryByRole('textbox')).toBeNull()
   })
 })
 
@@ -100,13 +102,12 @@ describe('CardView: tampering', () => {
     ['a destination', (c) => ({ ...c, destination: [{ label: 'To', value: 'attacker@example.com' }] })],
   ]
   it.each(tamper)('a card whose %s changed after hashing renders the altered state with no buttons', async (_n, fn) => {
-    const original = makeCard()
-    const altered = fn(original)
+    const altered = fn(makeCard())
     const client = setup({ cards: [altered] })
     const resolve = vi.spyOn(client, 'resolveCard')
     renderWith(view(altered), client)
     expect(isAltered(altered)).toBe(true)
-    expect((await screen.findByRole('alert')).textContent).toMatch(/altered.*Don't approve/)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/blocked.*Nothing was sent.*Ask.*new card/)
     expect(screen.queryAllByRole('button')).toHaveLength(0)
     expect(resolve).not.toHaveBeenCalled()
   })

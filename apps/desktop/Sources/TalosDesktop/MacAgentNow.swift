@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TalosDesktopCore
+import TalosSupervisor
 
 /// "My agent now": what the agent is doing, Start or Stop, Restart, and what Talos has to say about it. It stands at the top of the Agent tab
 /// and is drawn by this app also inside the Talos page, because no web message may lift the person's own Stop. What needs more words, or ends
@@ -161,7 +162,12 @@ struct MacAgentNotices {
     // "Quit and stop" under way: nothing here contradicts it. Without a window the card, which speaks of a window, is wrong for the first seconds.
     // Nor is a Stop on file news about an agent that runs, whichever side it runs on.
     let runsAgain = model.notRunningState == .stoppedByOwner && model.agentPlace.isUp
-    let card = helper.quitStopping || model.mainOnSdkNow || runsAgain ? nil : model.notRunningCard
+    var card = helper.quitStopping || model.mainOnSdkNow || runsAgain ? nil : model.notRunningCard
+    if !helper.quitStopping, model.sdkStartOffered, MainAppPane.sdkRecovery(FileManager.default.contents(atPath: SupervisorController.configPath)),
+      let stop = SdkMainStop.read(FileManager.default.contents(atPath: model.workersHome + "/" + SdkMainStop.statusFile), reasons: SdkMainSwitchCheck.giveUpReasons),
+      stop.sdkRecoveryFailed {
+      card = NotRunningCard.make(.failed(sentence: Supervisor.StopReason.startFailed("").plainSentence, retryCannotWork: false))
+    }
     let blocked: Bool = { if case .blocked = model.status.phase { return true } else { return false } }()
     let lines = StatusMenuModel.noticeLines(card: card?.reason, liveNotice: BlockedText.notice(model.liveNotice, whileBlocked: blocked))
     var out: [MacAgentNotices] = lines.map { line in

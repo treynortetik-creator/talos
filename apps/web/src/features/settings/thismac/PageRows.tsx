@@ -7,12 +7,17 @@ import {
   MAC_SETTINGS_ROWS,
   type MacSettingsRow,
   type MacSettingsTabId,
+  SHELL_FEATURE_AWAKE_LOGIN,
 } from '@talos-app/protocol'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useTalos } from '../../../lib/client.ts'
+import { shellFeatures } from '../../../lib/native/shell.ts'
+import { IconChevron } from '../../../ui/icons.tsx'
 import { Button, Switch } from '../../../ui/index.ts'
+import { Popover, PopoverContent, PopoverTrigger } from '../../../ui/popover.tsx'
 import { ThreadOption } from '../../../ui/ThreadOption.tsx'
 import { onShellReady } from '../../native/shellReady.ts'
+import { menuNavigation } from '../../threads/menu-navigation.ts'
 import { macAnchor } from '../settingsIndex.ts'
 import { pressMark } from './pressMark.ts'
 import {
@@ -110,27 +115,50 @@ const awakeChoices = [
   { value: false, label: 'Never', detail: 'When your Mac sleeps, messages wait and scheduled work may be skipped.' },
 ] as const
 
-function Control({ row, value, disabled }: { row: PageRow; value: unknown; disabled: boolean }) {
-  if (row.id === 'keep_awake_on_ac')
-    return (
-      <select
+/** Always marked: turning it on also opens Talos at login, which the Mac does only after a press it saw. A select's options can't show one. */
+function AwakePick({ row, value, disabled }: { row: PageRow; value: unknown; disabled: boolean }) {
+  const [open, setOpen] = useState(false)
+  const label = awakeChoices.find((o) => o.value === value)?.label
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="outline" aria-label={label ? `${row.title}: ${label}` : row.title} disabled={disabled}>
+          {label}
+          <IconChevron className="size-4 rotate-90" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        role="menu"
         aria-label={row.title}
-        disabled={disabled}
-        value={String(value)}
-        onChange={(e) => {
-          const choice = awakeChoices.find((o) => String(o.value) === e.target.value)
-          if (choice) setMacSetting(row.id, choice.value)
-        }}
-        className="h-11 max-w-full min-w-0 rounded-button border border-line bg-surface px-2 text-sm text-text disabled:opacity-50"
+        data-left-out={LEFT_OUT_WORDS}
+        onKeyDown={menuNavigation}
+        className="flex w-auto flex-col p-1"
       >
-        {value === undefined && <option value="undefined" />}
         {awakeChoices.map((o) => (
-          <option key={o.label} value={String(o.value)}>
+          <Button
+            key={o.label}
+            {...pressMark({ id: row.id, press: true })}
+            role="menuitem"
+            aria-current={value === o.value}
+            variant={value === o.value ? 'primary' : 'ghost'}
+            className="justify-start"
+            disabled={disabled}
+            onClick={() => {
+              if (value !== o.value) setMacSetting(row.id, o.value)
+              setOpen(false)
+            }}
+          >
             {o.label}
-          </option>
+          </Button>
         ))}
-      </select>
-    )
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function Control({ row, value, disabled }: { row: PageRow; value: unknown; disabled: boolean }) {
+  if (row.id === 'keep_awake_on_ac') return <AwakePick row={row} value={value} disabled={disabled} />
   if (row.id === 'notify_thread') return <ThreadPick row={row} value={value} disabled={disabled} />
   if (row.id === 'character_size')
     return <Choice row={row} value={value} disabled={disabled} options={MAC_CHARACTER_SIZES} label={SIZE_LABEL} />
@@ -171,7 +199,13 @@ function Row({ row, state }: { row: PageRow; state: MacState }) {
         </div>
         <Control row={row} value={value} disabled={!known || locked !== null} />
       </div>
-      {awake && line && <p className="m-0 mt-1 text-xs text-text-2">{line}</p>}
+      {awake && line && (
+        <p className="m-0 mt-1 text-xs text-text-2">
+          {line}
+          {shellFeatures().includes(SHELL_FEATURE_AWAKE_LOGIN) &&
+            ' Turning this on also sets Talos to open when you log in.'}
+        </p>
+      )}
       {error ? (
         <p role="alert" className="m-0 text-sm text-danger">
           {MAC_REASON_WORDS[error]}

@@ -73,11 +73,17 @@ export function contextDetail(u: ContextUsageIn): string {
   return [table.join('\n'), ...(files.length ? [`${FILES}\n${files.join('\n')}`] : [])].join('\n\n')
 }
 
-/** The whole `/context` answer: the total, then the rows. Undefined when the figures are no figure at all (the caller types the line in instead). */
-export function contextText(u: ContextUsageIn): string | undefined {
+/** The same reading for /status and the /context card. */
+export function contextPercent(u: ContextUsageIn): number | undefined {
   if (!Number.isFinite(u?.maxTokens) || !(u.maxTokens > 0) || !Number.isFinite(u.totalTokens) || u.totalTokens < 0)
     return undefined
-  const percent = Math.min(100, Math.round((u.totalTokens / u.maxTokens) * 100))
+  return Math.min(100, Math.round((u.totalTokens / u.maxTokens) * 100))
+}
+
+/** The whole `/context` answer: the total, then the rows. Undefined when the figures are no figure at all (the caller types the line in instead). */
+export function contextText(u: ContextUsageIn): string | undefined {
+  const percent = contextPercent(u)
+  if (percent === undefined) return undefined
   const head = `This chat is ${percent}% full: ${tokenWords(u.totalTokens)} of ${tokenWords(u.maxTokens)} tokens`
   const detail = contextDetail(u)
   return detail ? `${head}\n\n${detail}` : head

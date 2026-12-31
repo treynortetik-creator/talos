@@ -812,7 +812,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
           action: input.action,
           at,
           edited: Boolean(input.edited),
-          payload_hash: input.payloadHash,
+          payload_hash: input.editedHash ?? input.payloadHash,
           ...(input.note ? { note: input.note } : {}),
         },
         ...(done ? { result: { ok: true, text: fakeDoneText(card, input.attachments?.length ?? 0), at } } : {}),

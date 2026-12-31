@@ -142,6 +142,8 @@ export type WorkerRuntime = {
   parkAt: number | null
   /** A park waiting for the pane's live conversation id (workers.ts): when it began, whose pane, and whether the signal went. */
   liveRead?: { since: number; pid: number; sent: boolean } | null
+  /** A switch keeps the pane live until the last check, including while asking for its conversation id. */
+  sdkWait?: { since: number; read?: { live?: string | null } }
   killed: boolean
   /** What to do once parked: a restart (fresh: a new session id) goes through park. */
   afterPark: { fresh: boolean } | null

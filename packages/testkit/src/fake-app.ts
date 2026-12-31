@@ -44,6 +44,8 @@ export class FakeApp {
    * `ready` (the relay then sends that frame again).
    */
   lastSeq: number
+  /** The relay's run `lastSeq` was counted in, said with it. */
+  seqRun: string | undefined
   private seqHold = { open: false, held: 0 }
   private opts: FakeAppOptions
 
@@ -97,6 +99,7 @@ export class FakeApp {
       role: 'app',
       device_id: this.device.deviceId,
       last_seq: this.lastSeq,
+      seq_run: this.seqRun,
       visible: this.opts.visible ?? true,
       client: {
         version: '0.0.0',
@@ -109,6 +112,9 @@ export class FakeApp {
   }
 
   private countSeq(raw: Record<string, unknown>) {
+    if ((raw.type === 'ready' || raw.type === 'catchup.reset') && typeof raw.seq_run === 'string')
+      this.seqRun = raw.seq_run
+    if (raw.type === 'catchup.reset') this.lastSeq = Number(raw.min_seq) - 1
     if (raw.type === 'ready') {
       this.seqHold = { open: false, held: 0 }
       return

@@ -189,6 +189,14 @@ export function publishPage(
   return { kind: 'ok', status: 201, page_id: id, version: hash, unchanged: false }
 }
 
+/** How large a kept version is, without reading it (0: none is kept). */
+export const versionBytes = (d: Deps, id: string, hash: string): number =>
+  (
+    d.db.prepare('select bytes from core_page_versions where page_id = ? and hash = ?').get(id, hash) as
+      | { bytes: number }
+      | undefined
+  )?.bytes ?? 0
+
 /** The bytes of a kept version of a page, or null (no such page, no such version, or its file is gone). */
 export function readVersion(d: Deps, id: string, hash: string): Uint8Array | null {
   const kept = d.db.prepare('select 1 from core_page_versions where page_id = ? and hash = ?').get(id, hash)

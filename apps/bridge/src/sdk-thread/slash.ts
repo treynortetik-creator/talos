@@ -1,8 +1,16 @@
 // Slash commands on an SDK thread (docs: issue 175): answered the way a pane thread answers them (session/typed-command.ts), but with no pane
-// to type into. A command the SDK lists is typed into the session's input stream as its own turn, and so is a name it does not list (the
-// CLI answers it in its own words). A sign-in or sign-out is refused. Nothing is dropped without an answer.
+// to type into. Talos answers some commands directly and gives directions for missing built-ins. Other names go to the session as
+// their own turn. A sign-in or sign-out is always refused.
 // The command list is the SDK's own (`supportedCommands()`, else the names the init message gave), never a list kept here.
-import { contextText, typedCommandLine, WORKER_MCP_APP } from '@talos-app/protocol'
+import {
+  contextPercent,
+  contextText,
+  ModelValue,
+  modelDisplayName,
+  sdkCommandHint,
+  typedCommandLine,
+  WORKER_MCP_APP,
+} from '@talos-app/protocol'
 import { readMcpOff, validMcpOffName } from '../mcp-off.ts'
 import { launchOffOf, startingOf, withOffServers } from '../mcp-off-list.ts'
 import { writeThreadNeeds } from '../session/mcp-signin-needs.ts'
@@ -24,7 +32,7 @@ import { SLASH_REPLY_MS, type SlashReplyPort, type SlashReplyWait } from './slas
 import { answerModelNow, answerSetting, type SlashSettings } from './slash-setting.ts'
 import type { SdkState } from './states.ts'
 
-export type SdkCommandInfo = { name: string; description?: string; argumentHint?: string }
+export type SdkCommandInfo = { name: string; description?: string; argumentHint?: string; aliases?: string[] }
 /** `url` and `status` ride only on a sign-in's answer (mcp-signin.ts) and only to the bridge that asked: never into a thread. */
 export type SlashAnswer = { ok: boolean; text: string; url?: string; status?: string }
 /** One MCP server as the SDK's `mcpServerStatus()` reports it (the name and the status are all that is read). */
@@ -65,7 +73,6 @@ export interface SlashSeat {
 export const SLASH_WORDS = {
   notRunning: "The session isn't running; start it first.",
   busy: 'A turn is running in the session. Send this again when the turn ends.',
-  terminal: (name: string) => `/${name} needs the terminal. Open the terminal for this.`,
   unknown: (name: string) => `The session has no /${name} command.`,
   notCommand: "That isn't a slash command.",
   compacting: 'Compacting the conversation. The trace shows where it was cut.',
@@ -172,6 +179,18 @@ async function answerContext(seat: SlashSeat, args: string): Promise<SlashAnswer
   }
 }
 
+/** The summary already has the current model and window. No account details go into a chat. */
+async function answerStatus(seat: SlashSeat): Promise<SlashAnswer> {
+  const u = await seat.context?.usage().catch(() => undefined)
+  if (seat.state !== 'idle' && seat.state !== 'running') return { ok: false, text: SLASH_WORDS.notRunning }
+  const model = ModelValue.safeParse(u?.model)
+  const who = model.success ? modelDisplayName(model.data) : 'Your agent'
+  const state = seat.state === 'running' ? 'working' : 'ready'
+  const percent = u && contextPercent(u)
+  const room = percent === undefined ? '' : ` and this chat is ${percent}% full`
+  return { ok: true, text: `${who} is ${state}${room}.` }
+}
+
 /** The names an init message's `slash_commands` lists (strings, a leading slash dropped); anything else is ignored. */
 export function initCommandNames(v: unknown): string[] {
   if (!Array.isArray(v)) return []
@@ -205,9 +224,9 @@ export async function answerSlash(
     const ctx = await answerContext(seat, args)
     if (ctx) return ctx
   }
-  // a sign-out (or a sign-in) is the owner's own: never typed into the stream. Every other name goes to the CLI, which answers it in its own words
-  // (T3's rule: the session's command list is the gate for what is run as a command, and a name outside it is still the CLI's to answer)
-  if (isSignInOrOut(name)) return { ok: false, text: SLASH_WORDS.terminal(name) }
+  // Sign-in and sign-out never reach the stream, even when the session lists a command by that name.
+  const hint = sdkCommandHint(name)
+  if (isSignInOrOut(name)) return { ok: false, text: hint ?? SLASH_WORDS.unknown(name) }
   // a host that keeps its session's settings (Main) changes the live session and the saved value together; bare, the CLI answers in words
   if (name === 'model' && args === '' && seat.settings) return answerModelNow(seat.settings)
   if ((name === 'model' || name === 'effort') && args !== '' && seat.settings) {
@@ -215,8 +234,11 @@ export async function answerSlash(
     if (seat.state !== 'idle') return { ok: false, text: SLASH_WORDS.notRunning }
     return answerSetting(seat.settings, name, args)
   }
-  if (seat.state !== 'idle' && seat.state !== 'running') return { ok: false, text: SLASH_WORDS.notRunning }
-  const has = (await seat.commands()).some((c) => c.name === name)
+  if (seat.state !== 'idle' && seat.state !== 'running') return { ok: false, text: hint ?? SLASH_WORDS.notRunning }
+  // another name of a listed command (`aliases`) runs it, so it is listed too
+  const has = (await seat.commands()).some((c) => c.name === name || c.aliases?.includes(name) === true)
+  if (!has && hint) return { ok: false, text: hint }
+  if (!has && name === 'status') return answerStatus(seat)
   // while a turn runs a command waits (T3's rule), and there is no queue here: the owner is told, and sends it again
   if (seat.state === 'running') return { ok: false, text: SLASH_WORDS.busy }
   // the CLI's own answer (a result that ran no turn) is the thread's answer; /compact is a real turn with its own words

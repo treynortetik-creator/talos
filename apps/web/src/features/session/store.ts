@@ -454,6 +454,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     const s = store.getState()
     // the mod is Main's: a thread with its own session never goes through it
     let plan = planPaletteRun(pick, {
+      host: sdkHost(threadId) ? 'sdk' : 'terminal',
       inventory: inventoryFor(threadId),
       allowedModels: allowedModels(),
       modOnline: (s.modOnline || (pick.name === 'compact' && isSdkMainState(s.state))) && !ownSession(threadId),
@@ -589,7 +590,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     sdkHost,
     typesIntoSession,
     typed(threadId, text) {
-      const pick = typedPick(text, inventoryFor(threadId), typesIntoSession(threadId))
+      const pick = typedPick(text, inventoryFor(threadId), sdkHost(threadId))
       return pick ? Object.assign(() => runPalette(threadId, pick), { skill: pick.source !== 'builtin' }) : null
     },
     dismiss() {

@@ -7,6 +7,7 @@ import { ModelValue } from './config.ts'
 import { ErrorCode, type ErrorCodeT } from './errors.ts'
 import { IsoTs, Sha256Ref, ThreadId, Ulid } from './ids.ts'
 import { AgentsSnapshot, type AgentsSnapshotT, isLiveAgentStatus } from './session-agents.ts'
+import { settingsPath } from './settings-places.ts'
 import { MAX_SUPPORTED_MODELS, SupportedModel } from './supported-models.ts'
 import { typedModelRefusal } from './typed-model.ts'
 
@@ -401,6 +402,8 @@ export function argsWellFormed(args: string | undefined): boolean {
 }
 
 export type PaletteContext = {
+  /** Before the first inventory, the app already knows which built-ins its host can run. */
+  host?: CommandHost
   /** Whether the mod is online. False sends every built-in down the typed path. Absent means online (the bridge's re-check). */
   modOnline?: boolean
   inventory: SessionInventoryT | undefined
@@ -430,14 +433,15 @@ export function planPaletteRun(pick: { source: string; name: string; args: strin
   const listed = ctx.inventory
     ? ctx.inventory.commands.find((c) => c.name === pick.name && c.source === pick.source)
     : pick.source === 'builtin' && isFixedBuiltin(pick.name)
-  // A built-in Claude Code has, but not in this session (an SDK session has no /status): the list will not grow it.
+  // A listed skill of the same name still runs. Before the list arrives, avoid sending an SDK thread a command it cannot run.
+  if (pick.source === 'builtin' && (ctx.inventory ? !listed : ctx.host === 'sdk')) {
+    const hint = sdkCommandHint(pick.name)
+    if (hint) return fail('command_changed', hint)
+    // An older bridge's list predates the live /status answer.
+    if (!listed && pick.name === 'status') return fail('command_changed', 'Open Your agent to see the model and usage.')
+  }
   if (!listed && ctx.inventory && pick.source === 'builtin' && isKnownBuiltin(pick.name))
-    return fail(
-      'command_changed',
-      pick.name === 'login' || pick.name === 'logout'
-        ? `/${pick.name} needs the terminal. Open the terminal for this.`
-        : `/${pick.name} isn't available in this session. Type / to see the commands it has.`,
-    )
+    return fail('command_changed', `/${pick.name} isn't available in this session. Type / to see the commands it has.`)
   if (!listed)
     return fail(
       'command_changed',
@@ -655,31 +659,29 @@ export const FIXED_BUILTINS: ReadonlyArray<{ name: string; description: string }
   { name: 'vim', description: 'Toggle vim keys' },
 ]
 export const isFixedBuiltin = (name: string): boolean => FIXED_BUILTINS.some((c) => c.name === name)
-/**
- * The fixed built-ins that only a terminal runs. An SDK session answers each one with "/status isn't available in this environment."
- * and leaves it out of its own command list (checked on Claude Code 2.1.x; `login` and `logout` Talos refuses by itself).
- */
-const TERMINAL_ONLY_BUILTINS: ReadonlySet<string> = new Set([
-  'add-dir',
-  'bug',
-  'export',
-  'help',
-  'hooks',
-  'ide',
-  'login',
-  'logout',
-  'memory',
-  'permissions',
-  'plugin',
-  'release-notes',
-  'resume',
-  'rewind',
-  'status',
-  'statusline',
-  'terminal-setup',
-  'theme',
-  'vim',
+/** Built-ins an SDK chat lacks. The picker omits them and the app and bridge give the same answer when typed. */
+const CODE_ONLY = 'This command works only in Claude Code itself.'
+const SDK_COMMAND_HINTS: ReadonlyMap<string, string> = new Map([
+  ['add-dir', CODE_ONLY],
+  ['bug', 'Open Settings → Help & updates → Report a problem.'],
+  ['export', CODE_ONLY],
+  ['help', 'Open Settings → Help & updates → Help.'],
+  ['hooks', CODE_ONLY],
+  ['ide', CODE_ONLY],
+  ['login', 'Choose Sign in to Claude in the Talos menu on your Mac.'],
+  ['logout', CODE_ONLY],
+  ['memory', 'Open Memory to read or edit your notes.'],
+  ['permissions', `Review saved permissions in ${settingsPath('alwaysAllowed')}.`],
+  ['plugin', 'Open Settings → Advanced → Models and tools → Plugins.'],
+  ['release-notes', CODE_ONLY],
+  ['resume', 'Open the chat in Threads to pick up where you left off.'],
+  ['rewind', 'Open the menu of a message you sent and choose Rewind chat.'],
+  ['statusline', CODE_ONLY],
+  ['terminal-setup', CODE_ONLY],
+  ['theme', 'Choose a theme under Appearance in Settings.'],
+  ['vim', CODE_ONLY],
 ])
+export const sdkCommandHint = (name: string): string | undefined => SDK_COMMAND_HINTS.get(name.toLowerCase())
 /**
  * Built-ins an SDK session lists as its own and yet does nothing for (each was typed into one, Claude Code 2.1.x): `/focus` says it "isn't
  * available here yet", `/agents` that it was removed, and the other two are the host's own plumbing.
@@ -697,9 +699,7 @@ export const isKnownBuiltin = (name: string): boolean => isFixedBuiltin(name) ||
 export type CommandHost = 'terminal' | 'sdk'
 /** The fixed list as inventory rows (route as routeFor says), for a `/` list with no inventory yet: only what `host` runs. */
 export const fixedBuiltinCommands = (host: CommandHost = 'terminal'): InventoryCommandT[] =>
-  FIXED_BUILTINS.filter(
-    (c) => host === 'terminal' || !(TERMINAL_ONLY_BUILTINS.has(c.name) || sdkNeverRuns(c.name)),
-  ).map((c) => ({
+  FIXED_BUILTINS.filter((c) => host === 'terminal' || !(sdkCommandHint(c.name) || sdkNeverRuns(c.name))).map((c) => ({
     ...c,
     source: 'builtin' as const,
     route: routeFor({ source: 'builtin', name: c.name }),

@@ -23,6 +23,7 @@ export const cleanupHomes = () => {
 export type SetupOptions = {
   threads?: WorkerThread[]
   saved?: (id: string) => boolean
+  liveSessionId?: (pid: number) => Promise<string | null>
   maxLive?: () => number | null
   /** The SDK runner beside the lifecycle (WorkerPort.sdk). */
   sdk?: { owns(id: string): boolean; live(): number }
@@ -42,6 +43,7 @@ export function setup(o: SetupOptions = {}) {
     ...(o.threads ? { threads: o.threads } : {}),
     loginEnv: { refreshIfDue: () => env.refreshIfDue(), current: () => env.current() },
     ...(o.saved ? { saved: o.saved } : {}),
+    ...(o.liveSessionId ? { liveSessionId: o.liveSessionId } : {}),
     ...(o.maxLive ? { maxLive: o.maxLive } : {}),
     ...(o.sdk ? { sdk: o.sdk } : {}),
   })
@@ -70,6 +72,7 @@ export function setup(o: SetupOptions = {}) {
     m,
     lifecycle,
     setThreads: fake.setThreads,
+    setProcs: fake.setProcs,
     home,
     tick,
     wall: fake.wall,

@@ -1,17 +1,8 @@
-// A small cap on bodies that are still being read before anyone has proved who sent them.
-//
-// The bridge signature covers the body. A request that carries the body's hash (the Mac's `x-talos-sha256` on every
-// upload) is checked BEFORE the body is read, so a stranger cannot take a slot here: only a request that cannot be
-// proven up front (an old peer without the hash, a frame post) is counted. The header check (`preflightBridgeHttp`)
-// turns away strangers who do not know a trusted key id; this bounds the rest, so the worst case is a fixed amount of
-// memory, not the sum of everything an attacker can open. The hook receiver shares the same counter.
-//
-// The header check cannot test the signature: it covers sha256(body), which is unknown until the body is read (or the
-// caller sends the hash). So a hash-less read holds a slot until the body ends, the client leaves, or the 408 deadline
-// fires (`readBodyWithDeadline`); the deadline is what makes every slot come back.
+// The key id is public. Only a verified signature over the body hash proves an upload before the read.
+// Without that proof, bridgeAuth allows at most one frame per read and holds a slot until the read ends or times out.
 import type { RelayServices } from '../services.ts'
 
-/** Media uploads in flight at once across all addresses. 6 x 50 MB is the most an unproven caller can make the relay hold. */
+/** Media and page uploads without a proven hash, at most 6 x 256 KiB. */
 export const UNVERIFIED_READS_MAX = 6
 /** Media uploads in flight at once from one address. The Mac sends its uploads one after another, so this is generous. */
 export const UNVERIFIED_READS_PER_IP = 4
@@ -23,6 +14,9 @@ export const HOOK_READS_MAX = 32
 export const HOOK_READS_PER_IP = 8
 /** Bodies at or under this declared size skip the gate: the global cap already bounds them tightly. */
 export const SMALL_BODY_BYTES = 64 * 1024
+
+/** A shared page or file under this size is sent without a place at the gate: a few slow visitors never keep others from it. */
+export const SMALL_PAGE_BYTES = 512 * 1024
 
 export class InflightGate {
   private total = 0
@@ -55,7 +49,7 @@ export class InflightGate {
   }
 }
 
-type Pools = { media: InflightGate; frames: InflightGate; hooks: InflightGate }
+type Pools = { media: InflightGate; frames: InflightGate; hooks: InflightGate; pages: InflightGate }
 const pools = new WeakMap<RelayServices, Pools>()
 const poolsOf = (services: RelayServices): Pools => {
   let p = pools.get(services)
@@ -64,6 +58,8 @@ const poolsOf = (services: RelayServices): Pools => {
       media: new InflightGate(UNVERIFIED_READS_MAX, UNVERIFIED_READS_PER_IP),
       frames: new InflightGate(UNVERIFIED_FRAMES_MAX, UNVERIFIED_FRAMES_PER_IP),
       hooks: new InflightGate(HOOK_READS_MAX, HOOK_READS_PER_IP),
+      // A page includes its pictures in one response. Allow four tabs at one address, eight 10 MiB originals in all.
+      pages: new InflightGate(8, 4),
     }
     pools.set(services, p)
   }
@@ -72,3 +68,4 @@ const poolsOf = (services: RelayServices): Pools => {
 export const uploadGate = (services: RelayServices): InflightGate => poolsOf(services).media
 export const frameGate = (services: RelayServices): InflightGate => poolsOf(services).frames
 export const hookGate = (services: RelayServices): InflightGate => poolsOf(services).hooks
+export const pageGate = (services: RelayServices): InflightGate => poolsOf(services).pages

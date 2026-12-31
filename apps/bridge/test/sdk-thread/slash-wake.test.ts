@@ -72,14 +72,14 @@ async function rig(
 }
 
 describe('a command wake on the runner’s tick', () => {
-  it('a sign-out in any spelling is answered in the thread and never typed', async () => {
+  it('answers sign-in and sign-out in the thread without typing them', async () => {
     for (const line of ['/logout now', '/LOGOUT', '/login']) {
       const x = await rig()
       x.command(line)
       await x.w.tick()
       await flush()
-      expect(x.posts).toHaveLength(1)
-      expect(x.posts[0]![1]).toContain('needs the terminal')
+      const words = line === '/login' ? 'Sign in to Claude' : 'only in Claude Code itself'
+      expect(x.posts).toEqual([['trip', expect.stringContaining(words)]])
       expect(x.typed()).toEqual([WORKER_POINTER_TEXT])
     }
   })

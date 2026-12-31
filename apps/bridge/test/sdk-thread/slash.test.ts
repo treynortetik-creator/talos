@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
-import { readContextText } from '@talos-app/protocol'
+import { fixedBuiltinCommands, readContextText, sdkNeverRuns } from '@talos-app/protocol'
 import { readMcpOff, setMcpOff } from '../../src/mcp-off.ts'
+import { inventoryFromSdkCommands } from '../../src/sdk-thread/command-inventory.ts'
 import { answerSlash, type SlashSeat, slashSeat } from '../../src/sdk-thread/slash.ts'
 import { parseContextEntry } from '../../src/session/context-transcript.ts'
 import { tempHome } from '../helpers.ts'
@@ -92,12 +93,30 @@ describe('/mcp disable keeps the choice or does not toggle (#1656)', () => {
   })
 })
 
-describe('/context in words', () => {
+describe('commands answered from the chat’s own readings', () => {
   const seat = (usage: object): SlashSeat => ({
     state: 'idle',
     commands: async () => [],
     type: () => false,
     context: { usage: async () => usage as never },
+  })
+  it('reads status and answers unavailable commands without typing, leaving listed skills alone', async () => {
+    const s = seat({ totalTokens: 153_000, maxTokens: 400_000, model: 'claude-sonnet-5-5' })
+    const typed: string[] = []
+    s.type = (line) => !!typed.push(line)
+    const sdk = inventoryFromSdkCommands([], '').commands.map((c) => c.name)
+    const missing = fixedBuiltinCommands().filter((c) => !sdk.includes(c.name) && !sdkNeverRuns(c.name))
+    expect(missing).toHaveLength(18)
+    for (const c of missing)
+      expect((await answerSlash(s, `/${c.name}`)).text).toMatch(
+        /Settings|Thread|Memory|Rewind chat|Sign in to Claude|only in Claude Code itself/,
+      )
+    expect((await answerSlash(s, '/status')).text).toBe('Sonnet 5.5 is ready and this chat is 38% full.')
+    s.commands = async () => [{ name: 'status' }, { name: 'feedback', aliases: ['bug'] }]
+    const list = inventoryFromSdkCommands(await s.commands(), '').commands
+    expect(list.find((c) => c.name === 'status')?.source).toBe('user')
+    for (const line of ['/status', '/bug']) await answerSlash(s, line)
+    expect(typed).toEqual(['/status', '/bug'])
   })
   it('gives the total, a table by kind, and the biggest memory files by name', async () => {
     const a = await answerSlash(

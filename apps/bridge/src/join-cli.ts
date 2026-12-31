@@ -44,7 +44,7 @@ import { joinRequestBody, refusalWhy } from './join-replace.ts'
 import { type RestartAsk, type RestartDep, restartNote, withRestart } from './join-restart.ts'
 import { restorableKey } from './join-saved-key.ts'
 import { linkFromStdin, StdinTimeout } from './join-stdin.ts'
-import { JOIN_WHY, OWN_SERVER_WHY, OWN_WHY } from './join-text.ts'
+import { JOIN_WHY, OWN_SERVER_WHY, ownJoinWhy } from './join-text.ts'
 import { readJsonCapped } from './json-capped.ts'
 import {
   ensureKeyDirAt,
@@ -956,13 +956,13 @@ async function joinOwn(env: BridgeEnv, text: string, deps: JoinCliDeps, detail: 
   if (!at || (isDevInvite(at) && !dev)) return { ok: false, why: OWN_SERVER_WHY.noAddress } as const
   const kept = ownServerPaths(env.home).code
   const code = at.code ?? (existsSync(kept) ? readFileSync(kept, 'utf8').trim() : '')
-  if (!JOIN_CODE_RE.test(code)) return { ok: false, why: OWN_SERVER_WHY.code } as const
+  if (!JOIN_CODE_RE.test(code)) return { ok: false, why: ownJoinWhy(JOIN_WHY.notInvite, at.host) } as const
   const no = await notReady(at.origin, deps.fetch ?? networkFetch)
   if (no) return { ok: false, why: no } as const
   const r = await joinServer(env, { origin: at.origin, host: at.host, code }, deps, detail, true)
   // only a join uses the code up: a wrong address may answer anything. The person makes a new one (`own-server new-code`)
   if (r.ok) removeFile(kept)
-  return r.ok ? r : { ...r, why: OWN_WHY[r.why] ?? r.why }
+  return r.ok ? r : { ...r, why: ownJoinWhy(r.why, at.host) }
 }
 
 // ---- the command ---------------------------------------------------------------------------------------------------------

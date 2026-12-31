@@ -37,13 +37,13 @@ export const ALWAYS_COVERS: Record<AlwaysKind, string> = {
   email: 'every email',
   message: 'every message',
   // a standing grant for deploys also covers a push (protocol alwaysAllowed)
-  deploy: 'every deploy and every code push',
+  deploy: 'publishing software and sending code',
   publish: 'all publishing',
   purchase: 'every purchase',
   push: 'every code push',
   generic: 'every general approval',
-  schedule: 'every schedule change',
-  config: 'every settings change',
+  schedule: 'routine schedule changes. New jobs and new instructions still need your approval',
+  config: 'routine settings changes',
 }
 
 /** A button in a permission card's Details: every row as wide as the others, its words at the left. */

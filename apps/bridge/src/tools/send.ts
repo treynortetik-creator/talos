@@ -37,6 +37,10 @@ import { ALWAYS_LOAD, fail, needStr, ok, postThreadArg, str, ToolError, threadPr
 import { OWN_THREAD, type ToolRecord } from './define.ts'
 
 const MAX_FILES = 10
+/** Files of one reply on their way at once: fewer than the 4 the relay takes from one address. */
+const MAX_TOGETHER = 3
+/** And their size in all. Together they share the line but each keeps its own time limit, so a bigger file goes alone. */
+const MAX_TOGETHER_BYTES = 8 * 1024 * 1024
 
 /** What `checkUploadable` needs to know about a thread session: it is one, and the folder its lead marker sits in. */
 export function workerOpts(ctx: BridgeContext) {
@@ -59,11 +63,14 @@ export function senderFor(ctx: Pick<BridgeContext, 'config' | 'env'>, thread: st
   }
 }
 
-/** Throws when the list is too long or a path cannot be uploaded; uploads nothing. */
-function checkAll(ctx: BridgeContext, paths: string[]): void {
+/** Throws when the list is too long or a path cannot be uploaded; uploads nothing. The sizes, a page's as the most: its pictures go into it. */
+function checkAll(ctx: BridgeContext, paths: string[]): number[] {
   if (paths.length > MAX_FILES) throw new ToolError(`at most ${MAX_FILES} files per message`)
   // validate everything first so a bad third path does not leave two orphan uploads
-  for (const p of paths) ctx.media.checkUploadable(p, workerOpts(ctx))
+  return paths.map((p) => {
+    const { realPath, size } = ctx.media.checkUploadable(p, workerOpts(ctx))
+    return mimeFor(realPath) === 'text/html' ? MAX_TOGETHER_BYTES : size
+  })
 }
 
 /** Without a relay no file can go into the chat: the agent hears what works instead, before anything goes out. */
@@ -82,9 +89,23 @@ function noFilesHere(ctx: BridgeContext, paths: string[]): void {
 
 export async function uploadAll(ctx: BridgeContext, paths: string[]): Promise<AttachmentRefT[]> {
   noFilesHere(ctx, paths)
-  checkAll(ctx, paths)
+  const sizes = checkAll(ctx, paths)
+  const upload = (p: string) => ctx.media.upload(p, { sender: workerOpts(ctx) })
   const out: AttachmentRefT[] = []
-  for (const p of paths) out.push(await ctx.media.upload(p, { sender: workerOpts(ctx) }))
+  while (out.length < paths.length) {
+    let end = out.length
+    let bytes = 0
+    do bytes += sizes[end++] ?? 0
+    while (end < paths.length && end - out.length < MAX_TOGETHER && bytes + (sizes[end] ?? 0) <= MAX_TOGETHER_BYTES)
+    const batch = paths.slice(out.length, end)
+    if (batch.length === 1) {
+      out.push(await upload(batch[0] as string))
+      continue
+    }
+    // one that failed beside others (a slow line) gets the line to itself once; its error then is the reply's
+    for (const [i, r] of (await Promise.allSettled(batch.map(upload))).entries())
+      out.push(r.status === 'fulfilled' ? r.value : await upload(batch[i] as string))
+  }
   return out
 }
 

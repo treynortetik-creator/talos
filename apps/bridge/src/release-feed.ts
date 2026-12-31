@@ -259,6 +259,9 @@ export type ReleaseReport = { level: 'ok' | 'warn'; text: string; json: RelayRel
 /** Whether this install can update its relay itself (`talos-app relay connect`): the "behind" sentence names the command that does it. */
 export type UpdateHint = { connected: boolean }
 
+export const RAILWAY_UPDATES =
+  'Railway updates your server automatically only if Configure Auto Updates is on. To update now, choose Redeploy at Railway.'
+
 /** The sentence for a state, in the words `doctor` and `status` both use. */
 export function describeReleaseState(
   s: RelayReleaseState,
@@ -270,10 +273,10 @@ export function describeReleaseState(
     case 'behind':
       return {
         level: 'warn',
-        text: `your online relay is ${s.n} release${s.n === 1 ? '' : 's'} behind (on ${s.relay}, latest ${s.latest}): ${
+        text: `Your Talos server is ${s.n} release${s.n === 1 ? '' : 's'} behind (on ${s.relay}, latest ${s.latest}). ${
           hint.connected
-            ? 'run talos-app relay update to update it now'
-            : 'Railway updates an image relay within a few hours; to update now, redeploy it in Railway, or run talos-app relay connect once so Talos can do it'
+            ? 'Run talos-app relay update to update it now.'
+            : `${RAILWAY_UPDATES} To let Talos handle updates, run talos-app relay connect once.`
         }`,
       }
     case 'ahead':

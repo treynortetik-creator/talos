@@ -108,7 +108,7 @@ export const MAC_SETTINGS_ROWS: readonly MacSettingsRow[] = [
     'auto_update',
     'general',
     'Automatic updates',
-    'Installs new versions while your agent is not working.',
+    'Installs new versions. A busy agent gets three minutes, then it is interrupted.',
     ['upgrade', 'version'],
     press,
   ),

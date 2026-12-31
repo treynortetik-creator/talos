@@ -1,4 +1,5 @@
 import { expect, it } from 'bun:test'
+import { sdkStopLine } from '../src/sdk-thread/stop-reason.ts'
 import { mainResultLine } from '../src/supervisor/main-sdk-control.ts'
 
 const limitResult = {
@@ -8,28 +9,25 @@ const limitResult = {
   api_error_status: 429,
   terminal_reason: 'completed',
   result: "You've hit your limit · resets 4pm",
-  errors: [],
 } as never
 
 const NOW = 1_000_000_000
 const hitAt = (type: string, hours: number) => ({ hit: { resetsAt: NOW / 1000 + hours * 3600, type }, nowMs: NOW })
 
-it('the usage line names the reset clock time in the owner zone, for weekly and 5-hour limits, in Main and in a thread', async () => {
-  const { sdkStopLine } = await import('../src/sdk-thread/stop-reason.ts')
-  // NOW is 1970-01-12 13:46:40Z. +5h = 18:46:40Z; +8h10m ~ 21:56Z.
+it('Main and threads give the local reset time and say when to resume by hand', () => {
   for (const [type, hours, zone, clock] of [
     ['five_hour', 5, 'UTC', '6:46 pm'],
     ['five_hour', 5, 'Asia/Tokyo', '3:46 am'],
-    ['seven_day', 8, 'Europe/Berlin', '10:46 pm'],
+    ['seven_day', 24, 'Europe/Berlin', '2:46 pm'],
+    ['seven_day', 48, 'UTC', '1:46 pm'],
   ] as const) {
     const limit = { ...hitAt(type, hours), zone }
-    const main = mainResultLine(limitResult, limit) as string
-    const thread = sdkStopLine(limitResult as never, 'Alpha', limit) as string
-    for (const line of [main, thread]) {
+    for (const line of [mainResultLine(limitResult, limit), sdkStopLine(limitResult, 'Agent', limit)]) {
       expect(line).toContain(`at ${clock}`)
       expect(line).not.toContain('in a minute')
+      expect(line).toContain(type === 'five_hour' ? '5-hour' : 'weekly')
+      expect(line?.includes('Send "continue" after your limit resets.')).toBe(hours > 24)
     }
-    expect(main).toContain(type === 'five_hour' ? '5-hour' : 'weekly')
-    expect(thread).toContain(type === 'five_hour' ? '5-hour' : 'weekly')
   }
+  expect(mainResultLine(limitResult)).toContain('Send "continue" after your limit resets.')
 })

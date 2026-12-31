@@ -710,7 +710,8 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     main,
     stoppedFlag,
     runtime: () => launchCfg()?.runtime ?? null,
-    threads: configReaders.threads,
+    // asked every second, and only for what `workers` says of each thread: with no pane lifecycle here (a Mac) that is nothing
+    threads: () => (workersNow ? configReaders.threads() : []),
     workers,
     audit,
   })

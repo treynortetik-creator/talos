@@ -9,6 +9,7 @@ import {
 import { useId, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalosClient } from '../../lib/client.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Input, isImeKey } from '../../ui/index.ts'
 import { newThread } from '../agent-config/patch.ts'
@@ -63,7 +64,7 @@ export function NewProjectScreen() {
   const note = limit.full
     ? limit.note
     : !macOnline
-      ? 'You can start a project when your Mac is back.'
+      ? macWords('You can start a project when your Mac is back.')
       : gone
         ? `${chosen.name} isn’t ready on your Mac now. Choose who answers, or try again later.`
         : place.path === null

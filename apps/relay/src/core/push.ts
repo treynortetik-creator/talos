@@ -454,6 +454,22 @@ export class CorePush implements PushService {
     )
   }
 
+  /** Settings tests use a fixed system message. Only a subscription already in the store can receive one. */
+  async sendNotificationTest(endpoint?: string): Promise<PushCounts> {
+    const cfg = this.d.config() ?? DEFAULT_AGENT_CONFIG
+    const intent = { template: 'mac_back' } as const
+    const payload = buildPushPayload({ ...intent, app_badge: this.badge(cfg) }, appleConfig(cfg))
+    payload.notification.body = 'Test notification from Talos'
+    payload.notification.tag = 'notification-test'
+    payload.notification.navigate = '/'
+    return this.deliver(intent, payload, payload, undefined, false, {
+      events: [],
+      took: new Set(),
+      waitForBadToken: true,
+      test: { endpoint },
+    })
+  }
+
   /**
    * The Health screen's "Send test alert": one fixed test message down every configured path, whatever the rules say,
    * and the truth about what happened: how many pushes were attempted and accepted, and whether ntfy took it.
@@ -525,7 +541,13 @@ export class CorePush implements PushService {
       events,
       took,
       waitForBadToken,
-    }: { events: readonly string[]; took: ReadonlySet<string>; waitForBadToken: boolean } = {
+      test,
+    }: {
+      events: readonly string[]
+      took: ReadonlySet<string>
+      waitForBadToken: boolean
+      test?: { endpoint: string | undefined }
+    } = {
       events: [],
       took: new Set(),
       waitForBadToken: true,
@@ -540,6 +562,7 @@ export class CorePush implements PushService {
       subs = this.d.store.listSubs(() => {
         unreadableSubs++
       }, intent.except_device)
+      if (test?.endpoint) subs = subs.filter((s) => s.endpoint === test.endpoint)
     } catch {
       unreadableSubs++
     }
@@ -556,7 +579,7 @@ export class CorePush implements PushService {
     // attempted, failed send: callers that retry must see it, and "nobody to notify" would be a lie.
     let devices: ReturnType<Store['listPushDevices']> = []
     let unreadable = 0
-    if (this.d.apns) {
+    if (this.d.apns && !test?.endpoint) {
       try {
         devices = this.d.store.listPushDevices(() => {
           unreadable++

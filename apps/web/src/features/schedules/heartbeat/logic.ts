@@ -318,7 +318,7 @@ export function configFromSetup(f: SetupForm): SetupResult {
       .split(/[\s,]+/)
       .map((r) => r.trim())
       .filter(Boolean)
-    if (repos.length === 0) errors.repos = 'List at least one repo, like owner/name.'
+    if (repos.length === 0) errors.repos = 'Enter at least one GitHub project, like owner/project.'
     else sources.push({ id: 'github', kind: 'github', enabled: true, args: { repos }, timeout_s: 30 })
   }
   if (f.failures) sources.push({ id: 'failures', kind: 'schedule-failures', enabled: true, args: {}, timeout_s: 30 })

@@ -66,7 +66,7 @@ export function nudgeLine(rows: readonly Debt[], threadName: (thread: string) =>
   return `Talos: you read ${rows.length === 1 ? 'an owner message' : 'owner messages'} in ${names} (${said}) and this turn ended without an answer there. If it needs one, answer it now with reply. If you already answered it, or no answer is needed (a thanks, for example), call no_answer instead. Do not send the same answer twice.`
 }
 
-/** What the agent is told, once, when a message has waited for its job for STILL_AFTER_MS (reply-debt-turn.ts). The job goes on. */
+/** What the agent is told, once, when a message has waited for its job for STILL_AFTER_MS (reply-debt-turn.ts, tools/read-inbound.ts). The job goes on. */
 export function reminderLine(rows: readonly Debt[], threadName: (thread: string) => string): string {
   const { names, said } = named(rows, threadName)
   return `Talos: the owner is still waiting for an answer to ${rows.length === 1 ? 'their message' : 'their messages'} in ${names} (${said}). Your background work goes on: do not stop it or start it again. Tell them now with reply how it stands, or call no_answer if no answer is needed.`

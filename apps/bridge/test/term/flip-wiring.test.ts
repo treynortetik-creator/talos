@@ -1,37 +1,24 @@
 // Terminal on demand on the real config file (term/wiring.ts terminalFlip): the one field `runtime` is written through ConfigFile.update, nothing
 // else in the thread changes, and the file the supervisor reads says `cli` and then `sdk` again.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock, loadExampleConfig } from '@talos-app/testkit'
 import { ConfigFile } from '../../src/config-file.ts'
 import type { BridgeContext } from '../../src/context.ts'
+import { typeCommand } from '../../src/session/typed-command.ts'
 import { terminalFlip } from '../../src/term/wiring.ts'
-
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
+import { testTempDir } from '../temp-dirs.ts'
 
 function rig() {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'flipw-')))
-  dirs.push(home)
+  const home = realpathSync(testTempDir('flipw-'))
   const talosHome = join(home, '.talos-app')
   mkdirSync(talosHome)
   mkdirSync(join(home, 'Projects', 'trip'), { recursive: true })
   const path = join(talosHome, 'config.json')
   writeFileSync(path, JSON.stringify(loadExampleConfig('default')))
   const config = new ConfigFile(path, { roots: { home, talosHome }, macApp: () => false })
-  const trip = {
-    id: 'trip',
-    name: 'Trip',
-    kind: 'fixed',
-    order: 5,
-    notify: 'all',
-    archived: false,
-    created_at: '2026-10-28T00:00:00.000Z',
-  }
+  const trip = { id: 'trip', name: 'Trip', kind: 'fixed', created_at: '2026-10-28T00:00:00.000Z' }
   const r = config.applyPatch(0, {
     threads: [
       ...config.config.threads,
@@ -42,6 +29,7 @@ function rig() {
   if (!r.ok) throw new Error(r.message)
   const ctx = {
     config,
+    paths: { home: talosHome },
     clock: fakeClock(),
     log: { info: () => {}, warn: () => {} },
     transport: { sendDurable: async () => {} }, // the config.sync after each write (hunt-terminal-flip-sync.test.ts checks it)
@@ -51,17 +39,19 @@ function rig() {
 }
 
 describe('terminalFlip on the real config', () => {
-  test('open writes runtime off (cli) and keeps the rest of the thread; return writes sdk again', () => {
+  test('open and return keep the folder and the model typed in the SDK thread', async () => {
     const x = rig()
     const f = terminalFlip(x.ctx, x.talosHome)
     expect(x.onDisk().runtime).toBe('sdk')
+    const cmd = { thread_id: 'trip', source: 'builtin' as const, command: 'model', args: 'sonnet' }
+    expect((await typeCommand(x.ctx, cmd)).result.ok).toBe(true)
     expect(f.open('trip')).toBe('flipped')
     const t = x.onDisk()
     expect(t.runtime).toBe('cli')
     expect(t.session).toBe('dedicated')
     expect(t.session_opts.cwd).toContain('trip')
     f.released('trip')
-    expect(x.onDisk().runtime).toBe('sdk')
+    expect(x.onDisk()).toMatchObject({ runtime: 'sdk', session_opts: { model: 'sonnet', cwd: t.session_opts.cwd } })
   })
 
   test('the owner setting runtime cli (the value the flip wrote) through config.patch while the flip stands: never given back', () => {

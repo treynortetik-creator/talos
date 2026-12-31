@@ -1,7 +1,7 @@
 // The client methods for the owner acting on what the agent sent: cards, config, inbox, read marks, history.
 
 import { newUlid, ownValue, signOwnerFrame } from '@talos-app/protocol'
-import { newestSeq } from '../features/threads/readSeq.ts'
+import { newestSeq, oldestSeq } from '../features/threads/readSeq.ts'
 import { type CardResolveInput, TalosClientError } from './client.ts'
 import { endNeedsYou } from './endNeedsYou.ts'
 import { createMovedHistory } from './movedHistory.ts'
@@ -24,6 +24,7 @@ export function createClientOwner(
   | 'markThreadRead'
   | 'markThreadDone'
   | 'setThreadsAsleep'
+  | 'historyComplete'
   | 'loadHistory'
   | 'showThread'
   | 'uploadMedia'
@@ -33,6 +34,18 @@ export function createClientOwner(
   const paging: string[] = [] // the threads of the older pages asked for and not here yet
   const window = createThreadWindow(store, c.cacheLimit, (id) => paging.includes(id))
   const movedHistory = createMovedHistory(c)
+  // A final page only describes this connection and this window. Keep its oldest number, even when the page added rows.
+  let starts = new Map<string, { seq: number | undefined; gen: number; cut: number | undefined }>()
+  const cutOf = (id: string) => ownValue(store.getState().windowCuts, id)
+  store.subscribe((s, prev) => {
+    if (
+      s.connection !== prev.connection ||
+      s.readySeq !== prev.readySeq ||
+      s.devicePinned !== prev.devicePinned ||
+      s.presence.bridge_online !== prev.presence.bridge_online
+    )
+      starts = new Map()
+  })
   return {
     // CC-C3: session.control. Never queued (the bridge refuses a stale control anyway).
     async sendOwnerFrame(frame) {
@@ -195,9 +208,16 @@ export function createClientOwner(
         leave()
       }
     },
+    historyComplete(threadId) {
+      const start = starts.get(threadId)
+      if (!start || start.gen !== c.resetGen || start.cut !== cutOf(threadId)) return false
+      return start.seq === oldestSeq(ownValue(store.getState().messages, threadId))
+    },
     async loadHistory(threadId, beforeSeq) {
       if (!c.canSend() || !store.getState().devicePinned) return { hasMore: false, unavailable: 'mac_offline' as const }
       const gen = c.resetGen
+      const cut = cutOf(threadId)
+      const link = starts
       paging.push(threadId)
       const page = await c
         .requestHistory(
@@ -213,6 +233,9 @@ export function createClientOwner(
         )
         .finally(() => paging.splice(paging.indexOf(threadId), 1))
       if (gen !== c.resetGen) return { hasMore: true, stale: true as const }
+      // Into the map of the connection that asked: an answer from before a change says nothing about what the Mac holds now.
+      if (page.has_more || page.unavailable) link.delete(threadId)
+      else link.set(threadId, { seq: oldestSeq(page.messages) ?? beforeSeq, gen, cut })
       movedHistory.paged(threadId)
       return { hasMore: page.has_more, ...(page.unavailable ? { unavailable: page.unavailable } : {}) }
     },

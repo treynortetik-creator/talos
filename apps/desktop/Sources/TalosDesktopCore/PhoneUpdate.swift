@@ -39,7 +39,7 @@ public struct PhoneUpdateRequest: Equatable, Sendable {
 }
 
 /// `auto-update/phone-status.json`: what the phone's About page says about this Mac. The bridge copies it into its health report
-/// (packages/protocol/src/mac-update.ts has the same words). Versions and one word; never a path or a reason in free text.
+/// (packages/protocol/src/mac-update.ts has the same words). Never a path or a reason in free text.
 public struct PhoneUpdateStatus: Codable, Equatable, Sendable {
   public static let fileName = "phone-status.json"
 
@@ -71,6 +71,8 @@ public struct PhoneUpdateStatus: Codable, Equatable, Sendable {
   public var installed: String
   public var state: State
   public var version: String?
+  /// Only while the agent is back and the Mac is still checking the update.
+  public var agent_ready: Bool?
   public var asked: Asked?
 
   /// How long "went back" is said: a day, so a phone opened later still learns it.
@@ -91,6 +93,7 @@ public struct PhoneUpdateStatus: Codable, Equatable, Sendable {
     case .waitingForTurn(let v, _, _, _): (out.state, out.version) = (.waiting, v)
     case .postponed(let v, _): (out.state, out.version) = (.held, v)
     case .preparing(let v), .restarting(let v): (out.state, out.version) = (.updating, v)
+    case .finishing(let v): (out.state, out.version, out.agent_ready) = (.updating, v, true)
     case .failed:
       if let v = waiting, offered(v) { (out.state, out.version) = (.held, v) } else { out.state = .failed }
     case .idle:

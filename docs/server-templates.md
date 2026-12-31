@@ -85,16 +85,16 @@ The server keeps its two latest backups on the same disk. If it skips a backup b
 The template is `https://railway.com/new/template/ENE7Qn`, reachable by its link only (not in Railway's marketplace). It was made from a project with
 `railway templates create --project <id>`, which copies the names of variables but not their values. One service:
 
-| Field                                  | Value                                                               |
-| -------------------------------------- | ------------------------------------------------------------------- |
-| Source, Docker image                   | `ghcr.io/treynortetik-creator/talos-relay:stable`                   |
-| Service name                           | `talos`                                                             |
-| Variable `JOIN_CODE`                   | no value; description: "The code Talos shows on your Mac". Required |
-| Settings, Public Networking            | HTTP, port `8080`                                                   |
-| Settings, Healthcheck Path             | `/healthz`                                                          |
-| Settings, Start command                | empty (the image has its own)                                       |
-| Settings, Serverless                   | off                                                                 |
-| Right-click the service, Attach Volume | mount path `/data`                                                  |
+| Field                                  | Value                                                             |
+| -------------------------------------- | ----------------------------------------------------------------- |
+| Source, Docker image                   | `ghcr.io/treynortetik-creator/talos-relay:stable`                 |
+| Service name                           | `talos`                                                           |
+| Variable `JOIN_CODE`                   | The **Deploy on Railway** button fills in the code from your Mac. |
+| Settings, Public Networking            | HTTP, port `8080`                                                 |
+| Settings, Healthcheck Path             | `/healthz`                                                        |
+| Settings, Start command                | empty (the image has its own)                                     |
+| Settings, Serverless                   | off                                                               |
+| Right-click the service, Attach Volume | mount path `/data`                                                |
 
 Set no `DATA_KEY`, also not with `${{secret(...)}}`: a random text of that shape is mostly not a valid key, and the server makes a good one.
 

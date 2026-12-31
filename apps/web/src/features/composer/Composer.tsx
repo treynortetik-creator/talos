@@ -37,6 +37,7 @@ import { hasWords, type Note, PICK_WAIT, useComposerSend } from './useComposerSe
 import { useComposerStop } from './useComposerStop.ts'
 import { useComposerTextBox } from './useComposerTextBox.ts'
 import { useNextMessage } from './useNextMessage.ts'
+import { type ComposerPaste, usePageInput } from './usePageInput.ts'
 import { useReplyQuote } from './useReplyQuote.ts'
 import { useWaitingEdit } from './useWaitingEdit.ts'
 
@@ -173,6 +174,16 @@ export function Composer({
   }
   useEffect(() => setHeldKey((h) => (h?.threadId === threadId ? h : null)), [threadId])
   const att = useComposerAttachments({ client, storage, threadId, text, quotes, taRef, setText, setError, holdKey })
+  const onPaste = (e: ComposerPaste) => {
+    // pasted words replace what the note was about: it goes, as it does for typing
+    try {
+      if (e.clipboardData.getData('text/plain') !== '') setNote(null)
+    } catch {
+      // an unreadable clipboard: leave the note
+    }
+    att.onPaste(e)
+  }
+  usePageInput(!starter, taRef, onPaste)
   const restorablePaste = pastedFile && att.canRestore(pastedFile) ? pastedFile : undefined
 
   // A line sent to this thread's composer from outside (see handleCaptureDrop): shown once above the box.
@@ -313,15 +324,7 @@ export function Composer({
           syncFromDom={syncFromDom}
           onTyped={warm}
           onKeyDown={onKeyDown}
-          onPaste={(e) => {
-            // pasted words replace what the note was about: it goes, as it does for typing
-            try {
-              if (e.clipboardData.getData('text/plain') !== '') setNote(null)
-            } catch {
-              // an unreadable clipboard: leave the note
-            }
-            att.onPaste(e)
-          }}
+          onPaste={onPaste}
           picker={picker}
           mentions={mentions}
           menuOpen={att.menuOpen}

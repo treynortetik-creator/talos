@@ -173,7 +173,11 @@ export function HeartbeatSetupScreen() {
               <input type="checkbox" checked={f.github} onChange={(e) => up('github', e.target.checked)} /> GitHub
             </label>
             {f.github ? (
-              <Field label="Repos" hint="owner/name, separated by spaces or commas." error={shown('repos')}>
+              <Field
+                label="GitHub projects"
+                hint="Use owner/project. Separate projects with spaces or commas."
+                error={shown('repos')}
+              >
                 {(a) => <Input {...a} value={f.repos} onChange={(e) => up('repos', e.target.value)} />}
               </Field>
             ) : null}

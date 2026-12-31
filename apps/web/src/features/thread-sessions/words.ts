@@ -118,11 +118,16 @@ function live(i: SessionWordsInput, item: WorkerStatusItemT): SessionWords {
     const exact = n.resets_at
     const reset = exact ?? i.aboutResetsAt
     const when = reset ? `${exact ? '' : 'about '}${at(reset)}` : ''
+    // The day is counted from the stop, even when the owner opens this thread much later.
+    const next =
+      !exact || Date.parse(exact) - Date.parse(n.since) > 24 * 3600_000
+        ? ' Your agent won\'t go on by itself. Send "continue" after your limit resets.'
+        : ''
     return {
       tone: 'needs',
       short: when ? `Usage limit · resets ${when}` : 'Usage limit reached',
-      long: `${sinceWords(at(n.since))}it reached the usage limit${when ? `, which resets ${when}` : ''}.`,
-      limit: limitLine(i, exact),
+      long: `${sinceWords(at(n.since))}it reached the usage limit${when ? `, which resets ${when}` : ''}.${next}`,
+      limit: limitLine(i, exact) + next,
       ...(n.step ? { step: n.step } : {}),
     }
   }

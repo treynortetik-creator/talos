@@ -45,17 +45,6 @@ function isDefaultReal(real: string, account: string | null): boolean {
   }
 }
 
-/** Is this the account's default home? */
-export function mayTakeLegacy(home: string, account: string | null = accountHome()): boolean {
-  let real: string
-  try {
-    real = realpathSync(home)
-  } catch {
-    return false // this home is gone
-  }
-  return isDefaultReal(real, account)
-}
-
 export type HomeScopeOptions = {
   /** What kind of item this is, for the one log line of a move ("peer"). */
   kind: string

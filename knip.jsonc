@@ -57,8 +57,7 @@
     },
     "e2e": {
       "entry": ["sandbox.ts", "sandbox/fake-claude.ts", "sandbox/relay-main.ts"],
-      "project": ["**/*.ts"],
-      "ignoreDependencies": ["@modelcontextprotocol/server-.*"]
+      "project": ["**/*.ts"]
     }
   }
 }

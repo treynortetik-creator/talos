@@ -3,7 +3,8 @@
 import { mkFrame, t, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ME_WAIT_MS, useSession } from '../../src/features/auth/session.ts'
-import { deleteDeviceKey } from '../../src/lib/deviceKey.ts'
+import { startOwnerClient } from '../../src/features/auth/startClient.ts'
+import { deleteDeviceKey, ensureDeviceKey } from '../../src/lib/deviceKey.ts'
 import { createSocketClient, type SocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
 import { scriptedSockets } from '../helpers/scripted-socket.ts'
@@ -17,11 +18,6 @@ const RELAY = () => Response.json({ error: 'unauthorized', reason: 'logged_out' 
 describe('session 401 stops client', () => {
   beforeEach(() => useSession.setState({ status: 'authed', me: null, offline: false }))
   afterEach(() => vi.unstubAllGlobals())
-
-  const unauthorized = (body: Record<string, unknown>) =>
-    vi.fn(
-      async () => new Response(JSON.stringify(body), { status: 401, headers: { 'content-type': 'application/json' } }),
-    )
 
   describe('useSession.refresh on a 401', () => {
     it('opens on the saved identity while the server is asked, but never while a wipe is owed', async () => {
@@ -61,7 +57,7 @@ describe('session 401 stops client', () => {
 
     it('a revoke, a sign-out and a 401 that says nothing all empty every store, the queue included', async () => {
       for (const body of [{ reason: 'revoked' }, { reason: 'logged_out_everywhere' }, { reason: 'who knows' }, {}]) {
-        vi.stubGlobal('fetch', unauthorized({ error: 'unauthorized', ...body }))
+        vi.stubGlobal('fetch', async () => Response.json({ error: 'unauthorized', ...body }, { status: 401 }))
         const storage = createMemoryStorage()
         const cleared: string[] = []
         const realClear = storage.clear.bind(storage)
@@ -72,21 +68,14 @@ describe('session 401 stops client', () => {
         useSession.setState({ status: 'authed', me: null, offline: false })
         const stopped: Array<{ keepQueue: boolean }> = []
         expect(await useSession.getState().refresh(storage, (opts) => stopped.push(opts))).toBe('anon')
-        await vi.waitFor(
-          () => expect(cleared.sort()).toEqual(['blobs', 'cache', 'drafts', 'outbox', 'problems', 'schedules']),
-          {
-            timeout: t(5000),
-          },
-        )
+        const stores = ['blobs', 'cache', 'drafts', 'outbox', 'problems', 'schedules']
+        await vi.waitFor(() => expect(cleared.sort()).toEqual(stores), { timeout: t(5000) })
         expect(stopped).toEqual([{ keepQueue: false }]) // the client is told to drop its queue too, not only the stores
       }
     })
 
     it('a 401 from a proxy or a sign-in portal opens the app as offline and erases nothing', async () => {
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async () => new Response('<h1>Sign in to the network</h1>', { status: 401 })),
-      )
+      vi.stubGlobal('fetch', async () => new Response('<h1>Sign in to the network</h1>', { status: 401 }))
       const storage = createMemoryStorage()
       await storage.put('cache', 'me', { device_pinned: true })
       await storage.put('outbox', 'm1', { text: 'not sent yet' })
@@ -151,16 +140,8 @@ describe('session expiry unsent', () => {
 
   /** The app opened with an expired cookie: /api/me says 401, and the session code stops the client first. */
   async function expireSession(reason: string | null = 'expired', wipes = true) {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response(JSON.stringify({ error: 'unauthorized', ...(reason ? { reason } : {}) }), {
-            status: 401,
-            headers: { 'content-type': 'application/json' },
-          }),
-      ),
-    )
+    const body = { error: 'unauthorized', ...(reason ? { reason } : {}) }
+    vi.stubGlobal('fetch', async () => Response.json(body, { status: 401 }))
     await storage.put('cache', 'snapshot', { messages: {} }) // something the wipe must remove, to know when it has run
     expect(await useSession.getState().refresh(storage, () => client.close())).toBe('anon')
     vi.unstubAllGlobals()
@@ -262,10 +243,7 @@ describe('session expiry unsent', () => {
 // ended: it must not mark the next session as signed out (it would wipe it, queue included).
 describe('late upload 401 after close', () => {
   function setup(reply = RELAY) {
-    let answer!: () => void
-    const held = new Promise<void>((r) => {
-      answer = r
-    })
+    const { promise: held, resolve: answer } = Promise.withResolvers<void>()
     const client = createSocketClient({
       storage: createMemoryStorage(),
       wsUrl: 'ws://127.0.0.1:9/ws',
@@ -295,12 +273,31 @@ describe('late upload 401 after close', () => {
   })
 })
 
+it('opens saved chats in two rounds of reads on a paired phone', async () => {
+  const saved = createMemoryStorage()
+  await ensureDeviceKey(saved)
+  await saved.put('cache', 'snapshot', { messages: { general: [{ id: 'm_1', text: 'saved' }] } })
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  const read = <T>(p: Promise<T>) => new Promise<T>((resolve) => setTimeout(() => resolve(p), 30))
+  const storage: Storage = { ...saved, get: (s, k) => read(saved.get(s, k)), all: (s) => read(saved.all(s)) }
+  const client = createSocketClient({ storage, isOnline: () => false })
+  onTestFinished(() => client.close())
+  const began = Date.now()
+  const opening = startOwnerClient({ client, storage, pinned: true, isGone: () => false })
+  const elapsed = opening.then((result) => [result, Date.now() - began])
+  await vi.runAllTimersAsync()
+  expect(await elapsed).toEqual(['started', 60])
+  expect(client.store.getState().messages.general?.[0]?.text).toBe('saved')
+})
+
 it('closing a client forgets a device key deleted from storage', async () => {
   const storage = createMemoryStorage()
   const client = createSocketClient({ storage, isOnline: () => false })
   await client.ensureDevice()
-  expect(await client.deviceKey()).not.toBeNull()
+  const asked = client.deviceKey()
   client.close()
+  expect(await asked).not.toBeNull() // the sign-in page asks just before the close: this phone is still a paired one
   await deleteDeviceKey(storage)
   expect(await client.deviceKey()).toBeNull()
 })

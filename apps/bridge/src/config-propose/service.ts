@@ -1,7 +1,7 @@
 // O1: the agent changes the settings the table opens to it (AGENT_CONFIG_ALLOWLIST) and threads (create, rename, topic, icon,
 // alerts, own session, archive, parent: `threads.<id>.<field>`); THE BRIDGE writes it, never the agent. A change the owner asked
 // for in that thread is made at once and told with its undo; otherwise it is a card he approves. A thread's own session may
-// change its own thread only (`opts.scope`, set by the hub). Every applied change names how to revert it and emits its named
+// change its own thread only (`opts.scope`, set by the hub). Each change says how to revert it when possible and emits its named
 // events. The list is checked at propose time and again at write time on the payload actually written.
 //
 // Why it is safe to let a model start this: it can only name the paths of the closed list (never trust_mode, devices, keys, the
@@ -35,7 +35,6 @@ import {
   subThreadPatchIssue,
   subThreadWarnings,
   threadSessionMode,
-  undoText,
   validateCard,
   verifyConfigPayload,
 } from '@talos-app/protocol'
@@ -87,7 +86,7 @@ export type ProposeOpts = { scope?: string; tool?: boolean }
 /** The result text of a saved change: what changed, then how to revert it, within the 500 characters a card result may carry. */
 const clip = (s: string, n: number) => (s.length > n ? `${clipUnits(s, n - 1)}…` : s)
 const savedText = (changes: ConfigChange[], config: AgentConfigT) =>
-  `${clip(`Saved. ${changes.map((c) => describeChange(c, config)).join('; ')}`, 280)} ${clip(undoText(changes, config), 200)}`
+  `${clip(`Saved. ${changes.map((c) => describeChange(c, config)).join('; ')}`, 280)} ${clip(plainUndo(changes, config), 200)}`.trimEnd()
 /**
  * A setting that decides which alerts reach the owner: the notifications switches, the quiet window, a thread's alerts, the
  * default thread (where approval cards and security notices land). Its notice is pushed through quiet hours.
@@ -99,7 +98,7 @@ export const decidesAlerts = (path: string): boolean =>
   /^threads\.[^.]+\.notify$/.test(path)
 /** What the agent reads of a change made because the owner asked: "Changed Timezone: UTC → Europe/Paris. To undo: …" */
 const changedText = (changes: ConfigChange[], config: AgentConfigT) =>
-  `${clip(`Changed ${changes.map((c) => describeChange(c, config)).join('; ')}.`, 280)} ${clip(undoText(changes, config), 200)}`
+  `${clip(`Changed ${changes.map((c) => describeChange(c, config)).join('; ')}.`, 280)} ${clip(plainUndo(changes, config), 200)}`.trimEnd()
 
 /**
  * The fixed id of the line told for a card: a message id must be `m_` + 26 ULID characters, so it is the card's own 26 characters
@@ -414,8 +413,8 @@ export class ConfigProposals {
       ok: true,
       text: `${savedText(v.changes, cur)} ${
         quietSetup
-          ? "(applied: the settings lock is off and nothing outside reached the agent since the owner's words; he was told how to undo it)"
-          : '(applied: the owner asked; he was told how to undo it)'
+          ? "(applied: the settings lock is off and nothing outside reached the agent since the owner's words; he was told)"
+          : '(applied: the owner asked; he was told)'
       }`,
     }
   }
@@ -439,7 +438,7 @@ export class ConfigProposals {
     const plain = [clip(plainChanges(shown, config, thread.id), 500), ...setupLines(changes, config), ...notes]
     await postSystemNotice(
       ctx,
-      `${plain.filter(Boolean).join(' ')}\n${clip(plainUndo(shown, config, thread.id), 300)}`,
+      [plain.filter(Boolean).join(' '), clip(plainUndo(shown, config, thread.id), 300)].filter(Boolean).join('\n'),
       {
         // the agent keeps the settings' own names and the folder's full path
         agentText: [changedText(changes, config), ...setupLines(changes, config, (path) => path), ...notes].join(' '),

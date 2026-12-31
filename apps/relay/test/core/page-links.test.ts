@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,7 +11,7 @@ import {
   sha256Hex,
   signBridgeHttp,
 } from '@talos-app/protocol'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import { pageRow, publishPage } from '../../src/core/pages-store.ts'
@@ -75,10 +76,24 @@ it('flag:PUBLIC_PAGE_LINKS a frozen page is shared until it ends', async ({ onTe
   expect(html).toContain('<title>First &amp; &lt;test&gt;</title><iframe')
   expect(html).toContain('scrollIntoView()')
   expect(html).not.toMatch(/Later|Private title|private_thread|pg_|dev_/)
+  const outgoing = Object.assign(new EventEmitter(), { setTimeout: vi.fn() })
+  const open = (ip: string) => app.request(link.url, { headers: { 'x-real-ip': ip } }, { outgoing })
+  for (let i = 0; i < 9; i++) expect((await open('192.0.2.1')).status).toBe(200) // small: no place taken
+  db.prepare('update core_page_versions set bytes = ?').run(512 * 1024)
+  for (let i = 0; i < 4; i++) expect((await open('192.0.2.1')).status).toBe(200)
+  const busy = await open('192.0.2.1')
+  expect([busy.status, busy.headers.get('retry-after')]).toEqual([503, '5'])
+  for (let i = 0; i < 4; i++) expect((await open('192.0.2.2')).status).toBe(200)
+  expect((await open('192.0.2.3')).status).toBe(503)
+  expect(outgoing.setTimeout).toHaveBeenCalledWith(60_000)
+  outgoing.emit('close')
+  expect((await open('192.0.2.1')).status).toBe(200)
+  outgoing.emit('finish')
   const edit = (password?: string) => ({ ...fields, edit_link: sha256Hex(link.url), ...(password && { password }) })
   expect(await (await post(id, 'share', edit('test words'))).json()).toEqual({ ...link, protected: true })
   expect(await (await app.request(link.url)).text()).not.toContain('<iframe')
-  const unlock = (password: string) => app.request(link.url, { method, body: new URLSearchParams({ password }) })
+  const unlock = (password: string, ip = '192.0.2.1') =>
+    app.request(link.url, { method, headers: { 'x-real-ip': ip }, body: new URLSearchParams({ password }) })
   const cookie = (await unlock('test words')).headers.get('set-cookie') ?? ''
   expect(cookie).toContain(`Path=${new URL(link.url).pathname}`)
   const visit = async () => (await app.request(link.url, { headers: { cookie: cookie.split(';')[0] } })).text()
@@ -88,6 +103,7 @@ it('flag:PUBLIC_PAGE_LINKS a frozen page is shared until it ends', async ({ onTe
   for (let i = 0; i < 9; i++) expect((await unlock('wrong')).status).toBe(401)
   expect(await (await unlock('wrong')).text()).toContain('Too many tries. Try again in 15 minutes.')
   expect((await unlock('other words')).status).toBe(429)
+  expect((await unlock('other words', '192.0.2.2')).status).toBe(303)
   expect(await (await post(id, 'share', edit())).json()).toEqual(link)
   const { status, headers: h } = await unlock('other words')
   expect([status, h.get('location'), h.get('set-cookie')]).toEqual([303, new URL(link.url).pathname, null])

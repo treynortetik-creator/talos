@@ -16,9 +16,10 @@
 1. If you’re unsure, open the Apple menu and choose **About This Mac**. If you see **Intel**, use the smaller link below the button. Otherwise, press **Download for Mac**.
 2. Open the file in Downloads and double-click Talos. It walks you through the rest.
 
-Without an invite you then have the whole app on your Mac. Using it on your phone also needs a small Talos server on the internet: if
-someone who runs one sent you an invite link, paste it during setup. For your own, press **Use Talos on your phone…** in Settings, This Mac,
-Accounts: it takes about 10 minutes, or your agent sets it up, and costs from about $5 a month. To run everything by hand, follow [`SETUP.md`](SETUP.md).
+Without an invite you then have the whole app on your Mac.
+For phone access, accept an invite, rent a server or use Tailscale to connect to your Mac while it’s awake.
+On your Mac, open **Settings → This Mac → Accounts** and choose **Use Talos on your phone…** or **Connect a phone…** to get the code.
+To run everything by hand, follow [`SETUP.md`](SETUP.md).
 
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template/ENE7Qn)
 
@@ -72,7 +73,7 @@ Install Talos first: the same button in the app fills in the code Railway asks f
   to act on them only through a card. That makes tricks much harder, not impossible.
 - **Lead sandbox fence.** A thread's own agent session can run inside an OS sandbox limited to its folder
   ([`docs/OPTION-C.md`](docs/OPTION-C.md)).
-- **Your chats live on your Mac.** It keeps them for good, unless you choose a time in Settings. Your Talos server keeps messages for seven days, encrypted (backups of the server can keep a copy longer). Whoever runs that server could read them, so use your own or one you trust.
+- **Your chats live on your Mac.** It keeps them for good, unless you choose a time in Settings. Your Talos server keeps encrypted messages for seven days by default. The server owner can change that, and backups may last longer. Whoever runs that server could read them, so use your own or one you trust.
 
 ## Pick your apps
 

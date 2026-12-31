@@ -1,13 +1,13 @@
-import { composePermissionCard, type MessageT, type WorkersStatusT } from '@talos-app/protocol'
+import { composePermissionCard, type MessageT } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BellList } from '../../src/features/bell/BellList.tsx'
 import { buildHome } from '../../src/features/home/groups.ts'
-import { HomeScreen } from '../../src/features/home/HomeScreen.tsx'
 import { ThreadRowMenu } from '../../src/features/threads/ThreadRowMenu.tsx'
 import type { TalosClient } from '../../src/lib/client.ts'
-import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { renderMarkdown } from '../../src/lib/markdown.ts'
 import { AppErrorBoundary, CHUNK_RELOAD_FLAG, pageReload } from '../../src/ui/ErrorBoundary.tsx'
+import { approved } from '../bell/world.tsx'
 import { makeCard, renderWith, setup } from '../cards/helpers.tsx'
 
 function Boom({ msg }: { msg: string }): never {
@@ -24,8 +24,7 @@ function Row({ client }: { client: TalosClient }) {
   )
 }
 
-// A tool-permission row in Needs you / Done is in plain words: the call and its result stay on the card.
-describe('home permission rows', () => {
+describe('bell permission rows', () => {
   const perm = (id: string, command: string, over: Record<string, unknown> = {}) => ({
     ...composePermissionCard({
       request: {
@@ -42,31 +41,29 @@ describe('home permission rows', () => {
     ...over,
   })
 
-  describe('permission rows on Home', () => {
-    it('a pending row asks in words, with the warning of its card, and never shows the command', () => {
-      const c = perm('aaaaa', 'rm /tmp/r23-b.txt')
-      renderWith(<HomeScreen />, setup({ cards: [c] }))
-      const row = screen.getByText('Delete a file?').closest('li') as HTMLElement
-      expect(row.textContent).toContain("Deletes files. Can't be undone.")
-      expect(row.textContent).not.toContain('r23-b')
-    })
+  it('a pending row asks in words, with the warning of its card, and never shows the command', () => {
+    const c = perm('aaaaa', 'rm /tmp/r23-b.txt')
+    renderWith(<BellList />, setup({ cards: [c] }))
+    const row = screen.getByText('Delete a file?').closest('li') as HTMLElement
+    expect(row.textContent).toContain("Deletes files. Can't be undone.")
+    expect(row.textContent).not.toContain('r23-b')
+  })
 
-    it('a call that may have gone through keeps the warning to check first', () => {
-      const text = 'The app took too long to answer. It may still have gone through, so check before you try again.'
-      const at = new Date().toISOString()
-      const c = perm('ddddd', 'x', {
-        kind: 'app_action',
-        state: 'failed',
-        result: { ok: false, text, at, ran: 'unknown' },
-      })
-      renderWith(<HomeScreen />, setup({ cards: [c] }))
-      expect(document.body.textContent).toContain('check before you try again')
+  it('a call that may have gone through keeps the warning to check first', () => {
+    const text = 'The app took too long to answer. It may still have gone through, so check before you try again.'
+    const at = new Date().toISOString()
+    const c = perm('ddddd', 'x', {
+      kind: 'app_action',
+      state: 'failed',
+      resolution: approved(1),
+      result: { ok: false, text, at, ran: 'unknown' },
     })
+    renderWith(<BellList />, setup({ cards: [c] }))
+    expect(document.body.textContent).toContain('check before you try again')
   })
 })
 
-// R2: small daily fixes on Home, Search, Inbox and agent text (audit D28, D29, D20, D19, D27, D34).
-describe('home search reading', () => {
+describe('stale pages and images in messages', () => {
   afterEach(() => {
     cleanup()
     localStorage.clear()
@@ -75,8 +72,7 @@ describe('home search reading', () => {
     vi.restoreAllMocks()
   })
 
-  // ---- D27 ----
-  describe('D27: one automatic reload on a stale chunk', () => {
+  describe('one automatic reload on a stale chunk', () => {
     const chunk = 'Failed to fetch dynamically imported module: /assets/x.js'
 
     it('reloads once, then falls back to the New version screen without looping', () => {
@@ -102,8 +98,7 @@ describe('home search reading', () => {
     })
   })
 
-  // ---- D34 ----
-  describe('D34: images in agent text become link chips', () => {
+  describe('images in agent text become link chips', () => {
     const dom = (src: string) => new DOMParser().parseFromString(renderMarkdown(src), 'text/html')
 
     it('a tracking pixel with no alt still shows as a chip and loads nothing', () => {
@@ -125,7 +120,6 @@ describe('home search reading', () => {
 })
 
 // #2337: a row's menu marks read what was there when the menu opened, never a message that arrived while it was open.
-// Both menus (Home's "Mark done", the thread row's "Mark read"), and what the real client then leaves on the badge.
 describe('menu read mark', () => {
   const at = '2026-10-28T15:00:00.000Z'
   const msg = (seq: number, text: string): MessageT => ({
@@ -181,60 +175,43 @@ describe('menu read mark', () => {
   })
 })
 
-// #1963: a thread waiting on the owner with no approval card is listed under Needs you, with its reason, and Home's count is the
-// nav badge's. A thread's own session waits (sign-in, usage limit, a held start) travel in `workers.status`.
-describe('needs you waits', () => {
-  afterEach(cleanup)
-  beforeEach(() => localStorage.clear())
-
-  const NOW = Date.parse('2026-10-28T16:00:00.000Z')
-  const SINCE = '2026-10-28T15:30:00.000Z'
-
-  const home = (client: FakeClient, w?: WorkersStatusT, localSnoozed: ReadonlyMap<string, number> = new Map()) =>
-    buildHome({ ...client.store.getState(), workers: w }, { nowMs: NOW, timeZone: 'UTC', localSnoozed })
-  const needsRows = (m: ReturnType<typeof buildHome>) => m.groups.find((g) => g.id === 'needs_you')?.rows ?? []
-
-  describe('a card already covers the thread', () => {
-    it('snoozing the card does not put its needs_you thread back under Needs you', () => {
-      const card = makeCard({ thread_id: 'general' })
-      const client = setup({ cards: [card] })
-      client.store.setState((s) => ({
-        ...s,
-        statuses: { general: { thread_id: 'general', state: 'needs_you' as const, since: SINCE } },
-      }))
-      const m = home(client, undefined, new Map([[card.id, NOW + 60_000]]))
-      expect(needsRows(m)).toEqual([])
-      expect(m.needsYouCount).toBe(0)
-    })
+it('snoozing a card keeps the thread it covers out of Needs you', () => {
+  const nowMs = Date.now()
+  const card = makeCard({ thread_id: 'general' })
+  const client = setup({ cards: [card] })
+  client.store.setState({
+    statuses: { general: { thread_id: 'general', state: 'needs_you', since: new Date(nowMs).toISOString() } },
   })
+  const localSnoozed = new Map([[card.id, nowMs + 60_000]])
+  const model = buildHome(client.store.getState(), { nowMs, timeZone: 'UTC', localSnoozed })
+  expect(model.groups.find((g) => g.id === 'needs_you')?.rows).toEqual([])
+  expect(model.needsYouCount).toBe(0)
 })
 
-// Home "Snooze" on a card ends in time to answer it: after an hour, or 5 minutes before the card expires if that is sooner.
+// Bell "Snooze" on a card ends in time to answer it: after an hour, or 5 minutes before the card expires if that is sooner.
 describe('snooze before expiry', () => {
   const MIN = 60_000
+  const NOW = Date.parse('2026-10-28T16:00:00.000Z')
   beforeEach(() => {
     localStorage.clear()
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-10-28T16:00:00.000Z'))
+    vi.useFakeTimers({ now: NOW })
   })
   afterEach(() => vi.useRealTimers())
 
-  const NOW = Date.parse('2026-10-28T16:00:00.000Z')
-  const iso = (ms: number) => new Date(ms).toISOString()
   const openMenu = () => fireEvent.click(screen.getByRole('button', { name: 'More actions for Run the deploy' }))
-  const listed = (id: string) => document.querySelector(`[data-group="needs_you"] [data-row-id="${id}"]`) !== null
+  const listed = () => document.querySelector('[data-bell-line="card"]') !== null
 
   it('a device whose clock is behind still gets the snoozed card back before the relay expires it', () => {
-    const card = makeCard({ title: 'Run the deploy', expires_at: iso(NOW + 50 * MIN) })
+    const card = makeCard({ title: 'Run the deploy', expires_at: new Date(NOW + 50 * MIN).toISOString() })
     const client = setup({ cards: [card] })
     client.store.setState((s) => ({ ...s, clockOffset: 20 * MIN }))
-    renderWith(<HomeScreen />, client)
+    renderWith(<BellList />, client)
     openMenu()
     fireEvent.click(screen.getByRole('button', { name: 'Snooze' }))
     fireEvent.click(screen.getByRole('button', { name: /^(In an hour|Shortly before it runs out)/ }))
     act(() => void vi.advanceTimersByTime(24 * MIN))
-    expect(listed(card.id)).toBe(false)
+    expect(listed()).toBe(false)
     act(() => void vi.advanceTimersByTime(2 * MIN))
-    expect(listed(card.id)).toBe(true)
+    expect(listed()).toBe(true)
   })
 })

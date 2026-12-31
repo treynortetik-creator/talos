@@ -16,6 +16,8 @@ export const MAIN_SDK_SETTINGS_FILE = join('run', 'main-sdk-settings.json')
 export const MAIN_HOLD_RETRY_S = 2
 
 export type MacMainHost = {
+  /** The app and helper both read main.sdk_recovery from desktop.json. */
+  recovery?: () => boolean
   /** The login environment the app wrote, or null (the app has not written it, or it is not readable). */
   loginEnv: () => Record<string, string> | null
   /** Why Main's SDK start waits, in the app's words where it left them; null: go on. Asks the app for the folder's profile. */

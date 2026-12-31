@@ -30,7 +30,7 @@ export type BuiltinDeps = {
   /** The bridge's finished-run notes (the schedules sidecar). */
   runs(): Array<[string, RunNote]>
   /** Jobs whose latest slot was missed, today or in the two days before, by the scheduler's own word. */
-  missed(): Array<{ id: string; name: string; ds: string }>
+  missed(): Array<{ id: string; name: string; ds: string; why: string }>
   jobName(id: string): string
   /** The heartbeat job itself: its own failures are reported by the run, not as an item of its own run. */
   selfJobId: string
@@ -74,7 +74,7 @@ function scheduleFailures(req: HeartbeatSourceRequestT, d: BuiltinDeps): Answer 
       items.push({
         key: `sched:missed:${m.id}:${m.ds}`,
         sig: '1',
-        title: `Scheduled job "${m.name}" was missed: no session was running in its window`,
+        title: `"${m.name}" was missed. ${m.why}`,
         level: 'fyi',
         class: 'own',
         why: 'schedule.missed',

@@ -89,6 +89,11 @@ public enum PaneSelect {
   /// The Select on the pane, or nil. `freeTextAt`: the row index that is the free-text row, when the offer already knows it (the owner's
   /// typing replaced its label, so that one row may read as anything while the cursor is on it).
   public static func read(rows all: [String], freeTextAt: Int? = nil) -> Screen? {
+    screens.answer(all, region: freeTextAt ?? -1) { select(on: all, freeTextAt: freeTextAt) }
+  }
+  private static let screens = ScreenMemo<Screen?>()
+
+  private static func select(on all: [String], freeTextAt: Int?) -> Screen? {
     var tail = PromptDetector.maskQueueCounter(all.map { $0.replacingOccurrences(of: "\r", with: "") })
     while let l = tail.last, DialogMatcher.clean(l).isEmpty || l.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { tail.removeLast() }
     guard let footer = tail.last.map(DialogMatcher.clean) else { return nil }

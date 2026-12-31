@@ -96,6 +96,11 @@ public enum UsageLimitScreen {
   public static func read(_ rows: [String], region: Int = 40) -> Info? { readMenu(rows, region: region)?.info }
 
   public static func readMenu(_ rows: [String], region: Int = 40) -> Menu? {
+    menus.answer(rows, region: region) { menuOn(rows, region: region) }
+  }
+  private static let menus = ScreenMemo<Menu?>()
+
+  private static func menuOn(_ rows: [String], region: Int) -> Menu? {
     var raw = rows
     while let l = raw.last, l.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { raw.removeLast() }
     let tail = Array(raw.suffix(region))

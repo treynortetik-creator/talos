@@ -10,6 +10,7 @@ import { keepMainReset } from '../wake-me/limit-reset.ts'
 import { escHintShown } from '../worker-lifecycle/index.ts'
 import { APP_PANE_WAIT_LINE, AppPaneMain, type PaneMain } from './app-pane-main.ts'
 import { MainSupervisor } from './main.ts'
+import { FALLBACK_REASONS } from './main-app-speaks.ts'
 import type { MainDeps } from './main-deps.ts'
 import { dropHelpersNote } from './main-helpers-note.ts'
 import { followMainMode, restoredPaneArgs } from './main-permission-state.ts'
@@ -39,8 +40,6 @@ export type MacMain = {
 const STOPPED_SAY_MS = 5_000
 /** How often (s) a Main handed to the app is looked at, for an app that left. */
 const APP_LEFT_LOOK_S = 15
-/** The stops after which the SDK does not start Main again by itself, and the app takes it back to its pane. */
-const GAVE_UP: ReadonlySet<string> = new Set(['crash_loop', 'clean_exit_loop', 'start_failed'])
 
 export class MainRuntime {
   private readonly cli: PaneMain
@@ -154,13 +153,13 @@ export class MainRuntime {
       this.active === this.sdk &&
       s.phase === 'stopped' &&
       !!s.stopReason &&
-      GAVE_UP.has(s.stopReason) &&
+      FALLBACK_REASONS.has(s.stopReason) &&
       !this.sdk.signedOut()
     )
   }
   /** A live Mac app takes Main back to its pane when the SDK gives up: its fresh heartbeat says so, and its process is there. */
   private async appWillTake() {
-    if (!this.mac || !appWillFallBack(this.bridgeHome(), this.d.wallMs())) return false
+    if (!this.mac || this.d.macSdk?.recovery?.() || !appWillFallBack(this.bridgeHome(), this.d.wallMs())) return false
     return (await this.mac.appHere?.()) ?? true
   }
   /** Main is down and a live app brings it back in its pane, or is about to (the owner's restart is followed by this). */
@@ -176,7 +175,8 @@ export class MainRuntime {
    * and after a failed start (not after a crash loop) the try at the owner's next message. Looked at again at every tick: the app gets Main as soon as it is there, and the claim makes it wait until then.
    */
   private async settleGaveUp() {
-    if (!this.sdkGaveUp()) return this.claim.release()
+    // With no pane coming a claim would hide Start on the Mac: the app reads it as a running agent.
+    if (!this.sdkGaveUp() || this.d.macSdk?.recovery?.()) return this.claim.release()
     this.claim.hold(this.bridgeHome()) // before the look: an app that opens during it waits as well
     if (!(await this.appWillTake())) return
     const s = this.sdk.status()
@@ -219,6 +219,11 @@ export class MainRuntime {
       this.forgetGaveUp()
       this.sdk.missingFor = null
       return this.cli
+    }
+    // A previous handover no longer applies. The usual pane-gone check still gates the switch.
+    if ((this.gaveUp || this.sdk.missingFor) && this.d.macSdk?.recovery?.()) {
+      this.forgetGaveUp()
+      this.sdk.missingFor = null
     }
     // the SDK start found no conversation in its config folder and will not find one by trying again: the pane has it
     const missing = this.sdk.missingFor

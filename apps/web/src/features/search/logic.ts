@@ -13,7 +13,6 @@ import {
 import { foldQueryWords, foldWords } from '../../lib/paletteSearch.ts'
 
 export const MIN_CHARS = 2
-export const DEBOUNCE_MS = 300
 export const RECENT_KEY = 'talos.search.recent'
 export const RECENT_MAX = 10
 
@@ -116,18 +115,31 @@ const wantedOf = (t: QueryTerm): Wanted =>
 const has = (w: Wanted, folded: string, raw: string): boolean =>
   w.word ? folded.includes(w.word) : w.emoji.every((e) => raw.includes(e))
 
-/**
- * The offline fallback: a folded substring search over messages cached on this device. Every word must appear;
- * the newest match first. Marks are computed on the folded text, which has the same length for the Latin text this
- * handles, and are dropped when folding changed the length.
- */
+/** A message's folded fields, kept while the message is: folding is the slow part, and every letter typed searches again. */
+type Folds = WeakMap<MessageT, string[]>
+const allFolds: Folds = new WeakMap()
+const ownerFolds: Folds = new WeakMap() // From: You leaves out what a share holds
+
+export type CachedPage = { hits: SearchHitT[]; total: number; next: (() => CachedPage) | null }
+
+/** All matches in one list. */
 export function searchCached(messages: Record<string, MessageT[]>, q: string, filters: SearchFiltersT): SearchHitT[] {
+  return cachedPage(messages, q, filters, Infinity).hits
+}
+
+/** Count every match, newest first. While typing, only build snippets for the page we can show. */
+export function cachedPage(
+  messages: Record<string, MessageT[]>,
+  q: string,
+  filters: SearchFiltersT,
+  limit: number,
+): CachedPage {
   const parsed = parseQueryTerms(q)
     .map((t) => ({ ...wantedOf(t), neg: t.neg }))
     .filter((t) => t.word || t.emoji.length)
   const terms = parsed.filter((t) => !t.neg)
   const excluded = parsed.filter((t) => t.neg)
-  if (terms.length === 0) return [] // nothing positive to find (the bridge answers an all-negative query the same way)
+  if (terms.length === 0) return { hits: [], total: 0, next: null }
   const after = filters.after ? Date.parse(filters.after) : null
   const rows: Array<{ m: MessageT; text: string; where: 'text' | 'transcript' | 'attachment_name' | 'card' }> = []
   for (const list of Object.values(messages)) {
@@ -162,7 +174,9 @@ export function searchCached(messages: Record<string, MessageT[]>, q: string, fi
         ],
         [cardish ? (m.text ?? '') : appText, 'card'],
       ]
-      const folded = candidates.map(([text]) => squash(foldForSearch(text)))
+      const folds = filters.from === 'owner' ? ownerFolds : allFolds
+      const folded = folds.get(m) ?? candidates.map(([text]) => squash(foldForSearch(text)))
+      folds.set(m, folded)
       // an excluded word anywhere in the message removes it, as the bridge's NOT does across every column. Whole words only,
       // as the Mac's NOT matches tokens: squashed, "-c++" is the word "c", which must not drop "cat" or "-.net" "network" (#1837)
       const isIn = (t: Wanted, i: number) => has(t, folded[i] ?? '', candidates[i]?.[0] ?? '')
@@ -177,8 +191,7 @@ export function searchCached(messages: Record<string, MessageT[]>, q: string, fi
     }
   }
   rows.sort((a, b) => Date.parse(b.m.created_at) - Date.parse(a.m.created_at))
-  // offline there is no relevance score: newest first either way
-  return rows.map(({ m, text, where }) => {
+  const hitFor = ({ m, text, where }: (typeof rows)[number]): SearchHitT => {
     // Fold per code point, remembering where each folded char came from, so a position found in the (shorter, accent-
     // stripped) folded text maps back to a UTF-16 offset in the original message.
     let folded = ''
@@ -208,11 +221,16 @@ export function searchCached(messages: Record<string, MessageT[]>, q: string, fi
           found.push([origAt[at] ?? 0, origAt[at + word.length] ?? text.length])
       for (const e of emoji) for (const x of text.matchAll(runPattern(e))) found.push([x.index, x.index + x[0].length])
     }
-    const start = Math.max(0, (found.length ? Math.min(...found.map(([s0]) => s0)) : 0) - 60)
-    const snippet = `${start > 0 ? '…' : ''}${text.slice(start, start + 240).replace(/\s/g, ' ')}`
+    // Use the Mac's 300-character window and word break so long previews keep their height.
+    const first = found.reduce((min, [at]) => Math.min(min, at), found[0]?.[0] ?? 0)
+    let start = Math.max(0, first - 60)
+    const space = text.slice(start, first).search(/\s/)
+    if (start && space >= 0) start += space + 1
+    const end = start + 300
+    const snippet = text.slice(start, end).replace(/\s/g, ' ')
     const lead = start > 0 ? 1 : 0
     const marks = found
-      .filter(([s0, e0]) => s0 >= start && e0 <= start + 240)
+      .filter(([s0, e0]) => s0 >= start && e0 <= end)
       .slice(0, 20)
       .map(([s0, e0]): [number, number] => [s0 - start + lead, e0 - start + lead])
     return {
@@ -224,11 +242,34 @@ export function searchCached(messages: Record<string, MessageT[]>, q: string, fi
       via: m.via ?? 'app',
       created_at: m.created_at,
       match_in: where,
-      snippet: snippet.slice(0, 320),
+      snippet: `${lead ? '…' : ''}${snippet}${text.slice(end).trim() ? '…' : ''}`,
       marks: marks.sort((a, b) => a[0] - b[0]),
       ...(m.heartbeat ? { heartbeat: true as const } : {}),
     }
+  }
+  const page = (previous: SearchHitT[]): CachedPage => {
+    const hits = previous.concat(rows.slice(previous.length, previous.length + limit).map(hitFor))
+    return { hits, total: rows.length, next: hits.length < rows.length ? () => page(hits) : null }
+  }
+  return page([])
+}
+
+/**
+ * The Mac's best `first` rows come first, and those already on screen keep their place among them; the rest follow in the
+ * Mac's order. So nothing jumps without need, and a better match is never left below the rows a person sees.
+ */
+export function rankedHits(shown: SearchHitT[], ranked: SearchHitT[], first = 10): SearchHitT[] {
+  if (!shown.length) return ranked
+  const byId = new Map(ranked.slice(0, first).map((h) => [h.message_id, h]))
+  const slots = shown.slice(0, first).map(({ message_id }) => {
+    const match = byId.get(message_id)
+    byId.delete(message_id)
+    return match
   })
+  const added = [...byId.values()]
+  let i = 0
+  const hits = slots.flatMap((match) => match ?? added[i++] ?? [])
+  return hits.concat(added.slice(i), ranked.slice(first))
 }
 
 // ---- the last 10 queries per device (a per-viewer convenience: every access guarded) ------------------------------------

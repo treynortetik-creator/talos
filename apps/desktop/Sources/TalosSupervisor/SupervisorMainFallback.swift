@@ -182,11 +182,12 @@ extension Supervisor {
   /// give-up of the old helper's child (or of a release that cannot run the SDK) must not be answered by a pane that would pass the proof (R1-2).
   /// The config still says sdk, so the choice is kept at cli, on disk too, until the config itself changes (`readMainRuntime`).
   func sdkGaveUpTick() {
-    guard mainRuntime.active == .sdk, mainRuntime.desired == .sdk, !mainRuntime.switching, !isLive, !mainRuntime.fellBack, !sdkMainRunning(), !mainRuntime.updateGateOpen(),
+    guard !mainRuntime.sdkRecovery, mainRuntime.active == .sdk, mainRuntime.desired == .sdk, !mainRuntime.switching, !isLive, !mainRuntime.fellBack, !sdkMainRunning(), !mainRuntime.updateGateOpen(),
       !SdkMainStop.loginPending(probe.readFile(talosAppHome + "/" + SdkMainStop.statusFile)),  // a signed-out start waits for the sign-in, on the SDK (the helper keeps its bridge)
       let stop = SdkMainStop.read(
         probe.readFile(talosAppHome + "/" + SdkMainStop.statusFile), notBefore: mainRuntime.sdkAskedAtMs.map { Date(timeIntervalSince1970: $0 / 1000) },
-        reasons: SdkMainSwitchCheck.giveUpReasons, ignoringStartId: mainRuntime.sdkAskedStartId)
+        reasons: SdkMainSwitchCheck.giveUpReasons, ignoringStartId: mainRuntime.sdkAskedStartId),
+      !MainAppPane.sdkRecovery(probe.readFile(options.configPath))  // switch may have changed since the last periodic read
     else { return }
     setFellBack(true)
     mainRuntime.desired = .cli

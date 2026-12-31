@@ -6,10 +6,11 @@ import { isArchivedVoice } from './archivedVoice.ts'
 import { type ClientState, TalosClientError } from './client.ts'
 import { type PlacedMessage, placeCached, placeSeqOf } from './historyPlace.ts'
 import { releaseAck } from './reloadHold.ts'
-import { ACKED_REFS_MAX, INBOX_QUEUE, SNAPSHOT } from './socket-constants.ts'
+import type { SavedQueues } from './socket-client-session.ts'
+import { ACKED_REFS_MAX, SNAPSHOT } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import { pickSnapshot } from './socket-state.ts'
-import type { InboxPatch, OutboxEntry } from './socket-types.ts'
+import type { OutboxEntry } from './socket-types.ts'
 import { signedFor } from './unsent.ts'
 
 /** The line shown when a voice note that was waiting to be sent is removed on start (voice input is archived). */
@@ -20,14 +21,19 @@ export function createOutboxQueue(c: SocketCtx) {
 
   // ---- outbox --------------------------------------------------------------------------------------------------
   /**
-   * Reads the saved queue. With a known device, only what that device signed is kept: a different sign-in proves a
+   * Restores the saved queue. With a known device, only what that device signed is kept: a different sign-in proves a
    * different identity, and its waiting messages are removed rather than sent as this one (the owner is told).
    */
-  async function loadOutbox(deviceId?: string) {
-    const stored = await storage.all<OutboxEntry | { id: string; kind: string }>('outbox')
+  async function loadOutbox({ outbox, recordings, inbox }: SavedQueues) {
+    const { epoch } = c
+    const deviceId = c.key?.deviceId
+    const stale = () => c.epoch !== epoch || c.key?.deviceId !== deviceId
+    const stored = await outbox
+    if (stale()) return
     // Voice input is archived (docs/archived/voice.md): a voice note or live-call question that an older build left in the
     // queue, or a recording it left waiting to upload, is never sent. They are removed, with one line saying so.
-    const removed = await dropArchivedVoice(stored)
+    const removed = await dropArchivedVoice(stored, recordings, stale)
+    if (stale()) return
     let foreign = 0
     const foreignIds = new Set<string>()
     const mine: OutboxEntry[] = []
@@ -38,15 +44,17 @@ export function createOutboxQueue(c: SocketCtx) {
         foreign++
         foreignIds.add((e as OutboxEntry).clientMsgId)
         await storage.del('outbox', e.id)
+        if (stale()) return
         continue
       }
       mine.push(e)
     }
     c.outbox = mine.sort((a, b) => a.order - b.order)
     try {
-      const q = await storage.get<Array<[string, InboxPatch]>>('cache', INBOX_QUEUE)
-      c.inboxQueue = new Map(Array.isArray(q) ? q : [])
+      const q = await inbox
+      if (!stale()) c.inboxQueue = new Map(Array.isArray(q) ? q : [])
     } catch {}
+    if (stale()) return
     c.outboxOrder = 0
     restoreRows(c.outbox)
     const waiting = new Set(mine.map((e) => e.clientMsgId))
@@ -54,7 +62,7 @@ export function createOutboxQueue(c: SocketCtx) {
       messages: Object.fromEntries(Object.entries(st.messages).map(([t, list]) => [t, placeCached(list, waiting)])),
     }))
     if (foreign > 0) await removeUnsentRows(foreignIds, noticeRemoved(foreign))
-    if (removed > 0) c.addSystemRow(VOICE_NOTE_REMOVED_NOTE, newId('m'))
+    if (removed > 0 && !stale()) c.addSystemRow(VOICE_NOTE_REMOVED_NOTE, newId('m'))
   }
 
   /** Another tab may have queued a message and closed while we were offline. Leave its signed bytes and ids intact:
@@ -87,19 +95,25 @@ export function createOutboxQueue(c: SocketCtx) {
    * Deletes the archived voice entries from the saved queue (and the recordings kept for upload), and takes the rows shown
    * for the notes out of the timeline. Returns how many voice notes (not live-call questions) there were.
    */
-  async function dropArchivedVoice(stored: Array<{ id: string; kind: string }>): Promise<number> {
+  async function dropArchivedVoice(
+    stored: Array<{ id: string; kind: string }>,
+    recordings: SavedQueues['recordings'],
+    stale: () => boolean,
+  ): Promise<number> {
     const ids = new Set<string>()
     for (const e of stored) {
       if (!isArchivedVoice(e)) continue
       await storage.del('outbox', e.id)
+      if (stale()) return 0
       const id = (e as Partial<OutboxEntry>).clientMsgId
       if (e.kind === 'voice_note' && id) ids.add(id)
     }
-    for (const v of await storage.all<{ clientMsgId: string }>('blobs')) {
+    for (const v of await recordings) {
+      if (stale()) return 0
       await storage.del('blobs', v.clientMsgId)
       ids.add(v.clientMsgId)
     }
-    if (ids.size > 0)
+    if (ids.size > 0 && !stale())
       c.set((st) => ({
         messages: Object.fromEntries(
           Object.entries(st.messages).map(([t, list]) => [t, list.filter((m) => !ids.has(m.id))]),

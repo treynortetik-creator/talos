@@ -325,7 +325,7 @@ describe('where a pane Run runs, and its witness', () => {
     expect((pane.witness[0] as { script_sha256: string }).script_sha256).toBe(sha('echo café\n'))
   })
 
-  const NOT_CONNECTED = "Your Mac isn't connected; Run in Terminal needs it."
+  const NOT_CONNECTED = "Talos on this Mac isn't connected; Run in Terminal needs it."
 
   it('a pane Run the client reports as queued or held gets no witness and says it needs the Mac', async () => {
     for (const state of ['queued', 'held_unpinned'] as const) {

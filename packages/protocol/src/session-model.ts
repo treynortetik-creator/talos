@@ -23,3 +23,14 @@ export function effortKeepsCache(modelId: string | undefined): boolean {
   return typeof modelId === 'string' && /^claude-((opus|sonnet|haiku)-5-5|fable-5-1)(?![0-9])/.test(modelId)
 }
 export const EFFORT_MAY_ASK_NOTE = 'May ask at the Mac'
+
+export const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+/** `opus` is "Opus", `opus[1m]` "Opus (1M)", `claude-sonnet-5-5-20260901` "Sonnet 5.5"; a name of another shape stays as it is. */
+export function modelDisplayName(value: string): string {
+  const [, base = value, size] = /^([^[\]]+)(?:\[([^\]]+)\])?$/.exec(value) ?? []
+  const id = /^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(base)
+  const name = id ? `${titleCase(id[1] as string)} ${id[2]}${id[3] ? `.${id[3]}` : ''}` : base
+  const words = id || base.startsWith('claude-') ? name : titleCase(name)
+  return size ? `${words} (${size.toUpperCase()})` : words
+}

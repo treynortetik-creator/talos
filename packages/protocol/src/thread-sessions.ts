@@ -541,6 +541,8 @@ export const WorkersFile = z.object({
      * tap is ever left in a file nobody reads.
      */
     reads_control: z.boolean().default(false).catch(false),
+    /** While a switch to the SDK waits, this supervisor still gives the pane its new messages. Absent (an older one): the SDK runner takes them. */
+    takes_switching_messages: z.boolean().optional().catch(undefined),
     nyx_agents: z.boolean().default(false).catch(false), // this supervisor adds the Nyx entry to the sessions it launches; absent (the Mac app today): no "Add Nyx to agents"
     app_features: MacAppFeatures, // what the Mac app itself can do (mac-app-features.ts); absent: an app up to 0.1.45, or another supervisor
     /** The pane pid of main's session (diagnostics). */

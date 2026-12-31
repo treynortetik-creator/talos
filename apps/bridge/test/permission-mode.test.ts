@@ -185,7 +185,7 @@ test(
   },
   t(85_000),
 )
-test('rechecks available SDK bypass when the signed approval arrives', async () => {
+test('flag:TALOS_APP_MAIN_BYPASS_ALLOWED rechecks SDK bypass when signed approval arrives', async () => {
   h = await startHarness({
     env: { TALOS_APP_MAIN_RUNTIME: 'sdk', TALOS_APP_MAIN_BYPASS_ALLOWED: '1' },
     relay: { relayFeatures: [CONFIG_PROPOSE_FEATURE] },

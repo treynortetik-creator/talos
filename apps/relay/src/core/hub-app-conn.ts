@@ -73,12 +73,22 @@ export type AppConnCtx = {
 }
 
 function sendReady(ctx: AppConnCtx, a: AppConn): void {
-  ctx.sendApp(a, ctx.ready(!a.limited, appReader(a), a.pingMs))
-  if (a.limited) return
+  const { wentBack } = ctx.d.store
+  const ready = ctx.ready(!a.limited, appReader(a), a.pingMs)
+  if (a.limited) {
+    ctx.sendApp(a, ready)
+    return
+  }
+  let since = wentBack.catchupFrom(a.helloSeq)
+  // a number from a time this database no longer holds counts as one above every row: the phone starts over from what is here
+  const ahead = since === a.helloSeq && wentBack.phoneIsAhead(since, a.helloRun)
+  if (ahead) since = Number.MAX_SAFE_INTEGER
+  // left out until the reset, so a link that drops in between leaves the phone with the run its number is from
+  ctx.sendApp(a, ahead ? ready : { ...ready, seq_run: wentBack.run })
   const lists = ctx.ephemeral.threadLists
   if (lists.mainTools) a.conn.send(lists.mainTools)
   try {
-    if (a.helloSeq > 0) ctx.sendCatchup(a, ctx.d.store.wentBack.catchupFrom(a.helloSeq))
+    if (a.helloSeq > 0) ctx.sendCatchup(a, since)
   } finally {
     // after the missed messages, which would wait behind them (about 30 KB for each thread), and also when those cannot be read
     if (a.threadCommands) for (const text of lists.texts()) a.conn.send(text, true)
@@ -254,6 +264,7 @@ export const appConnFrames = {
     a.activeAt = this.d.clock.now()
     this.timers.cancel(a.handshake)
     a.helloSeq = frame.last_seq
+    a.helloRun = frame.seq_run
     a.limited = !sessionPinned(a.session)
     a.wideFeatures = frame.client.features?.includes(WIDE_FEATURES_FEATURE) === true
     a.quietLines = frame.client.features?.includes(QUIET_LINES_FEATURE) === true

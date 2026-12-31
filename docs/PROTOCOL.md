@@ -491,7 +491,11 @@ used for a new row, and tells the bridge `went_back { from_seq, to_seq }` in thi
 bridge whose highest number was below `to_seq`; the bridge keeps it until it has been handled. An app `hello` whose `last_seq`
 lies inside such a stretch is caught up from `from_seq`, and so are apps that were connected before the bridge was. An older
 relay ignores `seen_seq`; with an older bridge the numbering is not moved. Nor is it when the bridge had seen nothing after the
-backup (the Mac was off from then until the restore): the relay cannot tell.
+backup (the Mac was off from then until the restore). Then the phone tells: the relay writes down each of its starts with the
+number it started from and names the current one to apps as `seq_run`, in `ready` and `catchup.reset`. The app keeps it with its
+`last_seq` and says both in `hello`. A `last_seq` above where the next run started is from a time the database no longer holds:
+the app gets a `catchup.reset` and everything the relay has. That `ready` names no `seq_run`; the reset does. An app or a relay
+that does not know the field leaves it out, and nothing changes for it.
 
 When a session has ended, the 401 body (`{ "error": "unauthorized", "reason": ... }`) and the 4401 close reason carry
 why, when the relay knows: `expired` (idle or past its limit), `revoked`, `logged_out`, `logged_out_everywhere` or

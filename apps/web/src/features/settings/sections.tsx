@@ -607,8 +607,8 @@ export function NotificationsSection({ readOnly }: SettingsSectionProps) {
       {noteFor('names')}
       {!inShell && !onOwnServer() && (
         <p className="m-0 text-xs text-text-2">
-          This changes browser notifications. iPhone notifications always show General and Inbox by name and call every
-          other thread &ldquo;a thread&rdquo;, whatever it is set to.
+          This setting applies to browser notifications and iPhone message previews. Without a preview, the iPhone app
+          names only General and Inbox.
         </p>
       )}
       {!onOwnServer() && (
@@ -618,10 +618,9 @@ export function NotificationsSection({ readOnly }: SettingsSectionProps) {
               Show message text in browser notifications
             </label>
             <span className="block text-xs text-text-2">
-              On all your devices. On by default: a browser or Home Screen notification shows the first 80 characters of
-              a reply (passwords, keys and link codes are hidden). Turn it off and it says only &ldquo;New reply
-              in&rdquo; the thread. The thread name has its own setting above. iPhone app notifications have their own
-              switch in the app, also on by default.
+              On all your devices, and on by default: browser and Home Screen notifications show up to 80 characters of
+              a reply (passwords, keys and link codes are hidden). Turned off, they can still name the thread and say
+              whether the work finished, failed or needs you. The iPhone app has its own switch, also on by default.
             </span>
           </span>
           <Switch
@@ -677,8 +676,8 @@ export function NotificationsSection({ readOnly }: SettingsSectionProps) {
                       at: 'push',
                       bad: !sent,
                       text: sent
-                        ? 'Test sent. A test ignores the switch and thread rules above, so it can arrive while real notifications are off.'
-                        : "Couldn't send the test.",
+                        ? 'Test sent to this browser. Tests skip chat rules and quiet hours.'
+                        : "Couldn't confirm the test for this browser. Turn notifications off and back on, then try again.",
                     })
                   }}
                 >

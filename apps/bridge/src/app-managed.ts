@@ -4,8 +4,9 @@
 // agent there. A second `talos-app start` (or start-talos.sh) would take over the shared bridge.pid and stop the app's bridge, so start
 // refuses, but only while that lock is held: with the app quit, deleted or never started, the desktop.json that is left behind says
 // nothing. `--even-with-app` (or TALOS_EVEN_WITH_APP=1 for start-talos.sh) starts anyway. On Linux there is no app and no such file.
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
+import { readJsonKept } from './fsutil.ts'
 import { isSessionId } from './supervisor/session-id.ts'
 
 const real = (p: string): string => {
@@ -27,7 +28,7 @@ const bool = (v: unknown) => typeof v === 'boolean'
 export function readDesktopSettings(path: string, warn?: (message: string, key?: string) => void) {
   let raw: unknown
   try {
-    if (statSync(path).isFile()) raw = JSON.parse(readFileSync(path, 'utf8'))
+    raw = readJsonKept(path)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
   }
@@ -76,8 +77,9 @@ export function readDesktopSettings(path: string, warn?: (message: string, key?:
       raw.args,
       (v): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string'),
       'a list of text values',
-    ),
+    )?.slice(),
     runtime: field('main.runtime', main?.runtime, (v): v is 'cli' | 'sdk' => v === 'cli' || v === 'sdk', 'cli or sdk'),
+    ...(main?.sdk_recovery === true ? { sdkRecovery: true } : {}),
     sdkDefault: field('sdk_default', raw.sdk_default, bool, 'true or false'),
     // which agent answers in a thread (other-agents/agents.ts); null: it is there and is no such list
     ...(raw.thread_agents === undefined ? {} : { threadAgents: object(raw.thread_agents) ? raw.thread_agents : null }),

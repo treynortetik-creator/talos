@@ -44,6 +44,7 @@ function world(trust: string = '    public static let verifiesTheMac = true') {
   git(repo, 'remote', 'add', 'origin', origin)
   git(repo, 'push', '-q', 'origin', 'main')
   git(repo, 'fetch', '-q', 'origin')
+  writeFileSync(log, '')
   for (const t of ['xcodebuild', 'xcodegen', 'pnpm']) {
     writeFileSync(join(bin, t), `#!/bin/sh\necho "${t} $*" >> "${log}"\nexit 0\n`)
     chmodSync(join(bin, t), 0o755)
@@ -68,34 +69,27 @@ function world(trust: string = '    public static let verifiesTheMac = true') {
     })
     return { code: r.status, out: `${r.stdout}${r.stderr}` }
   }
-  const calls = () => {
-    try {
-      return readFileSync(log, 'utf8').trim().split('\n').filter(Boolean)
-    } catch {
-      return []
-    }
-  }
-  return { run, calls }
+  return { run, calls: () => readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) }
 }
 
 describe('testflight.sh and the relay host', () => {
   it('refuses a TALOS_RELAY_HOST that does not match the host of TALOS_RELAY_URL, before it builds anything', () => {
     const w = world()
-    const r = w.run(['--dry-run'], { TALOS_RELAY_HOST: 'other.example.test' })
+    const r = w.run(['--dry-run', '--allow-no-push'], { TALOS_RELAY_HOST: 'other.example.test' })
     expect(r.code).toBe(64)
     expect(w.calls()).toEqual([])
   })
 
-  it('a push build passes the host to xcodebuild archive (the part that was dropped before)', () => {
+  it('requires push by default and passes its host to xcodebuild archive', () => {
     const w = world()
+    expect(w.run([], {})).toMatchObject({ code: 64, out: expect.stringContaining('--allow-no-push') })
+    expect(w.calls()).toEqual([])
     const r = w.run([], {
       TALOS_APP_ENTITLEMENTS: 'App/AppPush.entitlements',
       TALOS_RELAY_HOST: 'relay.example.test',
-      TESTFLIGHT_REF: 'origin/main',
     })
     expect(r.code, r.out).toBe(0)
     const archive = w.calls().find((c) => c.startsWith('xcodebuild archive'))
-    expect(archive).toBeTruthy()
     expect(archive).toContain('TALOS_RELAY_HOST=relay.example.test')
     expect(archive).toContain('TALOS_APP_ENTITLEMENTS=App/AppPush.entitlements')
     expect(archive).toContain('TALOS_BUNDLE_ID=com.example.talos')
@@ -104,7 +98,7 @@ describe('testflight.sh and the relay host', () => {
 
 it('blocks a build that does not verify the Mac', () => {
   const w = world('    public static let verifiesTheMac = false')
-  const r = w.run([], {})
+  const r = w.run(['--allow-no-push'], {})
   expect(r.code, r.out).toBe(65)
   expect(w.calls()).toEqual([])
 })

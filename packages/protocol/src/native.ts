@@ -280,6 +280,8 @@ export const NativeCaptureAck = msg('capture_ack', {
  * so it covers every section, `agent_now` too: the first app to list it draws them all.
  */
 export const SHELL_FEATURE_MAC_SETTINGS = 'mac-settings'
+/** The Mac app lists it when turning on Keep my Mac awake also opens Talos at login; without it the page doesn't promise that. */
+export const SHELL_FEATURE_AWAKE_LOGIN = 'awake-login'
 /** The feature the page lists in its `ready` when it draws the group. */
 export const WEB_FEATURE_MAC_SETTINGS = 'mac-settings/1'
 /** Listed beside it by a page that takes `network` in `mac_agent_now`; an older page would refuse the whole message. */

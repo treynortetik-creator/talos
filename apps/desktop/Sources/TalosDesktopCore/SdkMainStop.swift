@@ -11,6 +11,7 @@ public struct SdkMainStop: Equatable, Sendable {
   /// The supervisor's id of the start attempt this stop ended (`startId`): it changes at every launch, which `supervisor.updated` does not (the
   /// supervisor restamps that at every republish of the same status). nil from a supervisor that does not write it.
   public var startId: String?
+  public var sdkRecoveryFailed = false
 
   /// The supervisor's status file in the Talos home (the helper writes it; OnboardingLive.supervisorStatusFile is this name).
   public static let statusFile = "supervisor-status.json"
@@ -31,7 +32,8 @@ public struct SdkMainStop: Equatable, Sendable {
     let startId = line(o["startId"])
     if let ignoringStartId, startId == ignoringStartId { return nil }
     if let notBefore { guard let updated, updated >= notBefore else { return nil } }
-    return SdkMainStop(reason: reason, note: line(o["note"]), stage: line(o["stage"]), updated: updated, startId: startId)
+    return SdkMainStop(reason: reason, note: line(o["note"]), stage: line(o["stage"]), updated: updated, startId: startId,
+      sdkRecoveryFailed: JSONValue.bool(o["sdkRecoveryFailed"]) == true)
   }
 
   /// The start attempt of a stop on file (what `read` takes as a stop, whatever its stamp), or nil: what a wait notes when it begins. A status

@@ -140,8 +140,8 @@ const HeartbeatSourceItemIn = z.object(sourceItemShape(true))
 
 const Repo = z
   .string()
-  .regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/, 'a repo is written owner/name')
-  .refine((r) => r.split('/').every((p) => p !== '.' && p !== '..'), 'a repo owner or name cannot be "." or ".."')
+  .regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/, 'Enter a GitHub project like owner/project.')
+  .refine((r) => r.split('/').every((p) => p !== '.' && p !== '..'), 'The owner or project name can’t be "." or "..".')
 const NoNul = (s: string) => !s.includes('\u0000')
 const AbsPath = z
   .string()

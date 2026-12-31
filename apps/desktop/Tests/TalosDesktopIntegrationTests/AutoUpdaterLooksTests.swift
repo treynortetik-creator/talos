@@ -19,11 +19,8 @@ struct AutoUpdaterLooksTests {
     try FileManager.default.createDirectory(atPath: r.home + "/auto-update", withIntermediateDirectories: true)
     try JSONEncoder().encode(p).write(to: URL(fileURLWithPath: r.home + "/auto-update/pending.json"))
     return r.updater(
-      version: "1.5.0",
-      options: {
-        $0.settleLookEvery = 3600
-        $0.healthySteadyFor = 20
-      }, hooks: { $0.healthyAfterUpdate = { [healthy] _, _ in healthy.get() } })
+      version: "1.5.0", options: { $0.settleLookEvery = 3600 },
+      hooks: { $0.healthyAfterUpdate = { [healthy] _, _ in healthy.get() } })
   }
 
   @Test(arguments: [true, false]) func aMessageDuringPrepareRestoresTheFolder(automatic: Bool) throws {
@@ -65,18 +62,22 @@ struct AutoUpdaterLooksTests {
     let app = try Self.newApp(r, healthy: healthy)
     defer { app.stop() }
     app.queue.sync { app.startSettleLooks() }
-    /// Looks 2 seconds apart, `after` a pause; whether the update has settled.
-    func looks(_ n: Int, ok: Bool = true, after pause: Double = 2) -> Bool {
+    func looks(_ n: Int, ok: Bool = true, after pause: Double = 2) -> UpdateStatus {
       healthy.set(ok)
       for i in 0..<n {
         r.clock.edit { $0 += i == 0 ? pause : 2 }
         app.tick()
       }
-      return app.status == .done(version: "1.5.0")
+      return app.status
     }
-    #expect(!looks(10), "18 good seconds are not enough")
-    #expect(!looks(1, ok: false) && !looks(10), "it fell over: the count starts again")
-    #expect(!looks(10, after: 30), "nobody looked for 30 seconds: the count starts again")
-    #expect(looks(1), "good for 20 seconds: \(r.audit())")
+    #expect(app.options.healthySteadyFor == 20)
+    let finishing = looks(1)
+    #expect(finishing.isBusy && finishing.words.headline == "Your agent is ready. Finishing the last checks.")
+    #expect(PhoneUpdateStatus.of(finishing, installed: "1.5.0", skipped: [:], now: 0, asked: nil).agent_ready == true)
+    #expect(looks(9) == finishing, "18 good seconds are not enough")
+    #expect(looks(1, ok: false).words.headline == "Restarting your agent")
+    #expect(looks(10) == finishing, "it fell over: the count starts again")
+    #expect(looks(10, after: 30) == finishing, "nobody looked for 30 seconds: the count starts again")
+    #expect(looks(1) == .done(version: "1.5.0"), "good for 20 seconds: \(r.audit())")
   }
 }

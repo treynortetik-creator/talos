@@ -50,7 +50,8 @@ final class UpdateController: ObservableObject {
     if let u = updater, let made = (try? FileManager.default.attributesOfItem(atPath: u.ownerAskedPath))?[.modificationDate] as? Date {
       let fresh = Date().timeIntervalSince(made) < 3600
       switch s {
-      case .restarting where fresh: presentBanner(s.words.headline, offersUpdate: false)
+      case .restarting, .finishing:
+        if fresh { presentBanner(s.words.headline, offersUpdate: false) }
       case .done, .failed:
         if fresh { presentBanner(s.words.headline + ". " + s.words.detail, offersUpdate: false) }
         try? FileManager.default.removeItem(atPath: u.ownerAskedPath)
@@ -71,7 +72,7 @@ final class UpdateController: ObservableObject {
     case .failed(_, _, .some): unseen = windowOpen ? nil : s
     case .finishUpdate: unseen = s
     case .done: unseen = nil
-    case .preparing, .restarting, .downloading: if unseen?.offersFinishUpdate == true { unseen = nil }  // it runs, or a newer release takes over
+    case .preparing, .restarting, .finishing, .downloading: if unseen?.offersFinishUpdate == true { unseen = nil }  // it runs, or a newer release takes over
     default: if s.pendingVersion != nil { unseen = nil }
     }
   }

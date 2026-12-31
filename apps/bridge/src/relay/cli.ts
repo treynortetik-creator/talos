@@ -8,7 +8,7 @@ import { RelayConnectFile, type RelayConnectFileT, type SecretStore } from '@tal
 import type { CliIO } from '../cli-main.ts'
 import type { BridgeEnv } from '../config.ts'
 import { RelayHttp } from '../relay-http.ts'
-import { compareSemver, feedDeps, loadReleases, relayReleaseState } from '../release-feed.ts'
+import { compareSemver, feedDeps, loadReleases, RAILWAY_UPDATES, relayReleaseState } from '../release-feed.ts'
 import { openSecretStore } from '../secrets/store.ts'
 import {
   connectFileExists,
@@ -65,8 +65,7 @@ const HOST_CHANGED_HINT =
 export const POLL_MS = 10_000
 export const POLL_LIMIT = 60 // ten minutes of ten-second looks
 
-const NOT_CONNECTED_HINT =
-  "this relay isn't connected for updates: run talos-app relay connect once, in a terminal. Railway updates an image relay within a few hours; to update now, redeploy it in Railway."
+const NOT_CONNECTED_HINT = `This server isn't connected for updates. Run talos-app relay connect once. ${RAILWAY_UPDATES}`
 /** How many times the older-bridges copy is redone while the connection file keeps changing under it. */
 const MIRROR_PASSES = 5
 const ID_SHAPE = /^[A-Za-z0-9_-]{8,80}$/

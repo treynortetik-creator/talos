@@ -7,16 +7,19 @@
 // The hand-over is `<home>/workers/<thread>/session-handoff` (0600, the fenced folder): `{"session_id": <uuid or null>, "owed": bool,
 // "folder": <path>}`. Whoever takes it removes it. `owed`: a message was waiting for a pointer on the side that let go; the new side
 // delivers it once. `folder`: where the conversation ran, as only there can it be resumed; left out when the side that let go does not
-// know it (the Mac app writes none), and then the side that takes it does not know it either.
+// know it.
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { AbsolutePath, type WorkerThread } from '@talos-app/protocol'
 import { ensureDir, writeFileAtomic } from '../fsutil.ts'
+import { claudeIsReady, draftPresent, stripEscapes } from '../supervisor/screen.ts'
 import { workerDir } from '../worker/files.ts'
+import { escHintShown } from './cut-turn.ts'
 import { NOTHING_OWED, owe } from './owed-pointer.ts'
 import { SLOT_STATES } from './worker-cap.ts'
 import { lastFolder, ranIn } from './worker-launch.ts'
-import type { WorkerRuntime } from './worker-types.ts'
+import { askLiveSession, keepLiveSession } from './worker-live-session.ts'
+import type { WorkerDeps, WorkerRuntime } from './worker-types.ts'
 
 export const HANDOFF_FILE = 'session-handoff'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -90,6 +93,54 @@ export function holdForSdk(
  * is still there after this means the SDK side never let go (a wedged child its own bounds should have ended).
  */
 export const SDK_HOLD_S = 30 * 60
+const SDK_RETRY_S = 60
+
+/** Unlike a Stop, a switch never cuts a turn when its wait expires. Leave the pane up and try again later. */
+export async function readyForSdk(
+  w: WorkerRuntime,
+  d: WorkerDeps,
+  busy: boolean,
+  background: () => boolean,
+): Promise<boolean> {
+  const now = d.now()
+  w.sdkWait ??= { since: now }
+  const wait = w.sdkWait
+  if (now < wait.since) return false
+  if (now - wait.since >= SDK_HOLD_S) {
+    w.sdkWait = { since: now + SDK_RETRY_S }
+    d.audit('worker_handover_deferred', { thread: w.id })
+    return false
+  }
+  const escaped = busy ? null : await w.host?.visibleRowsEscaped?.()
+  const rows = escaped?.map(stripEscapes)
+  if (
+    !escaped ||
+    !rows ||
+    !claudeIsReady(rows) ||
+    draftPresent(escaped) !== false ||
+    escHintShown(rows) ||
+    background()
+  ) {
+    delete wait.read
+    return false
+  }
+  // The lookup can take seconds. Stay live and check the pane and jobs again on the beat that uses the answer.
+  const pid = w.entry.pane_pid
+  const env = w.baseEnv ?? d.loginEnv.current()
+  if (d.liveSessionId && pid > 0 && env) {
+    if (!wait.read) {
+      wait.read = {}
+      const read = wait.read
+      void askLiveSession(d, pid, env).then((live) => {
+        read.live = live
+      })
+      return false
+    }
+    if (wait.read.live === undefined) return false
+    keepLiveSession(w, pid, wait.read.live, d.audit)
+  }
+  return true
+}
 
 /**
  * Does this pane engine hold the thread now: a session that runs or is on its way in or out, a pid in its entry, or an old session still

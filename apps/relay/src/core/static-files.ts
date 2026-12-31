@@ -1,11 +1,39 @@
 // The built web app's static files: content types, and byte ranges for the clips WebKit plays.
 import { createHash } from 'node:crypto'
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync, type Stats, statSync } from 'node:fs'
 import { extname, normalize, resolve, sep } from 'node:path'
 import { appCsp } from '@talos-app/protocol'
 import { parseRange } from './media.ts'
 
 const asBody = (b: Uint8Array): BodyInit => b as unknown as BodyInit
+
+// Key by the actual file, including .br and .gz. Hono writes the buffer (or a range view) directly to the socket.
+const CACHE_BYTES = 32 * 1024 * 1024
+const files = new Map<string, { version: string; bytes: Buffer<ArrayBuffer> }>()
+let held = 0
+
+function fileBytes(path: string, stat: Stats) {
+  const version = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
+  const hit = files.get(path)
+  if (hit) {
+    files.delete(path)
+    if (hit.version === version) {
+      files.set(path, hit) // most recently used last
+      return hit.bytes
+    }
+    held -= hit.bytes.length
+  }
+  const bytes = readFileSync(path)
+  if (bytes.length > CACHE_BYTES) return bytes
+  for (const [name, entry] of files) {
+    if (held + bytes.length <= CACHE_BYTES && files.size < 1024) break
+    files.delete(name)
+    held -= entry.bytes.length
+  }
+  files.set(path, { version, bytes })
+  held += bytes.length
+  return bytes
+}
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -41,7 +69,7 @@ export type FileAsk = {
   origin?: string
 }
 
-function encodedFile(abs: string, accept: string, headers: Record<string, string>) {
+function encodedBytes(abs: string, accept: string, headers: Record<string, string>) {
   const weights = new Map<string, number>()
   for (const item of accept.toLowerCase().split(',')) {
     const [name, q = '1'] = item.trim().split(/\s*;\s*q\s*=\s*/)
@@ -51,11 +79,12 @@ function encodedFile(abs: string, accept: string, headers: Record<string, string
   for (const name of ['br', 'gzip'].sort((a, b) => weight(b) - weight(a))) {
     if (!(weight(name) > 0) || weight(name) < (weights.get('identity') ?? 0)) continue
     const file = abs + (name === 'br' ? '.br' : '.gz')
-    if (!statSync(file, { throwIfNoEntry: false })?.isFile()) continue
+    const stat = statSync(file, { throwIfNoEntry: false })
+    if (!stat?.isFile()) continue
     headers['Content-Encoding'] = name
-    return file
+    return fileBytes(file, stat)
   }
-  return abs
+  return null
 }
 
 /** A proxy that packs an answer marks its tag weak (`W/`): it is still the same file. */
@@ -66,7 +95,8 @@ export function fileResponse(root: string, rel: string, ask: FileAsk = {}): Resp
   const abs = resolve(root, `.${sep}${normalize(rel).replace(/^([/\\]|\.\.[/\\]?)+/, '')}`)
   if (abs !== root && !abs.startsWith(root + sep)) return null
   try {
-    if (!statSync(abs).isFile()) return null
+    const stat = statSync(abs)
+    if (!stat.isFile()) return null
     const ext = extname(abs).toLowerCase()
     // Source maps are built for a fixer to read a minified stack. They are never served: nobody needs them off this host.
     if (ext === '.map') return null
@@ -78,9 +108,9 @@ export function fileResponse(root: string, rel: string, ask: FileAsk = {}): Resp
     }
     const compressible = ext === '.js' || ext === '.mjs' || ext === '.css'
     if (compressible) headers.Vary = 'Accept-Encoding'
-    const bytes = readFileSync(
-      compressible && !ask.range && ask.acceptEncoding ? encodedFile(abs, ask.acceptEncoding, headers) : abs,
-    )
+    const encoded =
+      compressible && !ask.range && ask.acceptEncoding ? encodedBytes(abs, ask.acceptEncoding, headers) : null
+    const bytes = encoded ?? fileBytes(abs, stat)
     if (ask.origin && abs === resolve(root, 'index.html'))
       headers['Content-Security-Policy'] = appCsp(ask.origin, bytes.toString('utf8'))
     // Files without a hash in their name are asked for at every start. With a tag, one that has not changed is not sent again.

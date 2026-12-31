@@ -645,6 +645,30 @@ describe('reply debt at the end of a thread turn (#2058)', () => {
     r.clock.now = () => at.call(r.clock) + h * 3600_000
   }
 
+  it('a command that never ends holds the card for 30 minutes at most (#2484)', async () => {
+    const home = withHome()
+    const r = rig({ home })
+    await r.runner.notify('trip')
+    const c = r.sdk.last()
+    await flush()
+    c.say({ type: 'system', subtype: 'init', session_id: SID(1) })
+    readsInbox(c)
+    arm(r, home, 'm_dev')
+    const job = { subtype: 'task_started', task_id: 's1', task_type: 'local_bash', is_backgrounded: true }
+    c.say({ type: 'system', ...job, description: 'a made-up job', tool_use_id: 'tool-s1', session_id: SID(1) } as never)
+    c.finishTurn()
+    await flush()
+    r.clock.advance(29 * 60_000)
+    await flush()
+    expect(state(r, home, 'm_dev')).toBe('open')
+    r.clock.advance(60_000)
+    await flush()
+    expect(words(r)[0]?.at(-1)).toContain('do not stop it or start it again') // the one more pass
+    c.finishTurn()
+    await flush()
+    expect(state(r, home, 'm_dev')).toBe('due')
+  })
+
   it('a message of a turn that waited for a sub-agent through the night is still owed when it reports (#2269)', async () => {
     const home = withHome()
     const r = rig({ home })

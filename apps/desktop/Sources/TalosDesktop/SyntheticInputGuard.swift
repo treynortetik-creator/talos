@@ -157,7 +157,7 @@ final class DropCounter: NSObject, WKScriptMessageHandlerWithReply {
     func int(_ k: String) -> Int64 { (body[k] as? NSNumber)?.int64Value ?? 0 }
     let window = message.webView?.window as? WebNSWindow
     if let key = body["setting"] as? String {
-      if let k = MacSettingKey(rawValue: key), k.needsPress { window?.settingPressed(k) }
+      if let k = MacSettingKey(rawValue: key), k.needsPress || k == .keepAwakeOnAC { window?.settingPressed(k) }
       if key == MacSettingsNativeRow.joinServer.rawValue { window?.joinPressed() }
     } else if let id = body["copy"] as? String {
       request = window?.copyPressed(id)

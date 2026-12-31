@@ -1,10 +1,11 @@
 // The search the thread list runs in place: the same backend and the same offline fallback as the /search screen, for every
-// thread, best match first. A debounced query in, hits and a status out.
+// thread, best match first.
 import { SEARCH_LIMITS, type SearchHitT } from '@talos-app/protocol'
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { SearchFallbackError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
-import { DEBOUNCE_MS, filtersFor, MIN_CHARS, searchCached } from './logic.ts'
+import { type CachedPage, cachedPage, filtersFor, MIN_CHARS, rankedHits } from './logic.ts'
+import { useSearchRequest } from './useSearchRequest.ts'
 
 export type SearchHitsState =
   | { kind: 'idle' }
@@ -27,11 +28,12 @@ export type SearchHitsState =
 
 const PAGE = 20
 
-/** `threadId` limits the search to one thread; `limit` is the page size (20 for the sidebar's short list); best match first unless `sort` says newest. */
+/** `threadId` limits the search to one thread; `limit` is the page size (20 for the sidebar's short list); best match first unless `sort` says newest.
+ *  `first`: how many rows are on screen at first (rankedHits). */
 export function useSearchHits(
   text: string,
-  opts: { threadId?: string; limit?: number; sort?: 'relevance' | 'newest' } = {},
-): SearchHitsState {
+  opts: { threadId?: string; limit?: number; sort?: 'relevance' | 'newest'; preview?: boolean; first?: number } = {},
+) {
   const threadId = opts.threadId ?? ''
   const limit = opts.limit ?? PAGE
   const sort = opts.sort ?? 'relevance'
@@ -39,62 +41,60 @@ export function useSearchHits(
   const feature = useFeature('search/1')
   const macOnline = useTalos((s) => s.presence.bridge_online)
   const socketOnline = useTalos((s) => s.connection === 'online')
-  const cached = useTalos((s) => s.messages)
+  const preview = opts.preview ?? true
   const [state, setState] = useState<SearchHitsState>({ kind: 'idle' })
   const gen = useRef(0)
   const remoteQuery = useRef<{ q: string; threadId: string; limit: number } | null>(null)
-  // the cached messages change as replies arrive; only a new query or a change of Mac starts a search
-  const cachedRef = useRef(cached)
-  cachedRef.current = cached
   const q = text.trim()
+  const { schedule, submit, hold, press } = useSearchRequest(q)
   const previous = remoteQuery.current
   const hasRemote = previous?.q === q && previous.threadId === threadId && previous.limit === limit
   // Keep the current remote pages and cursor during a disconnect. Queries started offline still refresh on reconnect.
   const offline = (!socketOnline || !macOnline || feature === 'needs_mac') && !hasRemote
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `client` and the refs are stable; only the query and the Mac start a search
-  useEffect(() => {
+  useLayoutEffect(() => {
     const mine = ++gen.current
     remoteQuery.current = null
     if (q.length < MIN_CHARS) {
       setState({ kind: 'idle' })
       return
     }
-    setState({ kind: 'loading' })
     const filters = filtersFor({ threadId, from: 'any', hasFile: false, range: 'any' }, Date.now())
     const local = (reason?: SearchFallbackError['reason']) => {
-      // count every cached match, then show one page of them
-      const all = searchCached(cachedRef.current, q, filters)
-      let shown = limit
-      const view = (): SearchHitsState => ({
+      const view = ({ hits, total, next }: CachedPage): SearchHitsState => ({
         kind: 'done',
-        hits: all.slice(0, shown),
-        total: all.length,
+        hits,
+        total,
         offline: true,
-        ...(shown < all.length
+        ...(next
           ? {
               more: () => {
-                if (mine !== gen.current) return
-                shown += limit
-                setState(view())
+                if (mine === gen.current) setState(view(next()))
               },
             }
           : {}),
         ...(reason ? { reason } : {}),
       })
-      return view()
+      return view(cachedPage(client.store.getState().messages, q, filters, limit))
     }
-    const t = setTimeout(async () => {
+    if (offline) return setState(local())
+    // Find already paints the matches in the chat. Only lists need preview rows.
+    const saved = preview ? cachedPage(client.store.getState().messages, q, filters, limit) : null
+    setState(
+      saved?.hits.length ? { kind: 'done', hits: saved.hits, total: saved.total, offline: false } : { kind: 'loading' },
+    )
+    const cancel = schedule(async () => {
       try {
-        if (offline) return setState(local())
         if (!client.search) throw new TalosClientError('search_unavailable', 'Search is not available in this build.')
         const search = client.search
         const request = (cursor: string | null) => search.search({ q, filters, sort, cursor, limit })
         const first = await request(null)
+        if (press.current) await press.current
         if (mine !== gen.current) return
         remoteQuery.current = { q, threadId, limit }
         let page = first
-        let hits = first.hits
+        let hits = saved && sort === 'relevance' ? rankedHits(saved.hits, first.hits, opts.first) : first.hits
         let pending = false
         let refresh = false
         const show = (pageError?: string) =>
@@ -143,6 +143,7 @@ export function useSearchHits(
         }
         show()
       } catch (e) {
+        if (press.current) await press.current
         if (mine !== gen.current) return
         if (e instanceof TalosClientError && e.code === 'mac_offline')
           return setState(local(e instanceof SearchFallbackError ? e.reason : undefined))
@@ -151,12 +152,12 @@ export function useSearchHits(
           message: e instanceof TalosClientError && e.message ? e.message : 'Search failed. Try again.',
         })
       }
-    }, DEBOUNCE_MS)
+    })
     return () => {
-      clearTimeout(t)
+      cancel?.()
       gen.current++
     }
-  }, [q, offline, threadId, limit, sort])
+  }, [client, q, offline, threadId, limit, sort, preview])
 
-  return state
+  return { state, submit, hold }
 }

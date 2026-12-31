@@ -74,7 +74,12 @@ export function macUpdateBeat(home: string, nowMs: number): MacUpdateBeatT | und
   const age = Math.abs(nowMs - s.at)
   if (age > (s.state === 'updating' ? UPDATING_FRESH_MS : FRESH_MS))
     return { installed: s.installed, state: 'none', closed: true }
-  return { installed: s.installed, state: s.state, ...(s.version ? { version: s.version } : {}) }
+  return {
+    installed: s.installed,
+    state: s.state,
+    ...(s.version ? { version: s.version } : {}),
+    ...(s.state === 'updating' && s.agent_ready && age <= FRESH_MS ? { agent_ready: true } : {}),
+  }
 }
 
 const DAY_MS = 86_400_000

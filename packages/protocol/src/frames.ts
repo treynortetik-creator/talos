@@ -185,6 +185,12 @@ export const WentBack = z.object({
 })
 export type WentBackT = z.output<typeof WentBack>
 
+/**
+ * One run of the relay on its database. `ready` and `catchup.reset` name it to an app, and the app says it back with its
+ * `last_seq`: the relay then sees when that number is from a time its database no longer holds. Either side may leave it out.
+ */
+const SeqRun = Ulid.optional().catch(undefined)
+
 export const HelloBridgeFrame = frame('hello', {
   role: z.literal('bridge'),
   key_id: z.string().regex(/^[0-9a-f]{16}$/),
@@ -214,6 +220,8 @@ export const HelloAppFrame = frame('hello', {
   role: z.literal('app'),
   device_id: DeviceId,
   last_seq: z.number().int().nonnegative(), // 0 = fresh
+  /** The relay's run `last_seq` was counted in. */
+  seq_run: SeqRun,
   visible: z.boolean(),
   client: z.object({
     version: z.string().max(40),
@@ -248,6 +256,8 @@ export const ReadyFrame = frame('ready', {
    */
   went_back: WentBack.optional().catch(undefined),
   // app only
+  /** Left out when a `catchup.reset` follows because the relay's database went back in time: that frame names it then. */
+  seq_run: SeqRun,
   agent_config: AgentConfig.optional(),
   // Audit O2: an element this build cannot read (a newer thread kind or notify mode, a newer status state, a key a newer
   // Mac added to the session state) costs that element or field, never the whole frame: a `ready` that does not parse
@@ -517,7 +527,7 @@ export const CatchupBatchFrame = frame('catchup.batch', {
   frames: z.array(z.looseObject({ type: z.string() })).max(200), // stored frames, each parsed by the app with parseFrame
   more: z.boolean(),
 })
-export const CatchupResetFrame = frame('catchup.reset', { min_seq: z.number().int() })
+export const CatchupResetFrame = frame('catchup.reset', { min_seq: z.number().int(), seq_run: SeqRun })
 export const CatchupRequestFrame = frame('catchup.request', { since_seq: z.number().int().nonnegative() })
 export const CatchupSummaryFrame = frame('catchup.summary', {
   since_seq: z.number().int(),

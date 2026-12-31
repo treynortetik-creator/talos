@@ -55,23 +55,28 @@ export const OWN_SERVER_WHY = {
   silent: 'Nothing answers at that address yet. A new server needs a minute or two. Check the address, then try again.',
   other: "Something answers there, but it isn't Talos. Copy the address your host shows for the new server.",
   noAddress: "That doesn't look like a web address. Copy the address your host shows for the new server.",
-  code: 'That server has another code. Copy the code in step 1 again and put it where your host has JOIN_CODE. Give the server a minute, then try again.',
-  ended:
-    'That server says the code has ended. Check the address. If it is right, press New code in step 1 and put that one where your host has JOIN_CODE. Give the server a minute, then try again.',
+  code: 'That server has another code. Press Copy code in step 1.',
+  ended: 'That code no longer works. Check the address. If it’s right, press New code in step 1, then Copy code.',
   hasMac: 'Another Mac is already connected to that server. Set up a new server for this Mac.',
   wrongHost: "That isn't the address the server knows for itself. Copy the one your host shows for it.",
 } as const
 
-export const OWN_WHY: Record<string, string> = {
-  [JOIN_WHY.notInvite]: OWN_SERVER_WHY.code,
-  [JOIN_WHY.expired]: OWN_SERVER_WHY.ended,
-  [JOIN_WHY.revoked]: OWN_SERVER_WHY.ended,
+const OWN_WHY: Record<string, string> = {
   [JOIN_WHY.used]: OWN_SERVER_WHY.hasMac,
   [JOIN_WHY.hasMac]: OWN_SERVER_WHY.hasMac,
   [JOIN_WHY.hasMacReplace]: OWN_SERVER_WHY.hasMac,
   [JOIN_WHY.wrongHost]: OWN_SERVER_WHY.wrongHost,
   [JOIN_WHY.unreachable]: OWN_SERVER_WHY.other,
   [JOIN_WHY.noAnswer]: OWN_SERVER_WHY.silent,
+}
+
+export function ownJoinWhy(why: string, host: string): string {
+  const ended = why === JOIN_WHY.expired || why === JOIN_WHY.revoked
+  if (!ended && why !== JOIN_WHY.notInvite) return OWN_WHY[why] ?? why
+  const where = host.endsWith('.up.railway.app')
+    ? 'At Railway, open talos, then Variables, JOIN_CODE. Paste the code, then press Deploy.'
+    : 'Paste the code where your host asks for JOIN_CODE.'
+  return `${ended ? OWN_SERVER_WHY.ended : OWN_SERVER_WHY.code} ${where} Wait a minute, then try again.`
 }
 
 export const REASONS: Record<string, string> = {

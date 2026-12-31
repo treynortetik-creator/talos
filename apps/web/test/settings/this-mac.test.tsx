@@ -1,5 +1,5 @@
 import { MAC_SETTING_KEYS } from '@talos-app/protocol'
-import { act, cleanup, fireEvent } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { attachShell } from '../../src/features/native/attach.ts'
 import { SettingsScreen } from '../../src/features/settings/SettingsScreen.tsx'
@@ -11,13 +11,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-/** Settings → This Mac in the window of a Mac app with these features; every row it has is off. */
-function open(features: string, tab = 'mac-general') {
+function open(tab: string) {
   cleanup()
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
   const posted: Array<Record<string, unknown>> = []
   const scope: Record<string, unknown> = {
-    navigator: { userAgent: `Mozilla TalosDesktop/1 TalosFeatures/${features}` },
+    navigator: { userAgent: 'Mozilla TalosDesktop/1 TalosFeatures/mac-settings' },
     webkit: { messageHandlers: { talos: { postMessage: (m: never) => posted.push(m) } } },
   }
   scope.top = scope
@@ -29,12 +28,19 @@ function open(features: string, tab = 'mac-general') {
   const rows = MAC_SETTING_KEYS.map((key) => ({ key, value: value(key), locked: null, note: null }))
   const door = scope.talosNative as { receive(raw: string): boolean }
   act(() => void door.receive(JSON.stringify({ type: 'mac_settings', rev: 1, rows })))
-  return Object.assign(posted, { client, door })
+  return posted
 }
 
-it('only the seven rows that need a person at the Mac carry its mark, and their change leaves inside the click', () => {
+it('the rows that need a person at the Mac send the change inside the marked click', () => {
   const marked = ['mac-general', 'mac-agent'].flatMap((tab) => {
-    const posted = open('mac-settings', tab)
+    const posted = open(tab)
+    if (tab === 'mac-general') {
+      fireEvent.click(screen.getByLabelText(/^Keep my Mac awake/))
+      const option = screen.getByText('Always while plugged in')
+      expect(option.getAttribute('data-talos-setting')).toBe('keep_awake_on_ac')
+      fireEvent.click(option)
+      expect(posted.at(-1)).toMatchObject({ type: 'mac_settings_set', key: 'keep_awake_on_ac', value: true })
+    }
     return [...document.querySelectorAll('[data-talos-setting]')].map((el) => {
       const key = el.getAttribute('data-talos-setting')
       expect(el.closest(`#mac-${key}`)).not.toBeNull()
@@ -43,15 +49,7 @@ it('only the seven rows that need a person at the Mac carry its mark, and their 
       return key
     })
   })
-  expect(new Set(marked)).toEqual(
-    new Set([
-      'open_at_login',
-      'auto_update',
-      'start_session_on_launch',
-      'auto_restart',
-      'keep_working',
-      'unstick_main',
-      'sdk_default',
-    ]),
-  )
+  const switches =
+    'open_at_login auto_update start_session_on_launch auto_restart keep_working unstick_main sdk_default'
+  expect(new Set(marked)).toEqual(new Set(switches.split(' ')))
 })

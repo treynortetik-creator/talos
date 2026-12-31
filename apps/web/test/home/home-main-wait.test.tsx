@@ -1,5 +1,4 @@
-// #2165: Main's own wait (`workers.status` main_needs_you) is one row under Needs you, counted once in Home's tab and the nav
-// badge, and never shown while the app or the Mac is offline.
+// The bell counts Main's own wait once, even when its thread is marked as waiting too.
 import {
   type CardT,
   composeSignInCard,
@@ -9,7 +8,7 @@ import {
 } from '@talos-app/protocol'
 import { act, fireEvent, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { HomeScreen } from '../../src/features/home/HomeScreen.tsx'
+import { BellList } from '../../src/features/bell/BellList.tsx'
 import { mainWaitThread } from '../../src/features/thread-sessions/mainWait.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
@@ -18,30 +17,29 @@ beforeEach(() => localStorage.clear())
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
 const SIGN_IN: StatusNeedsYouT = { kind: 'sign in', since: ago(5) }
-const status = (needs?: StatusNeedsYouT, over: Partial<WorkersStatusT> = {}): WorkersStatusT => ({
+const status = (main_needs_you: StatusNeedsYouT): WorkersStatusT => ({
   supported: true,
   supervisor_online: true,
   threads: [],
   governor: { state: 'ok' },
   at: new Date().toISOString(),
-  ...(needs ? { main_needs_you: needs } : {}),
-  ...over,
+  main_needs_you,
 })
 
-function open(opts: Parameters<typeof setup>[0] = {}) {
-  const client = setup(opts)
+function open() {
+  const client = setup()
   client.store.setState((s) => ({
     ...s,
     unread: {},
     statuses: {},
     presence: { ...s.presence, bridge_online: true, features: ['host/mac'] },
   }))
-  renderWith(<HomeScreen />, client)
+  renderWith(<BellList />, client)
   return client
 }
 const send = (client: FakeClient, s: WorkersStatusT) => act(async () => client.emit('workers.status', { status: s }))
-const group = () => document.querySelector('[data-group="needs_you"]') as HTMLElement | null
-const rows = () => [...(group()?.querySelectorAll('[data-row-id]') ?? [])] as HTMLElement[]
+const rows = () => document.querySelectorAll('[data-bell-line="main"]')
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
 
 describe('Main waiting for the owner', () => {
   it('the card with Claude’s sign-in link counts for Main’s sign-in in whichever thread it is, and for no other wait', () => {
@@ -75,22 +73,19 @@ describe('Main waiting for the owner', () => {
     const marked = { general: { thread_id: 'general', state: 'needs_you' as const, since: ago(5) } }
     await act(async () => client.store.setState((s) => ({ ...s, statuses: marked })))
     await send(client, status(SIGN_IN))
-    fireEvent.contextMenu(rows()[0] as HTMLElement)
-    fireEvent.click(screen.getByRole('button', { name: 'Snooze' }))
-    fireEvent.click(screen.getByRole('button', { name: /^In an hour/ }))
+    expect(document.querySelectorAll('[data-bell-line]')).toHaveLength(1)
+    click(/^More actions for /)
+    click('Snooze')
+    click(/^In an hour/)
     expect(rows()).toHaveLength(0)
-    // it waits in Up next, says when it comes back, and can come back early
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Up next (1)' }), { button: 0, ctrlKey: false })
-    const waiting = document.querySelector<HTMLElement>('[data-row-id^="main:"]')
-    expect(waiting?.textContent).toMatch(/Back (today|tomorrow) /)
-    fireEvent.contextMenu(waiting?.querySelector('button') ?? (waiting as HTMLElement))
-    fireEvent.click(screen.getByRole('button', { name: 'Bring back now' }))
-    expect(screen.getByRole('tab', { name: 'Up next (0)' })).toBeTruthy()
-    fireEvent.mouseDown(screen.getByRole('tab', { name: /^Needs you/ }), { button: 0, ctrlKey: false })
+    click('Snoozed (1)')
+    expect(screen.getByText(/^Back (today|tomorrow) /)).toBeTruthy()
+    click(/^Bring back now/)
+    expect(screen.queryByText('Snoozed (1)')).toBeNull()
     expect(rows()).toHaveLength(1)
-    fireEvent.contextMenu(rows()[0] as HTMLElement)
-    fireEvent.click(screen.getByRole('button', { name: 'Snooze' }))
-    fireEvent.click(screen.getByRole('button', { name: /^Monday|^Next Monday/ }))
+    click(/^More actions for /)
+    click('Snooze')
+    click(/^Monday|^Next Monday/)
     expect(rows()).toHaveLength(0)
     await send(client, status({ ...SIGN_IN, since: ago(1) }))
     expect(rows()).toHaveLength(1)

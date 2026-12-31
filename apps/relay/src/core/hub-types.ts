@@ -101,6 +101,8 @@ export type AppConn = {
   /** The session's device is not pinned (yet): it gets an empty `ready` and may only finish pairing. */
   limited: boolean
   helloSeq: number
+  /** The relay's run `helloSeq` was counted in, as the app says it (went-back.ts). */
+  helloRun?: string | undefined
   /** The hello listed WIDE_FEATURES_FEATURE: this app reads up to FEATURES_MAX features, so it gets the bridge's whole list. */
   wideFeatures: boolean
   /** The hello listed QUIET_LINES_FEATURE: this app is sent a `quiet.lines` frame (ephemeral; an older app never sees one). */

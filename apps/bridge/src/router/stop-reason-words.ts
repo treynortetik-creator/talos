@@ -123,7 +123,12 @@ export function usageLimitWords(hit: UsageLimitHit | undefined, nowMs: number, z
     Number.isFinite(left) && left > 0
       ? `It resets ${clock ? `${clock}, ` : ''}in about ${windowWords(left)}.`
       : 'It resets later.'
-  return `${kind} limit is reached. ${when} Sending a message before then will fail the same way.`
+  // Only a wake that was actually set gets the separate "Talos goes on by itself" notice.
+  const next =
+    hit?.resetsAt !== undefined && wakesFor(hit.resetsAt * 1000, nowMs)
+      ? 'Sending a message before then will fail the same way.'
+      : 'Your agent won\'t go on by itself. Send "continue" after your limit resets.'
+  return `${kind} limit is reached. ${when} ${next}`
 }
 
 export const STOP_LINE = {

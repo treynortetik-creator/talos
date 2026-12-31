@@ -47,8 +47,8 @@ public enum OnboardingText {
   public static let firstStartTitle = "Start Talos"
   public static let firstStartIdle = "Not started. Finish the steps above, then choose \(MacWords.startMyAgent) in the menu bar item."
   public static let firstStartWarning = "Claude is asking whether it may start with Talos. Press the first button in the Talos popup."
-  public static let firstStartWaiting = "Waiting for the Talos bridge to come up\u{2026}"
-  public static let firstStartDone = "Done. Your agent is running and its Talos bridge is live."
+  public static let firstStartWaiting = "Waiting for your agent to connect\u{2026}"
+  public static let firstStartDone = "Done. Your agent is running and connected."
   public static let firstStartStalled = "Claude has not finished starting. Choose \(MacWords.restartMyAgent) in the menu bar item to try again."
   public static let firstStartTerminal =
     "Claude is showing a question that Talos can't offer here yet. Answer it from \(MacWords.agentScreenPath)."

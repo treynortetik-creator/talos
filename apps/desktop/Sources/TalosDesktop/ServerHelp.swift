@@ -1,12 +1,16 @@
 import AppKit
+import TalosDesktopCore
 
 enum ServerHelp {
   static let title = "Your Talos server doesn't answer."
-  static let body = "Is it gone for good? You can move to another server. Your messages, threads and schedules stay on this Mac."
-  static let next = "\(title) If it's gone for good, choose Join a server."
+  static let payment = "If it runs at Railway, sign in there and check your plan and payment."
+  static let body = "\(payment) Is it gone for good? You can move to another server. Your messages, threads and schedules stay on this Mac."
+  static let next = "\(title) \(payment) If it's gone for good, choose Join a server."
 }
 
 extension WebController {
+  var onRailway: Bool { relay?.host.hasSuffix("." + PhoneHost.railway.addressEnd) == true }
+
   /// The page's Settings require a signed-in session. The same native controls work on the failed load screen.
   func serverHelp() -> NSStackView {
     let title = NSTextField(labelWithString: ServerHelp.title)

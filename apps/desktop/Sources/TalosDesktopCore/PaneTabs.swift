@@ -118,6 +118,11 @@ public enum PaneTabs {
 
   /// The page on the pane, or nil. `freeTextAt`: the row index of the tab's free-text row, when the caller knows it (typed words replace its label).
   public static func read(rows all: [String], freeTextAt: Int? = nil) -> Page? {
+    pages.answer(all, region: freeTextAt ?? -1) { page(on: all, freeTextAt: freeTextAt) }
+  }
+  private static let pages = ScreenMemo<Page?>()
+
+  private static func page(on all: [String], freeTextAt: Int?) -> Page? {
     var t = PromptDetector.maskQueueCounter(all.map { $0.replacingOccurrences(of: "\r", with: "") })
     while let l = t.last, l.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { t.removeLast() }
     guard let last = t.last.map(DialogMatcher.clean) else { return nil }

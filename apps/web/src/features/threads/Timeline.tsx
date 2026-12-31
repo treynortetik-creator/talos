@@ -15,6 +15,7 @@ import { noteThreadOpened } from '../bell/opened.ts'
 import { type FindRequest, type OlderPage, ThreadFind } from '../find/ThreadFind.tsx'
 import { type ReadingPlace, useReadingPlace } from '../find/useReadingPlace.ts'
 import { isCovered, whenUncovered } from '../look/idle/cover.ts'
+import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useWorkersStatus } from '../thread-sessions/store.ts'
 import { useAnswererName } from '../thread-sessions/threadAgent.ts'
 import { useVoiceOrder, VoiceOrderContext } from './Attachments.tsx'
@@ -50,6 +51,7 @@ import { QuoteSelection } from './QuoteSelection.tsx'
 import { useRewind } from './RewindDialog.tsx'
 import { dropLine, keepLine, lineWaits, noteLine } from './readerLine.ts'
 import { ReadAlongProvider, useThreadReading } from './readMark.ts'
+import { oldestSeq } from './readSeq.ts'
 import { inBoxes, useRowBoxes } from './rowBoxes.tsx'
 import { TurnOutline } from './TurnOutline.tsx'
 import { oldestStoredKey, rewoundMessages } from './timelineRows.ts'
@@ -117,7 +119,9 @@ export function Timeline({
   const { rows, messages, cards, waiting } = useTimelineRows(threadId)
   const dimmed = useMemo(() => rewoundMessages(messages), [messages])
   const rewind = useRewind(threadId)
-  const turns = useMemo(() => outlineTurns(rows), [rows])
+  // On a phone only the Conversation tab uses the turns. An empty outline mounts no rail or scroll observer.
+  const showTurns = !useMediaQuery(PHONE_QUERY) || turnsHost?.dataset.turns === 'list'
+  const turns = useMemo(() => (showTurns ? outlineTurns(rows) : []), [rows, showTurns])
   const order = useVoiceOrder(messages)
   const { viewer, openViewer, closeViewer } = useImageViewer()
   // A rebuilt callback would re-render every memoized row: the rows get ones that never change and read the latest through a ref.
@@ -129,7 +133,7 @@ export function Timeline({
   const openItem = useCallback((i: InboxItemT) => openItemRef.current(i), [])
   // Whether the Mac may hold earlier messages. True until a successful answer says otherwise: a device that has
   // never loaded this thread knows nothing, so "nothing here" must never be assumed.
-  const [hasMore, setHasMore] = useState(true)
+  const [hasMore, setHasMore] = useState(() => !client.historyComplete?.(threadId))
   const [older, setOlder] = useState<'idle' | 'loading' | 'mac_offline' | 'failed'>('idle')
   // Counts finished loads. An answer that lands in the same frame as the ask leaves `older` where it was, and the next
   // page must still be considered.
@@ -256,15 +260,21 @@ export function Timeline({
   )
   if (pin.thread === threadId && pin.key === null && marker.key !== null) setPin({ thread: threadId, key: marker.key })
   const unreadKey = pin.thread === threadId ? pin.key : null
+  // Buttons wait for this run's first `ready`: a cached snapshot can hold a question already answered elsewhere.
+  const caughtUp = readySeq !== undefined && connection === 'online'
+  const choicesIds = useMemo(() => shownChoicesIds(messages, caughtUp), [messages, caughtUp])
   const finger = useRef(false)
   const { left, drawAll } = useNewestFirst(scrollRef, content, rows.length, {
-    whole: (drawnFrom) =>
-      highlightCard !== undefined ||
-      find !== undefined ||
-      generation > 0 ||
-      cards.some((c) => c.state === 'pending') ||
-      answerableChoicesIds(messages).length > 0 ||
-      rows.slice(0, drawnFrom).some((r) => r.key === unreadKey),
+    drawFrom: (left) => {
+      if (highlightCard !== undefined || find !== undefined || generation > 0) return 0
+      if (unreadKey && rows.some((r, i) => i < left && r.key === unreadKey)) return 0
+      // Have every waiting button ready for a jump, including cards with a message of their own.
+      const pending = new Set(cards.filter((c) => c.state === 'pending').map((c) => c.id))
+      const questions = new Set(caughtUp ? choicesIds : answerableChoicesIds(messages))
+      if (!pending.size && !questions.size) return left
+      const first = rows.findIndex((r) => questions.has(r.key) || pending.has(r.card?.id ?? r.message?.card_id ?? ''))
+      return first < 0 ? left : first
+    },
     // Nothing comes in above a finger or while the owner scrolls, which it would hold up, unless they get near the top.
     wait: () => {
       const el = scrollRef.current
@@ -504,8 +514,6 @@ export function Timeline({
     if (newArrivals(seen.current, asSeen(rows)) > 0) reading.arrived()
   }, [rows, reading])
 
-  // buttons wait for this run's first `ready`: a cached snapshot can hold a question already answered elsewhere
-  const choicesIds = shownChoicesIds(messages, readySeq !== undefined && connection === 'online')
   const question = choicesIds.at(-1)
   // A question that comes while the view is at the end lands like an open: its buttons show whole. Before the rows are followed.
   useLayoutEffect(() => {
@@ -900,11 +908,7 @@ export function Timeline({
     setOlder('loading')
     setOlderError(null)
     // Read now, not from this render: the rows may have changed since (a wipe after `ready`).
-    const held = ownValue(client.store.getState().messages, threadId) ?? []
-    const firstSeq = held.reduce<number | undefined>(
-      (n, m) => (m.seq === undefined ? n : n === undefined ? m.seq : Math.min(n, m.seq)),
-      undefined,
-    )
+    const firstSeq = oldestSeq(ownValue(client.store.getState().messages, threadId))
     try {
       const res = await client.loadHistory(threadId, firstSeq)
       if (threadNow.current !== threadId) return 'failed' // it says nothing about the thread that is open by now

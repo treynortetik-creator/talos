@@ -164,10 +164,13 @@ extension SupervisorController {
     }
   }
 
-  func setAwakeMode(_ mode: DesktopConfig.AwakeMode, then: (@MainActor @Sendable (Bool) -> Void)? = nil) {
+  /// Turning it on also opens Talos at login: after a restart only the open app keeps the Mac awake. `login`: false for a change no person
+  /// is known to have pressed, which leaves the login item alone. `then` is about the mode; a login item that failed says so itself.
+  func setAwakeMode(_ mode: DesktopConfig.AwakeMode, login: Bool = true, then: (@MainActor @Sendable (Bool) -> Void)? = nil) {
     KeepAwake.shared.setMode(mode)
     saveSetting({ $0.awakeMode = mode }) { [weak self] kept in
       if !kept, let self { KeepAwake.shared.setMode(self.configNow.awakeMode) }
+      if kept, login, mode != .never { LoginItemController.shared.enableIfNeeded() }
       then?(kept)
     }
   }

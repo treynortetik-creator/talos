@@ -11,7 +11,7 @@ import { startOwnerClient } from './features/auth/startClient.ts'
 import { BugCornerButton } from './features/bugreport/BugButton.tsx'
 import { spendArm } from './features/cards/arm.tsx'
 import { CHECK_SERVER, ConnectionDiagnosis } from './features/health/ConnectionDiagnosis.tsx'
-import { MOVE_ON_MAC, SERVER_DOWN, useServerHint } from './features/health/serverHint.ts'
+import { SERVER_DOWN, useServerHint } from './features/health/serverHint.ts'
 import { HelpLoading } from './features/help/HelpLoading.tsx'
 import { HELP_PATH } from './features/help/path.ts'
 import { cardGoneState } from './features/home/CardGoneNotice.tsx'
@@ -89,7 +89,8 @@ const isSocket = (c: TalosClient): c is SocketClient => 'ensureDevice' in c
 
 /** Cold start with no network and nothing cached: say so, with a way to try again (never an endless splash). */
 function OfflineStart({ onRetry }: { onRetry: () => void }) {
-  const hint = useServerHint(useSession((s) => s.serverHintAt))
+  const at = useSession((s) => s.serverHintAt)
+  const hint = useServerHint(at !== undefined, at)
   useEffect(() => {
     const reset = () => useSession.setState({ serverHintAt: undefined })
     window.addEventListener('offline', reset)
@@ -103,7 +104,7 @@ function OfflineStart({ onRetry }: { onRetry: () => void }) {
         {!hint && (
           <p className="m-0 text-text-2">Talos can't reach your server yet. Your messages are safe on this device.</p>
         )}
-        <ConnectionDiagnosis connection="unreachable" step={hint ? MOVE_ON_MAC : CHECK_SERVER} onRetry={onRetry} />
+        <ConnectionDiagnosis connection="unreachable" step={hint ?? CHECK_SERVER} onRetry={onRetry} />
       </div>
     </main>
   )

@@ -12,7 +12,7 @@ Pick one:
 | A free Apple ID                  | [Personal Team build](#build-and-install-on-your-own-iphone-free-personal-team) | The app on your own phone. It stops launching after 7 days: rebuild and install again. No push entitlement. |
 | The paid Apple Developer Program | [TestFlight](#testflight)                                                       | A build that stays installed, plus native push and passkeys in the app.                                     |
 
-The iPhone app is a Capacitor shell around the Talos web app (`apps/mobile`). It loads the relay origin fixed at build time and ships no web assets of its own, except a "can't connect" page.
+The iPhone app is a Capacitor shell around the Talos web app (`apps/mobile`). It connects to the Talos server you choose by scanning a code on your Mac. Only development builds can use a preset address before pairing. It ships no web assets of its own, except a "can't connect" page.
 
 ## What you need
 
@@ -61,7 +61,7 @@ export ASC_ISSUER_ID=00000000-0000-0000-0000-000000000000
 export DEVELOPMENT_TEAM=YYYYYYYYYY
 export TALOS_BUNDLE_ID=com.you.talos
 export TALOS_RELAY_URL=https://your-relay
-export TALOS_APP_ENTITLEMENTS=App/AppPush.entitlements   # only for native push and passkeys in the app
+export TALOS_APP_ENTITLEMENTS=App/AppPush.entitlements   # omit only with --allow-no-push to build without push notifications and passkeys
 export TALOS_RELAY_HOST=your-relay                       # optional; taken from TALOS_RELAY_URL, and if you set it, it must match (the bare host, equal to the relay's RP_ID)
 scripts/testflight.sh --dry-run   # checks the environment and prints the commit and build number
 scripts/testflight.sh             # archive, export, upload

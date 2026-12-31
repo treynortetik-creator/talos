@@ -427,14 +427,6 @@ th[data-picked] {
 .highlight-pulse {
   animation: pulse-hl 1.2s var(--ease);
 }
-/* find inside a conversation (features/find): every match, and the one the bar stands on */
-::highlight(talos-find) {
-  background-color: color-mix(in srgb, var(--accent) 35%, transparent);
-}
-::highlight(talos-find-active) {
-  color: var(--on-accent);
-  background-color: var(--accent);
-}
 /* agents panel (docs/SUBAGENTS.md 6.2): a running row's mark and the chip breathe; ichor is for alive states only */
 @keyframes agent-breathe {
   0%,

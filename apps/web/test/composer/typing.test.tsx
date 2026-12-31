@@ -12,15 +12,9 @@ import { renderWith, setup } from '../cards/helpers.tsx'
 function stubMedia(matches: (query: string) => boolean) {
   vi.stubGlobal('matchMedia', (q: string) => ({
     matches: matches(q),
-    media: q,
     addEventListener: () => {},
     removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    onchange: null,
-    dispatchEvent: () => false,
   }))
-  if (typeof window !== 'undefined') window.matchMedia = globalThis.matchMedia
 }
 
 // Enter in the message box: a computer sends, a touch keyboard starts a new line, Shift+Enter always starts a new line, and
@@ -175,7 +169,6 @@ describe('thread mention', () => {
       c,
     )
     const ta = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement
-    ta.focus()
     return { ta, send }
   }
   const options = () => screen.queryAllByRole('option').map((o) => o.textContent)
@@ -183,7 +176,15 @@ describe('thread mention', () => {
   describe('typing @ in the box', () => {
     it('narrows by any part of the name; Enter writes the name in the middle of the words and sends nothing', async () => {
       const { ta, send } = box()
+      expect(fireEvent.keyDown(document.body, { key: 'k', metaKey: true })).toBe(true)
+      const button = screen.getByLabelText('Attach')
+      button.focus()
+      expect(fireEvent.keyDown(button, { key: ' ' })).toBe(true)
+      expect(document.activeElement).toBe(button)
+      button.blur()
+      expect(fireEvent.keyDown(document.body, { key: ' ' })).toBe(true)
       await userEvent.keyboard('Compare  today')
+      expect(document.activeElement).toBe(ta)
       ta.setSelectionRange(8, 8)
       await userEvent.keyboard('@PLAN')
       expect(options()).toEqual(['Kitchen plans'])

@@ -22,7 +22,7 @@ extension WorkerManager {
   }
 
   /// SIGTERM now. Callers have checked the worker isn't mid-turn, or that the owner's stop limit has run out.
-  func beginPark(_ id: String, reason: String) {
+  func beginPark(_ id: String, reason: String, waitForBackgroundWork: Bool = false) {
     guard let r = rt[id], r.pgid > 0 else { return }
     // the stop limit gave up on a turn that a Restart waited for: the turn is cut by the restart, and resumed by its start
     // (any queued start: the Linux side's rule; a fresh one is another conversation and its start clears the record unused)
@@ -30,7 +30,9 @@ extension WorkerManager {
       noteCutGroups(id)  // the tools' groups as they are now, before the SIGTERM below
       recordCutTurn(id, cutFacts(id, midTurn: true), why: .stopLimitRestart, now: now())
     }
-    notePark(id, why: reason, bg: backgroundWork(id))  // read before the signal: the work it cuts is still there to count
+    let bg = backgroundWork(id)  // read before the signal: the work it cuts is still there to count
+    if waitForBackgroundWork, bg?.count != 0 { return }
+    notePark(id, why: reason, bg: bg)
     signaller.signal(r.pgid, SIGTERM)
     rt[id]?.entry.state = "parking"
     rt[id]?.stopDeadline = nil

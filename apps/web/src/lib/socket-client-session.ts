@@ -6,11 +6,30 @@ import { deleteDeviceKey, loadDeviceKey, saveMacKey } from './deviceKey.ts'
 import { linkSessionStarted } from './linkShown.ts'
 import { releaseAllAcks } from './reloadHold.ts'
 import { detachCandidate } from './socket-candidate.ts'
-import { ACTIVITY_EVENTS, SNAPSHOT } from './socket-constants.ts'
+import { ACTIVITY_EVENTS, INBOX_QUEUE, SNAPSHOT } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import { netConnection, netKey } from './socket-network.ts'
 import { pickSnapshot } from './socket-state.ts'
-import type { OutboxEntry, SocketClient } from './socket-types.ts'
+import type { InboxPatch, OutboxEntry, SocketClient } from './socket-types.ts'
+
+/** Start the reads together. Observe early failures even if startup stops before it awaits that store. */
+function readSaved({ storage, key }: SocketCtx, reuseKey = false) {
+  function read<T>(fn: () => Promise<T>) {
+    const pending = Promise.resolve().then(fn)
+    pending.catch(() => {})
+    return pending // awaiting the original promise still reports the failure, in restore order
+  }
+  return {
+    snapshot: read(() => storage.get<Partial<ClientState>>('cache', SNAPSHOT)),
+    device: reuseKey && key ? key : read(() => loadDeviceKey(storage)),
+    queues: {
+      outbox: read(() => storage.all<OutboxEntry | { id: string; kind: string }>('outbox')),
+      recordings: read(() => storage.all<{ clientMsgId: string }>('blobs')),
+      inbox: read(() => storage.get<Array<[string, InboxPatch]>>('cache', INBOX_QUEUE)),
+    },
+  }
+}
+export type SavedQueues = ReturnType<typeof readSaved>['queues']
 
 export function createClientSession(
   c: SocketCtx,
@@ -38,17 +57,28 @@ export function createClientSession(
       c.started = true
       c.closed = false
       c.asking = o?.known !== undefined
-      const epoch = c.epoch
+      const { epoch, key } = c
+      // By its id: another read of the same saved key is another object.
+      const still = (k: typeof key) => c.epoch === epoch && c.key?.deviceId === k?.deviceId
       linkSessionStarted(store)
+      // Queue cleanup removes rows from the snapshot, and waiting messages fill in rows it missed.
+      const saved = readSaved(c, o?.reuseKey)
       try {
-        const snap = await storage.get<Partial<ClientState>>('cache', SNAPSHOT)
-        if (snap && !c.closed) set(() => ({ ...pickSnapshot(snap), connection: 'connecting' }))
+        const snap = await saved.snapshot
+        if (snap && still(key)) set(() => ({ ...pickSnapshot(snap), connection: 'connecting' }))
       } catch {}
       try {
-        c.key = await loadDeviceKey(storage)
-        await c.loadOutbox(c.key?.deviceId)
+        const device = await saved.device
+        if (still(key) || still(device)) {
+          c.key = device
+          await c.loadOutbox(saved.queues)
+        }
+        if (c.epoch === epoch && !still(device)) {
+          c.started = false // re-enrolled while reading: let the new device start for itself
+          return
+        }
       } catch (e) {
-        c.started = false // storage failed: a later start() must try again, not return early
+        if (c.epoch === epoch) c.started = false // storage failed: a later start() must try again, not return early
         throw e
       }
       // close() ran while those awaits were pending (sign-out, 401): do not bring listeners or a socket back.
@@ -58,6 +88,7 @@ export function createClientSession(
         store.setState(initialClientState(), true)
         return
       }
+      if (c.epoch !== epoch) return
       set(() => ({ deviceId: c.key?.deviceId ?? null, ...(o?.pinned !== undefined ? { devicePinned: o.pinned } : {}) }))
       if (typeof window !== 'undefined') {
         window.addEventListener('online', c.onOnline)
@@ -106,8 +137,13 @@ export function createClientSession(
       return () => void c.wipeListeners.delete(fn)
     },
     async deviceKey() {
-      c.key ??= await loadDeviceKey(storage)
-      return c.key
+      // Before startup another tab may have replaced the key since the sign-in page checked it.
+      if (c.started && c.key) return c.key
+      const { epoch, key } = c
+      const saved = await loadDeviceKey(storage)
+      // After a close() the answer still goes to who asked (the sign-in page), but is not kept.
+      if (c.epoch === epoch && c.key === key && !(c.started && key)) c.key = saved
+      return c.key ?? saved
     },
     knowMac: (fp) => saveMacKey(storage, fp),
     setPinned(pinned) {

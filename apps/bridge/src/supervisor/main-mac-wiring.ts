@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { uptime } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
+import { desktopJsonPath, readDesktopSettings } from '../app-managed.ts'
 import { appAwayNotice, ownerQuitHolds } from './app-away-notice.ts'
 import { appPaneGone, appPaneSignals } from './app-pane-main.ts'
 import { buildMainEnv, dropTokenEnv } from './launch-env.ts'
@@ -61,6 +62,7 @@ export function macMainWiring(
     return 'error' in c ? home : resolve(c.agentDir, c.env.TALOS_APP_HOME ?? home)
   }
   const macSdk = macMainHost({ home, audit })
+  macSdk.recovery = () => readDesktopSettings(desktopJsonPath(userHome))?.sdkRecovery === true
   /** The fallback for an app that says nothing: a claude process for Main's session id, by the takeover check's agent list. */
   const mainClaudeUp = async () => {
     const c = readSupervisorConfig(home, userHome)

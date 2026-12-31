@@ -3,15 +3,19 @@
 // same writer the phone terminal types with (term/wiring.ts), `/<name> <args>` first and one Enter after. What the pane
 // then printed comes back as ONE system row in the thread. Nothing here is a second way to write to a pane.
 import {
+  type CommandSourceT,
   clipUnits,
   isInteractiveBuiltin,
   leadThreadFor,
   MAIN_TMUX_SESSION,
+  otherAgent,
   redact,
   typedCommandLine,
   WAKE_COMMAND_MAX,
 } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
+import { emitConfigEvents } from '../events.ts'
+import { configSyncFrame } from '../frames-out.ts'
 import { footerBlockStart, isFooterRow, isUsageRow, strangeRowUnder } from '../supervisor/box-frame.ts'
 import { keyRefusal } from '../supervisor/key-guard.ts'
 import { draftPresent, inputBox, stripEscapes } from '../supervisor/screen.ts'
@@ -186,22 +190,21 @@ export type TypedOutcome = {
   after?: () => Promise<void>
 }
 
+type TypedCommand = { thread_id: string; command: string; args?: string; source?: CommandSourceT }
+
 /**
  * Types one built-in into the thread's live pane. Not running: words, nothing typed. A turn running: words, nothing typed
  * (a queue is not simple here: a second tap after the turn is the owner's one more tap, and nothing is ever typed over a
  * turn). Otherwise the line and one Enter go in, the result is "typed", and `after` posts what the pane printed.
  */
-export async function typeCommand(
-  ctx: BridgeContext,
-  f: { thread_id: string; command: string; args?: string },
-): Promise<TypedOutcome> {
+export async function typeCommand(ctx: BridgeContext, f: TypedCommand): Promise<TypedOutcome> {
   const io = ctx.panes
   let mark: ReturnType<typeof transcriptMark>
   if (threadGone(ctx, f.thread_id)) return { result: { ok: false, text: TYPED_WORDS.threadGone } }
   // a sign-in carries a login code and needs its card: only the signed sign-in frames start one (mcp-signin-reads.ts), never a typed line
   if (f.command === 'mcp' && /^\s*(signin|signin-done)(\s|$)/.test(f.args ?? ''))
     return { result: { ok: false, code: 'args_invalid', text: TYPED_WORDS.signInElsewhere } }
-  // an SDK thread has no pane: the command goes to its runner as a wake, and the runner answers in the thread (sdk-thread/wiring.ts)
+  // an SDK thread has no pane: the lead's settings or its runner answer the command
   const lead = sdkLeadFor(ctx, f.thread_id)
   if (lead) return sendToSdkThread(ctx, { ...f, thread_id: lead })
   // Main on the SDK has no pane either (supervisor/main-sdk.ts hosts it): Main's own threads, and the threads Main answers, go to its host
@@ -288,17 +291,42 @@ export async function typeCommand(
   }
 }
 
+/** The signed built-in passed checkSessionControl (including the owner's model list). Save it like a picker change:
+ * the runner sees the new launch settings after this turn. A second, live-only /model wake could race that restart. */
+function saveThreadModel(ctx: BridgeContext, lead: string, model: string): TypedOutcome {
+  const before = ctx.config.config
+  const threads = before.threads.map(({ id }) => (id === lead ? { id, session_opts: { model } } : { id }))
+  const r = ctx.config.applyPatch(before.rev, { threads }, ctx.clock.now())
+  if (!r.ok) return { result: { ok: false, code: 'internal', text: "Couldn't save the model. Try again." } }
+  emitConfigEvents(ctx.log, before, r.config, 'owner')
+  void ctx.transport
+    .sendDurable(configSyncFrame(ctx.clock.now(), r.config))
+    .then(() => ctx.config.markSynced(r.config))
+    .catch((e) => ctx.log.warn('config.sync not sent', { error: (e as Error).message }))
+  const text = `Saved ${model} for this chat.`
+  return {
+    result: { ok: true, text },
+    after: () =>
+      postSystemNotice(ctx, text, { thread: threadRef(ctx, lead), silent: true }).catch((e) =>
+        ctx.log.warn('typed command row not posted', { error: (e as Error).message }),
+      ),
+  }
+}
+
 /**
  * A command for an SDK thread: written as a `command` wake the SDK runner reads on its next tick, which types it into the session (or
  * answers why not, in the thread). The owner's answer here is the same "typed" line a pane gives; a line too long to carry is refused.
  */
-function sendToSdkThread(ctx: BridgeContext, f: { thread_id: string; command: string; args?: string }): TypedOutcome {
+function sendToSdkThread(ctx: BridgeContext, f: TypedCommand): TypedOutcome {
   const line = typedCommandLine(f.command, f.args)
   if (line.length > WAKE_COMMAND_MAX) return { result: { ok: false, code: 'args_invalid', text: TYPED_WORDS.tooLong } }
   // the runner reads a command before a control: one typed after a tap that is still unread would run first, so it waits for the tap
   const waiting = readControl(ctx.paths.home, f.thread_id) ?? readWake(ctx.paths.home, f.thread_id)
   if (waiting && waiting.action !== 'pointer')
     return { result: { ok: false, code: 'worker_unavailable', text: TYPED_WORDS.commandPending } }
+  const thread = ctx.config.thread(f.thread_id)
+  if (f.source === 'builtin' && f.command === 'model' && f.args?.trim() && thread && !otherAgent(thread))
+    return saveThreadModel(ctx, f.thread_id, f.args.trim())
   try {
     const left = writeCommand(ctx.paths.home, {
       v: 1,

@@ -119,13 +119,19 @@ export class MainFirstRequest {
    * Before a start of Main: what an earlier run put into a turn that never reached the conversation waits again. `had`: there was a
    * conversation before this start. When it cannot be looked into, a message that went in may have been worked on: it counts as handed out.
    */
-  async settle(home: string, agentDir: string, session: string, claudeDir: string, had = false): Promise<void> {
+  async settle(
+    home: string,
+    agentDir: string,
+    session: string,
+    claudeDir: string,
+    had: boolean | 'damaged' = false,
+  ): Promise<void> {
     try {
-      const back = await settleFirst(
-        home,
-        async (uuid, wentIn) =>
-          (await inConversation(findTranscript(agentDir, session, claudeDir), uuid)) ?? (had && wentIn),
-      )
+      const back = await settleFirst(home, async (uuid, wentIn) => {
+        // A damaged transcript can't prove absence. Keep a sent message for the normal handover check.
+        if (had === 'damaged' && wentIn) return true
+        return (await inConversation(findTranscript(agentDir, session, claudeDir), uuid)) ?? (had && wentIn)
+      })
       if (back) this.h.audit('main_first_request_returned', { count: String(back) })
     } catch {
       this.h.audit('main_first_request_not_settled')

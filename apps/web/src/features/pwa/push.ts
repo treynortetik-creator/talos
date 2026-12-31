@@ -179,8 +179,11 @@ export async function disablePush(): Promise<void> {
 
 export async function sendTestPush(): Promise<boolean> {
   try {
-    await http.json('POST', '/api/push/test', {})
-    return true
+    const endpoint = await getPlatform().push.currentEndpoint?.()
+    if (!endpoint) return false
+    // An older server answers 204 even if only another device took the test.
+    const result = await http.json<{ accepted: boolean } | undefined>('POST', '/api/push/test?via=web', { endpoint })
+    return result?.accepted === true
   } catch {
     return false
   }

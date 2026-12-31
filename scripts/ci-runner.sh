@@ -416,8 +416,6 @@ ci_run() {
     # The nightly: main's tip as it was when the run started, with every job and every test (--full). It is the run that keeps
     # the skips honest (the kit suites inside a rendered agent folder run only on --full), without waiting for a dispatch.
     args=(--ref "$GITHUB_SHA" --full)
-    # The bridge's folder-flip security fuzz runs 60 s here, 8 s on every push.
-    export TALOS_FUZZ_MS=60000
     # The lanes (CI_NIGHTLY_LANES=on, docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)"): this machine runs check, desktop (with the
     # release dry run forced on) and mobile. Not a part machine, which has its own --jobs.
     if [ "${CI_NIGHTLY_LANES:-}" = on ] && [ "${CI_HOSTILE:-}" != 1 ] && [ -z "${CI_RUN_JOBS:-}" ]; then

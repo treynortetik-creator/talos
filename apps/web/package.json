@@ -44,7 +44,6 @@
     "zustand": "5.0.16"
   },
   "devDependencies": {
-    "@modelcontextprotocol/ext-apps": "2.0.3",
     "@tailwindcss/vite": "4.3.3",
     "@talos-app/testkit": "workspace:*",
     "@testing-library/dom": "10.4.2",

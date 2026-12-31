@@ -18,14 +18,14 @@ const msg = (seq: number): MessageT => ({
 })
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => msg(from + i))
 
-it('opens a long chat at its end with the newest rows and draws the rest after, or all at once for open answers', async () => {
+it('opens at the end with just the newest rows, even with a question waiting', async () => {
   onTestFinished(() => void vi.restoreAllMocks())
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600)
   vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
     return this.querySelectorAll('[data-msg-id]').length * 100
   })
   const open = (last: Partial<MessageT>) => {
-    const client = setup()
+    const client = setup({ ready: true })
     client.store.setState({ messages: { general: [...range(1, 199), { ...msg(200), ...last }] } })
     return renderWith(<ThreadScreen />, client, '/t/general', '/t/:thread')
   }
@@ -35,7 +35,8 @@ it('opens a long chat at its end with the newest rows and draws the rest after, 
   await waitFor(() => expect(place()).toEqual([20_000, 20_000]))
   unmount()
   open({ choices: ['Yes', 'No'] })
-  expect(place()).toEqual([20_000, 20_000])
+  expect(place()).toEqual([4000, 4000])
+  expect(screen.getByTestId('msg-choices')).toBeTruthy()
 })
 
 it('loads unread history before marking it read', async () => {

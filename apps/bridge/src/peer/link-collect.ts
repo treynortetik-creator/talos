@@ -39,6 +39,8 @@ const unfinishedText = (name: string): string =>
   `Link with ${name} didn't finish on this side; run talos-app peer remove ${name} and link again.`
 const takenText = (name: string): string =>
   `Link to ${name} was taken by another install; run talos-app peer remove ${name}`
+const expiredText = (name: string): string =>
+  `The link code for ${name} expired unused. Ask for a new code to try again.`
 const keyRetryText = (name: string): string =>
   `Link with ${name}: Talos couldn't save its key in the key store; it will try again in a moment.`
 const keyGaveUpText = (name: string): string =>
@@ -107,10 +109,11 @@ function presence(ctx: BridgeContext, rec: InboundPeer): 'here' | 'gone' | 'unkn
   return replaced || damageIn(list).length === 0 ? 'gone' : 'unknown'
 }
 
-function setLink(ctx: BridgeContext, rec: InboundPeer, patch: Partial<NonNullable<InboundPeer['link']>>): void {
+function setLink(ctx: BridgeContext, rec: InboundPeer, patch: Partial<NonNullable<InboundPeer['link']>>): boolean {
   const cur = readInboundPeers(ctx.env.home).find((p) => p.name === rec.name)
-  if (cur?.conn_id !== rec.conn_id) return // removed, or replaced: never written back from what was read before a wait
-  addInboundPeer(ctx.env.home, { ...cur, link: { ...(cur.link as NonNullable<InboundPeer['link']>), ...patch } })
+  if (cur?.conn_id !== rec.conn_id || !cur.link) return false // removed or replaced during a wait
+  addInboundPeer(ctx.env.home, { ...cur, link: { ...cur.link, ...patch } })
+  return true
 }
 
 async function one(ctx: BridgeContext, rec: InboundPeer, now: number): Promise<void> {
@@ -179,22 +182,17 @@ async function one(ctx: BridgeContext, rec: InboundPeer, now: number): Promise<v
     }
     state = 'done'
   }
-  // an open code that ran out, or a link watched past its slack, stops being asked about
-  const l = readInboundPeers(ctx.env.home).find((p) => p.name === rec.name)?.link
-  if (
-    l &&
-    ((state === 'open' && (st.state === 'expired' || now > link.until + WATCH_SLACK_MS)) ||
-      (state === 'done' && now >= link.until + WATCH_SLACK_MS))
-  )
-    // `expired` (which lets `peer link` mint again on this inbox) only on the relay's own word: our clock running ahead must
-    // never mark a code the relay still accepts, or a later re-link could hand out a secret its redeemer holds
-    setLink(
-      ctx,
-      rec,
-      state === 'done'
-        ? { until: 0 }
-        : { state: 'closed', until: 0, ...(st.state === 'expired' ? { expired: true } : {}) },
-    )
+  if (state === 'done') {
+    if (now >= link.until + WATCH_SLACK_MS) setLink(ctx, rec, { until: 0 })
+    return
+  }
+  // Only the relay's word lets a new code reuse this inbox. Our clock may be ahead.
+  const expired = st.state === 'expired'
+  if (!expired && now <= link.until + WATCH_SLACK_MS) return
+  const told = link.taken || st.replayed // that notice already says what to do
+  if (!expired && !told) return unfinished(ctx, rec)
+  if (setLink(ctx, rec, { state: 'closed', until: 0, ...(expired ? { expired: true } : {}) }) && !told)
+    await postSystemNotice(ctx, expiredText(rec.name), { silent: true })
 }
 
 /**

@@ -1,9 +1,8 @@
-// `/search`: a debounced box, filters, hits with a match badge, "Building the index" notice,
-// and, with the Mac offline, a substring search over the messages cached on this device.
+// `/search`: show saved matches while the Mac searches the full history.
 
 import type { SearchFiltersT, SearchHitT } from '@talos-app/protocol'
 import { MATCH_IN_LABEL } from '@talos-app/protocol'
-import { type ReactNode, type SelectHTMLAttributes, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, type SelectHTMLAttributes, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useNavigationType } from 'react-router'
 import { SearchFallbackError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { clockTime, dayLabel } from '../../lib/format.ts'
@@ -17,8 +16,9 @@ import { useAnswererNames } from '../thread-sessions/threadAgent.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { HitRow } from './HitRow.tsx'
 import {
+  type CachedPage,
+  cachedPage,
   clearRecent,
-  DEBOUNCE_MS,
   filtersFor,
   hitAuthor,
   loadRecent,
@@ -26,19 +26,17 @@ import {
   plainHit,
   pushRecent,
   RANGE_LABEL,
+  rankedHits,
   SEARCH_WORDS,
-  searchCached,
   type TimeRange,
 } from './logic.ts'
 import { useSearchEntry } from './searchEntry.ts'
 import { ThreadNames, useThreadsNamed } from './ThreadNames.tsx'
+import { useSearchRequest } from './useSearchRequest.ts'
 
 const PAGE_SIZE = 50
 
 type CacheReason = SearchFallbackError['reason'] | 'mac_offline'
-type NextPage =
-  | { kind: 'remote'; cursor: string }
-  | { kind: 'cached'; rows: SearchHitT[]; shown: number; reason: CacheReason }
 type Status =
   | { kind: 'idle' }
   | { kind: 'loading' }
@@ -110,82 +108,89 @@ function SearchEntry() {
   const threadId = threads.length === 0 || threads.some((t) => t.id === thread) ? thread : ''
   const setText = (q: string) => setFields((fields) => ({ ...fields, q: q.slice(0, 200) }))
   const [hits, setHits] = useState<SearchHitT[]>([])
-  const [nextPage, setNextPage] = useState<NextPage | null>(null)
+  const [nextPage, setNextPage] = useState<{ load: () => void } | null>(null)
   const [total, setTotal] = useState(0)
   const [totalIsEstimate, setTotalIsEstimate] = useState(false)
   const [index, setIndex] = useState<'ready' | 'indexing' | 'dirty'>('ready')
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
   const [recent, setRecent] = useState<string[]>(() => loadRecent())
   const gen = useRef(0)
-  // the filters of the search's first page: "Show more" reuses them, so `after` does not drift and the cursor stays valid
-  const frozen = useRef<SearchFiltersT | null>(null)
+  const lastSort = useRef(sort)
   const inputRef = useRef<HTMLInputElement>(null)
   const q = text.trim()
-  const ready = q.length >= MIN_CHARS
+  const { schedule, submit, hold, press } = useSearchRequest(q)
   // a filter asks for messages: names only without one
   const named = useThreadsNamed(threadId || from !== 'any' || hasFile || range !== 'any' ? '' : q)
   const fallback = !socketOnline ? 'socket_offline' : !macOnline || feature === 'needs_mac' ? 'mac_offline' : null
 
   useEffect(() => inputRef.current?.focus(), [])
 
-  const run = useCallback(
-    async (more: boolean) => {
-      const mine = ++gen.current
-      const filters =
-        more && frozen.current ? frozen.current : filtersFor({ threadId, from, hasFile, range }, Date.now())
-      if (!more) frozen.current = filters
-      setStatus({ kind: 'loading' })
-      if (!more) setHits([]) // a fresh query must not keep the previous query's rows (and count) while pending
-      const showCached = (rows: SearchHitT[], reason: CacheReason, shown = PAGE_SIZE) => {
-        setHits(rows.slice(0, shown))
-        setNextPage(shown < rows.length ? { kind: 'cached', rows, shown, reason } : null)
-        setTotal(rows.length)
-        setTotalIsEstimate(false)
-        setStatus({ kind: 'done', cached: reason })
-      }
-      const searchDevice = (reason: CacheReason) =>
-        showCached(searchCached(client.store.getState().messages, q, filters), reason)
-      try {
-        if (more && nextPage?.kind === 'cached')
-          return showCached(nextPage.rows, nextPage.reason, nextPage.shown + PAGE_SIZE)
-        if (fallback) return searchDevice(fallback)
-        if (!client.search) throw new TalosClientError('search_unavailable', 'Search is not available in this build.')
-        const cursor = more && nextPage?.kind === 'remote' ? nextPage.cursor : null
-        const r = await client.search.search({ q, filters, sort, cursor, limit: PAGE_SIZE })
-        if (mine !== gen.current) return
-        setHits((prev) => (more ? appendNew(prev, r.hits) : r.hits))
-        setNextPage(r.nextCursor ? { kind: 'remote', cursor: r.nextCursor } : null)
-        setTotal(r.totalEstimate)
-        setTotalIsEstimate(true)
-        setIndex(r.index)
-        setStatus({ kind: 'done', cached: null })
-      } catch (e) {
-        if (mine !== gen.current) return
-        if (e instanceof SearchFallbackError) return searchDevice(e.reason)
-        if (e instanceof TalosClientError && e.code === 'mac_offline') return searchDevice('mac_offline')
-        if (more && e instanceof TalosClientError && e.code === 'bad_query') setNextPage(null)
-        // a failed next page keeps the rows and cursor already loaded, so Show more can be retried
-        if (!more) setHits([])
-        setStatus({ kind: 'error', message: errorText(e, more) })
-      }
-    },
-    [client, fallback, from, hasFile, nextPage, q, range, sort, threadId],
-  )
+  const run = async (filters: SearchFiltersT, cursor: string | null = null, resorted = false) => {
+    const mine = ++gen.current
+    const more = cursor !== null
+    const showCached = ({ hits, total, next }: CachedPage, reason: CacheReason) => {
+      setHits(hits)
+      setNextPage(next ? { load: () => showCached(next(), reason) } : null)
+      setTotal(total)
+      setTotalIsEstimate(false)
+      setStatus({ kind: 'done', cached: reason })
+    }
+    const searchDevice = (reason: CacheReason) =>
+      showCached(cachedPage(client.store.getState().messages, q, filters, PAGE_SIZE), reason)
+    if (fallback) return searchDevice(fallback)
+    if (more) setStatus({ kind: 'loading' })
+    try {
+      if (!client.search) throw new TalosClientError('search_unavailable', 'Search is not available in this build.')
+      const r = await client.search.search({ q, filters, sort, cursor, limit: PAGE_SIZE })
+      if (press.current) await press.current
+      if (mine !== gen.current) return
+      setHits((prev) => {
+        if (more) return appendNew(prev, r.hits)
+        return resorted || sort === 'newest' ? r.hits : rankedHits(prev, r.hits)
+      })
+      // Reuse the first page's time filter so the cursor stays valid.
+      setNextPage(r.nextCursor ? { load: () => void run(filters, r.nextCursor) } : null)
+      setTotal(r.totalEstimate)
+      setTotalIsEstimate(true)
+      setIndex(r.index)
+      setStatus({ kind: 'done', cached: null })
+    } catch (e) {
+      if (press.current) await press.current
+      if (mine !== gen.current) return
+      if (e instanceof SearchFallbackError) return searchDevice(e.reason)
+      if (e instanceof TalosClientError && e.code === 'mac_offline') return searchDevice('mac_offline')
+      if (more && e instanceof TalosClientError && e.code === 'bad_query') setNextPage(null)
+      // the rows stay: saved matches are still matches, and a failed next page keeps its cursor for another Show more
+      setStatus({ kind: 'error', message: errorText(e, more) })
+    }
+  }
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: query, filters and connectivity start a fresh search; pagination alone only updates Show more
-  useEffect(() => {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the words, filters and connection start a new search
+  useLayoutEffect(() => {
+    const resorted = lastSort.current !== sort
+    lastSort.current = sort
     setNextPage(null)
-    if (!ready) {
+    if (q.length < MIN_CHARS) {
       setHits([])
       setStatus({ kind: 'idle' })
       return
     }
-    const t = setTimeout(() => void run(false), DEBOUNCE_MS)
+    const filters = filtersFor({ threadId, from, hasFile, range }, Date.now())
+    if (fallback) return void run(filters)
+    // a press on the sort button asks for the Mac's order: the rows wait for it and then take it as it is
+    if (!resorted) {
+      const local = cachedPage(client.store.getState().messages, q, filters, PAGE_SIZE)
+      setHits(local.hits)
+      setTotal(local.total)
+      setTotalIsEstimate(false)
+    }
+    setStatus({ kind: 'loading' })
+    const cancel = schedule(() => void run(filters, null, resorted))
     return () => {
-      clearTimeout(t)
+      cancel?.()
       gen.current++
     }
-  }, [q, ready, threadId, from, hasFile, range, sort, fallback])
+  }, [q, threadId, from, hasFile, range, sort, fallback, client])
 
   const threadName = useMemo(() => new Map(threads.map((t) => [t.id, t.name])), [threads])
 
@@ -222,7 +227,10 @@ function SearchEntry() {
               onKeyDown={searchBoxKeys({
                 value: text,
                 onClear: () => setText(''),
-                onEnter: () => setRecent(pushRecent(q)),
+                onEnter: () => {
+                  setRecent(pushRecent(q))
+                  submit()
+                },
               })}
               maxLength={200}
               className="pr-11 pl-9 [&::-webkit-search-cancel-button]:hidden"
@@ -308,7 +316,7 @@ function SearchEntry() {
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto" data-testid="search-results">
+      <div className="min-h-0 flex-1 overflow-y-auto" data-testid="search-results" onPointerDown={hold}>
         <ThreadNames key={q} named={named} word={q} />
         <SearchNotice
           status={status}
@@ -400,7 +408,7 @@ function SearchEntry() {
             </ul>
             {nextPage && (
               <div className="flex justify-center py-3">
-                <Button variant="outline" onClick={() => void run(true)} disabled={status.kind === 'loading'}>
+                <Button variant="outline" onClick={nextPage.load} disabled={status.kind === 'loading'}>
                   Show more
                 </Button>
               </div>

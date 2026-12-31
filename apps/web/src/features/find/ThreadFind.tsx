@@ -8,10 +8,12 @@ import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, us
 import { createPortal } from 'react-dom'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { isImeKey, reactEscapeIntent } from '../../ui/keys.ts'
+import { styleHookSingleton } from '../../ui/styleSingleton.ts'
 import { MIN_CHARS } from '../search/logic.ts'
 import { type SearchHitsState, useSearchHits } from '../search/useSearchHits.ts'
 import { FindBar } from './FindBar.tsx'
 import { findWords } from './findWords.ts'
+import highlights from './highlights.css?inline'
 import {
   clearPaint,
   collectMatches,
@@ -46,6 +48,9 @@ const RESCAN_MS = 100
 
 const painted = () => new Promise<void>((done) => requestAnimationFrame(() => done()))
 
+// Bare highlight rules cost style work on every message, even with no ranges registered.
+const useHighlightStyles = styleHookSingleton()
+
 export function ThreadFind({
   threadId,
   request,
@@ -63,13 +68,19 @@ export function ThreadFind({
   /** The chat was scrolled to a match. */
   onMoved: (el: HTMLDivElement) => void
 }) {
+  useHighlightStyles(highlights)
   const { onClose } = request
   const client = useTalosClient()
   const [text, setText] = useState(request.words ?? '')
   const target = useRef(request.target)
   const q = text.trim()
   const enough = q.length >= MIN_CHARS
-  const found = useSearchHits(enough ? macQuery(q) : '', { threadId, limit: 50, sort: 'newest' })
+  const { state: found, submit } = useSearchHits(enough ? macQuery(q) : '', {
+    threadId,
+    limit: 50,
+    sort: 'newest',
+    preview: false,
+  })
   const macOnline = useTalos((s) => s.presence.bridge_online)
   const [view, setView] = useState<{ matches: FindMatch[]; active: FindMatch | undefined }>({
     matches: [],
@@ -263,6 +274,7 @@ export function ThreadFind({
     if (e.key === 'Enter' && e.target === input.current) {
       e.preventDefault()
       e.stopPropagation()
+      submit()
       return step(e.shiftKey ? -1 : 1)
     }
     // one press closes it, words or not, as in a browser; held keys and input methods follow the app's rule (ui/keys.ts)

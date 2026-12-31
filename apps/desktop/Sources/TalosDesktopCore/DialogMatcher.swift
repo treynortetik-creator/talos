@@ -250,7 +250,10 @@ public enum DialogMatcher {
   /// needs its shape, not just its words: a selection cursor for the question dialogs, and for "not logged in" a line
   /// that is that message, not a sentence that mentions it. Rows that only quote the development-channels warning or a
   /// resume error are left out before classifying, so they can't hide a real dialog below them either.
-  public static func workerScreen(_ rows: [String]) -> Screen {
+  public static func workerScreen(_ rows: [String]) -> Screen { workerScreens.answer(rows) { readWorkerScreen(rows) } }
+  private static let workerScreens = ScreenMemo<Screen>()
+
+  private static func readWorkerScreen(_ rows: [String]) -> Screen {
     let hasCursor = rows.map(clean).contains(where: isIndexedCursor)
     let shown = rows.filter { row in
       let c = clean(row)
@@ -326,6 +329,11 @@ public enum DialogMatcher {
   /// of it in the bottom `region` rows. The worker's own question menu is not a dialog (its words are the worker's), and neither
   /// is the input box (rule, `❯` row, rule: no cursor below the last rule).
   public static func liveDialog(_ rows: [String], region: Int = 24) -> Screen {
+    liveDialogs.answer(rows, region: region) { readLiveDialog(rows, region: region) }
+  }
+  private static let liveDialogs = ScreenMemo<Screen>()
+
+  private static func readLiveDialog(_ rows: [String], region: Int) -> Screen {
     if computerUseBlock(rows, region: region) != nil { return .computerUsePermissions }
     if let u = UsageLimitScreen.read(rows, region: region) { return .usageLimit(u) }
     var tail = rows

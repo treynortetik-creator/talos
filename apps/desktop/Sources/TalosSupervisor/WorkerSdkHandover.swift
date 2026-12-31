@@ -4,8 +4,8 @@ import TalosDesktopCore
 /// Where the app owns a thread's pane, the switch of a thread's `runtime` is the bridge's hand-over (`worker-lifecycle/switch.ts`) played from the
 /// app's side. One owner at a time, in order, never a message to Main:
 ///
-/// To `sdk`: the thread is no longer a pane thread (`DedicatedSettings.sdkThreads`), so a live pane is parked after its turn (the
-/// ordinary "switched off" park: at idle, never mid-turn; the owner's own limit still ends a hung one). Once the pane has ended, the session id
+/// To `sdk`: the thread is no longer a pane thread (`DedicatedSettings.sdkThreads`). Its pane stays up until it is idle and the box
+/// is empty, even if the wait runs out. Once the pane has ended, the session id, folder
 /// and a message still owed go to `workers/<id>/session-handoff`, and only then does the thread leave workers.json. The runner takes the
 /// file and resumes the id. It starts only after the entry is gone (the bridge holds a start while workers.json lists the thread).
 ///
@@ -15,6 +15,24 @@ import TalosDesktopCore
 extension WorkerManager {
   /// The bridge's `SDK_HOLD_S`: how long a start waits for the runner to let go.
   static let sdkHold: Double = 30 * 60
+  static let sdkRetry: Double = 60
+
+  /// Stay live while waiting, so changing back cancels the switch. A timeout postpones it without signaling the pane.
+  func parkForSdk(_ id: String, busy: Bool, now t: Double) {
+    let clock = awake()
+    if rt[id]?.sdkWaitSince == nil { rt[id]?.sdkWaitSince = clock }
+    guard let since = rt[id]?.sdkWaitSince, clock >= since else { return }
+    if clock - since >= Self.sdkHold {
+      rt[id]?.sdkWaitSince = clock + Self.sdkRetry
+      audit("worker_handover_deferred thread=\(id)")
+      return
+    }
+    // Read the colored box afresh. A cached quiet screen may predate a draft.
+    guard !busy, let rows = paneRows(id), MainStall.idlePrompt(escapedRows: rows),
+      !rows.suffix(8).contains(where: { InputBoxAttributes.stripEscapes($0).contains("esc to interrupt") }),
+      stillQuietForPark(id, now: t) else { return }
+    beginPark(id, reason: "switched_off", waitForBackgroundWork: true)
+  }
 
   /// Does the runner still hold this thread? A registry that cannot be read does not say who owns it: it holds.
   func sdkHolds(_ id: String) -> Bool { SdkHandoff.owner(talosHome: options.talosHome, thread: id) != .free }
@@ -32,7 +50,7 @@ extension WorkerManager {
   func handOverToSdk(_ settings: DedicatedSettings, now t: Double) {
     for (id, r) in rt.sorted(by: { $0.key < $1.key }) where settings.sdkThreads[id] != nil {
       guard !r.adoptPending, WorkersFile.restingStates.contains(r.entry.state), r.pgid == 0, r.entry.pane_pid <= 0 else { continue }
-      guard SdkHandoff.give(talosHome: options.talosHome, thread: id, sessionId: r.entry.session_id, owed: r.pendingPointer) else {
+      guard SdkHandoff.give(talosHome: options.talosHome, thread: id, sessionId: r.entry.session_id, owed: r.pendingPointer, folder: lastFolder(id)) else {
         audit("worker_handover_waits thread=\(id) why=file")
         continue
       }
@@ -57,6 +75,10 @@ extension WorkerManager {
         let before = rt[id]?.entry.previous_ids ?? []
         if let old, old != sid { rt[id]?.entry.previous_ids = Array((before + [old]).suffix(5)) }
         rt[id]?.entry.session_id = sid
+        if let folder = h.folder {
+          rt[id]?.entry.cwd = folder
+          rt[id]?.entry.launched?.cwd = folder
+        }
       }
       if h.owed {
         rt[id]?.owePointer(cold: true, now: t, wakeAt: nil)

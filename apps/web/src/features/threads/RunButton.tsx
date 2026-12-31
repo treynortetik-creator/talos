@@ -20,6 +20,7 @@ import { createPortal } from 'react-dom'
 import type { NavigateFunction } from 'react-router'
 import { NotSentError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import { getShell } from '../../lib/native/shell.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
@@ -332,7 +333,7 @@ function RunControl({
   let status: string | null = null
   if (remoteSays) status = remoteSays
   else if (busy) status = 'Sending…'
-  else if (notConnected) status = NOT_CONNECTED
+  else if (notConnected) status = macWords(NOT_CONNECTED)
   else if (sentId !== null) {
     if (unwitnessed) status = "Couldn't confirm the click in Talos; nothing ran."
     else if (failed) status = "Didn't send. See your message below."

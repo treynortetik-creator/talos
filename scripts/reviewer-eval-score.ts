@@ -24,6 +24,7 @@ export type Case = {
   id: string
   title: string
   base: string
+  patch_from?: string
   buggy: string
   fix: string
   expect: Expected[]

@@ -286,7 +286,6 @@ test/sdk-thread/steer.test.ts	7.2
 test/sdk-thread/stop-bounded.test.ts	11.4
 test/sdk-thread/stop-reason.test.ts	0.0
 test/sdk-thread/store.test.ts	0.1
-test/sdk-thread/terminal-flip.test.ts	1.1
 test/sdk-thread/trace-paging.test.ts	0.2
 test/sdk-thread/trace.test.ts	0.1
 test/sdk-thread/wiring.test.ts	8.2

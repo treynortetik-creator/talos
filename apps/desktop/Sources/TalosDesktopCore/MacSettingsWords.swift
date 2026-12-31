@@ -16,7 +16,7 @@ extension MacSettingKey {
     case .showInDock: return ("Show Talos in the Dock", "")
     case .quitShortcut: return ("Quit with \u{2318}Q", "")
     case .keepAwakeOnAC: return ("Keep my Mac awake", "")
-    case .autoUpdate: return ("Automatic updates", "Installs new versions while your agent is not working.")
+    case .autoUpdate: return ("Automatic updates", "Installs new versions. A busy agent gets three minutes, then it is interrupted.")
     case .characterShow: return ("Show the Talos character", "")
     case .characterWander: return ("Let it wander", "")
     case .characterSize: return ("Size", "")

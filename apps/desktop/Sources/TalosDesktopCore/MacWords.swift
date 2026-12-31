@@ -70,6 +70,8 @@ public enum MacWords {
     "Your agent, its threads and its schedules stop. Nothing of Talos starts anymore when you log in.\n\nYour agent's folder, notes, messages and schedules stay on this Mac."
   /// Added to `removeBody` when the Talos server inside this app runs here.
   public static let removeOwnServer = "The Talos server on this Mac stops too."
+  /// Added when that server is at Railway. The plan is paid by the month, also without a project.
+  public static let removeRailway = "Your server at Railway keeps running and costing money. If you no longer need it, delete its project at railway.com and cancel your plan there."
   public static let removeButton = "Remove Talos"
   public static let removeRunning = "Removing Talos\u{2026} This can take a minute."
   public static let removedTitle = "Now drag Talos to the Trash"

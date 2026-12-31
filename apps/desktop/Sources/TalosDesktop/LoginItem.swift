@@ -66,7 +66,13 @@ final class LoginItemController: ObservableObject {
     }
   }
 
-  /// Only ever called from the owner's switch in Settings. True when it is as asked now (also while macOS still has to approve it).
+  /// Keep-awake needs the app after a restart. Don't register twice or retry a pending approval.
+  func enableIfNeeded() {
+    refresh()
+    if !isOn { set(true) }
+  }
+
+  /// True when it is as asked now (also while macOS still has to approve it).
   @discardableResult
   func set(_ on: Bool) -> Bool {
     let m = manager

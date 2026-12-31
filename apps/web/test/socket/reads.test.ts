@@ -321,5 +321,8 @@ describe('catchup snapshot', () => {
     rig.push(mkFrame('history.page', { request_id, thread_id: 'general', messages: all.slice(0, 60), has_more: false }))
     await page
     expect(texts('general')).toEqual(all.map((m) => m.text))
+    expect(client.historyComplete?.('general')).toBe(true)
+    snapshot()
+    expect(client.historyComplete?.('general')).toBe(false)
   })
 })

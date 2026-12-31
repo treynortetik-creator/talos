@@ -266,15 +266,6 @@ def bm_poly_extrude(pts2d, t):
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     return bm
 
-def bm_ring_sector(r_out, r_in, a0, a1, t, seg=40):
-    """annulus sector in local XZ (angles from +Z toward +X, degrees), extruded along Y"""
-    pts = []
-    for k in range(seg + 1):
-        a = math.radians(a0 + (a1 - a0) * k / seg); pts.append((r_out * math.sin(a), r_out * math.cos(a)))
-    for k in range(seg, -1, -1):
-        a = math.radians(a0 + (a1 - a0) * k / seg); pts.append((r_in * math.sin(a), r_in * math.cos(a)))
-    return bm_poly_extrude(pts, t)
-
 def bm_dome(r, seg=48, rings=24):
     """half ellipsoid, flat bottom at z=0"""
     bm = bm_ellipsoid(r, seg, rings)

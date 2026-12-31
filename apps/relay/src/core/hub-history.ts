@@ -205,12 +205,12 @@ export const historyFrames = {
     // them were swept (bug hunt R9).
     const floor = store.appFloor()
     if (floor !== null && since + 1 < floor) {
-      this.sendApp(a, mkFrame(this.d.clock, 'catchup.reset', { min_seq: floor }))
+      this.sendApp(a, mkFrame(this.d.clock, 'catchup.reset', { min_seq: floor, seq_run: store.wentBack.run }))
       since = floor - 1
     } else if (since > store.maxSeq()) {
       // The app is ahead of us (volume lost or restored): resync it from what we have.
       const min = floor ?? 1
-      this.sendApp(a, mkFrame(this.d.clock, 'catchup.reset', { min_seq: min }))
+      this.sendApp(a, mkFrame(this.d.clock, 'catchup.reset', { min_seq: min, seq_run: store.wentBack.run }))
       since = min - 1
     }
     const size = store.steps.time('sizing missed messages', () => replaySize(store, since))

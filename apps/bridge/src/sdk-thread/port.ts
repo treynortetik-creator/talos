@@ -91,6 +91,7 @@ export interface SdkQuery {
 
 /** What the meter and `/context` read of `getContextUsage()`: the tokens in the window and the window the session really has (the real answer has more). */
 export type SdkContextUsage = {
+  model?: string
   totalTokens: number
   maxTokens: number
   /** The breakdown rows, when the answer has them (context-table.ts reads them, every field checked). */

@@ -119,7 +119,10 @@ export function MacUpdate({
     waiting: 'Your Mac updates when your agent has finished.',
     away: 'Your Mac isn’t connected right now. It updates once it’s back and your agent has finished.',
     held: `${version} is ready, but it couldn’t go in yet. Your Mac tries again by itself, and your agent restarts then.`,
-    updating: `Updating your Mac. Your agent is away for a few minutes. If ${version} doesn’t start, your Mac goes back to the version before it by itself.`,
+    updating:
+      online && mac.agent_ready
+        ? 'Your agent is ready. Finishing the last checks.'
+        : `Updating your Mac. Your agent is away for a few minutes. If ${version} doesn’t start, your Mac goes back to the version before it by itself.`,
     gone: 'Your Mac hasn’t come back. Someone needs to open Talos there.',
     failed: 'The update didn’t work. To see why, open Talos on your Mac.',
     back: `${version} didn’t start properly, so your Mac went back to ${mac.installed}.`,
