@@ -34,6 +34,7 @@ export const MAX_FILES = 20_000
 export const MAX_TEXT_BYTES = 200 * 1024 * 1024
 export const POLL_MS = 5 * 60_000
 const WATCH_STAT_MS = 1000
+const WATCH_IDLE_MS = 10_000
 const WATCH_STAT_MAX_MS = 60_000
 /** The look rests this many times as long as it took, so a big notes folder costs a thousandth of a core at most. */
 const WATCH_STAT_REST = 1000
@@ -269,7 +270,7 @@ export class MemoryBrowser implements MemoryService {
     this.statTimer = this.o.clock.setTimeout(() => {
       if (!this.o.switchOn() || this.debounce !== null) {
         // a walk is due: look again soon after it, not a full rest later
-        this.armDirectoryPoll(this.debounce !== null ? WATCH_STAT_MS : delay)
+        this.armDirectoryPoll(this.debounce !== null ? WATCH_STAT_MS : WATCH_IDLE_MS)
         return
       }
       const start = this.o.clock.now()
@@ -281,7 +282,9 @@ export class MemoryBrowser implements MemoryService {
         }
       }
       const rest = (this.o.clock.now() - start) * WATCH_STAT_REST
-      this.armDirectoryPoll(Math.min(Math.max(rest, WATCH_STAT_MS), WATCH_STAT_MAX_MS))
+      // The watch still reports edits immediately. Space out the backup checks of unchanged folders.
+      const next = this.debounce !== null ? WATCH_STAT_MS : Math.min(delay * 2, WATCH_IDLE_MS)
+      this.armDirectoryPoll(Math.min(Math.max(rest, next), WATCH_STAT_MAX_MS))
     }, delay)
   }
   private closeWatchers() {
@@ -415,8 +418,8 @@ export class MemoryBrowser implements MemoryService {
         .query('SELECT id, root, path, size, mtime_ms, title, prefix_bytes FROM idx_files')
         .all() as Row[])
         have.set(`${r.root}\0${r.path}`, r)
-      const del = db.prepare('DELETE FROM idx_files WHERE id = ?')
-      const delFts = db.prepare('DELETE FROM mem_fts WHERE rowid = ?')
+      const del = db.query('DELETE FROM idx_files WHERE id = ?')
+      const delFts = db.query('DELETE FROM mem_fts WHERE rowid = ?')
       const dropRow = (id: number) =>
         write(() => {
           del.run(id)
@@ -426,7 +429,7 @@ export class MemoryBrowser implements MemoryService {
       const dirOf = new Map<string, string>()
       for (const r of db.query('SELECT root, dir FROM idx_roots').all() as Array<{ root: string; dir: string }>)
         dirOf.set(r.root, r.dir)
-      const upRoot = db.prepare(
+      const upRoot = db.query(
         'INSERT INTO idx_roots (root, dir) VALUES (?, ?) ON CONFLICT(root) DO UPDATE SET dir = excluded.dir',
       )
       for (const r of scope.roots) {
@@ -457,8 +460,8 @@ export class MemoryBrowser implements MemoryService {
         commit()
         await new Promise((r) => setImmediate(r))
       }
-      const insFts = db.prepare('INSERT INTO mem_fts (rowid, title, body) VALUES (?, ?, ?)')
-      const upIdx = db.prepare(
+      const insFts = db.query('INSERT INTO mem_fts (rowid, title, body) VALUES (?, ?, ?)')
+      const upIdx = db.query(
         'INSERT INTO idx_files (root, path, size, mtime_ms, title, prefix_bytes) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(root, path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms, title = excluded.title, prefix_bytes = excluded.prefix_bytes RETURNING id',
       )
       for (const [rootId, m] of this.files) {

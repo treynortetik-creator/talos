@@ -58,7 +58,7 @@ You need macOS and a Claude Code CLI that is already logged in (run `claude` onc
    echo "List the five most recently changed files in this folder and say what each one is." > ~/.config/chronos/jobs/hello/prompt.md
    ```
 
-   (Or press **New job** in the web UI at <http://127.0.0.1:4747/>, which writes both files for you.)
+   (Or run `bin/chronos open` and press **New job**.)
 
 3. Check it: `bin/chronos list` shows `hello` with its next fire time, and `bin/chronos prompt hello` prints exactly
    what Claude will receive.
@@ -90,7 +90,7 @@ cd apps/chronos      # in your Talos clone; Talos's own ./install.sh already run
 
 `install.sh` creates `~/.chronos/` and `~/.config/chronos/`, writes `config.json` from the template,
 generates the UI token (mode 0600), renders both launchd plists with your paths and loads them with
-`launchctl bootstrap gui/$(id -u)`. Then open <http://127.0.0.1:4747/>.
+`launchctl bootstrap gui/$(id -u)`. Then run `bin/chronos open`.
 
 Options: `--workspace DIR`, `--port N`, `--no-ui`, `--no-load` (write files, load nothing),
 `--copy` / `--no-copy`, `--with-examples`, `--force-config`, `--quiet` (one summary line, for another
@@ -108,8 +108,10 @@ CHRONOS_CONFIG=$CONFIG bash $RUNTIME/bin/chronos-tick.sh
 
 # the web UI: let launchd keep it up ...
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.chronos.ui.plist
-# ... or run it in a terminal until you press Ctrl-C, then open http://127.0.0.1:4747/
+# ... or run it in a terminal until you press Ctrl-C
 CHRONOS_CONFIG=$CONFIG python3 $RUNTIME/ui/server.py
+# in another terminal
+CHRONOS_CONFIG=$CONFIG $RUNTIME/bin/chronos open
 ```
 
 Uninstall: `./uninstall.sh` removes the two agents and keeps your data (Talos's installer then puts them back only with
@@ -286,7 +288,7 @@ it never falls back to the defaults.
 | `workspace` | `~/chronos-workspace` | Directory headless runs start in. Point it at your code. |
 | `state_dir` | `~/.chronos/state` | Done-markers, claims, `reports/`, `notices/`. |
 | `logs_dir` | `~/.chronos/logs` | One log per run, plus `chronos.log`. |
-| `home_dir` | `~/.chronos` | `PAUSED`, `paused-jobs/`, `pauses.json` (your ended pauses of the last nine days), heartbeat, `ui-token`, `history/`, `runs.jsonl`, `trigger-state/`, `hook-secrets/`, `headless.blocked`. |
+| `home_dir` | `~/.chronos` | `PAUSED`, `paused-jobs/`, `pauses.json` (your ended pauses of the last nine days), heartbeat, `ui-token`, `ui-access/`, `history/`, `runs.jsonl`, `trigger-state/`, `hook-secrets/`, `headless.blocked`. |
 | `jobs_file` | `~/.config/chronos/jobs.json` | The schedule. |
 | `jobs_dir` | `~/.config/chronos/jobs` | `<id>/prompt.md` folders. |
 | `ui_port` | `4747` | Web UI port (127.0.0.1). |
@@ -561,9 +563,9 @@ world, so both are locked down.
 
 **The web UI**
 - Binds `127.0.0.1` only. The `Host` header must be `127.0.0.1:PORT` or `localhost:PORT` (DNS-rebinding guard).
-- Every mutating request (POST/PUT/DELETE) needs the `X-Chronos-Token` header matching
-  `~/.chronos/ui-token` (mode 0600). The page gets the token injected server-side. A browser `Origin`
-  header, when present, must be the UI's own.
+- **Schedules → Control page** or `bin/chronos open` gives this browser a one-time link valid for one minute.
+- The page and its data require the browser cookie. Changes also require the page's own `Origin` and
+  `X-Chronos-Token` matching `~/.chronos/ui-token` (mode 0600).
 - Reading agent-file contents also needs the token (the Control Room lists metadata without it, and never
   returns hook arguments, MCP args, environment or headers).
 - Job ids match `^[a-z0-9-]{2,40}$`. File names are matched against strict patterns and resolved back
@@ -605,8 +607,7 @@ world, so both are locked down.
   everything in the foreground.
 - Atomic `mkdir` claims, a watchdog, and a stale-claim sweep make "exactly once" survive crashes.
 
-Anyone who can read `~/.chronos/ui-token` or run code as you can start jobs; that is the same trust as
-your own shell. Do not expose the UI port with a tunnel or proxy; publish only `/hook/` if you must.
+Anyone who can run code as you can start jobs. Do not expose the UI port with a tunnel or proxy; publish only `/hook/` if you must.
 
 ## Tests
 

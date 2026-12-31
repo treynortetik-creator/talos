@@ -383,7 +383,7 @@ export function createSocketState(c: SocketCtx) {
   }
 
   /** Keeps the failure with the saved entry so a reload does not send it again. */
-  const saveHeld = (clientMsgId: string, held: boolean | 'final') => {
+  const saveHeld = (clientMsgId: string, held: boolean | 'final' | 'replace') => {
     const e = c.outbox.find((x) => x.clientMsgId === clientMsgId)
     if (!e || (e.held ?? false) === held) return
     const { held: _h, ...plain } = e
@@ -391,12 +391,12 @@ export function createSocketState(c: SocketCtx) {
     c.outbox = c.outbox.map((x) => (x.id === e.id ? next : x))
     void storage.put('outbox', next.id, next).catch(() => {})
   }
-  const markFailed = (clientMsgId: string, kind: 'retry' | 'final') => {
+  const markFailed = (clientMsgId: string, kind: 'retry' | 'final' | 'replace') => {
     setMeta({ failed: { ...meta.getState().failed, [clientMsgId]: kind } })
     // The one place every failed send passes: in a deleted thread the failed row is on no screen.
     const e = c.outbox.find((x) => x.clientMsgId === clientMsgId)
     if (kind === 'retry') saveHeld(clientMsgId, true)
-    else if (e?.files) saveHeld(clientMsgId, 'final')
+    else if (e?.files) saveHeld(clientMsgId, kind)
     if (e) c.tellThreadGone(e)
     refreshQueued()
   }

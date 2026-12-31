@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
 import { pgidOf } from '../src/hub/server.ts'
-import { advanceSteps, type Harness, startHarness, waitFor } from './helpers.ts'
+import { advanceSteps, type Harness, pinged, startHarness, waitFor } from './helpers.ts'
 
 const MIN = 60_000
 let h: Harness | undefined
@@ -74,9 +74,10 @@ async function moveTo(clock: ReturnType<typeof fakeClock>, at: number) {
   if (left > 30_000) clock.set(at - 30_000)
   setEntry(shown, extra)
   for (let l = Math.min(left, 30_000); l > 0; l -= 10_000) {
-    await advanceSteps(clock, Math.min(10_000, l), 10_000)
+    await advanceSteps(clock, Math.min(10_000, l), 10_000, h?.bridge.client)
     setEntry(shown, extra)
   }
+  if (h) await pinged(h)
 }
 
 const waitForWake = (hh: Harness, clock: ReturnType<typeof fakeClock>) =>
@@ -111,7 +112,8 @@ for (const [state, minutes] of [
     expect(offerCards(hh)).toEqual([])
     await moveTo(clock, deadline)
     await gotOffer(hh, clock)
-    await advanceSteps(clock, 2 * MIN, 30000)
+    await advanceSteps(clock, 2 * MIN, 30000, hh.bridge.client)
+    await pinged(hh)
     expect(hh.notes).toHaveLength(0)
     expect(offerCards(hh)).toHaveLength(1)
   })

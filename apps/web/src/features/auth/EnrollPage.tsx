@@ -243,7 +243,7 @@ export function EnrollPage() {
         error: "Talos couldn't read the clipboard. Paste the link below.",
       })
     const c = text ? parseSetupLink(text) : null
-    if (!c) return setStep({ kind: 'paste', error: "That doesn't look like a setup link." })
+    if (!c) return setStep({ kind: 'paste', error: 'This setup link is not valid. Paste the complete link.' })
     setCode(c)
     dropOlderLink(parseSetupLink(location.hash), c)
     await start(c)

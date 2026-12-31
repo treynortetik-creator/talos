@@ -608,6 +608,9 @@ def dispatch(argv, cfg, stdin, stderr):
                 "features": list(C.FEATURES)}
     if verb == "snapshot":
         return snapshot(cfg)
+    if verb == "open" and not args:
+        import chronos_ui
+        return chronos_ui.open_page(cfg)  # only success or failure goes back to Talos, never the link
     if verb == "detail":
         jid = args[0] if args else (_read_stdin(stdin).get("id"))
         return detail(cfg, jid)

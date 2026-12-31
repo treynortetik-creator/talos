@@ -41,26 +41,26 @@ export function filesNameHidden(name: string): boolean {
 
 /** What the Mac says, in one place. The refusal is the same for a missing path and a refused one: no oracle. */
 export const FILES_WORDING = {
-  refused: "That isn't a file Talos shows from this thread's folder.",
+  refused: 'Talos can’t show that file here. Choose another file in this thread’s folder.',
   noAccess: "macOS hasn't given Talos access to this folder.",
-  notReady: 'Your Mac is not ready to show files.',
+  notReady: 'Your Mac isn’t ready to show files. Try again in a moment.',
   slow: 'This folder is slow to open. Try again in a moment.',
-  noFolder: "This thread's folder isn't there anymore.",
-  hiddenRoot: "This thread's folder is inside a hidden or protected folder, so Talos doesn't show its files.",
-  tooBig: 'This image is too big to preview.',
-  pdfTooBig: 'This PDF is too big to preview.',
+  noFolder: 'This thread’s folder is missing. Choose another folder in thread settings.',
+  hiddenRoot: 'This thread uses a private folder. Choose another folder in thread settings.',
+  tooBig: 'This image is too big to preview. Open it on your Mac.',
+  pdfTooBig: 'This PDF is too big to preview. Open it on your Mac.',
   officeTooBig: 'This file is too big to preview. Open it on your Mac.',
   /** Goes with every previewable Office file, for an app from before the preview; an app that has it never shows this. */
   office: "Talos can't preview Word, Excel or PowerPoint files yet. Open it from your Mac.",
   officeOther:
     "Talos can't preview this kind of document. Open it on your Mac, or save a copy as a .docx, .xlsx or .pptx file.",
-  binary: "This file isn't text or an image Talos can show.",
+  binary: 'Talos can’t preview this file. Open it on your Mac.',
   zipTooBig: 'This ZIP holds too many files to list here. Open it on your Mac.',
   zipLocked: 'This ZIP is locked, and hides the names of its files too. Open it on your Mac with its password.',
   zipUnreadable:
     "Talos couldn't read this ZIP. It may be damaged or only partly downloaded. Try opening it on your Mac.",
   more: (n: number) => `${n} more not shown`,
-  partial: 'This folder is very large: only part of it is shown.',
+  partial: 'Only part of this folder fits here. Open it on your Mac to see everything.',
 } as const
 
 /** A path inside the thread's folder: '' is the folder itself, else names joined by '/' (no leading '/'). */

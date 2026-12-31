@@ -146,8 +146,6 @@ type Problem = { code: 'adapter_timeout' | 'registry_unreadable' }
 export class ScheduleService {
   readonly sidecar: Sidecar
   readonly jobMemory: JobMemory
-  /** Results told in the chat in this run of the bridge: their marks may not have reached a full disk (service-snapshot.ts). */
-  readonly toldResults = new Set<string>()
   readonly bgMemory = newBackgroundMemoryState()
   readonly instances: InstanceRegistry
   /** The supervisor's workers.json, read again only when the file changes. */

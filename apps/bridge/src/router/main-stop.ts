@@ -1,6 +1,6 @@
 // When the MAIN session's agent stops, the main thread gets ONE plain line saying why. The same reading as a thread session's (stop-reason.ts
 // classifyStop, the same rules and the same kv keys, stop-watch.ts stopKey), on Main's transcript, and a line only: no card (Main has no
-// Retry or Clear session here).
+// Retry or Start fresh here).
 //
 // Which session is Main (main-stop-wiring.ts): the mod's live state first (ctx.mod.liveState(): the session id, busy and compacting, over the
 // signed mod link; it works for a Main started with skip-permissions too). Only when the mod is not live, a record from Main's own permission

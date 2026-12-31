@@ -28,8 +28,8 @@ public enum CrashPost {
 
     var plain: String {
       switch self {
-      case .channelsHeld: return "another session holds its channels"
-      case .claudeMissing: return "claude was not found"
+      case .channelsHeld: return "another agent is using the connection"
+      case .claudeMissing: return "Talos couldn’t find Claude"
       case .folderMissing: return "its folder is missing"
       }
     }
@@ -38,16 +38,16 @@ public enum CrashPost {
   /// The one line for the phone when the Mac gives up on a restart it could never launch. Not the crash-loop wording: the agent
   /// did not keep crashing, it could not be started again.
   public static func restartGaveUp(agentName: String?, why: RestartBlock, at time: String) -> String {
-    "\(agentName ?? "The agent")'s session crashed and the Mac could not start it again (\(why.plain)). It gave up at \(time); open Talos on the Mac."
+    "\(agentName ?? "The agent") stopped at \(time) and couldn’t restart because \(why.plain). Check Setup in Talos on your Mac."
   }
 
   /// The one line for the phone when the app opens on a desktop.json it cannot read.
-  public static let configUnreadable = "Talos can't read desktop.json; Main isn't started. Fix the file or open the menu"
+  public static let configUnreadable = "Talos can’t read its settings file. Ask the person who helps you with Talos to check the file."
 
   /// The one line for the phone when Main ended by itself with exit code 0 more often than the contract allows in an hour
   /// (`clean_exit_loop`) and the Mac stopped starting it again.
   public static func cleanExitLoop(at time: String) -> String {
-    "Main keeps exiting cleanly, so the Mac left it stopped at \(time). Nothing was restored; open Talos on the Mac."
+    "Your agent kept closing, so Talos stopped it at \(time). Open Talos on your Mac to start it again."
   }
 
   /// `HH:mm` in the Mac's time zone.

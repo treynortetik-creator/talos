@@ -493,7 +493,10 @@ export function mainEmitter(ctx: BridgeContext, channel: (n: Notification) => Pr
   return async (n: Notification, replay = false) => {
     const message = { content: neutralizeControlTags(n.content), meta: n.meta }
     if (sdk || (ctx.mode === 'live' && !ctx.worker && (await switchPending(ctx)))) {
-      if (!replay) queueMainInbound(ctx.store.db, ctx.paths.home, message, ctx.clock.now())
+      if (!replay) {
+        queueMainInbound(ctx.store.db, ctx.paths.home, message, ctx.clock.now())
+        ctx.wakeSupervisor?.()
+      }
       return false
     }
     await channel(message)

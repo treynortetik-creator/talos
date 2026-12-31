@@ -4,7 +4,7 @@
 //   - DELETE /api/widgets/key  (session + CSRF): takes it back
 //   - GET /api/widgets, POST /api/widgets/ticks: the key's two routes (`Authorization: Bearer talos_widget_<43>`)
 // The key reads lists, one line on how the agent is (the open question's title or its own status) and the next schedules (time and name),
-// and ticks items; nothing else: no messages, no answer to a card, no other route. It dies with the sign-in that made
+// and ticks items (the lists, ticks and schedules are for iPhone apps before 0.1.104; the widget Talos uses the one line); nothing else: no messages, no answer to a card, no other route. It dies with the sign-in that made
 // it (sign-out, revoke, run out), so nothing has to remember to take it back. A tick goes to the Mac as `widget.ticks` and carries no words
 // but those of the item it names. It waits here, one row per item, until the Mac's own word on the list holds it: not among the queued
 // messages, and with no end. It carries the time of the tap, so it never undoes a newer change.

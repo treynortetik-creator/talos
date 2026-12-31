@@ -412,7 +412,7 @@ the page draws, and Accounts, Permissions and Setup, which the app draws in the 
 Restart at the top of Agent. **Settings in a Separate Window…** opens the same five tabs by themselves. With VoiceOver, Voice Control or a shared
 screen it is the place to change the seven settings that need a real click or key (`press` in `packages/protocol/src/mac-settings-rows.ts`).
 
-The bridge's state is read from `$TALOS_APP_HOME/status.json`, which the live bridge rewrites every 15 seconds and whenever
+The bridge's state is read from `$TALOS_APP_HOME/status.json`, which the live bridge rewrites about every 30 seconds and whenever
 its connection changes (see [`bridge.md`](bridge.md), "status.json"). It says healthy only if the file is under 45 seconds
 old, the process in it is still running, it is the live bridge, and it is connected to the relay. **A bridge that was
 already running before you updated never wrote that file: restart the agent once** (**Restart my agent**);
@@ -515,7 +515,7 @@ nothing reaches it over the relay. More in [`docs/TERMINAL-PANE.md`](TERMINAL-PA
   A restart that cannot launch is tried five times, then the Mac posts one line to your default thread.
   An agent that ends by itself with exit code 0 (an `/exit`, a self-update) is started again too, after the shortest wait, but is
   not counted as a crash; more than ten such exits in an hour leave it stopped, with one line on your phone. To keep Main off, use Stop, not `/exit`. With auto-restart off no exit restarts it. A conversation that can't be resumed stops Main with "can't be resumed", never quietly empty.
-- **"Talos couldn't start: its settings file (desktop.json) can't be read".** `~/Library/Application Support/Talos/desktop.json`
+- **"Talos couldn't start because it can’t read its settings file".** `~/Library/Application Support/Talos/desktop.json`
   is there, but it is not valid JSON or holds a value of the wrong kind (a number where text belongs, say). Talos starts nothing
   and saves no setting while that is so, and posts one line to your default thread when the app opens. Fix the file, or move it out of the folder to set up again, then quit and reopen Talos.
 - **You reopened Talos and Main is "starting", with the popup up.** Main was still on the development-channels warning when the
@@ -536,7 +536,7 @@ nothing reaches it over the relay. More in [`docs/TERMINAL-PANE.md`](TERMINAL-PA
 - **Main's bridge live but off the relay.** Once the bridge has been seen live, `status.json` saying `relay.connected: false` for 3
   minutes (the contract's `relay_down_s`) is Needs you: "Talos on your Mac can't connect to the Talos server", with the reason and what
   to do from `relay.trouble` (docs/bridge.md, `status.json`); with no reason it says that Talos keeps trying by itself and, if it
-  lasts longer than a few minutes, to turn off any VPN or firewall, try another network, or tell whoever runs your Talos server. A bridge that another copy of Talos replaced says "This Mac's Talos is not getting your messages". Nothing is restarted; the line clears when the bridge connects again.
+  lasts more than a few minutes, to try another network or tell whoever runs your Talos server. A bridge that another copy of Talos replaced says "This Mac's Talos is not getting your messages". Nothing is restarted; the line clears when the bridge connects again.
 - **Main not picking up messages.** `status.json`'s `unseen_oldest_at` (an owner message Main was told about, with no bridge tool call
   since) 5 minutes old (`unseen_s`), with Main's pane silent for 2 minutes (`unseen_quiet_s`) and nothing printed since that message, is
   Needs you: "Main isn't picking up messages". Talos never restarts it for that by itself.

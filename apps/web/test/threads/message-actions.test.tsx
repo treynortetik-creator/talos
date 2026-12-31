@@ -7,11 +7,20 @@ import { useComposerStore } from '../../src/features/composer/composerStore.ts'
 import { InboxScreen } from '../../src/features/inbox/InboxScreen.tsx'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { resetAnnouncerForTests } from '../../src/lib/announce.ts'
-import { ClientProvider, type TalosClient, TalosClientError } from '../../src/lib/client.ts'
-import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
-import { createMemoryStorage } from '../../src/lib/storage.ts'
-import { StorageProvider } from '../../src/lib/storageContext.tsx'
+import { type TalosClient, TalosClientError } from '../../src/lib/client.ts'
+import { createMetaStore } from '../../src/lib/connectionMeta.ts'
 import { makeItem, renderWith, setup } from '../cards/helpers.tsx'
+import { messageTree } from '../helpers/message.tsx'
+
+function mount(m: MessageT, client: TalosClient = setup({}), meta = createMetaStore(), withComposer = false) {
+  return render(messageTree(m, client, meta, withComposer && <Composer threadId="general" placeholder="Message" />))
+}
+
+function failedClient() {
+  const client = setup({}) as unknown as TalosClient & { discardMessage: ReturnType<typeof vi.fn> }
+  client.discardMessage = vi.fn(async () => {})
+  return client
+}
 
 // Package C (D5, D14): Delete and Edit on a failed row; Copy and Reply on a message (menu from the button, a right-click
 // or a long press); Reply is sent as `reply_to` and shows as a quote; code blocks have Copy.
@@ -24,40 +33,6 @@ describe('message actions failed rows', () => {
     vi.unstubAllGlobals()
   })
 
-  const msg = (over: Partial<MessageT> = {}): MessageT =>
-    ({
-      id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2U3',
-      thread_id: 'general',
-      author: 'agent',
-      kind: 'text',
-      text: 'The venue is booked for Saturday.',
-      format: 'plain',
-      attachments: [],
-      via: 'app',
-      created_at: '2026-10-28T15:00:00.000Z',
-      ...over,
-    }) as MessageT
-
-  function mount(m: MessageT, client: TalosClient = setup({}), meta = createMetaStore()) {
-    const view = render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <MetaProvider store={meta}>
-            <MessageView message={m} cards={[]} inbox={[]} onOpenImage={() => {}} onOpenItem={() => {}} />
-          </MetaProvider>
-        </ClientProvider>
-      </StorageProvider>,
-    )
-    return { client, meta, ...view }
-  }
-
-  const failedClient = () => {
-    const client = setup({}) as unknown as TalosClient & { discardMessage: ReturnType<typeof vi.fn> }
-    client.discardMessage = vi.fn(async () => {})
-    return client
-  }
-  const owner = (over: Partial<MessageT> = {}) => msg({ author: 'owner', text: 'my long words', ...over })
-
   it('Edit discards it and puts the text and files back in the box', async () => {
     const meta = createMetaStore()
     const att = {
@@ -69,7 +44,7 @@ describe('message actions failed rows', () => {
       size: 1,
       sha256: '0'.repeat(64),
     }
-    const m = owner({ attachments: [att as never] })
+    const m = message('my long words', { author: 'owner', attachments: [att as never] })
     meta.setState({ failed: { [m.id]: 'retry' } })
     const client = failedClient()
     mount(m, client, meta)
@@ -104,20 +79,6 @@ describe('quote selection', () => {
   const TEXT = 'Alpha beta. Gamma delta. Alpha beta. Epsilon zeta eta theta.'
   const msg = () => message(TEXT)
 
-  function mount(withComposer = true) {
-    const client = setup({})
-    render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <MetaProvider store={createMetaStore()}>
-            <MessageView message={msg()} cards={[]} inbox={[]} onOpenImage={() => {}} onOpenItem={() => {}} />
-            {withComposer && <Composer threadId="general" placeholder="Message" />}
-          </MetaProvider>
-        </ClientProvider>
-      </StorageProvider>,
-    )
-  }
-
   function select(str: string) {
     const node = screen.getByText(TEXT).firstChild as Node
     vi.stubGlobal('getSelection', () => ({ isCollapsed: false, anchorNode: node, toString: () => str }))
@@ -125,7 +86,7 @@ describe('quote selection', () => {
 
   it('on a phone quotes the selected passage from the menu, not the start of the message, and keeps the reply target', async () => {
     vi.stubGlobal('matchMedia', (q: string) => ({ matches: /coarse|hover: none/.test(q), media: q }))
-    mount()
+    mount(msg(), undefined, undefined, true)
     select('Epsilon zeta eta theta.')
     fireEvent.pointerDown(screen.getByTestId('msg-actions'), { pointerType: 'mouse' })
     fireEvent.click(screen.getByTestId('msg-actions'))
@@ -146,29 +107,11 @@ describe('review pkg c', () => {
 
   const msg = (over: Partial<MessageT> = {}) => message('doomed words', { author: 'owner', ...over })
 
-  function failedClient() {
-    const client = setup({}) as unknown as TalosClient & { discardMessage: ReturnType<typeof vi.fn> }
-    client.discardMessage = vi.fn(async () => {})
-    return client
-  }
-
-  function mount(m: MessageT, client: TalosClient, withComposer = false) {
+  it('adds the words after a draft that is already in the box instead of replacing it', async () => {
+    const m = msg()
     const meta = createMetaStore()
     meta.setState({ failed: { [m.id]: 'final' } })
-    return render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <MetaProvider store={meta}>
-            <MessageView message={m} cards={[]} inbox={[]} onOpenImage={() => {}} onOpenItem={() => {}} />
-            {withComposer && <Composer threadId="general" placeholder="Message" />}
-          </MetaProvider>
-        </ClientProvider>
-      </StorageProvider>,
-    )
-  }
-
-  it('adds the words after a draft that is already in the box instead of replacing it', async () => {
-    mount(msg(), failedClient(), true)
+    mount(m, failedClient(), meta, true)
     const box = screen.getByLabelText('Message') as HTMLTextAreaElement
     fireEvent.change(box, { target: { value: 'my new draft' } })
     fireEvent.click(screen.getByTestId('send-failed-edit'))

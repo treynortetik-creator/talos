@@ -41,6 +41,7 @@ final class SuperviseAgentHost: ObservableObject {
     // an absolute home, `~` resolved: the install (--app) compares it with the app's own home and a `~` spelling would never match
     let home = SuperviseAgent.expandedHome(rawHome, userHome: userHome)
     guard requestedHome != home else { return }
+    CrashReopen.follow(home: home)
     requestedHome = home
     self.current = current
     launchInstall.begin()

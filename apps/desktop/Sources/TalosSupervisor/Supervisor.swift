@@ -275,6 +275,7 @@ public final class Supervisor: @unchecked Sendable {
   /// The SDK host's facts (SdkHostFactsTick.swift): Main's launch environment and folder as kept for the ticks, and when the seal was last checked.
   var sdkFactsInput: (env: [String: String], cwd: String)?
   var sdkFactsAt: Double?
+  var sdkSealStamp: Date?
   /// The app is quitting: the seal flag is gone and no tick writes it again (set from the quit's thread, so under a lock, never the queue).
   let sdkFactsWithdrawn = LockedFlag()
   /// What the audit log was last told about the SDK facts (one row per change, not one per check).

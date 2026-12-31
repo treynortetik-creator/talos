@@ -100,7 +100,6 @@
 		D6107670F578AE46FC17D157 /* TalosRelayCore in Frameworks */ = {isa = PBXBuildFile; productRef = AD23CECDD15B33AD4CAF1DD5 /* TalosRelayCore */; };
 		D71B8E59D7FCF90897B144DD /* RelayRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = C691ED57DB8EB87AED73F189 /* RelayRuntime.swift */; };
 		D8C027F80211523FEC62C096 /* PickerUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A022A1A0AA40866F5D24D878 /* PickerUITests.swift */; };
-		DE335E460BA6EA650A1042B8 /* HomeListWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCC28036F748DEDA46E3BFA6 /* HomeListWidget.swift */; };
 		E393FD467E02DDB600817ABC /* WebViewLivenessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0287AD5FBA2FF6B3F8D3DB49 /* WebViewLivenessTests.swift */; };
 		E8CB1268AA841FC8240C7AA1 /* TalosHomeWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB85D0BEDA584D7D18E44CE7 /* TalosHomeWidgetBundle.swift */; };
 		E8E03F4FB1BE61A377693A7C /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9420949282AB92AA28A975D3 /* AppDelegate.swift */; };
@@ -251,7 +250,6 @@
 		C8A9A2F9E029400EE1562218 /* AppTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		CB1173A147640A23ABCBC437 /* TalosFollowLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TalosFollowLiveActivity.swift; sourceTree = "<group>"; };
 		CB85D0BEDA584D7D18E44CE7 /* TalosHomeWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TalosHomeWidgetBundle.swift; sourceTree = "<group>"; };
-		CCC28036F748DEDA46E3BFA6 /* HomeListWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeListWidget.swift; sourceTree = "<group>"; };
 		CFB356DF0401F842E4EACA65 /* TalosAudioCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = TalosAudioCore; path = ../TalosAudioCore; sourceTree = SOURCE_ROOT; };
 		D163170C704202077DDEE6E5 /* KeychainTokenStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainTokenStore.swift; sourceTree = "<group>"; };
 		D6795445F49DC0C5A08BCBDA /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
@@ -400,7 +398,6 @@
 				BB20B3D29D9D4B6E63B1F887 /* HomeAssets.xcassets */,
 				ED29763D7F826BA6B7D3EFB5 /* HomeDayWidgets.swift */,
 				29E2151E2D290657CF9FE8B9 /* HomeListSync.swift */,
-				CCC28036F748DEDA46E3BFA6 /* HomeListWidget.swift */,
 				CB85D0BEDA584D7D18E44CE7 /* TalosHomeWidgetBundle.swift */,
 			);
 			path = TalosHomeWidget;
@@ -931,7 +928,6 @@
 				16FAA20C64382D1BE083F2BC /* HomeDayWidgets.swift in Sources */,
 				3594E994DBC9CD8D37E56DF5 /* HomeListKeys.swift in Sources */,
 				7CA37297459227DF86D6544D /* HomeListSync.swift in Sources */,
-				DE335E460BA6EA650A1042B8 /* HomeListWidget.swift in Sources */,
 				0EF317CDD6D3D49F2BC229BF /* NativeKeyStore.swift in Sources */,
 				E8CB1268AA841FC8240C7AA1 /* TalosHomeWidgetBundle.swift in Sources */,
 			);

@@ -1,5 +1,5 @@
 // Ported from t3code packages/contracts/src/homeWidget.ts, apps/server/src/homeWidgets.ts (applyPhoneEdits, nextUpdatedAt), commit e783df70, MIT, Copyright (c) 2026 T3 Tools Inc., see THIRD_PARTY_NOTICES.md
-// A list or note the agent made because the owner asked: shown in the chat, and on the iPhone's Home Screen once the installed app can.
+// A list or note the agent made because the owner asked: shown in the chat. iPhone apps before 0.1.104 also show it on the Home Screen.
 // The agent writes it, the Mac keeps it, the owner ticks it. Only text and a list to tick: it never runs code, holds no link and no
 // button, and a tick is a mark on the owner's own list. It never starts work and never answers a question.
 import { z } from 'zod'
@@ -53,7 +53,7 @@ export const Widget = z
     created_at: IsoTs,
     /** Its version: every change moves it forward. */
     updated_at: IsoTs,
-    /** When the agent put it in Today: the first open item of the one put there last is the one thing to tick there. */
+    /** Set by older versions, for the widget Today, which iPhone apps before 0.1.104 have. Kept so that their lists still read. */
     today_at: IsoTs.optional(),
   })
   .refine((w) => new TextEncoder().encode(JSON.stringify(w)).length <= WIDGET_LIMITS.bytes, { message: 'too long' })
@@ -121,7 +121,7 @@ export const WidgetRequestFrame = ownerFrame('widget.request', {
 /** `widget`: as it is now, after the ticks; null when the agent deleted it. */
 export const WidgetResultFrame = frame('widget.result', { request_id: Ulid, widget: Widget.nullable() })
 
-/** One of the next schedules, for Today on the Home Screen: when, and its name. Never what it does. */
+/** One of the next schedules, for the widget Today of iPhone apps before 0.1.104: when, and its name. Never what it does. */
 export const WidgetRun = z.strictObject({ at: IsoTs, name: line(WIDGET_LIMITS.runNameChars) })
 export type WidgetRunT = z.infer<typeof WidgetRun>
 const WidgetRuns = z.array(WidgetRun).max(WIDGET_LIMITS.runs)
@@ -134,7 +134,7 @@ export const WidgetStateFrame = frame('widget.state', {
 })
 
 /**
- * How the agent is, for the widgets Talos and Today, made by the relay when a phone asks. `text`: the open question's title, or what the agent
+ * How the agent is, for the widget Talos (`runs`: only for Today, see WidgetRun), made by the relay when a phone asks. `text`: the open question's title, or what the agent
  * says it is doing. `ref`: the thread, as a notification names it. `offline_since`: null while the Mac is connected.
  */
 export const WidgetGlance = z.object({
@@ -147,7 +147,7 @@ export const WidgetGlance = z.object({
 export type WidgetGlanceT = z.infer<typeof WidgetGlance>
 
 /**
- * Ticks made on a phone's Home Screen, from the relay to the Mac. Not a queued frame: the relay keeps the newest tick of each item and
+ * Ticks made on the Home Screen of a phone whose app is older than 0.1.104, from the relay to the Mac. Not a queued frame: the relay keeps the newest tick of each item and
  * sends it again until a `widget.state` shows it. The relay speaks here for the phone's narrow key, not for a signed owner frame, so the
  * Mac does with it only what this frame can say: mark an item that has these very words.
  */

@@ -34,7 +34,7 @@ export type OutboxEntry = {
    */
   writtenAt?: number | null
   /** On reload, wait for a retry (true) or keep a refused file without sending it again. */
-  held?: true | 'final'
+  held?: true | 'final' | 'replace'
   /**
    * The owner tapped retry on a message that may already be delivered: the next send signs it again, which
    * clears this. One tap, one send.

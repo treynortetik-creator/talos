@@ -20,8 +20,6 @@ const PREFIX = 'widget:'
 /** What the agent writes. An item without `done` keeps the owner's tick when the list had the same words before. */
 export type WidgetDraft = {
   title: string
-  /** true: its first open item stands in Today; false: no longer; left out: as it was. */
-  today?: boolean
   elements: Array<
     Extract<WidgetElementT, { type: 'text' }> | { type: 'list'; items: Array<{ text: string; done?: boolean }> }
   >
@@ -84,7 +82,7 @@ export class WidgetStore {
           thread_id: old?.thread_id ?? threadId,
           created_at: old?.created_at ?? new Date(now).toISOString(),
           updated_at: nextWidgetVersion(old?.updated_at, now),
-          today_at: draft.today ? new Date(now).toISOString() : draft.today === false ? undefined : old?.today_at,
+          today_at: old?.today_at,
         })
         if (!p.success) {
           const issue = p.error.issues[0]

@@ -78,6 +78,6 @@ export function saveBinding(id: string, next: Chord | null, recorded?: RecordedK
     else localStorage.removeItem(KEY)
     window.dispatchEvent(new Event(CHANGE))
   } catch {
-    return 'Could not save shortcuts on this device.'
+    return 'Couldn’t save shortcuts. Free up space on this device and try again.'
   }
 }

@@ -4,12 +4,11 @@
 // The message holds the list as it was made; what the Mac says about it now takes its place. A thread's own session can mint the field,
 // so a list the Mac keeps for another thread draws no card here.
 import { applyWidgetTicks, type WidgetRefT, type WidgetT, type WidgetTickT } from '@talos-app/protocol'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { useHostWords } from '../../lib/hostWords.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconCheck } from '../../ui/icons.tsx'
-import { HomeScreenButton } from './HomeScreenButton.tsx'
 import { onWidgetState, putWidget, useWidgets } from './widgetsStore.ts'
 
 export const WIDGET_CARD_TEXT = {
@@ -81,9 +80,7 @@ export function WidgetCard({
       failed={failed}
       onTick={tick}
       className={className}
-    >
-      <HomeScreenButton widgetId={id} />
-    </List>
+    />
   )
 }
 
@@ -94,13 +91,11 @@ function List({
   failed,
   onTick,
   className,
-  children,
 }: Pick<WidgetRefT, 'title' | 'elements'> & {
   canTick: boolean
   failed: boolean
   onTick(t: WidgetTickT): void
   className?: string | undefined
-  children?: ReactNode
 }) {
   const words = useHostWords()
   return (
@@ -157,7 +152,6 @@ function List({
           {WIDGET_CARD_TEXT.notSaved}
         </p>
       )}
-      {children}
     </section>
   )
 }

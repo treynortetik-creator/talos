@@ -11,6 +11,10 @@ public enum RelaunchWatchdog {
   /// A rescue relaunch re-attaches to a live session but never cold-starts a new one.
   public static func isRelaunch(_ arguments: [String]) -> Bool { arguments.contains(relaunchFlag) }
 
+  /// The helper opened Talos again after a crash (`app-crash.ts`): no window comes to the front. Unlike the rescue above it starts the
+  /// agent as every launch does, since an agent that ran inside the app went down with it.
+  public static func isAfterCrash(_ arguments: [String]) -> Bool { arguments.contains("--talos-after-crash") }
+
   /// Who asked Talos to quit. macOS's own Quit & Reopen asks politely from a system process, like a Dock Quit does from
   /// the Dock, so a polite quit alone proves nothing. Only a quit from the Dock or Activity Monitor is the owner getting
   /// rid of Talos; a quit from anywhere else (System Settings, the permission service, an unknown sender) leaves the helper

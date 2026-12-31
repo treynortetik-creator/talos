@@ -150,6 +150,7 @@ export class Sidecar {
   readonly path: string
   /** Memory is ahead of the file: a write failed or was refused. `flush()` writes it out. */
   private dirty = false
+  private lastResultPrune = 0
 
   /** `canWrite` is the liveness gate (S3.2): checked on EVERY write. `onWriteError` hears a write that failed. */
   constructor(
@@ -226,7 +227,17 @@ export class Sidecar {
   }
 
   /** Writes what an earlier failed or refused save left behind. True when the file is up to date. */
-  flush(): boolean {
+  flush(now: number, unsent?: { run_id: string }[]): boolean {
+    // Once a day, the marks of results the scheduler no longer lists. No other marks: a job that runs once a month still shows its old miss.
+    if (unsent && now - this.lastResultPrune >= 24 * 3600_000) {
+      this.lastResultPrune = now
+      const listed = new Set(unsent.map((r) => `unsent|${r.run_id}`))
+      for (const [key, at] of Object.entries(this.data.notified)) {
+        if (at >= now - SIDECAR_RETENTION_MS || !key.startsWith('unsent|') || listed.has(key)) continue
+        delete this.data.notified[key]
+        this.dirty = true
+      }
+    }
     return !this.dirty || this.save()
   }
 
@@ -404,6 +415,12 @@ export class Sidecar {
 
   wasNotified(key: string): boolean {
     return key in this.data.notified
+  }
+  /** Already queued: even if the disk is full, remember it until flush can save the mark. */
+  resultQueued(key: string, now: number) {
+    if (this.wasNotified(key)) return
+    this.data.notified[key] = now
+    this.save()
   }
   markNotified(key: string, now: number): boolean {
     // Gate first: a key set in memory by a refused save would mean the owner is never told (wasNotified says yes).

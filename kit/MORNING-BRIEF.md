@@ -84,7 +84,8 @@ python3 scripts/talos-jobs.py enable talos-morning-brief --time 07:03 --days wee
 
 Then run it once now and read the result:
 
-- open the Chronos web UI (<http://127.0.0.1:4747/>), find **Talos Morning Brief**, press **Run now**, and
+- open the Chronos web UI (in Talos on your Mac: **Schedules**, **Control page**; or
+  `$(cat ~/.config/talos/chronos-dir)/bin/chronos open`), find **Talos Morning Brief**, press **Run now**, and
   watch it go Running then Done; or `$(cat ~/.config/talos/chronos-dir)/bin/chronos run talos-morning-brief`
   (`install.sh` records where Chronos lives in that file);
 - read the log and `memory/briefs/<today>.md`. Did it load the tools, or say it could not?

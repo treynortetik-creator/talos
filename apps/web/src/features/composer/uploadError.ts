@@ -11,6 +11,7 @@ import { TalosClientError } from '../../lib/client.ts'
 import { placeWords } from '../../lib/hostWords.ts'
 import { HttpError } from '../../lib/http.ts'
 import { canDropFolder } from '../../lib/native/folderDrop.ts'
+import { isPlainReason } from '../../lib/plainReason.ts'
 import { getKnownLimits } from '../health/limits.ts'
 
 export const TOO_BIG = 'Too big to send (max 50 MB)'
@@ -23,7 +24,7 @@ export const tooBigNote = (size?: number): string => {
   const note = mb === undefined ? TOO_BIG : `Too big to send (max ${mb} MB)`
   return size !== undefined && size <= FILES_FOLDER_MAX_BYTES && canDropFolder()
     ? `${note}. Put it in a folder and drop the folder here.`
-    : note
+    : `${note}. Choose a smaller file.`
 }
 export const isTooBigNote = (note: string | undefined): boolean => note?.startsWith('Too big to send') === true
 
@@ -35,32 +36,40 @@ const KNOWN: Record<string, string> = {
   too_large: TOO_BIG, // replaced by tooBigNote() below
   // the relay's two upload limits: an hourly count of uploads, and a daily total in megabytes
   rate_limited: say('hourly upload limit reached, try again in a while'),
-  daily_limit: say('daily upload limit reached'),
+  daily_limit: say('daily upload limit reached. Try again tomorrow'),
   request_timeout: say('it took too long, try again'),
-  bad_request: say('the file was empty or unreadable'),
-  unsupported_media_type: say("this file type isn't supported"),
-  file_type_not_allowed: say("this file type isn't supported"),
+  bad_request: say('the server couldn’t accept this file. Remove it and choose it again'),
+  unsupported_media_type: say("this file type isn't supported. Choose another format"),
+  file_type_not_allowed: say("this file type isn't supported. Choose another format"),
   csrf_content_type: say('the app and the server are out of step, reload the app and try again'),
   csrf_header: say('your sign-in looks out of date, reload the app and try again'),
   csrf_origin: say('your sign-in looks out of date, reload the app and try again'),
   unauthorized: say('you were signed out, sign in again'),
-  device_not_pinned: say("this device hasn't been approved on the Mac yet"),
+  device_not_pinned: say('this device needs approval. Confirm it on your Mac'),
   'sha256 mismatch': say('the file changed on its way up, try again'),
-  no_space_left_on_device: say('the Mac is out of disk space'),
+  no_space_left_on_device: say('the Mac is out of space. Free up space on your Mac'),
   [RELAY_STORAGE_LOW.error]: say(RELAY_STORAGE_LOW.message),
 }
 
-/** snake_case with no spaces: a machine code, not a sentence for a person. */
-const looksLikeCode = (s: string) => /^[a-z0-9]+(?:[_.:-][a-z0-9]+)*$/i.test(s.trim())
+/** A retry would send exactly the same file. Older drafts have the shorter wording. */
+export function needsAnotherFile(note?: string): boolean {
+  return (
+    isTooBigNote(note) ||
+    Boolean(
+      note?.startsWith(say('the file was empty or unreadable')) ||
+        note === KNOWN.bad_request ||
+        note?.startsWith(say("this file type isn't supported")),
+    )
+  )
+}
 
 /** A reason from the server: a known code in words, a sentence as it is, an unknown code not at all. */
 function reasonText(v: string): string | undefined {
   const t = v.trim()
   if (!t) return undefined
-  const known = KNOWN[t]
+  const known = Object.hasOwn(KNOWN, t) ? KNOWN[t] : undefined
   if (known) return known
-  if (looksLikeCode(t)) return undefined
-  return say(t.slice(0, 140))
+  return isPlainReason(t) && t.length <= 140 && /\s/.test(t) ? say(t) : undefined
 }
 
 /** An HTTP body's reason, only when it is a code we know: any other text of a server or a proxy is not for a person. */
@@ -80,7 +89,8 @@ export function uploadFailureNote(e: unknown, host: Host | null = 'mac'): string
 function macUploadFailureNote(e: unknown): string | undefined {
   if (e instanceof TalosClientError) {
     if (e.code === 'too_large') return tooBigNote()
-    return (e.message && e.message !== e.code ? reasonText(e.message) : undefined) ?? KNOWN[e.code]
+    const said = e.message && e.message !== e.code ? reasonText(e.message) : undefined
+    return said ?? (Object.hasOwn(KNOWN, e.code) ? KNOWN[e.code] : undefined)
   }
   if (e instanceof HttpError) {
     if (e.status === 413) return tooBigNote()
@@ -89,7 +99,7 @@ function macUploadFailureNote(e: unknown): string | undefined {
     if (e.status === 429) return bodyReason(e.body) ?? say('upload limit reached, try again later')
     const r = bodyReason(e.body)
     if (r) return r
-    if (e.status === 507) return say('the server is out of storage space')
+    if (e.status === 507) return say('the server is out of space. Ask whoever runs it to add storage')
     if (e.status >= 500) return say('the server had a problem, try again in a minute')
   }
   return undefined
@@ -131,8 +141,8 @@ export const onlyFileNames = (text: string, files: File[]): boolean => {
   return text.split(/[\r\n]+/).every((line) => line === '' || names.has(line.normalize('NFC')))
 }
 
-export const FILE_BUDGET = 'These files are too large for one message.'
-const PICTURE_BUDGET = 'Only 10 pictures fit in one message.'
+export const FILE_BUDGET = 'These files are too large for one message. Send them separately.'
+const PICTURE_BUDGET = 'Only 10 pictures fit in one message. Send the rest separately.'
 
 export function fileBudgetNote(files: Parameters<typeof messageFilesFit>[0]): string | undefined {
   if (messageFilesFit(files)) return
@@ -143,7 +153,7 @@ export function fileBudgetNote(files: Parameters<typeof messageFilesFit>[0]): st
 
 /** Files past what one message carries were not added (picked, pasted, dropped, or the text file). */
 export const notAddedWords = (left: number, limit: number): string =>
-  `Only ${limit} files fit in one message. ${left} ${left === 1 ? 'was' : 'were'} not added.`
+  `Only ${limit} files fit in one message. ${left} ${left === 1 ? 'was' : 'were'} not added. Send the rest separately.`
 
 /** More files in the box than one message carries (files taken back with Edit, on top of those added): Send says how many to remove. */
 export const removeToSendWords = (over: number, limit: number): string =>
@@ -162,6 +172,6 @@ export const isFilesLine = (e: string): boolean =>
   e === FOLDER_WORDS ||
   e === FOLDER_PASTE_WORDS ||
   /^Only \d+ files fit in one message\./.test(e) ||
-  e.startsWith(FILE_BUDGET) ||
-  e.startsWith(PICTURE_BUDGET) ||
+  e.startsWith('These files are too large for one message.') ||
+  e.startsWith('Only 10 pictures fit in one message.') ||
   isTooBigNote(e)

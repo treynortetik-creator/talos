@@ -18,7 +18,7 @@ final class ActivationPolicyController {
   }
 
   func start() {
-    refresh()
+    refresh(activate: !RelaunchWatchdog.isAfterCrash(CommandLine.arguments))
     guard observers.isEmpty else { return }
     let nc = NotificationCenter.default
     for name in [
@@ -37,13 +37,13 @@ final class ActivationPolicyController {
   }
 
   /// Sets the policy the windows call for. Switching to a regular app also brings it to the front once, so its menu shows.
-  func refresh(excluding closing: NSWindow? = nil) {
+  func refresh(excluding closing: NSWindow? = nil, activate: Bool = true) {
     let open = NSApp.windows.contains { $0 !== closing && Self.counts($0) }
     let want = ActivationPolicyRule.policy(showDockIcon: defaults.bool(forKey: "showDockIcon"), hasOpenWindow: open)
     let now: ActivationPolicyRule.Policy = NSApp.activationPolicy() == .regular ? .regular : .accessory
     guard want != now else { return }
     NSApp.setActivationPolicy(want == .regular ? .regular : .accessory)
-    if want == .regular { NSApp.activate(ignoringOtherApps: true) }
+    if want == .regular, activate { NSApp.activate(ignoringOtherApps: true) }
     AppMenu.shared.repairSoon()
   }
 }

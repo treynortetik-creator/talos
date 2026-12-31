@@ -46,8 +46,11 @@ async function proposeOk(x: Harness, changes: unknown) {
   const r = await propose(x, changes)
   expect(r.isError, text(r)).toBeFalsy()
   const id = /card (c_\S+) pending/.exec(text(r))?.[1] as string
-  await waitFor(() => cards(x).some((c) => c.id === id), 4000, 'card.create reached the relay')
-  return cards(x).find((c) => c.id === id) as CardT
+  const frame = await x.relay.expectFrame('card.create', (f) => f.card.id === id && f.card.kind === 'config', {
+    direction: 'from_bridge',
+    timeoutMs: 4000,
+  })
+  return frame.card
 }
 /** Every state the bridge sent for one card, in wire order. Each app keeps the LAST one, so the last one is what the owner sees. */
 const cardStates = (x: Harness, id: string) =>

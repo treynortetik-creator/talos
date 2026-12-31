@@ -104,11 +104,8 @@ describe('hub entry points, app socket', () => {
     for (const type of appTypes.filter((t) => !PAIRING_IN.includes(t))) {
       const from = rp.log.length
       await appSend(rp, s, fresh(type))
-      const e = errors(rp, 'unpinned', from)
-      expect(
-        e.map((x) => x.code),
-        type,
-      ).toEqual(['device_not_pinned'])
+      const codes = errors(rp, 'unpinned', from).map((x) => x.code)
+      expect(codes, type).toEqual(['device_not_pinned'])
     }
     expect(s.conn.closed).toBeNull()
     untouched(rp, seq)
@@ -147,7 +144,7 @@ describe('hub entry points, app socket', () => {
     const from = rp.log.length
     await rp.appSend(s, good)
     expect(errors(rp, 'app', from)).toEqual([])
-    expect(rp.relay.runtime.store.getEventByFrameId(good.id as string)).toBeTruthy()
+    expect(rp.relay.runtime.store.getEventBySeq(seq + 1)).toMatchObject({ id: good.id, relay: { seq: seq + 1 } })
   })
 
   it('a frame only the Mac may send is refused from an app, and the app can still use its socket after', async () => {

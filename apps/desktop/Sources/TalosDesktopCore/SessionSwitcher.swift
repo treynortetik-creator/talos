@@ -286,11 +286,11 @@ public enum WorkerNotice {
   public static let leftoverKind = "left-over line"
 
   public static func leftoverLine() -> String {
-    "This thread's session has text in its input box that may include an old line from Talos, so Talos left it alone. To clear it, restart this thread's session from this thread's settings (Its own agent, then Restart)."
+    "There’s still text in the agent’s input box. To clear it, open Its own agent in thread settings and choose Restart."
   }
 
   public static func noBoxLine() -> String {
-    "This thread's session isn't showing its input box yet. If it stays that way, restart this thread's session from this thread's settings (Its own agent, then Restart)."
+    "The agent’s input box hasn’t appeared. If it stays that way, open Its own agent in thread settings and choose Restart."
   }
 
   /// The `needs you` reason for a thread whose pane shows something other than Claude's input box (`DeafWatch`, the deaf-thread alarm),
@@ -329,12 +329,12 @@ public enum WorkerNotice {
   public static func controlDroppedLine(action: String) -> String? {
     let what: String
     switch action {
-    case "restart": what = "restart this thread's session"
+    case "restart": what = "restart this thread’s agent"
     case "fresh": what = "start a fresh conversation for this thread"
-    case "resume": what = "resume this thread's session"
+    case "resume": what = "resume this thread’s agent"
     default: return nil
     }
-    return "Talos did not \(what): every session slot stayed busy, so it was dropped before it could start. Nothing was changed."
+    return "Talos couldn’t \(what) because all the agents were busy. Try again when one finishes."
   }
 
   /// The computer-use permission dialog left on a thread's pane (the hourly limit of Escapes, or an Escape that did not take). It invites
@@ -369,7 +369,7 @@ public enum WorkerNotice {
     case .devChannels: asks = "to confirm a warning at start-up"
     default: asks = "to answer a question"
     }
-    return "This thread is waiting for you \(asks). Talos could not put it on a card, so nothing was pressed and it still waits for your answer."
+    return "This thread is waiting for you \(asks). On your Mac, open \(MacWords.agentScreenPath) and pick this thread to answer."
   }
 
   public static func line(screen: DialogMatcher.Screen) -> String {

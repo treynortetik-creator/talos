@@ -126,7 +126,7 @@ export function usageLimitWords(hit: UsageLimitHit | undefined, nowMs: number, z
   // Only a wake that was actually set gets the separate "Talos goes on by itself" notice.
   const next =
     hit?.resetsAt !== undefined && wakesFor(hit.resetsAt * 1000, nowMs)
-      ? 'Sending a message before then will fail the same way.'
+      ? 'Wait for the limit to reset before sending another message.'
       : 'Your agent won\'t go on by itself. Send "continue" after your limit resets.'
   return `${kind} limit is reached. ${when} ${next}`
 }
@@ -171,9 +171,9 @@ export const STOP_LINE = {
 
 /**
  * The card beside a stop line (session-error-cards.ts `raiseStop`), made only when its buttons can work: the session is not busy,
- * or it exited, or the reply was cut. A live stall gets the line alone (a busy session refuses Clear session and Retry). A question
- * gets no card at all: the owner answers in the thread, and a card's first button would drop the conversation. Buttons are Clear
- * session and Retry or Dismiss (session-error-words.ts); "Open terminal" stays on the line, because a card has two buttons only.
+ * or it exited, or the reply was cut. A live stall gets the line alone (a busy session refuses Start fresh and Retry). A question
+ * gets no card at all: the owner answers in the thread, and a card's first button would drop the conversation. Buttons are Start
+ * fresh and Retry or Dismiss (session-error-words.ts); "Open terminal" stays on the line, because a card has two buttons only.
  * A cut has no Retry: it would redo the whole turn, and the line already says to send "go on". Fixed phrases only, as above.
  */
 export const STOP_CARD = {
@@ -184,9 +184,9 @@ export const STOP_CARD = {
     cut: 'The agent stopped partway through its reply.',
   },
   body: {
-    stuck: 'Retry sends your last message again. Clear session starts a fresh conversation; the old one is kept.',
-    stuckNoMessage: 'Clear session starts a fresh conversation; the old one is kept.',
-    cut: 'Send "go on" in this thread to have it carry on. Clear session starts a fresh conversation instead; the old one is kept.',
+    stuck: 'Retry sends your last message again. Start fresh opens a new conversation and keeps the old one.',
+    stuckNoMessage: 'Start fresh opens a new conversation and keeps the old one.',
+    cut: 'Send "go on" here to continue the reply. Start fresh opens a new conversation.',
   },
 } as const
 
@@ -198,14 +198,14 @@ export const MAIN_AGENT = 'The main agent'
 const NEW_CONVERSATION = 'To start fresh, type / in the message box and choose "Start a new conversation".'
 /** What failed, for the kinds with words of their own (OtherWhat); any other falls to the plain line. */
 const FAILED: Record<string, string> = {
-  billing: `${MAIN_AGENT} stopped: Claude reported a billing problem with your account.`,
+  billing: `${MAIN_AGENT} stopped: there’s a billing problem. Check your Claude account’s billing settings.`,
   'model not found': `${MAIN_AGENT} stopped: the chosen model isn't available. Pick another model, then send a message to carry on.`,
   'reply too long': `${MAIN_AGENT} stopped: its reply got too long. Send a message asking for a shorter one.`,
 }
 export const MAIN_ERROR_LINE = {
   usage: (hit: UsageLimitHit | undefined, nowMs: number, zone?: string) =>
     `${MAIN_AGENT} stopped: ${usageLimitWords(hit, nowMs, zone)}`,
-  refusal: `${MAIN_AGENT} stopped: Claude's safety filter refused its last reply. Asking again will usually stop the same way. Send a different message here to carry on.`,
+  refusal: `${MAIN_AGENT} stopped: Claude declined that request. Send a different message here to continue.`,
   too_big: `${MAIN_AGENT} stopped: the conversation or a file in it is too big for Claude to take. ${NEW_CONVERSATION}`,
   servers: `${MAIN_AGENT} stopped: Claude's servers had a problem. That is usually temporary. Send it a message here to carry on.`,
   rate: `${MAIN_AGENT} stopped: Claude wants a short pause. Wait a minute, then send a message to carry on.`,

@@ -242,7 +242,7 @@ export async function noticesFor(this: ScheduleService, snap: ScheduleSnapshotT)
   const old: OldMiss[] = []
   for (const { id, run_id, outcome } of this.chronos()?.unsent ?? []) {
     const key = `unsent|${run_id}`
-    if (this.toldResults.has(key) || this.sidecar.wasNotified(key)) continue
+    if (this.sidecar.wasNotified(key)) continue
     const job = snap.schedules.find((s) => s.id === id)
     if (!job || !this.gate()) continue
     const name = `Scheduled job "${safeLine(job.name)}"`
@@ -255,10 +255,7 @@ export async function noticesFor(this: ScheduleService, snap: ScheduleSnapshotT)
       else if (outcome === 'event') text += ' An event run is not repeated.'
       else text += " It won't try again. Press Run now after the reset."
     }
-    const told = () => {
-      this.toldResults.add(key)
-      if (!this.sidecar.wasNotified(key)) this.markAll([key])
-    }
+    const told = () => this.sidecar.resultQueued(key, this.now())
     try {
       // marked once the notice is on file to go out: stopped between the two, it goes out again as the same message, never not at all
       await postSystemNotice(this.ctx, text, {

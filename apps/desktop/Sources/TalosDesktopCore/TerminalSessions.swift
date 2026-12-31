@@ -122,7 +122,7 @@ public enum TerminalSessions {
     case gone
   }
 
-  public static let goneNote = "That session isn't in the list anymore."
+  public static let goneNote = "That agent isn’t listed anymore. Choose another agent."
 
   /// The target for a session id the page named. The tmux session comes from the list (`WorkerSpec.tmuxName(id)`), never from
   /// anything the page sent beyond the id; an id that is not in the list (or names Main) is `gone`.
@@ -132,7 +132,7 @@ public enum TerminalSessions {
     guard let entries, id != mainId, let e = entry(forSession: id, in: entries), e.kind == .thread else { return .gone }
     switch SessionSwitcher.content(for: e, workers: workers) {
     case .attach:
-      guard let argv = attach(e) else { return .note("This Mac can't show that session here.") }
+      guard let argv = attach(e) else { return .note("Talos can’t show this agent here. Open its chat instead.") }
       return .attach(argv: argv)
     case .resume, .failed, .note: return .note(e.detail)
     }

@@ -66,12 +66,12 @@ public enum ThreadSessions {
       case "needs_mac":
         return "It stopped at a question only this Mac can answer. Open claude in its folder below and answer it there, then open this thread's settings in the app and press Restart. A message alone won't start it."
       case "resume_missing": return "Its conversation can't be resumed. Start fresh from the app to begin a new one."
-      case "crash_loop": return "It kept crashing, so it was stopped."
+      case "crash_loop": return "This agent kept stopping. To begin a new conversation, choose Start fresh in the thread’s settings."
       case "start_failed": return "It didn't start. \(StartWhy.sentence(e.error?.detail))"
-      case "folder_claimed": return "Another thread session works in that folder."
+      case "folder_claimed": return "Another agent uses that folder. Choose another folder in the thread’s settings."
       case "mode_escalation_denied":
-        return "It was not started: it would have more access than the main session (a wider permission mode, more MCP servers or fewer deny rules). Narrow its settings in the app, then press Restart."
-      default: return "It stopped and needs attention."
+        return "This agent would have more access than your main agent. Limit its access in the thread’s settings before restarting."
+      default: return "This agent stopped. Check the thread’s settings on your Mac."
       }
     case "parked": return "Parked to save memory. It starts again with the next message."
     case "off": return "Not started. It starts with the next message."

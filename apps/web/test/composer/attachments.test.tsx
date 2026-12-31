@@ -61,14 +61,16 @@ describe('attachment limit', () => {
 
   const chipCount = () => screen.queryAllByTestId('chip').length
   describe('the file limit of one message', () => {
-    it('picking one over the limit keeps only the files that fit', async () => {
+    it('picking one over the limit keeps only the files that fit, and a held message does not go without the rest', async () => {
       const { client } = mount('general', setup(), true)
       const up = vi.spyOn(client, 'uploadMedia')
-      fireEvent.change(screen.getByTestId('pick-files'), { target: { files: files(MAX + 1) } })
+      fireEvent.change(screen.getByTestId('pick-files'), { target: { files: files(1) } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      fireEvent.change(screen.getByTestId('pick-files'), { target: { files: files(MAX) } })
       await waitFor(() => expect(chipCount()).toBe(MAX))
       // every file shows before the first upload begins: the uploads are over when each one is ready
       await waitFor(() => expect(screen.getAllByTestId('chip').every((c) => c.dataset.state === 'ready')).toBe(true))
-      expect(up.mock.calls.map(([, meta]) => meta.name)).toEqual(files(MAX).map((file) => file.name))
+      expect(up.mock.calls.map(([, meta]) => meta.name)).toEqual([...files(1), ...files(MAX - 1)].map((f) => f.name))
     })
 
     it('"Send as a text file" counts too: with the limit reached nothing uploads and the words stay in the box', async () => {
@@ -199,7 +201,8 @@ describe('native pick waits', () => {
     expect(box().value).toBe('What does this sign say?')
     await act(async () => picker.resolve(photo))
     await waitFor(() => expect(screen.getByTestId('chip').dataset.state).toBe('ready'))
-    expect(screen.getByText("Couldn't add 1 photo.")).toBeTruthy()
+    expect(screen.getByText('Couldn’t add 1 photo. Pick it again.')).toBeTruthy() // one is missing: nothing goes by itself
+    expect(send).not.toHaveBeenCalled()
     pickPhotos.mockRejectedValueOnce(new Error('Reconnect to your Mac and try again.'))
     await choosePhotos()
     expect(pickPhotos).toHaveBeenLastCalledWith({ limit: MAX_MESSAGE_ATTACHMENTS - 1 })

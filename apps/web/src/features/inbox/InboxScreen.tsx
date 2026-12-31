@@ -3,6 +3,7 @@ import { type InboxItemT, withoutMentions } from '@talos-app/protocol'
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import type { NavigateFunction } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import { isPlainReason } from '../../lib/plainReason.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import {
   Button,
@@ -135,7 +136,11 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
       await client.sendMessage({ threadId: 'inbox', text })
       setDraft((cur) => (cur.trim() === text ? '' : cur))
     } catch (err) {
-      setAskError(err instanceof Error && err.message ? err.message : "Couldn't send. Your message is still here.")
+      setAskError(
+        err instanceof Error && isPlainReason(err.message)
+          ? err.message
+          : 'Couldn’t confirm delivery. Check the chat before sending again.',
+      )
     } finally {
       sendingRef.current = false
       setSending(false)

@@ -8,7 +8,7 @@ import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { nullLogger } from '../src/log.ts'
 import { runCheck } from '../src/run.ts'
-import { HARNESS_START_MS, type Harness, sleep, startHarness, systemNotices, waitFor } from './helpers.ts'
+import { HARNESS_START_MS, type Harness, sleep, startHarness, systemNotices, waitConsumed, waitFor } from './helpers.ts'
 import { durableSqlite } from './sqlite-durable.ts'
 
 setDefaultTimeout(t(30_000)) // a test that starts a harness says HARNESS_START_MS plus its own waits itself
@@ -18,10 +18,7 @@ durableSqlite()
 
 let h: Harness | undefined
 let b2: Bridge | undefined
-let worker: Bridge | undefined
 afterEach(async () => {
-  await worker?.stop()
-  worker = undefined
   await b2?.stop()
   b2 = undefined
   await h?.stop()
@@ -30,7 +27,6 @@ afterEach(async () => {
 
 const HOUR = 3600_000
 const SCRIPT = 'echo hello\nls -la\n'
-const hh = () => h as Harness
 
 /** The block a tap is for: a message of the agent and a place in it. A fresh message each time unless a test says which. */
 const blockRef = (index = 0, message_id: string = newId('m')) => ({ message_id, index })
@@ -51,64 +47,59 @@ async function afterQueue(x: Harness) {
 const notices = systemNotices
 const runNotes = (x: Harness) => x.notes.filter((n) => n.meta.run === 'tap')
 
-async function start(extra: Parameters<typeof startHarness>[0] = {}) {
-  h = await startHarness(extra)
-  return h
+function live(name: string, run: (x: Harness) => Promise<void>, timeout = t(30_000)) {
+  test(
+    name,
+    async () => {
+      h = await startHarness()
+      await run(h)
+    },
+    HARNESS_START_MS + timeout,
+  )
 }
 
-const waitForRefusal = () => waitFor(() => notices(hh()).length > 0, 5000, 'run refusal')
+const waitForRefusal = (x: Harness) => waitFor(() => notices(x).length > 0, 5000, 'run refusal')
 
 describe('text that only says it is a Run', () => {
-  test(
-    'the phrase typed or pasted, with no intent, is plain owner text: no run flag',
-    async () => {
-      await start()
-      hh().app.send(await hh().app.buildMessage('general', runText(SCRIPT, 'sh') as string))
-      await hh().waitNotes(1)
-      const n = hh().notes[0]
-      expect(n?.meta.run).toBeUndefined()
-      expect(n?.meta.trust).toBe('owner')
-      expect(n?.meta.kind).toBe('text')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
+  live('the phrase typed or pasted, with no intent, is plain owner text: no run flag', async (x) => {
+    x.app.send(await x.app.buildMessage('general', runText(SCRIPT, 'sh') as string))
+    await x.waitNotes(1)
+    const n = x.notes[0]
+    expect(n?.meta.run).toBeUndefined()
+    expect(n?.meta.trust).toBe('owner')
+    expect(n?.meta.kind).toBe('text')
+  })
 
-  test(
-    'an intent added after signing breaks the signature: nothing reaches the agent as a Run',
-    async () => {
-      await start()
-      const plain = await hh().app.buildMessage('general', runText(SCRIPT, 'sh') as string)
-      hh().app.send({ ...plain, intent: 'run' })
-      await afterQueue(hh()) // the queue has taken the broken frame and moved on to a later message (its note is not a Run)
-      expect(runNotes(hh())).toHaveLength(0)
-      expect(hh().notes.some((n) => n.content.includes('echo hello'))).toBe(false)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
+  live('an intent added after signing breaks the signature: nothing reaches the agent as a Run', async (x) => {
+    const plain = await x.app.buildMessage('general', runText(SCRIPT, 'sh') as string)
+    x.app.send({ ...plain, intent: 'run' })
+    await afterQueue(x) // the queue has taken the broken frame and moved on to a later message (its note is not a Run)
+    expect(runNotes(x)).toHaveLength(0)
+    expect(x.notes.some((n) => n.content.includes('echo hello'))).toBe(false)
+  })
 })
 
-test(
+live(
   'a Run signed again (new time) keeps its first signing time: a week-old one is refused, a fresh one is not',
-  async () => {
-    await start()
-    hh().app.send(await runFrame(hh(), SCRIPT, { original_ts: ago(3 * 24 * HOUR) }))
-    await waitForRefusal()
-    expect(notices(hh())[0]).toMatch(/more than a day/)
-    expect(hh().notes).toHaveLength(0)
-    hh().app.send(await runFrame(hh(), SCRIPT, { original_ts: ago(2 * HOUR) }))
-    await hh().waitNotes(1)
-    expect(runNotes(hh())).toHaveLength(1)
+  async (x) => {
+    x.app.send(await runFrame(x, SCRIPT, { original_ts: ago(3 * 24 * HOUR) }))
+    await waitForRefusal(x)
+    expect(notices(x)[0]).toMatch(/more than a day/)
+    expect(x.notes).toHaveLength(0)
+    x.app.send(await runFrame(x, SCRIPT, { original_ts: ago(2 * HOUR) }))
+    await x.waitNotes(1)
+    expect(runNotes(x)).toHaveLength(1)
     // a re-signed Run does not get the "older words" line in front of the text: its age was checked, and the text stays whole
-    expect(hh().notes[0]?.content).toBe(runText(SCRIPT, 'sh') as string)
+    expect(x.notes[0]?.content).toBe(runText(SCRIPT, 'sh') as string)
   },
-  HARNESS_START_MS + t(30_000),
 )
 
 test('a script over a week old, a tap first signed long ago and one from before a history reset do not run', async () => {
-  await start()
-  const { ctx } = hh().bridge
+  const x = await startHarness({ startBridge: false })
+  h = x
+  const { ctx } = x.bridge
   const says = async (o: Record<string, unknown>) => {
-    const r = runCheck(ctx, (await runFrame(hh(), SCRIPT, o)) as never)
+    const r = runCheck(ctx, (await runFrame(x, SCRIPT, o)) as never)
     return 'line' in r ? r.line : 'runs'
   }
   expect(await says({})).toBe('runs')
@@ -120,7 +111,7 @@ test('a script over a week old, a tap first signed long ago and one from before 
 })
 
 describe('a tap carries nothing but the script', () => {
-  const att = () => ({
+  const att = {
     media_id: newId('md'),
     kind: 'file',
     role: 'attachment',
@@ -128,82 +119,60 @@ describe('a tap carries nothing but the script', () => {
     name: 'a.txt',
     size: 3,
     sha256: 'a'.repeat(64),
-  })
+  }
   const extras: Array<[string, Record<string, unknown>]> = [
-    ['an attachment', { attachments: [att()] }],
+    ['an attachment', { attachments: [att] }],
     ['an attached memory note', { refs: [{ kind: 'memory', root_id: 'r_1', path: 'a.md', sha256: 'a'.repeat(64) }] }],
     ['shared material', { share_content: { text: 'x' } }],
     ['a reply', { reply_to: newId('m') }],
   ]
-  test.each(extras)(
-    '%s: refused, the owner is told, the agent hears nothing',
-    async (_n, extra) => {
-      await start()
-      hh().app.send(await runFrame(hh(), SCRIPT, extra))
-      await waitForRefusal()
-      expect(notices(hh())[0]).toMatch(/shape/)
-      expect(hh().notes).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
+  live('each extra is refused, the owner is told, the agent hears nothing', async (x) => {
+    for (const [i, [name, extra]] of extras.entries()) {
+      const tap = await runFrame(x, SCRIPT, extra)
+      x.app.send(tap)
+      await waitConsumed(x, tap.id, 5000)
+      expect(notices(x), name).toHaveLength(i + 1)
+      expect(notices(x)[i], name).toMatch(/shape/)
+      expect(x.notes, name).toHaveLength(0)
+    }
+  })
 })
 
-describe('each tap, one Run: kept by the Mac, keyed on the tap', () => {
-  const noted = (x: Harness) => runNotes(x).length
-
-  test(
-    'a Run without the block it is for is refused, and the agent hears nothing',
-    async () => {
-      await start()
-      hh().app.send(await hh().app.buildMessage('general', runText(SCRIPT, 'sh') as string, { intent: 'run' }))
-      await waitForRefusal()
-      expect(notices(hh())[0]).toMatch(/does not say which block/)
-      expect(noted(hh())).toBe(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
+live('a Run without the block it is for is refused, and the agent hears nothing', async (x) => {
+  x.app.send(await x.app.buildMessage('general', runText(SCRIPT, 'sh') as string, { intent: 'run' }))
+  await waitForRefusal(x)
+  expect(notices(x)[0]).toMatch(/does not say which block/)
+  expect(runNotes(x)).toHaveLength(0)
 })
 
 describe('once only', () => {
-  test(
-    'a hand-over that fails (a crash after the mark) loses the Run: the replay does not run it',
-    async () => {
-      await start()
-      const f = await runFrame(hh())
-      let boom = true
-      hh().bridge.setEmit(async (n) => {
-        if (boom) throw new Error('the agent link broke')
-        hh().notes.push(n)
-      })
-      hh().app.send(f)
-      await waitFor(() => hh().bridge.ctx.store.hasSeen(f.client_msg_id as string), 5000, 'the mark')
-      boom = false
-      hh().relay.sendToBridge(f as never) // the relay never saw it consumed, so it sends it again
-      const again = await runFrame(hh(), SCRIPT, { client_msg_id: f.client_msg_id })
-      hh().relay.sendToBridge(again as never) // and signed again, same message
-      // start point: the bridge has CONSUMED the last replay (its 'delivered' ack only says it arrived; a sentinel message would be a note, and this test counts notes)
-      await hh().relay.expectFrame('ack', (a) => a.ref === again.id && a.stage === 'consumed', {
-        direction: 'from_bridge',
-      })
-      expect(hh().notes).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
+  live('a hand-over that fails (a crash after the mark) loses the Run: the replay does not run it', async (x) => {
+    const f = await runFrame(x)
+    let boom = true
+    x.bridge.setEmit(async (n) => {
+      if (boom) throw new Error('the agent link broke')
+      x.notes.push(n)
+    })
+    x.app.send(f)
+    await waitFor(() => x.bridge.ctx.store.hasSeen(f.client_msg_id as string), 5000, 'the mark')
+    boom = false
+    x.relay.sendToBridge(f as never) // the relay never saw it consumed, so it sends it again
+    const again = await runFrame(x, SCRIPT, { client_msg_id: f.client_msg_id })
+    x.relay.sendToBridge(again as never) // and signed again, same message
+    // start point: the bridge has CONSUMED the last replay (its 'delivered' ack only says it arrived; a sentinel message would be a note, and this test counts notes)
+    await waitConsumed(x, again.id)
+    expect(x.notes).toHaveLength(0)
+  })
 
-  test(
-    'a replayed Run, and the same Run under a new frame id, reach the agent once',
-    async () => {
-      await start()
-      const f = await runFrame(hh())
-      hh().app.send(f)
-      await hh().waitNotes(1)
-      hh().relay.sendToBridge(f as never)
-      hh().relay.sendToBridge({ ...(await runFrame(hh())), client_msg_id: f.client_msg_id } as never)
-      await afterQueue(hh()) // both replays are behind the queue's last message (its note is not a Run)
-      expect(runNotes(hh())).toHaveLength(1)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
+  live('a replayed Run, and the same Run under a new frame id, reach the agent once', async (x) => {
+    const f = await runFrame(x)
+    x.app.send(f)
+    await x.waitNotes(1)
+    x.relay.sendToBridge(f as never)
+    x.relay.sendToBridge({ ...(await runFrame(x)), client_msg_id: f.client_msg_id } as never)
+    await afterQueue(x) // both replays are behind the queue's last message (its note is not a Run)
+    expect(runNotes(x)).toHaveLength(1)
+  })
 })
 
 const PAGE = 4096
@@ -228,12 +197,7 @@ async function restartWithResetHistory(x: Harness) {
   b.setEmit(async (n) => void notes.push(n))
   b2 = b
   b.start()
-  const t0 = Date.now()
-  while (!b.client?.connected) {
-    if (Date.now() - t0 > t(20_000)) throw new Error('the second bridge did not connect')
-    clock.advance(50)
-    await sleep(20)
-  }
+  await ticking(clock, () => b.client?.connected === true, 'the second bridge to connect')
   return { b, clock, notes }
 }
 
@@ -246,27 +210,26 @@ async function ticking(clock: FakeClock, cond: () => boolean, what: string) {
   }
 }
 
-test(
+live(
   'the new history has forgotten it was handed over, so it is refused, not run again',
-  async () => {
-    await start()
-    const f = await runFrame(hh())
-    hh().app.send(f)
-    await hh().waitNotes(1)
-    const { b, clock, notes } = await restartWithResetHistory(hh())
+  async (x) => {
+    const f = await runFrame(x)
+    x.app.send(f)
+    await x.waitNotes(1)
+    const { b, clock, notes } = await restartWithResetHistory(x)
     expect(b.ctx.store.kvGet('history_reset_at')).toBeDefined()
-    const before = notices(hh()).length
-    hh().relay.sendToBridge(f as never)
+    const before = notices(x).length
+    x.relay.sendToBridge(f as never)
     // wait for the refusal itself: the restarted bridge's own startup notice can land in this window and is not it
     await ticking(
       clock,
       () =>
-        notices(hh())
+        notices(x)
           .slice(before)
           .some((n) => /history was reset/.test(n)),
       'the refusal',
     )
     expect(notes.filter((n) => n.meta.run !== undefined || n.content.includes('echo hello'))).toHaveLength(0)
   },
-  HARNESS_START_MS + t(60_000),
+  t(60_000),
 )

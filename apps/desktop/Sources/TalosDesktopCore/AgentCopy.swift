@@ -82,7 +82,7 @@ public enum AgentCopy {
   public enum Line: Equatable, Sendable {
     case copied(Int64)
     case checking
-    case done(leftOut: [String], broken: Int, projects: Int)
+    case done(at: Date?, leftOut: [String], broken: Int, projects: Int)
     case failed(Failure)
   }
 
@@ -102,7 +102,9 @@ public enum AgentCopy {
   public static func line(_ text: String) -> Line? {
     guard let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return nil }
     if o["done"] is String {
-      return .done(leftOut: o["left_out"] as? [String] ?? [], broken: (o["broken"] as? NSNumber)?.intValue ?? 0, projects: (o["projects"] as? NSNumber)?.intValue ?? 0)
+      let at = (o["made_at"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+      return .done(at: at, leftOut: o["left_out"] as? [String] ?? [], broken: (o["broken"] as? NSNumber)?.intValue ?? 0,
+        projects: (o["projects"] as? NSNumber)?.intValue ?? 0)
     }
     if let why = o["failed"] as? String { return .failed(failure(why, name: o["name"] as? String)) }
     if let n = o["copied"] as? NSNumber { return .copied(n.int64Value) }
@@ -150,13 +152,13 @@ public enum AgentCopy {
   public static let notInOwnServer =
     "Pages your agent published are not in the copy, nor which messages you have read. Your threads and messages are in it."
   public static let eject = "Eject the drive before you unplug it."
-  public static let keepIn = "Keep the drive plugged in and Talos open. You can keep working."
+  public static let keepIn = "Keep the drive plugged in and Talos open. You can keep working, but new messages may not be in this copy."
   public static let stoppedNote = "Stopped. The unfinished copy was removed."
   public static let stoppingNote = "Stopping\u{2026}"
   public static let checkingNote = "Checking the copy on the drive\u{2026}"
   public static let brokenNote = "Some files changed, disappeared or were damaged, so they may be broken or missing. Copy again later."
   public static let stayedNote = "Some things stayed on this Mac. The text file beside the copy lists them."
-  public static let oldNote = "Everything since then exists only on this Mac."
+  public static let oldNote = "This copy is over a month old. Everything since then exists only on this Mac."
 
   public static func noPasswordTitle(_ drive: String, protected: Bool?) -> String {
     protected == false ? "\u{201C}\(drive)\u{201D} has no password." : "Talos can\u{2019}t tell if \u{201C}\(drive)\u{201D} has a password."
@@ -226,7 +228,7 @@ public enum AgentCopy {
     let lead = "The new copy did not finish"
     func named(_ n: String?) -> String { n.map { "\u{201C}\($0)\u{201D}" } ?? "a file" }
     switch f {
-    case .full: return "\(lead): the drive is full. Delete an older copy on it, or use another drive."
+    case .full: return "\(lead). The drive is full. Choose a drive with more room."
     case .tooBig: return "\(lead): this drive can\u{2019}t hold a file that large. Use a drive set up for a Mac."
     case .readOnly: return "\(lead): Talos can\u{2019}t write to this drive. Use another drive."
     case .denied: return "\(lead): macOS did not let Talos use a folder or the drive."
@@ -238,7 +240,7 @@ public enum AgentCopy {
     case .noTools: return "\(lead): Talos could not start it. Apple\u{2019}s developer tools may be missing."
     case .unreadable(let n): return "\(lead): \(named(n)) could not be read."
     case .missing(let n): return "\(lead): \(named(n)) was not found. If it is on another drive, plug that in."
-    case .damaged(let n): return "\(lead): \(named(n)) is damaged."
+    case .damaged(let n): return "\(lead): \(named(n)) is damaged. Keep your last copy and ask for help."
     }
   }
 

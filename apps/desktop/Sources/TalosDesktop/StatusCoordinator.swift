@@ -393,7 +393,7 @@ final class StatusCoordinator: ObservableObject {
     case .resumeMissing: return "the conversation can't be resumed"
     case .noNotice: return "the restart wasn't confirmed"
     case .crashedNoAutoRestart: return "crashed (auto-restart is off)"
-    case .cleanExitLoop: return "stopped restarting: it keeps exiting cleanly"
+    case .cleanExitLoop: return "kept closing, so Talos stopped restarting it"
     case .startFailed: return "couldn't start"
     case .tmuxUnanswered, .tmuxResetFailed: return "couldn't reach its background window"
     }

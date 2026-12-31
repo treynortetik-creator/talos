@@ -91,7 +91,8 @@ CUT = "The copy of your agent was made while this ran, so it was interrupted. It
 CLAUDE_LOCK = "/.claude/scheduled_tasks.lock"  # Claude's own: it names the process that had it
 # Plain switches of the app. Never a command, a program, start options or an address.
 SWITCHES = {"host": str, "auto_restart": bool, "start_session_on_launch": bool, "open_terminal_on_dialog": bool, "notify_thread": str,
-            "keep_awake_on_ac": bool, "awake_while_working": bool, "open_window_at_launch": bool, "auto_update": bool, "unstick_main": bool}
+            "keep_awake_on_ac": bool, "awake_while_working": bool, "open_window_at_launch": bool, "auto_update": bool, "unstick_main": bool,
+            "screen_any_app": bool}
 
 
 def say(**what):
@@ -224,7 +225,12 @@ def read_label(tar):
         version = label["talos_copy"]
     except (ValueError, KeyError, TypeError):
         pack.stop("not a copy", "not_a_copy")
-    if type(version) is int and version > pack.LABEL_VERSION:
+    if type(version) is not int or version < 1:
+        pack.stop("damaged", "damaged")
+    made, here = label.get("release"), pack.release()
+    if made is not None and (not isinstance(made, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", made)):
+        pack.stop("damaged", "damaged")
+    if version > pack.LABEL_VERSION or (made and here and tuple(map(int, made.split("."))) > tuple(map(int, here.split(".")))):
         pack.stop("made by a newer Talos", "newer")
     path = lambda p: isinstance(p, str) and os.path.isabs(p) and p != "/" and os.path.normpath(p) == p
     pairs = lambda x: isinstance(x, list) and all(isinstance(p, list) and len(p) == 2 and path(p[0]) and isinstance(p[1], str) for p in x)
@@ -405,9 +411,15 @@ class Coming:
         if self.places.named:
             for rel in {to for to, _ in OWN.values()}:
                 for d, dirs, names in os.walk(os.path.join(self.tree, rel)):
-                    if rel == ".config/talos/app" and os.path.relpath(d, os.path.join(self.tree, rel)).split("/")[0] in (
+                    if rel == APP and os.path.relpath(d, os.path.join(self.tree, rel)).split("/")[0] in (
                             "media", "approved", "threads", "shared-inbox", "private-agent-vault"):
                         dirs[:] = []
+                        if d == os.path.join(self.tree, APP, "media"):
+                            for n in names:
+                                if re.fullmatch(r"md_[0-9A-HJKMNP-TV-Z]{26}\.json", n):
+                                    p = self.real(d, n)
+                                    if p:
+                                        self.rewrite(p, self.attachment)
                         continue
                     if rel == ".config/talos":
                         dirs[:] = [n for n in dirs if n != "app"]
@@ -435,6 +447,18 @@ class Coming:
             if conf.pop("peers", None) is not None:
                 self.write_json(p, conf)
 
+    def attachment(self, text):
+        """Only the path in the index moves. A .data.json is the person's file, and the signed reference stays as sent."""
+        try:
+            meta = json.loads(text)
+        except ValueError:
+            return text
+        path = meta.get("path") if isinstance(meta, dict) else None
+        if not isinstance(path, str) or not self.places.place(path):
+            return text
+        meta["path"] = self.places.path(path)
+        return json.dumps(meta) if meta["path"] != path else text
+
     def line(self, text):
         try:
             said = json.loads(text)
@@ -450,7 +474,16 @@ class Coming:
 
     def conversations(self, folder):
         """Claude looks for a conversation by the folder it ran in. Only that is changed, line by line: one can be very long."""
-        cwd = re.compile(r'(?<="cwd":")[^"\\]*')
+        cwd = re.compile(r'(?<!\\)("cwd"\s*:\s*)("(?:[^"\\]|\\.)*")')
+
+        def move_cwd(m):
+            try:
+                path = json.loads(m[2])
+            except ValueError:
+                return m[0]
+            to = self.places.text(path)
+            return m[1] + json.dumps(to) if to != path else m[0]
+
         for d, _, names in os.walk(folder):
             for n in names:
                 p = self.real(d, n)
@@ -461,7 +494,7 @@ class Coming:
                         p + ".new", "x", encoding="utf-8", errors="surrogateescape", newline="") as g:
                     for text in f:
                         pack.tick()
-                        g.write(cwd.sub(lambda m: self.places.text(m.group()), text))
+                        g.write(cwd.sub(move_cwd, text))
                 os.chmod(p + ".new", stat.S_IMODE(st.st_mode))
                 os.utime(p + ".new", ns=(st.st_atime_ns, st.st_mtime_ns))
                 os.replace(p + ".new", p)
@@ -510,14 +543,26 @@ class Coming:
         if p:
             self.write_json(p, jobs, stat.S_IMODE(os.stat(p).st_mode))
         folder, on = os.path.join(self.tree, ".chronos/paused-jobs"), []
-        resting = {j["id"] for j in jobs if self.real(".chronos/paused-jobs", j["id"])}
+        if os.path.realpath(folder) != folder:
+            pack.stop("damaged", "damaged")
+        resting = {}
+        for j in jobs:
+            p = self.real(folder, j["id"])
+            if p:
+                with open(p, "rb") as f:
+                    resting[j["id"]] = f.read(64), os.fstat(f.fileno()).st_mtime
         shutil.rmtree(folder, ignore_errors=True)
         for j in jobs:
             if j.get("enabled") is not False:  # one that is switched off stays that way and needs no pause: its switch works as before
                 os.makedirs(folder, mode=0o700, exist_ok=True)
-                with open(os.path.join(folder, j["id"]), "w", encoding="utf-8") as f:
-                    f.write(self.date + "\n")  # since the copy: what was due meanwhile was not missed
-                on += [j["id"]] if j["id"] not in resting else []
+                p = os.path.join(folder, j["id"])
+                prior = resting.get(j["id"])
+                with open(p, "wb") as f:
+                    f.write(prior[0] if prior else (self.date + "\n").encode())
+                if prior:
+                    os.utime(p, (prior[1], prior[1]))  # older markers have only a file date
+                else:
+                    on.append(j["id"])
             p = self.real(".chronos/state/approved", j["id"] + ".json")
             said = self.read_json(".chronos/state/approved", j["id"] + ".json", None) if p else None
             if isinstance(said, dict) and said.get("content_hash") == before.get(j["id"]):
@@ -553,6 +598,7 @@ class Coming:
                 over = over or (str(own["run_id"]) in told if own.get("run_id") else (job, ds, event) in told)
                 if not over:
                     cut.append(self.cut_run(own, job, ds, event, at))
+                told.setdefault((job, ds, event), "session_ended")  # a stall and its claim can both be there
                 if not event and "ran-" + key not in names and not os.path.lexists(os.path.join(state, "failed-" + key)):
                     open(os.path.join(state, "failed-" + key), "x").close()  # that day is over for it
             if RUN_MARK.match(n):
@@ -566,15 +612,25 @@ class Coming:
         for n in ("workers.json", "sdk-workers.json"):
             p = self.real(APP, n)
             if p:
-                self.write_json(p, without_processes(self.read_json(APP, n, {})))
+                workers = without_processes(self.read_json(APP, n, {}))
+                if n == "sdk-workers.json":
+                    # A copy cannot say what tools ran after it was taken. An unknown set of open calls makes
+                    # sdk-thread/rerun.ts ask the owner before continuing. Keep any known outstanding calls.
+                    for thread in workers.get("threads", {}).values():
+                        turn = thread.get("sdk_turn")
+                        if thread.get("state") == "running" and isinstance(turn, dict) and turn.get("tools") and turn.get("open") == {}:
+                            del turn["open"]
+                self.write_json(p, workers)
         p = self.real(APP, "history.sqlite")
         if p:
             db = sqlite3.connect(p)
             try:
                 with db:
                     db.execute("DELETE FROM kv WHERE key = 'main_session'")  # which process the main agent was
-            except sqlite3.Error:
-                pass  # no such table: nothing named
+            except sqlite3.Error as e:
+                if "full" in str(e):
+                    pack.stop("not enough room", "full")
+                # no such table: nothing named. Damaged: Talos repairs it when it starts (history-recover.ts)
             finally:
                 db.close()
 
@@ -640,10 +696,13 @@ class Coming:
             here = pack.session_name(self.places.to[self.places.agent])
             session = talk["id"] if self.real(TALKS, here, talk["id"] + ".jsonl") else None
         note = {"v": 1, "agent": self.places.to[self.places.agent], "server": self.server, "session": session, "schedules": self.schedules,
-                "left_out": list(dict.fromkeys(self.places.left.values())),
+                "left_out": list(dict.fromkeys([*self.places.left.values(), *(pack.shown(os.path.basename(p)) for p in self.out)])),
                 "elsewhere": self.places.elsewhere,
                 "put_aside": [os.path.relpath(to, HOME) for to in aside], "renamed": [os.path.relpath(to, HOME) for to in renamed],
                 "settings": {k: conf[k] for k, kind in SWITCHES.items() if type(conf.get(k)) is kind}}
+        keys = conf.get("hotkeys")
+        if isinstance(keys, dict) and isinstance(keys.get("compose"), str):
+            note["settings"]["hotkeys"] = {k: keys[k] for k in ("compose", "capture") if isinstance(keys.get(k), str)}
         self.write_json(os.path.join(self.tree, RECORD), note)
         return note
 
@@ -979,6 +1038,8 @@ def run(what, path, code, without=()):
                                      if pack.project_place(rel) and pack.asks(os.path.join(HOME, rel))],
                             "outside": [pack.shown(os.path.basename(p)) for p in label.get("outside") or [] if p != "/"]}
                     coming_to = Places(label, without)
+                    if size > shutil.disk_usage(HOME).free * 0.95:
+                        pack.stop("not enough room", "full")
                     if what == "check":  # said before the press: what goes outside the home folder, with its whole path
                         says["places"] = [pack.shown(to) for to in coming_to.to.values() if not inside(to, HOME)]
                         continue
@@ -989,8 +1050,6 @@ def run(what, path, code, without=()):
                              and os.path.lexists(to) and os.path.realpath(os.path.dirname(to)) == os.path.dirname(to)]
                     rename = there if what == "bring-aside-projects" else []
                     look(dests, old + rename, there)
-                    if size > shutil.disk_usage(HOME).free * 0.95:
-                        pack.stop("not enough room", "full")
                     work = tempfile.mkdtemp(prefix="%s%d-" % (WORK, os.getpid()), dir=HOME)
                     coming = Coming(os.path.join(work, "home"))
                     os.mkdir(coming.tree, 0o700)
@@ -1024,7 +1083,7 @@ def run(what, path, code, without=()):
                 aside += [(p, os.path.join(folder, "conversations", os.path.basename(p))) for p in talks]
                 aside = [(p, os.path.join(folder, "LaunchAgents", os.path.basename(p))) for p in timers] + aside  # macOS doesn't look there
             move(work, coming, renamed + aside, folders, bool(aside))
-            say(done=True, schedules=told["schedules"], left_out=told["left_out"] + [pack.shown(os.path.basename(p)) for p in coming.out])
+            say(done=True, schedules=told["schedules"], left_out=told["left_out"])
         finally:
             if work and not os.path.lexists(os.path.join(work, "moves.json")):  # still there: what is left to undo is for the next run
                 shutil.rmtree(work, ignore_errors=True)

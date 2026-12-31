@@ -21,26 +21,26 @@ export const FILES_FOLDER_COUNT_MS = 60_000
 
 /** What the Mac says, in one place. */
 export const FILES_FOLDER_WORDING = {
-  notReady: 'Your Mac is not ready to take a folder.',
+  notReady: 'Your Mac isn’t ready to copy folders. Try again in a moment.',
   again: "Talos couldn't tell which folder that was. Drop it again.",
   notThere: "Talos can't find that folder on the Mac it works on.",
-  refused: "Talos doesn't copy that folder: it's private, or it holds private Talos files.",
+  refused: 'That folder contains private files. Choose another folder.',
   notLocal: "That folder isn't on this Mac. Copy it to your Mac first, then drop it again.",
   inCloud: 'That folder is in iCloud. Copy it to your Mac first, then drop it again.',
   /** The app couldn't read it, or nothing moved for a while: one way out that works whatever the reason was. */
   noAccess: "Talos couldn't read that folder. Open it and drop the files that are in it here instead.",
-  tooBig: 'That folder is too big to copy (2,000 files or 500 MB at most).',
+  tooBig: 'That folder is too large. Choose up to 2,000 files totaling 500 MB or less.',
   empty: "There's nothing in that folder that Talos can copy.",
   inside: "That folder is already in this thread's folder.",
-  holds: "This thread's folder is inside that one, so it can't be copied.",
-  otherDisk: "This thread's folder is on another disk, so a folder can't be copied into it yet.",
+  holds: 'This folder contains the thread’s own folder. Drop just the files you need.',
+  otherDisk: 'The folders are on different disks. Drop just the files you need.',
   diskFull: 'Talos keeps 5 GB free on this Mac. Free some space and try again.',
   badName: "A folder with that name can't be copied here. Rename it and try again.",
-  clash: 'There are already too many folders with that name here.',
+  clash: 'Too many folders have that name. Rename the folder and try again.',
   changed: 'That folder changed while it was being copied. Nothing was added. Try again.',
-  slow: 'That folder took too long. Nothing was added.',
+  slow: 'The copy took too long. Drop fewer files at a time.',
   busy: 'Talos is still copying another folder. Try again in a moment.',
-  failed: "Your Mac couldn't copy that folder. Nothing was added.",
+  failed: 'Your Mac couldn’t copy that folder. Try dropping the files inside it.',
 } as const
 
 export const FilesFolderFrame = ownerFrame('files.folder', {

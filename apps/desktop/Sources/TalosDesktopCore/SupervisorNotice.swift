@@ -13,7 +13,8 @@ public enum SupervisorNotice {
   /// Told to the phone once per spell when Main sits at Claude's sign-in screen (`Supervisor.tellSignedOut`).
   public static let mainSignedOutLine =
     "Main is signed out of Claude and waiting at its sign-in screen, so it can't read your messages. Open Talos on the Mac and choose Sign in to Claude. Talos typed nothing into it."
-  public static let restarted = "Your agent stopped and was restarted. It carried on."
+  public static let restarted = "Your agent restarted after a stop. Check the chat to see where it left off."
+  private static let earlierRestarted = "Your agent stopped and was restarted. It carried on."
   public static let stoppedRestarting = "Your agent keeps stopping, so Talos paused it. Open Talos to look."
   public static let resumeFailed = "The last conversation can't be resumed"
   public static let confirmFailed = "The restart wasn't confirmed in time; your agent is stopped"
@@ -23,29 +24,40 @@ public enum SupervisorNotice {
   public static let anotherInstanceDetail = "another Talos instance supervises this session"
   /// desktop.json's saved conversation id is not a valid id (a UUID): nothing is started with it. The owner's way on is the menu's
   /// Start a new conversation (or fixing the file). The value is never shown or logged: it is from a file an agent may write.
-  public static let sessionIdInvalid =
+  public static let sessionIdInvalid = "Your saved conversation can’t be opened. Start a new conversation."
+  public static let earlierSessionIdInvalid =
     "The saved conversation id in desktop.json is not a valid id, so Talos did not start your agent with it. Start a new conversation, or fix the id in that file."
   public static let crashedNoRestart = "Talos crashed and auto-restart is off"
   public static let restartedOnRequest = "Restarted the agent: asked from your phone"
   public static let autoRestoredCrashLoop = "Talos kept crashing, so it put back the last good setup"
   public static let autoRestoredBridgeDown = "Talos on your Mac stayed down, so Talos put back the last good setup"
   public static let restoreNothingToChange = "Tried restoring the last good setup: nothing to change"
-  public static let restoreFailed = "Talos couldn't finish putting back the last good setup and did not restart your agent; some files may already have been put back"
+  public static let restoreFailed = "Talos couldn't finish putting back the last good setup. Some files may have changed. Your agent is stopped. Ask the person who helps you with Talos to check the setup."
   /// The restore command was never run: Talos could not find its own `talos-app`. Says what was not done, not that anything stopped.
   public static let restoreSkipped =
-    "Talos couldn't put back the last good setup because it couldn't find its own talos-app command; nothing was changed or restarted"
-  public static let cleanExitLoop = "Talos stopped restarting: the agent keeps exiting cleanly"
+    "Talos couldn’t find its repair tool. Check the command in \(MacSettingsText.setupPath)."
+  private static let earlierSkipped = "Talos couldn't put back the last good setup because it couldn't find its own talos-app command; nothing was changed or restarted"
+  public static let cleanExitLoop = "Your agent kept closing, so Talos stopped restarting it."
+  private static let earlierCleanExit = "Talos stopped restarting: the agent keeps exiting cleanly"
   /// `desktop.json` is there and cannot be read. The line names what was not done and what to do; it starts with `couldNotStart`
   /// so it raises that banner and is told apart from every other notice by `isConfigUnreadable`.
   public static let configUnreadable =
+    couldNotStart + " because it can’t read its settings file. Settings won’t be saved. Ask the person who helps you with Talos to check the file."
+  private static let earlierConfigUnreadable =
     couldNotStart + ": its settings file (desktop.json) can't be read. Nothing was started and no setting will be saved. "
     + "Fix the file or move it out of its folder, then quit and reopen Talos."
+  public static func isConfigUnreadable(_ text: String) -> Bool {
+    text == configUnreadable || text == earlierConfigUnreadable
+  }
   public static let configUnreadableStatus = "Settings file can't be read: nothing started, nothing saved"
   public static let configUnreadableShort = "desktop.json can't be read, so nothing was started or saved"
-  public static let sdkRestartNothing = "Your agent is not running, so there is nothing to restart."
-  public static let sdkStartNotSent = "Talos could not ask your agent's background helper to start. Try again in a minute, or restart your Mac."
+  public static let sdkRestartNothing = "Your agent isn’t running. Choose Start Talos in the Talos menu."
+  public static let sdkStartNotSent = "Talos couldn’t send the start request. Try again in a minute."
   /// The helper refuses a start from the app while the owner's own Stop stands (a start needs him on the phone, or his words in a thread).
-  public static let sdkStartOwnerStopped = "You stopped your agent. Start it from the Talos menu or your phone, or send it a message in a thread."
+  public static let sdkStartOwnerStopped = "Your agent is off. Send it a message in a thread to start it again."
+  public static func isOwnerStopNotice(_ text: String) -> Bool {
+    text == sdkStartOwnerStopped || text == "You stopped your agent. Start it from the Talos menu or your phone, or send it a message in a thread."
+  }
   /// The sentence for a start the helper did not take: `note` is what `talos-app supervise start` said, `marker` the stop marker's bytes.
   public static func sdkStartFailure(note: String, marker: Data?) -> String {
     SdkMainStop.ownerStopMarker(marker) && SuperviseAgent.hasLine(note, startingWith: SuperviseAgent.ownerStoppedRefusal) ? sdkStartOwnerStopped : sdkStartNotSent
@@ -90,21 +102,20 @@ public enum SupervisorNotice {
   public static func relayUnreachable(trouble: RelayTrouble? = nil, takenOver: Bool = false, thisMacOnly: Bool = false) -> String {
     if takenOver {
       let base = "This Mac's Talos is not getting your messages."
-      return base + " " + (trouble.map { "\($0.reason) \($0.fix)" } ?? "Another copy of Talos took over the connection.")
+      return base + " " + (trouble.map { "\($0.reason) \($0.fix)" } ?? "Another copy of Talos took over. Quit the other copy before restarting your agent here.")
     }
     if thisMacOnly { return "Your agent isn't connected to the Talos window. Talos keeps trying by itself. If it lasts longer than a few minutes, quit and open Talos." }
     // "connect", not "reach": some of the reasons are a server that was reached and said no
     let base = "Talos on your Mac can't connect to the Talos server, so your phone gets nothing right now."
     if let trouble { return "\(base) \(trouble.reason) \(trouble.fix)" }
-    return base + " Talos keeps trying by itself. If it lasts longer than a few minutes, turn off any VPN or firewall, try another network, "
-      + "or tell whoever runs your Talos server."
+    return base + " Talos keeps trying by itself. If this lasts more than a few minutes, try another network or tell whoever runs your Talos server."
   }
 
   /// Main was told about an owner message, has done nothing about it for `MainRestartContract.unseenS`, and its pane has printed
   /// nothing since. Nothing is restarted: the owner looks.
   public static let mainNotReading =
     "Main isn't picking up messages: one has waited over \(Int(MainRestartContract.unseenS / 60)) minutes and its screen "
-    + "hasn't changed. Look at the pane; nothing was restarted"
+    + "hasn't changed. On your Mac, open \(MacWords.agentScreenPath)."
 
   /// Main got an owner message (at `since`) and has shown no progress for `MainRestartContract.stallS`. With nothing done
   /// (`did == .none`: the unstick is off, or was not allowed to act) nothing is pressed or re-sent, a long think can look the same,
@@ -169,7 +180,7 @@ public enum SupervisorNotice {
   /// this Mac is said by its own line.
   public static func needsALook(_ text: String) -> Bool {
     if text.isEmpty || text.hasPrefix(needsYou) || text.hasPrefix(restoreNothingToChange) { return false }
-    return ![restarted, restartedOnRequest, ignoredTooSoon].contains(text)
+    return ![restarted, earlierRestarted, restartedOnRequest, ignoredTooSoon].contains(text)
   }
 
   /// A process is up that is not the one from before the restart. With either unknown, nothing is claimed.
@@ -186,10 +197,10 @@ public enum SupervisorNotice {
   /// Which banner a notice raises. Every stopped or blocked state has one (D42).
   public static func event(for text: String) -> NotificationPolicy.Supervisor? {
     let table: [(String, NotificationPolicy.Supervisor)] = [
-      (needsYou, .needsYou), (restarted, .restartedAfterCrash), (stoppedRestarting, .stoppedRestarting),
+      (needsYou, .needsYou), (restarted, .restartedAfterCrash), (earlierRestarted, .restartedAfterCrash), (stoppedRestarting, .stoppedRestarting),
       (resumeFailed, .resumeFailed), (confirmFailed, .confirmFailed), (blocked, .blocked),
       (couldNotStart, .couldNotStart), (crashedNoRestart, .crashedNoRestart), (autoRestoredCrashLoop, .autoRestored),
-      (autoRestoredBridgeDown, .autoRestored), (restoreFailed, .restoreFailed), (restoreSkipped, .restoreSkipped), (cleanExitLoop, .stoppedRestarting),
+      (autoRestoredBridgeDown, .autoRestored), ("Talos couldn't finish putting back the last good setup", .restoreFailed), (restoreSkipped, .restoreSkipped), (earlierSkipped, .restoreSkipped), (cleanExitLoop, .stoppedRestarting), (earlierCleanExit, .stoppedRestarting),
     ]
     return table.first { text.hasPrefix($0.0) }?.1
   }
@@ -205,12 +216,14 @@ public enum SupervisorNotice {
     // said about an agent that did not come. "Not back after the restart" is over only with a new process: the old one still running
     // is not it. A restart that could not be asked for (`sdkRestartFailed`) leaves that old one running, so it stays until dismissed.
     if text == sdkRestartNotBack { return newProcessUp }
-    if text == sdkRestartNothing || text == sdkStartNotSent { return agentBack }
-    if text == sdkStartOwnerStopped { return agentBack || phase == .running || phase == .starting }
+    if [sdkRestartNothing, sdkStartNotSent,
+        "Your agent is not running, so there is nothing to restart.",
+        "Talos could not ask your agent's background helper to start. Try again in a minute, or restart your Mac."].contains(text) { return agentBack }
+    if isOwnerStopNotice(text) { return agentBack || phase == .running || phase == .starting }
     if text.hasPrefix(noLogYet) { return logExists }
     if text.hasPrefix(needsYou) { return !(waiting && (phase == .running || phase == .starting || onSdk)) }
-    if text == configUnreadable { return false }  // it stands for the whole run: no start can follow it
-    let failures = [stoppedRestarting, resumeFailed, confirmFailed, blocked, couldNotStart, crashedNoRestart, cleanExitLoop]
+    if isConfigUnreadable(text) { return false }  // it stands for the whole run: no start can follow it
+    let failures = [stoppedRestarting, resumeFailed, confirmFailed, blocked, couldNotStart, crashedNoRestart, cleanExitLoop, earlierCleanExit]
     if failures.contains(where: { text.hasPrefix($0) }) { return phase == .running || phase == .starting || agentBack }
     return false
   }

@@ -68,6 +68,7 @@ function Question({ m }: { m: MessageT }) {
             OVERLAY_LAYER,
           )}
           data-testid="first-start"
+          data-hint-block
         >
           <DialogPrimitive.Close
             aria-label="Close"

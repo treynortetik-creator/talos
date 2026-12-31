@@ -6,6 +6,7 @@
 import { MCP_PASTED_TOO_LONG, MCP_PASTED_WIRE_MAX } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { Button } from '../../ui/button.tsx'
+import { ShowDetails } from '../../ui/ShowDetails.tsx'
 import { useAgentName } from '../threads/useThreads.ts'
 import { completeMcpSignIn, onMcpSignInNote, startMcpSignIn } from './index.ts'
 import { MCP_SIGN_IN_UI } from './words.ts'
@@ -83,9 +84,10 @@ export function McpSignInCard({ server, host, fromThread }: { server: string; ho
         </p>
       ) : null}
       {fromThread ? (
-        <p className="text-xs text-text-2" data-testid="mcp-signin-from-main">
+        <div className="text-xs text-text-2" data-testid="mcp-signin-from-main">
           {MCP_SIGN_IN_UI.fromMain(agent, server)}
-        </p>
+          <ShowDetails>/mcp reconnect {server}</ShowDetails>
+        </div>
       ) : null}
       {done ? null : (
         <Button type="button" disabled={busy} onClick={() => void begin()} data-testid="mcp-signin-open">

@@ -816,6 +816,7 @@ export class WorkerNotices {
     r.absence.reset()
     r.screenText = null
     r.screenSince = 0
+    r.recordsChecked = true
     closeNoticeRecords(this.d.home, id)
   }
 

@@ -65,14 +65,16 @@ struct ReadinessScreen: View {
         Button(OnboardingCopy.back, action: actions.back).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
       }
       Spacer()
-      if case .failed = flow.start {
+      if case .failed(let why) = flow.start {
         if !closedByPerson { Button(extras.detailsCopied ? OnboardingCopy.copiedDetails : OnboardingCopy.copyDetails, action: actions.copyDetails).buttonStyle(PillStyle(kind: .outline, padding: 20)) }
         if flow.offersSetUpWithoutServer {
           Button(OnboardingCopy.setUpWithoutServer, action: actions.setUpWithoutServer).buttonStyle(PillStyle(kind: .outline, padding: 20))
             .disabled(extras.replacing)
         }
-        Button(OnboardingCopy.startAgain, action: actions.startAgain).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
-          .disabled(extras.replacing)
+        if !extras.replaceHelperOffered && ![OnboardingCopy.startHeldSeal, OnboardingCopy.startHeldSealRunning].contains(why) {
+          Button(OnboardingCopy.startAgain, action: actions.startAgain).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
+            .disabled(extras.replacing)
+        }
       } else {
         if !flow.startEnabled, flow.start == .idle, flow.loadingLine == nil { Text(OnboardingCopy.readinessStartHint).font(OB.body(13)).foregroundStyle(OB.muted) }
         // no default key: it takes a press on the button itself

@@ -12,6 +12,7 @@ import { paths } from '../config.ts'
 import { processStartTime, sameStart } from '../proc-identity.ts'
 import { REPO_DIR, resolveVersion } from '../version.ts'
 import { lockNotLost } from './lock.ts'
+import { supervisorNotices } from './wake-notices.ts'
 
 const alive = (pid: number) => {
   try {
@@ -25,6 +26,7 @@ const alive = (pid: number) => {
 type Params = ConstructorParameters<typeof StdioClientTransport>[0]
 type Live = {
   client: Client
+  replyChanged: (owner: string) => void
   transport: StdioClientTransport
   launch: string
   /** The key id and relay address the bridge started with (ids only): a join that changes them leaves it signing with the old ones. */
@@ -71,6 +73,10 @@ const identityNow = async (home: string) => JSON.stringify(await bridgeIdentity(
 
 export class MainBridge {
   private live?: Live
+  onWake?: () => void
+  readonly replyChanged = (owner: string) => {
+    if (this.up) this.live?.replyChanged(owner)
+  }
   private session?: AbortController
   /** Names the Main session that reads the inbox: one per start of Main; a relaunched bridge keeps it. */
   mainSession = ''
@@ -226,6 +232,9 @@ export class MainBridge {
     const transport = this.makeTransport(params)
     const live: Live = {
       client,
+      replyChanged: supervisorNotices(client, () => {
+        if (this.live === live && this.up) this.onWake?.()
+      }),
       transport,
       launch,
       identity,

@@ -24,6 +24,7 @@ import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useAnswererName } from '../thread-sessions/threadAgent.ts'
 import { ImageViewer } from '../threads/ImageViewer.tsx'
 import { MessageView } from '../threads/MessageView.tsx'
+import { picturesIn } from '../threads/pictures.ts'
 import { ThreadName } from '../threads/ThreadName.tsx'
 import { useImageViewer } from '../threads/useImageViewer.ts'
 
@@ -179,10 +180,10 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
       } else {
         setHistory(cachedWindow(list, from, to + CACHE_PAGE_SIZE))
       }
-      return
+      return true
     }
     const edge = dir === 'older' ? msgs[0] : msgs[msgs.length - 1]
-    if (!edge || !client.search) return
+    if (!edge || !client.search) return false
     setBusy(dir)
     setPageNote(null)
     setPageError(null)
@@ -196,6 +197,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
           ? { ...cur, messages: [...add, ...cur.messages], hasMore: r.hasMore }
           : { ...cur, messages: [...cur.messages, ...add], hasNewer: r.hasNewer }
       })
+      return true
     } catch (e) {
       // The Mac's own refusal (clock off, update the app) is shown as it is; anything else says so and keeps the button:
       // a press that does nothing and shows nothing reads as the end of the conversation.
@@ -216,6 +218,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
           text: fallback ? pageFallbackNote[fallback] : 'Could not load. Try again',
         })
       }
+      return false
     } finally {
       setBusy(null)
     }
@@ -250,6 +253,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
   }
 
   let prevDay = ''
+  const pictures = viewer ? picturesIn(msgs) : []
   const canPage = load === 'ready' || load === 'offline'
   const day = anchor && dayLabel(anchor.created_at)
   const when = day === 'Today' || day === 'Yesterday' ? day.toLowerCase() : day
@@ -294,7 +298,12 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
           Jump to latest
         </Button>
       </div>
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto pt-2 pb-4" data-testid="context-list">
+      <div
+        ref={listRef}
+        className="min-h-0 flex-1 overflow-y-auto pt-2 pb-4"
+        data-testid="context-list"
+        data-pictures=""
+      >
         {load === 'loading' && !hasAnchor && (
           <p role="status" className="m-0 px-4 py-6 text-text-2">
             Loading…
@@ -405,7 +414,16 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
           </div>
         )}
       </div>
-      <ImageViewer att={viewer} onClose={closeViewer} />
+      <ImageViewer
+        att={viewer}
+        onClose={closeViewer}
+        pictures={pictures}
+        unread={{ before: hasMore, after: hasNewer }}
+        more={(d) =>
+          canPage && busy === null && (d < 0 ? hasMore : hasNewer) ? page(d < 0 ? 'older' : 'newer') : undefined
+        }
+        list={listRef}
+      />
     </div>
   )
 }

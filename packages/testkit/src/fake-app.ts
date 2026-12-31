@@ -10,6 +10,7 @@ import {
   newUlid,
   parseFrameText,
   signOwnerFrame,
+  type ThreadPermissionsT,
 } from '@talos-app/protocol'
 import { WebSocket } from 'ws'
 import { mkFrame } from './frame-utils.ts'
@@ -240,8 +241,8 @@ export class FakeApp {
   /** Signs and sends a `thread.session.control` (docs/OPTION-C.md): park, resume, restart or fresh. */
   async sendThreadSessionControl(
     thread_id: string,
-    action: 'park' | 'resume' | 'restart' | 'fresh' | 'cancel_wake' | 'main_take',
-    extra: { wake_id?: string; ids_hash?: string } = {},
+    action: 'park' | 'resume' | 'restart' | 'fresh' | 'cancel_wake' | 'main_take' | 'permissions',
+    extra: { wake_id?: string; ids_hash?: string; permissions?: ThreadPermissionsT } = {},
   ) {
     const f = await this.sign({
       ...mkFrame('thread.session.control'),
@@ -250,6 +251,7 @@ export class FakeApp {
       action,
       ...(extra.wake_id !== undefined ? { wake_id: extra.wake_id } : {}),
       ...(extra.ids_hash !== undefined ? { ids_hash: extra.ids_hash } : {}),
+      ...(extra.permissions !== undefined ? { permissions: extra.permissions } : {}),
     })
     this.send(f)
     return f

@@ -21,14 +21,10 @@ class Stalls(unittest.TestCase):
     """FAKE_MODE=hang makes no output and no CPU; launch_timeout_s=2 and a 1 s poll make that a stall in about 3 s."""
 
     def setup_job(self, **kw):
-        self.e = Env([job("alpha", time="09:00", **kw)], notify=True, launch_timeout_s=2)
+        self.e = Env([job("alpha", time="09:00", **kw)], notify="events", launch_timeout_s=2)
         self.addCleanup(self.e.cleanup)
         self.st = self.e.cfg["state_dir"]
         self.p = lambda *a: os.path.join(self.st, *a)
-        self.fail_flag = os.path.join(self.e.tmp, "notify-fails")
-        notify_sh = os.path.join(self.e.tmp, "notify.sh")
-        with open(notify_sh, "w") as fh:
-            fh.write('#!/bin/bash\n[ -e "%s" ] && exit 1\necho "${CHRONOS_JOB:-none}|${CHRONOS_EVENT:-}|$1" >> "%s"\n' % (self.fail_flag, self.e.notify_file))
 
     def tick(self, at="T09:15", **extra):
         return self.e.run(["/bin/bash", TICK], CHRONOS_NOW=D + at, **extra)
@@ -41,7 +37,7 @@ class Stalls(unittest.TestCase):
 
     def test_stall_releases_claim_and_retries_owner_notice_once(self):
         self.setup_job()
-        open(self.fail_flag, "w").close()
+        open(self.e.fail_flag, "w").close()
         self.tick(FAKE_MODE="hang")
         self.assertTrue(self.e.wait_for(lambda: os.path.exists(self.e.cfg["blocked_file"]), 30))
         self.e.idle()
@@ -53,7 +49,7 @@ class Stalls(unittest.TestCase):
         row = [json.loads(line) for line in open(self.e.cfg["runs_file"])][-1]
         self.assertEqual((row["status"], row["run_id"]), ("launch_stalled", block["run_id"]))
         self.assertEqual(self.block_notes(), [])
-        os.remove(self.fail_flag)
+        os.remove(self.e.fail_flag)
         self.tick("T09:25")
         self.assertTrue(self.e.wait_for(lambda: len(self.block_notes()) == 1, 30), self.notes())
         self.assertEqual(self.block_notes()[0].split("|")[0], "none")
@@ -66,7 +62,7 @@ class Stalls(unittest.TestCase):
 
     def test_the_tick_waits_out_the_hold_and_the_job_runs_again_after_the_reset(self):
         self.setup_job()
-        open(self.fail_flag, "w").close()
+        open(self.e.fail_flag, "w").close()
         self.tick(FAKE_MODE="limited")
         hold = self.p("limited-alpha")
         self.assertTrue(self.e.wait_for(lambda: os.path.exists(hold), 30))

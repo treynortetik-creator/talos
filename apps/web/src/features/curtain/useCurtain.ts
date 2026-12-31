@@ -4,6 +4,7 @@
 import { THREAD_TRACE_PAGE_FEATURE } from '@talos-app/protocol'
 import { useCallback, useEffect, useReducer, useRef } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import { isPlainReason } from '../../lib/plainReason.ts'
 import {
   curtainReducer,
   FIRST_PAGE,
@@ -18,7 +19,10 @@ import {
 } from './logic.ts'
 import { createTail } from './tail.ts'
 
-const say = (e: unknown): string => (e instanceof Error && e.message ? e.message : "Couldn't reach your computer.")
+const say = (e: unknown): string =>
+  e instanceof Error && isPlainReason(e.message)
+    ? e.message
+    : 'Couldn’t load activity. Check your connection and reopen it.'
 
 /** Whether the paged trace read works end to end: the bridge and the relay both list `thread-trace-page/1` (an older relay refuses the new request fields). */
 export const useCurtainListed = (): boolean =>

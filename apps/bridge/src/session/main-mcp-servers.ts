@@ -4,14 +4,20 @@
 // A tmux Main has no host and no file: its tools stay with the mod's inventory.
 import { join } from 'node:path'
 import { MCP_SERVERS_HEARTBEAT_MS, type McpServerEntryT, McpServerList } from '@talos-app/protocol'
-import { readJsonFile, writeJsonAtomic } from '../fsutil.ts'
+import { readJsonFile, snapshotWriter } from '../fsutil.ts'
 
 export const MAIN_MCP_SERVERS_FILE = 'run/main-mcp-servers'
+
+const save = snapshotWriter()
 
 /** Host side: the list as Main's session last said it. Never throws (a failed write is told by the next one). */
 export function writeMainMcpServers(home: string, session: string, at: number, servers: McpServerEntryT[]): boolean {
   try {
-    writeJsonAtomic(join(home, MAIN_MCP_SERVERS_FILE), { v: 1, session, at, servers }, 0o600)
+    save(
+      join(home, MAIN_MCP_SERVERS_FILE),
+      at,
+      (stamp) => `${JSON.stringify({ v: 1, session, at: stamp, servers }, null, 2)}\n`,
+    )
     return true
   } catch {
     return false

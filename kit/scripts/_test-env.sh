@@ -10,6 +10,17 @@ unset CLAUDE_PROJECT_DIR TALOS_KIT_HOME TALOS_VENDOR_DIR
 # no kit test may download a uv (memory/setup.sh fetches one on a Mac with no Python 3.10+); the test of the fetch unsets this per call
 export TALOS_MEMSEARCH_NO_UV_FETCH=1
 
+# A test that calls the same python3 many times can pay for the version manager once.
+# Bash forgets this entry on a PATH change. Child scripts keep their own lookup.
+talos_test_python() {
+  local py
+  case "$(command -v python3)" in
+    */shims/python3)
+      py="$(python3 -I -c 'import sys; print(sys.executable)')" || return 0
+      if [ -x "$py" ]; then hash -p "$py" python3; fi ;;
+  esac
+}
+
 talos_test_sandbox() {
   local dir
   [ -n "${1:-}" ] || { echo "REFUSING: no sandbox dir given" >&2; exit 3; }

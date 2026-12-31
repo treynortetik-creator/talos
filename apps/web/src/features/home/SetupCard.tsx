@@ -69,6 +69,7 @@ export function SetupCard({ onSettings }: { onSettings: () => void }) {
     <section
       aria-label="Set up this device"
       data-testid="setup-card"
+      data-hint-block
       className="incised flex flex-col gap-2 rounded-card bg-surface p-4"
     >
       {textFailed ? (

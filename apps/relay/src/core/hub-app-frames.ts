@@ -102,11 +102,12 @@ export const appFrames = {
         }
         let stamped: StoredFrame
         try {
-          stamped = store.db.transaction((): StoredFrame => {
+          const write = store.db.transaction((): StoredFrame => {
             const s = store.appendEvent({ frame: raw, audience: 'app', threadId: undefined })
             store.remember(`of:${frame.id}`, s.relay.seq)
             return s
-          })()
+          })
+          stamped = write.immediate()
         } catch (e) {
           this.d.log.error({ err: errName(e), type: frame.type }, 'inbox frame not stored')
           this.appError(a, 'internal', 'The relay could not save that. Nothing changed; try again.', frame.id)

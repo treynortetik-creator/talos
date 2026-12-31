@@ -8,11 +8,14 @@ public struct WorkersFileRead: Equatable, Sendable {
   public static let unreadableKey = "unreadable_threads"
   public static let fileNoticeId = "workers_file_unreadable"
   public static let entriesNoticeText =
-    "Talos could not read the saved sessions of {threads}. They are kept in workers.json. To start their own sessions again, quit Talos, fix or delete those entries, and open Talos again."
+    "Talos could not read the saved sessions of {threads}. Ask the person who helps you with Talos to check those threads on your Mac."
   /// How `entriesNotice` begins, whatever the threads' names.
   public static let entriesNoticeLead = "Talos could not read the saved sessions of "
   public static let fileNoticeText =
-    "Talos could not read workers.json, so it will not save over it. Thread sessions are paused until the file is fixed or removed."
+    "Talos couldn’t read the saved conversations, so thread agents are paused. Ask the person who helps you with Talos to check the saved sessions on your Mac."
+  public static func isFileNotice(_ text: String) -> Bool {
+    text == fileNoticeText || text == "Talos could not read workers.json, so it will not save over it. Thread sessions are paused until the file is fixed or removed."
+  }
 
   public enum Outcome: Equatable, Sendable {
     /// No file, or an empty one: nothing to lose, a fresh start.

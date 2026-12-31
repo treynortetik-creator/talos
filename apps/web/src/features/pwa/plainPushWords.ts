@@ -10,13 +10,13 @@ const PLAIN = 'Last push was plain'
 export const PLAIN_PUSH_WORDS: Record<PlainPushReasonT, string> = {
   no_grant: 'message text is off for this phone.',
   grant_expired: "this phone's permission to show text ran out. Open Talos to renew it.",
-  grant_bad: "your relay's key for this phone is not usable. Turn text off and on again.",
-  seal_failed: 'your relay could not prepare the message text.',
-  too_big: 'the message was too long to send with its text.',
+  grant_bad: 'the key for this phone no longer works. Turn message text off and on again.',
+  seal_failed: 'the server could not prepare the text. Open Talos to read it.',
+  too_big: 'the message was too long for a notification. Open Talos to read it.',
   grant_changed: 'the text setting changed while it was sending.',
-  phone_no_key: 'this phone has no key to open the message. Turn text off and on again.',
-  phone_open_failed: "this phone couldn't open the message.",
-  phone_timed_out: 'this phone took too long to open the message.',
+  phone_no_key: 'the key for this phone is missing. Turn message text off and on again.',
+  phone_open_failed: "this phone couldn't open the message. Open Talos to read it.",
+  phone_timed_out: 'this phone took too long to open the message. Open Talos to read it.',
 }
 
 const isReason = (r: unknown): r is PlainPushReasonT => typeof r === 'string' && r in PLAIN_PUSH_WORDS

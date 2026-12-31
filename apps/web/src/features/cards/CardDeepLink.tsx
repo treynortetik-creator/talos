@@ -10,7 +10,7 @@ export function CardDeepLink() {
   const arm = useArmedCard() === id
   const card = useTalos((s) => s.cards.find((c) => c.id === id))
   const threadName = useTalos((s) => s.threads.find((t) => t.id === card?.thread_id)?.name ?? card?.thread_id ?? '')
-  if (!card) return <p className="p-4 text-text-2">This card is no longer here. It may have been replaced.</p>
+  if (!card) return <p className="p-4 text-text-2">This card is no longer here. Check the thread for a newer one.</p>
   return (
     <div className="p-4">
       <CardView card={card} threadName={threadName} highlighted armPrimary={arm} />

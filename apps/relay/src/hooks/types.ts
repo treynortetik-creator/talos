@@ -11,6 +11,9 @@ export const json = (status: number, body: unknown): HookResponse => ({
   body: JSON.stringify(body),
 })
 
+/** `paused_reason` of a connection paused because the device that set it up was removed. */
+export const DEVICE_REMOVED = 'device_removed'
+
 export type ConnRow = {
   id: string
   integration: IntegrationIdT
@@ -18,6 +21,7 @@ export type ConnRow = {
   thread: string
   status: 'active' | 'paused' | 'error'
   paused_reason: string | null
+  setup_device_id: string | null
   filters: Record<string, boolean>
   advanced: AdvancedFilter[]
   extra: Record<string, string>

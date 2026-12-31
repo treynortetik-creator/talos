@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.1.104
+
+- **Replies start sooner**, even when a chat has been idle.
+- **Pictures:** with a picture open, the Left and Right arrow keys go to the one before or after it in the chat, and on your phone a swipe does. In the Files list they go through the pictures there. Those and your pinned pictures now open in Talos, and Back closes them.
+- **Terminal on your phone:** an arrow at the top left takes you back to your chat, also while the keyboard is up.
+- **Send while a photo uploads:** press Send right away. Stay in the chat: your message goes by itself when the photo is ready, and **Cancel** stops that.
+- **Permissions** in a running chat's menu, or in its settings on your phone, lets you choose how often your agent asks until the chat stops or restarts. Your main chat and chats that run in a terminal don't have it.
+- **Search** shows your last five searches on this device until you clear them or sign out.
+- **When Claude itself asks something** in a chat's terminal, the chat shows the question and its choices, with a button that opens the terminal. Once it is answered, the chat says so.
+- **Short hints** show you Quote, drawing on a picture and Side chat the first time they could help. Each comes once, at most one a day.
+- **Driving mode** reads replies only from your main chat unless you choose another on the driving screen.
+- **After a crash** on your Mac, Talos reopens in the background, up to three times in ten minutes.
+- **When something goes wrong**, more messages say what to do next, such as choosing a smaller file, and a button that can't help is no longer shown.
+- **Safari and iPhone:** Talos opens blank less often, for example in a second tab.
+- **Removing a device** also pauses the connections it set up. You can resume them in **Settings**, under **Account**. Connections from before this update keep running; you get a link to them when you remove a device.
+- **Control page:** the page in your browser where you change your schedules now opens from Talos. On your Mac, open **Schedules** and choose **Control page** once. After that, bookmark the page that opens.
+- **VoiceOver:** when you come back after a long time, a reply you already read on another device is not read out again.
+- **iPhone widgets:** the Talos widget stays, and the widgets Today and Your list are gone; your lists stay in your chats. This part comes with the next iPhone app. The button **Put it on my Home Screen** under a list goes now.
+
+**New Macs**
+
+- **Moving to a new Mac:** saved attachments open again and your shortcuts come along. You see the next time of a schedule before you resume it, and Talos says early when there isn't enough room or when the copy needs a newer Talos.
+- **Wi-Fi with its own login page**, as in a hotel: until you have signed in there, setup says that the internet is missing.
+
 ## 0.1.103
 
 - **Less to load:** your phone fetches about a third less before your chat list shows, and later updates of the chat screen are much smaller.

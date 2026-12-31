@@ -64,7 +64,7 @@ export const BUG_TEXT = {
     "This app can't take a picture of its own screen here. Add one if it helps, or send the report without one.",
   addPicture: 'Add a picture',
   replacePicture: 'Use another picture',
-  pictureUnreadable: "That file isn't a picture this app can open.",
+  pictureUnreadable: "Talos can't open that picture. Choose another one.",
   phone: {
     cancel: 'Cancel',
     send: 'Send',

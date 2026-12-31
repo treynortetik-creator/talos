@@ -78,7 +78,7 @@ async function pollUntil(h: Install, ok: () => boolean, what: string) {
   const end = Date.now() + POLL_MS
   while (!ok() && Date.now() < end) {
     await h.bridge.poll()
-    await new Promise((r) => setTimeout(r, 100))
+    if (!ok()) await new Promise((r) => setTimeout(r, 100)) // timing-ok: the pause between two polls
   }
   expect(ok(), `${what}: not within ${POLL_MS} ms of driven polls`).toBe(true)
 }

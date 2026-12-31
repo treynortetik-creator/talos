@@ -5,7 +5,7 @@ import { newWebhookSecret } from '@talos-app/integrations'
 import type { IntegrationIdT } from '@talos-app/protocol'
 import { newConnectionId } from '@talos-app/protocol'
 import type { AdvancedFilter, ConnRow, HooksRuntime } from './types.ts'
-import { DAY_MS, HOUR_MS, OLD_SECRET_GRACE_MS } from './types.ts'
+import { DAY_MS, DEVICE_REMOVED, HOUR_MS, OLD_SECRET_GRACE_MS } from './types.ts'
 
 const te = new TextEncoder()
 const td = new TextDecoder()
@@ -17,6 +17,7 @@ type DbConn = {
   thread: string
   status: ConnRow['status']
   paused_reason: string | null
+  setup_device_id: string | null
   filters: string
   advanced: string
   extra: string
@@ -32,6 +33,7 @@ function toConn(r: DbConn): ConnRow {
     thread: r.thread,
     status: r.status,
     paused_reason: r.paused_reason,
+    setup_device_id: r.setup_device_id,
     filters: JSON.parse(r.filters) as Record<string, boolean>,
     advanced: JSON.parse(r.advanced) as AdvancedFilter[],
     extra: JSON.parse(r.extra) as Record<string, string>,
@@ -40,7 +42,8 @@ function toConn(r: DbConn): ConnRow {
   }
 }
 
-const COLS = 'id, integration, name, thread, status, paused_reason, filters, advanced, extra, created_at, last_event_at'
+const COLS =
+  'id, integration, name, thread, status, paused_reason, setup_device_id, filters, advanced, extra, created_at, last_event_at'
 
 export function getConn(rt: HooksRuntime, id: string): ConnRow | null {
   const r = rt.services.db.prepare(`select ${COLS} from hooks_connections where id = ?`).get(id) as DbConn | undefined
@@ -77,14 +80,15 @@ export function insertConn(
     advanced: AdvancedFilter[]
     extra: Record<string, string>
     creds: Record<string, string>
+    setup_device_id?: string | null
   },
 ): { id: string; secret: string } {
   const id = newConnectionId()
   const secret = newWebhookSecret()
   rt.services.db
     .prepare(
-      `insert into hooks_connections (id, integration, name, thread, status, filters, advanced, extra, secret_enc, creds_enc, created_at)
-       values (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
+      `insert into hooks_connections (id, integration, name, thread, status, filters, advanced, extra, secret_enc, creds_enc, created_at, setup_device_id)
+       values (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       id,
@@ -97,6 +101,7 @@ export function insertConn(
       enc(rt, secret, id, 'secret'),
       enc(rt, JSON.stringify(c.creds), id, 'creds'),
       rt.now(),
+      c.setup_device_id ?? null,
     )
   return { id, secret }
 }
@@ -113,13 +118,15 @@ export function secretsFor(rt: HooksRuntime, id: string): string[] {
   return out
 }
 
-export function rotateSecret(rt: HooksRuntime, id: string): string {
+export function rotateSecret(rt: HooksRuntime, id: string, deviceId: string | null = null): string {
   const cur = secretsFor(rt, id)[0]
   if (!cur) throw new Error('no such connection')
   const next = newWebhookSecret()
   rt.services.db
-    .prepare('update hooks_connections set secret_enc = ?, old_secret_enc = ?, old_secret_expires_at = ? where id = ?')
-    .run(enc(rt, next, id, 'secret'), enc(rt, cur, id, 'old_secret'), rt.now() + OLD_SECRET_GRACE_MS, id)
+    .prepare(
+      'update hooks_connections set secret_enc = ?, old_secret_enc = ?, old_secret_expires_at = ?, setup_device_id = ? where id = ?',
+    )
+    .run(enc(rt, next, id, 'secret'), enc(rt, cur, id, 'old_secret'), rt.now() + OLD_SECRET_GRACE_MS, deviceId, id)
   return next
 }
 
@@ -131,10 +138,15 @@ export function credsFor(rt: HooksRuntime, id: string): Record<string, string> {
   return JSON.parse(dec(rt, r.creds_enc, id, 'creds')) as Record<string, string>
 }
 
-export function saveCreds(rt: HooksRuntime, id: string, creds: Record<string, string>): void {
+export function saveCreds(
+  rt: HooksRuntime,
+  id: string,
+  creds: Record<string, string>,
+  deviceId: string | null = null,
+): void {
   rt.services.db
-    .prepare('update hooks_connections set creds_enc = ? where id = ?')
-    .run(enc(rt, JSON.stringify(creds), id, 'creds'), id)
+    .prepare('update hooks_connections set creds_enc = ?, setup_device_id = coalesce(?, setup_device_id) where id = ?')
+    .run(enc(rt, JSON.stringify(creds), id, 'creds'), deviceId, id)
 }
 
 export function updateConn(
@@ -150,6 +162,20 @@ export function updateConn(
   }
   if (sets.length === 0) return
   rt.services.db.prepare(`update hooks_connections set ${sets.join(', ')} where id = ?`).run(...args, id)
+}
+
+/**
+ * The owner removed this device: what it set up is paused, an earlier pause keeps its reason. The note goes with it, because
+ * the Mac names every removed device again at each connect, and that must not pause what the owner switched on since.
+ */
+export function pauseConnsOf(rt: HooksRuntime, deviceId: string): void {
+  rt.services.db
+    .prepare(
+      `update hooks_connections set setup_device_id = null, status = 'paused',
+         paused_reason = case when status = 'paused' then paused_reason else ? end
+       where setup_device_id = ?`,
+    )
+    .run(DEVICE_REMOVED, deviceId)
 }
 
 // hooks_events stay: they are the user's Inbox items, and the confirm says "Existing inbox items stay".

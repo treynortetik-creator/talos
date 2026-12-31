@@ -159,7 +159,7 @@ export default function DraftPreview({
       {chip.file ? (
         <Content file={chip.file} onClose={onClose} />
       ) : (
-        <p className="m-auto p-4">This file is no longer on this device.</p>
+        <p className="m-auto p-4">This file is no longer on this device. Attach it again.</p>
       )}
     </DialogContent>
   )

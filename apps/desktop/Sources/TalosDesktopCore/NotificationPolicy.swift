@@ -31,7 +31,7 @@ public enum NotificationPolicy {
     let (body, tag, quiet, opensTerminal): (String, String, Bool, Bool)
     switch e {
     case .needsYou: (body, tag, quiet, opensTerminal) = ("\(name) needs you at the Mac", "sup:needs_you", false, true)
-    case .restartedAfterCrash: (body, tag, quiet, opensTerminal) = ("\(name) stopped and was restarted. It carried on.", "sup:restarted", true, false)
+    case .restartedAfterCrash: (body, tag, quiet, opensTerminal) = ("\(name) stopped and was restarted. Check the chat to see where it left off.", "sup:restarted", true, false)
     case .stoppedRestarting:
       (body, tag, quiet, opensTerminal) = ("\(name) keeps stopping, so Talos paused it. Open Talos to look.", "sup:crash_loop", false, true)
     case .resumeFailed: (body, tag, quiet, opensTerminal) = ("\(name) can't resume its conversation", "sup:resume_failed", false, false)

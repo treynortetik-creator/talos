@@ -53,6 +53,7 @@ import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { setSeasonalLooks, useSeasonalLooks } from '../../ui/useMascotLook.ts'
 import { clearLocalData, useSession } from '../auth/session.ts'
 import type { SettingsSectionProps } from '../contracts.ts'
+import { useConnections } from '../integrations/data.ts'
 import { FollowRow } from '../pwa/FollowRow.tsx'
 import { NativePushRow } from '../pwa/NativePushRow.tsx'
 import { disablePush, enablePush, resubscribeOnOpen, sendTestPush, usePushState } from '../pwa/push.ts'
@@ -62,6 +63,7 @@ import { NOTIFY_LABEL } from '../threads/threadMeta.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { AlwaysAllowedSection } from './AlwaysAllowedSection.tsx'
 import { ChatWidthRow } from './ChatWidthRow.tsx'
+import { PausedConnections, RemovalConnections } from './DeviceConnections.tsx'
 import { DeviceRow } from './DeviceRow.tsx'
 import { ExtraLockSwitch } from './ExtraLockSwitch.tsx'
 import { RestoreDeviceDefaults } from './RestoreDeviceDefaults.tsx'
@@ -113,6 +115,7 @@ export function ApprovalsSection() {
 
 export function AccountSection(_props: SettingsSectionProps) {
   const client = useTalosClient()
+  const connections = useConnections()
   const nav = useNavigate()
   const agent = useAgentName()
   // The device the relay attached to THIS session, not the key stored in the browser and never a name: it is what the
@@ -227,12 +230,13 @@ export function AccountSection(_props: SettingsSectionProps) {
       // nothing else to confirm (owner ruling 2026-11-14): the sheet above is the check for this device or a shared one
       await http.json('POST', `/api/devices/${d.id}/revoke`, {})
     } catch {
-      setErr("Couldn't remove that device.")
+      setErr('Talos couldn’t confirm removal. Check the device list before trying again.')
       return
     }
     // Revoking this very device ends its session at the relay: leave, and drop the key the relay will never accept again.
     if (d.id === selfId) return void (await leaveThisDevice({ dropDeviceKey: true }))
     setSharedNotice(d.shared_passkey === true)
+    connections.reload()
     await load()
     devicesHeading.current?.focus()
   }
@@ -285,6 +289,7 @@ export function AccountSection(_props: SettingsSectionProps) {
             {SHARED_PASSKEY_AFTER}
           </p>
         )}
+        <PausedConnections connections={connections} />
         {devices?.length === 0 && (
           <p className="m-0 text-text-2">{FAKE ? 'This is a demo device.' : 'No devices yet.'}</p>
         )}
@@ -296,6 +301,7 @@ export function AccountSection(_props: SettingsSectionProps) {
                 isThisDevice={d.id === myId}
                 onRevoke={(e) => {
                   opener.current = e.currentTarget
+                  connections.reload()
                   return d.id === selfId
                     ? setConfirm({ kind: 'revoke-self', device: d })
                     : setConfirm({ kind: 'revoke-other', device: d }) // a revoke can't be undone: always the sheet
@@ -406,6 +412,9 @@ export function AccountSection(_props: SettingsSectionProps) {
                   {phoneLinkStep()} to get one. Nothing is deleted from your Mac.
                 </span>
               </>
+            )}
+            {confirm && 'device' in confirm && (
+              <RemovalConnections deviceId={confirm.device.id} connections={connections} />
             )}
           </DialogDescription>
           <div className="mt-4 flex justify-end gap-2">

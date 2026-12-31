@@ -40,6 +40,7 @@ import {
 } from './media.ts'
 import { PdfPreview } from './PdfPreview.tsx'
 import { pictureSize, rememberPicture } from './pictureSizes.ts'
+import { pictureKeys } from './pictures.ts'
 import { DeliveryNoteView, ShareButton } from './ShareButton.tsx'
 import { formatSpeed, nextSpeed } from './speed.ts'
 import { TextFileCard } from './TextFileCard.tsx'
@@ -107,7 +108,15 @@ export function ImageAttachment({ att, onOpen }: { att: MessageAttachmentT; onOp
   const thumb = att.thumbnail_id !== miss ? att.thumbnail_id : undefined
   if (state !== 'ok')
     return (
-      <div className="block max-w-full rounded-card border border-line bg-surface-2 p-4 text-sm text-text-2">
+      // biome-ignore lint/a11y/useSemanticElements: the arrow keys stop here too, on their way through the pictures
+      <div
+        role="group"
+        aria-label={att.name}
+        tabIndex={-1}
+        data-picture={att.media_id}
+        onKeyDown={pictureKeys}
+        className="block max-w-full rounded-card border border-line bg-surface-2 p-4 text-sm text-text-2"
+      >
         <MediaStatus
           relayFull={relayFull}
           removedDays={removedAfterDays(att.media_id)}
@@ -124,6 +133,8 @@ export function ImageAttachment({ att, onOpen }: { att: MessageAttachmentT; onOp
         rememberOpener(e.currentTarget)
         onOpen(att)
       }}
+      data-picture={att.media_id}
+      onKeyDown={pictureKeys}
       aria-label={`Open image ${att.name}`}
       className="block max-w-full overflow-hidden rounded-card border border-line bg-surface-2"
     >

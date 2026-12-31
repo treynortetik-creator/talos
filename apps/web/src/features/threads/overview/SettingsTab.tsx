@@ -18,6 +18,7 @@ import { ColorField, IconField, NameField, NotifyField, UpdateMacNote } from '..
 import { archiveNote, useArchivedCount, useThreadDeletes } from '../manage/threadLimit.ts'
 import { UnderPicker } from '../manage/UnderPicker.tsx'
 import type { ThreadForm } from '../manage/useThreadForm.ts'
+import { PhonePermissions } from '../ThreadPermissions.tsx'
 import { DeleteThread } from './DeleteThread.tsx'
 import { SaveRow } from './OtherTabs.tsx'
 import { makeProjectPath } from './paths.ts'
@@ -40,6 +41,8 @@ export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadFor
         <SearchThisThread id={thread.id} />
         {!thread.archived && <ThreadFilesButton id={thread.id} />}
       </div>
+
+      <PhonePermissions thread={live} />
 
       {other && (
         <div className="flex flex-col gap-1" data-testid="thread-who-answers">

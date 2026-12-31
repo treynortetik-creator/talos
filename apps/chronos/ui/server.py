@@ -2,7 +2,7 @@
 """
 Chronos UI server. A local control panel for the Chronos scheduler.
 
-    python3 ui/server.py          # http://127.0.0.1:4747/   (port: config "ui_port", or CHRONOS_UI_PORT)
+    python3 ui/server.py          # then bin/chronos open (port: config "ui_port", or CHRONOS_UI_PORT)
 
 Python 3.9+, standard library only. Bound to 127.0.0.1 ONLY. Normally run under launchd as io.github.chronos.ui.
 
@@ -12,8 +12,8 @@ locked standing rules: shown read-only here, never written by this server.
 
 Security model
   * 127.0.0.1 bind + Host header must be 127.0.0.1:PORT or localhost:PORT (DNS-rebinding guard)
-  * every mutating request needs header X-Chronos-Token == <home_dir>/ui-token (0600); the token is
-    injected into the page server-side; an Origin header, when present, must be our own origin
+  * the page and its data need a browser cookie obtained through a one-time link
+  * every mutating request also needs our exact Origin and X-Chronos-Token == <home_dir>/ui-token (0600)
   * job ids ^[a-z0-9-]{2,40}$; file names are matched against strict regexes; no path is ever built
     from user text without resolving it back under its directory
   * file contents are only ever served as text/plain and rendered with textContent
@@ -43,6 +43,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
 import chronoslib as C  # noqa: E402
 import chronos_runlog as RL  # noqa: E402  (usage meter: runs.jsonl, rate-limits.json)
 import chronos_triggers as TR  # noqa: E402  (event triggers, webhook secrets and queue)
+import chronos_ui as UI  # noqa: E402
 import chronos_write as W  # noqa: E402  (the one writer for jobs.json, prompts and the approved record)
 import control_room as CR  # noqa: E402  (agents, skills, hooks, health, plugins and MCP)
 import agent_files as AF  # noqa: E402  (view/edit the markdown that steers your agents)
@@ -892,6 +893,13 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "ChronosUI/1"
     sys_version = ""
 
+    # Keep one-time codes and private paths out of the request line and parse errors in ui.err.
+    def log_request(self, code="-", size="-"):
+        self.log_message("%s %s", self.command, code)
+
+    def log_error(self, fmt, *args):
+        self.log_message("request failed")
+
     def log_message(self, fmt, *args):
         sys.stderr.write("%s %s\n" % (time.strftime("%F %T"), fmt % args))
 
@@ -919,8 +927,30 @@ class Handler(BaseHTTPRequestHandler):
         return host in ("127.0.0.1:%d" % PORT, "localhost:%d" % PORT)
 
     def _origin_ok(self):
-        o = self.headers.get("Origin")
-        return o is None or o in ("http://127.0.0.1:%d" % PORT, "http://localhost:%d" % PORT)
+        return self.headers.get_all("Origin") == ["http://" + self.headers["Host"].lower()]
+
+    def _browser(self):
+        if self.command == "GET":
+            if self.path in ("/", "/index.html") and self.headers["Host"].lower() == "localhost:%d" % PORT:
+                self._send(303, "", "text/plain", {"Location": "http://127.0.0.1:%d/" % PORT})
+                return False
+            if self.path == "/bookmark.js":
+                self._static("bookmark.js")
+                return False
+            m = re.fullmatch(r"/\?code=([a-f0-9]{64})", self.path)
+            if m and self.headers["Host"] == "127.0.0.1:%d" % PORT:
+                with LOCK:
+                    headers = UI.exchange(CFG, m[1])
+                if headers:
+                    self._send(303, "", "text/plain", headers)
+                    return False
+        path = UI.page_path(CFG, self.path, self.headers.get("Cookie", ""))
+        if path is None:
+            self._send(401, '<!doctype html><meta charset="utf-8"><p>Open this page from Talos: Schedules, Control page.</p>'
+                       '<script src="/bookmark.js"></script>', "text/html; charset=utf-8")
+            return False
+        self.path = path
+        return True
 
     def _guard(self, mutating):
         if mutating == "hook":  # webhook: no UI token or Origin; its own per-job secret is checked in _hook
@@ -929,8 +959,10 @@ class Handler(BaseHTTPRequestHandler):
                 return True
             self._json(403, {"error": "bad host header"})
             return False
-        if not self._host_ok():
+        if not self._host_ok() or len(self.headers.get_all("Host")) != 1:
             self._json(403, {"error": "bad host header"})
+            return False
+        if not self._browser():
             return False
         if mutating:
             if not self._origin_ok():
@@ -944,7 +976,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _need_token(self):
         tok = self.headers.get("X-Chronos-Token") or ""
-        if not self._origin_ok() or not hmac.compare_digest(tok.encode(), TOKEN.encode()):
+        if ("Origin" in self.headers and not self._origin_ok()) or not hmac.compare_digest(tok.encode(), TOKEN.encode()):
             raise ApiError(401, "missing or wrong token")
 
     def _body(self):
@@ -968,10 +1000,9 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def _dispatch(self, fn, mutating):
-        if not self._guard(mutating):
-            return
         try:
-            fn()
+            if self._guard(mutating):
+                fn()
         except ApiError as e:
             payload = {"error": e.msg}
             payload.update(e.extra)
@@ -979,7 +1010,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as e:  # never leak a stack trace to the browser
-            sys.stderr.write("ERROR %s %s: %r\n" % (self.command, self.path, e))
+            sys.stderr.write("ERROR %s: %r\n" % (self.command, e))
             self._json(500, {"error": "internal error (see ui.err)"})
 
     # ---- verbs

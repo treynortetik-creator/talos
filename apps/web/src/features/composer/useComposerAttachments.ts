@@ -132,6 +132,8 @@ export function useComposerAttachments(o: {
         ? `${overBudget} ${leftOut}${leftOut === 1 ? ' file was left out.' : ' files were left out.'}`
         : notAddedWords(leftOut, max)
       useComposerStore.getState().setNotice(threadId, note)
+      // a message waiting for its files does not go without these: the owner sees the line and presses Send again
+      useComposerStore.getState().setHeldSend(threadId, undefined)
     }
     await uploadChips(client, threadId, picked, shrink)
   }

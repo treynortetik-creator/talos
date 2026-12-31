@@ -28,6 +28,8 @@ import {
   newUlid,
   payloadHash,
   ThreadId,
+  ThreadPermissionMode,
+  type ThreadPermissionsT,
   validateCard,
 } from '@talos-app/protocol'
 import type { LedgerRow } from './cards-ledger.ts'
@@ -35,15 +37,17 @@ import type { BridgeContext } from './context.ts'
 import { cardCreateFrame, cardUpdateFrame } from './frames-out.ts'
 import { writeJsonAtomic } from './fsutil.ts'
 import { machineName } from './owner-words.ts'
+import { ownFleetMode } from './peer/fleet-mode.ts'
+import { ownerHost } from './platform.ts'
 import { configuredRuntime } from './sdk-thread/default-runtime.ts'
 import { hostedSdkWorker } from './sdk-thread/live-worker.ts'
-import { autoRefusal, type ThreadTarget, threadPermissionPath } from './sdk-thread/permission-change.ts'
+import { autoRefusal, bypassRefusal, type ThreadTarget, threadPermissionPath } from './sdk-thread/permission-change.ts'
 import { mainPermissionPath } from './supervisor/main-sdk-control.ts'
 import { assertFrameFits } from './transport.ts'
 import { SETTINGS_LOCKED } from './trust.ts'
 
 export const PERMISSION_MODE_REQUEST_FILE = 'permission-mode-request.json'
-export const PERMISSION_MODES = ['auto', 'ask', 'bypass'] as const
+export const PERMISSION_MODES = ThreadPermissionMode.options
 export type PermissionModeName = (typeof PERMISSION_MODES)[number]
 
 /** The names the owner sees, the same as the Mac picker. */
@@ -109,7 +113,11 @@ export const sdkBypassRefusal = (ctx: BridgeContext, mode: PermissionModeName) =
 
 /** Looked at before the owner gets a card: an Allow that can change nothing is not asked for. */
 export const threadModeRefusal = (ctx: BridgeContext, mode: PermissionModeName, target?: ThreadTarget) =>
-  target && mode === 'auto' ? autoRefusal(ctx.paths.home) : undefined
+  !target || mode === 'ask'
+    ? undefined
+    : mode === 'auto'
+      ? autoRefusal(ctx.paths.home)
+      : bypassRefusal(ctx.paths.home, ownFleetMode(ctx))
 
 // Bind a thread approval to the query the owner saw, even if the same conversation restarts.
 export function permissionTarget(ctx: BridgeContext, id: unknown): ThreadTarget | undefined {
@@ -137,15 +145,25 @@ function waitWords(ms: number): string {
   return s < 90 ? `${s} seconds` : `${Math.ceil(s / 60)} minutes`
 }
 
-/**
- * The one write: refused when an earlier request is still there (the Mac has not taken it) or when one was written less than two
- * minutes ago (the Mac refuses a sooner one too). The time is kept in the store, so a restart does not forget it.
- */
-export function writePermissionModeRequest(
+/** How long the gap after the last change still lasts; 0: over. */
+function gapLeft(ctx: BridgeContext, now: number): number {
+  const last = Number(ctx.store.kvGet(LAST_KEY))
+  return last <= now ? Math.max(0, AGENT_REQUEST_MIN_GAP_MS - (now - last)) : 0
+}
+
+/** Agent requests, including approved cards, keep the two-minute gap across restarts. */
+export function writePermissionModeRequest(ctx: BridgeContext, mode: PermissionModeName, target?: ThreadTarget) {
+  return sendRequest(ctx, { mode, target, ownerTap: false })
+}
+
+/** Only a signed owner tap that tightens a running chat to Ask me can go straight through after another change. */
+function sendRequest(
   ctx: BridgeContext,
-  mode: PermissionModeName,
-  target?: ThreadTarget,
+  request:
+    | { mode: PermissionModeName; target: ThreadTarget | undefined; ownerTap: false }
+    | { mode: 'ask'; target: ThreadTarget; ownerTap: true },
 ): { ok: true } | { ok: false; text: string } {
+  const { mode, target } = request
   if (ctx.worker || ctx.mode !== 'live' || ctx.superseded) return { ok: false, text: PERMISSION_MODE_TEXT.noService }
   if (target) {
     const current = permissionTarget(ctx, target.thread)
@@ -172,13 +190,11 @@ export function writePermissionModeRequest(
     // nothing there: the way is clear
   }
   const now = ctx.clock.now()
-  const last = Number(ctx.store.kvGet(LAST_KEY))
-  if (Number.isFinite(last) && last <= now && now - last < AGENT_REQUEST_MIN_GAP_MS)
+  const wait = gapLeft(ctx, now)
+  if (!request.ownerTap && wait > 0)
     return {
       ok: false,
-      text: sdk
-        ? 'Wait two minutes between permission requests.'
-        : PERMISSION_MODE_TEXT.tooSoon(waitWords(AGENT_REQUEST_MIN_GAP_MS - (now - last))),
+      text: sdk ? 'Wait two minutes between permission requests.' : PERMISSION_MODE_TEXT.tooSoon(waitWords(wait)),
     }
   try {
     writeJsonAtomic(path, { v: 1, action: 'set_permission_mode', mode, control_id: newUlid(), ts: now, target })
@@ -217,6 +233,41 @@ export class PermissionModeConsent {
 
   setRelayFeatures(features: readonly string[]): void {
     this.relayFeatures = features
+  }
+
+  /** A signed menu tap only targets the running chat shown. Never fall back to changing Main. */
+  async fromMenu(thread: string, choice: ThreadPermissionsT): Promise<{ ok: boolean; text: string }> {
+    const { ctx } = this
+    ctx.config.refresh()
+    if (ctx.config.config.settings_lock) return { ok: false, text: 'Settings are locked.' }
+    if (!ctx.env.mainSdk && ownerHost() !== 'mac') return { ok: false, text: PERMISSION_MODE_TEXT.notMac }
+    const target = permissionTarget(ctx, thread)
+    if (
+      !target ||
+      ctx.config.thread(thread)?.archived ||
+      choice.session !== target.session ||
+      choice.started !== target.started
+    )
+      return { ok: false, text: 'That chat stopped or restarted. Try again.' }
+    const { mode } = choice
+    const refusal = sdkBypassRefusal(ctx, mode) ?? threadModeRefusal(ctx, mode, target)
+    if (refusal) return { ok: false, text: refusal }
+    if (mode === 'ask') {
+      const result = sendRequest(ctx, { mode, target, ownerTap: true })
+      return result.ok ? { ok: true, text: livePermissionRequest(mode, target) } : result
+    }
+    // an Allow inside the gap would come to nothing
+    const wait = gapLeft(ctx, ctx.clock.now())
+    if (wait > 0) return { ok: false, text: `Permissions just changed. Try again in ${waitWords(wait)}.` }
+    // "Not now" holds off the agent's asking. This time the owner asks, and still gets the card.
+    if (this.rec(NOT_NOW_KEY(mode))?.not_now_until !== undefined) ctx.store.kvDelete(NOT_NOW_KEY(mode))
+    const card = await this.ask(mode, thread, target)
+    return card.posted
+      ? { ok: true, text: 'Check the card in this chat.' }
+      : {
+          ok: false,
+          text: 'This chat couldn’t ask for approval. If another permission card is waiting, answer it first.',
+        }
   }
 
   private rec(key: string): Rec | undefined {
@@ -334,7 +385,7 @@ export class PermissionModeConsent {
       fields: [],
       attachments: [],
       warning: target
-        ? 'This applies only to this chat, until it stops or restarts.'
+        ? 'Only for this chat, until it stops or restarts.'
         : ctx.env.mainSdk
           ? 'This applies to this and later turns. When Main restarts the same conversation, it uses the stricter of this mode and its configured mode.'
           : PERMISSION_MODE_TEXT.warning(mode),

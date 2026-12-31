@@ -190,8 +190,8 @@ public enum StatusMenuModel {
   /// A notice the Mac window can put away. An unreadable file (settings, or the threads' saved sessions) stands until it is fixed,
   /// and a question at this Mac until it is answered.
   public static func canDismiss(_ notice: String) -> Bool {
-    !notice.isEmpty && notice != SupervisorNotice.configUnreadable && !notice.hasPrefix(SupervisorNotice.needsYou)
-      && notice != WorkersFileRead.fileNoticeText && !notice.hasPrefix(WorkersFileRead.entriesNoticeLead)
+    !notice.isEmpty && !SupervisorNotice.isConfigUnreadable(notice) && !notice.hasPrefix(SupervisorNotice.needsYou)
+      && !WorkersFileRead.isFileNotice(notice) && !notice.hasPrefix(WorkersFileRead.entriesNoticeLead)
   }
 
   public static func title(_ fix: Fix) -> String {

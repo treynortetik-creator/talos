@@ -286,7 +286,7 @@ describe('Grant revocation and storage', () => {
     await setNativeText(w.deps, true)
     expect(w.r.grantHeld()).toBeNull()
     expect(useNativePush.getState().rich).toBe(false)
-    expect(useNativePush.getState().note).toMatch(/Couldn't turn on message text/)
+    expect(useNativePush.getState().note).toMatch(/Try turning on message text again/)
   })
 })
 

@@ -141,13 +141,14 @@ public enum AgentRestore {
     d.locale = Locale(identifier: "en_US")
     d.timeZone = timeZone
     d.dateStyle = .long
-    d.timeStyle = .none
+    d.timeStyle = .short
     let come = f.projects - f.kept.count
     return "Copied on \(d.string(from: f.madeAt)). Your agent\u{2019}s notes, conversations, messages, schedules and settings come back"
       + (come < 1 ? "." : come == 1 ? ", and a project folder." : ", and \(come) project folders.")
+      + (AgentCopy.isOld(f.madeAt, now: Date()) ? " This copy is over a month old. Anything newer is only on the old Mac." : "")
       + (f.places.isEmpty ? "" : " Outside your home folder, Talos puts back \(AgentCopy.list(f.places)).")
       + (f.asks.count == f.kept.count ? "" : " macOS may ask whether Talos may use your \(places(f)).")
-      + (f.server == nil ? "" : " Your phones and browsers stay connected.")
+      + (f.server == nil ? "" : " Have your passkey and a connected phone or browser ready. Your phones and browsers stay connected.")
   }
   private static func places(_ f: Found) -> String {
     let names = Set(f.asks.map(\.place)).subtracting(f.refused).sorted()
@@ -170,8 +171,8 @@ public enum AgentRestore {
   public static let hooksTitle = "Webhooks and other agents"
   public static let hooksBody = "Give each webhook a new secret, and link other agents again."
   public static let phonesTitle = "Your phones and browsers"
-  public static let phonesBody = "Connect them again. It takes a minute each."
-  public static let next = "Your schedules stay paused until you turn them on. Next you sign in to Claude."
+  public static let phonesBody = "Connect them again from the Talos menu under \u{201C}Use Talos on your phone\u{201D}."
+  public static let next = "Your schedules stay paused until you turn them on. If you still have the old Mac, shut it down once your agent is back here. Next you sign in to Claude."
   public static let chooseAnother = "Choose another file"
   public static let bringBack = "Bring my agent back"
   public static let putAside = "Put the old ones aside and go on"
@@ -190,29 +191,30 @@ public enum AgentRestore {
     default: return notMovedTitle
     }
   }
+  private static let newUser = "To bring your agent back on this Mac, add a new user in System Settings, Users & Groups, and open Talos there."
   public static func words(_ t: Trouble) -> String {
     switch t {
     case .notACopy: return "This file is not a copy that Talos can bring back by itself. If a text file lies beside it, that one has the steps."
     case .newer: return "A newer Talos made this copy. Download the newest Talos, then try again."
-    case .damaged: return "This copy is damaged or not whole. Nothing on this Mac was changed. Choose another copy if you have one."
+    case .damaged: return "This copy is damaged or not whole. Nothing on this Mac was changed. Choose another copy or make a new one on the old Mac."
     case .full: return "There is not enough free space on this Mac. Make room, then try again."
     case .denied: return "macOS did not let Talos use the file or a folder. Try again and press Allow when macOS asks."
     case .gone: return "Talos can\u{2019}t read the file anymore. Plug the drive in again, then try again."
     case .noTools: return "Talos is not ready for this yet. Wait a minute, then try again."
-    case .exists(let name): return words(.existsInside(name)) + " Rename or move it, then try again."
+    case .exists(let name), .existsInside(let name):
+      let what = name.map { "\u{201C}\($0)\u{201D}" } ?? "a folder of your agent"
+      let next = t == .exists(name) ? "Rename or move it, then try again." : newUser
+      return "This Mac already has \(what) where your agent would go. Nothing was changed. \(next)"
     case .link(let name):
       let what = name.map { "\u{201C}\($0)\u{201D}" } ?? "A folder"
-      return "\(what) in your home folder is a link to another place, and Talos can\u{2019}t bring your agent back through a link. Nothing was changed."
+      return "\(what) in your home folder is a link to another place, and Talos can\u{2019}t bring your agent back through a link. Nothing was changed. \(newUser)"
     case .oldSettings: return "This Mac still has schedules, settings, messages or conversations from an earlier Talos."
     case .projectsThere(let names):
       return "This Mac already has \(names.isEmpty ? "a folder" : AgentCopy.list(names)) where \(names.count > 1 ? "project folders" : "a project folder") of your agent would go. Nothing was changed."
     case .agentHere(let name):
-      return "An agent is already set up on this Mac\(name.map { ", in \u{201C}\($0)\u{201D}" } ?? ""), so Talos brought nothing back and changed nothing."
+      return "An agent is already set up on this Mac\(name.map { ", in \u{201C}\($0)\u{201D}" } ?? ""). Nothing was changed. \(newUser)"
     case .jobRuns: return "A schedule of the earlier Talos is still running. Nothing was changed. Wait until it is done, then try again."
     case .talosRuns: return "An earlier Talos is still running on this Mac. Nothing was changed. Restart the Mac, then try again."
-    case .existsInside(let name):
-      let what = name.map { "\u{201C}\($0)\u{201D}" } ?? "a folder of your agent"
-      return "This Mac already has \(what) where your agent would go. Talos replaces nothing, so nothing was changed."
     case .other: return "Something went wrong. Nothing on this Mac was changed. Try again."
     }
   }
@@ -297,6 +299,8 @@ public struct RestoredAgent: Codable, Equatable, Sendable {
     public var open_window_at_launch: Bool?
     public var auto_update: Bool?
     public var unstick_main: Bool?
+    public var screen_any_app: Bool?
+    public var hotkeys: DesktopConfig.Hotkeys?
     public init() {}
   }
 
@@ -342,6 +346,10 @@ public struct RestoredAgent: Codable, Equatable, Sendable {
     if let v = settings.open_window_at_launch { c.openWindowAtLaunch = v }
     if let v = settings.auto_update { c.autoUpdate = v }
     if let v = settings.unstick_main { c.unstickMain = v }
+    if settings.screen_any_app == false { c.screenAnyApp = false }
+    if let keys = settings.hotkeys, let compose = try? HotkeySpec.parse(keys.compose), let capture = try? HotkeySpec.parse(keys.capture), compose != capture {
+      c.hotkeys = keys
+    }
     if let id = session, UUID(uuidString: id) != nil { c.session = .init(id: id, conversationSeen: id) }
   }
 }

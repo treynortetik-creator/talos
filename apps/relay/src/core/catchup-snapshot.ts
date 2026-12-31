@@ -130,18 +130,15 @@ function settledCards(store: Store, since: number): { held: CardT[]; fresh: Card
 
 /** Marks that moved since the row at `since` was stored, for messages the device may hold (one sent later comes with its mark). */
 function movedReceipts(store: Store, since: number): Snapshot['receipts'] {
-  const at = store.db
-    .prepare('select created_at t from core_events where seq <= ? order by seq desc limit 1')
-    .get(since)
-  const rows = store.db
-    .prepare('select message_id id from core_message_meta where receipt is not null and updated_at >= ?')
-    .all((at as { t: number } | undefined)?.t ?? 0) as Array<{ id: MessageT['id'] }>
-  return rows.flatMap(({ id }) => {
-    if ((store.seen(`cm:${id}`) ?? 0) > since) return []
-    const { receipt } = store.getMeta(id)
-    // `waiting` is in `ready`, whole
-    return receipt && receipt !== 'waiting' ? [{ message_id: id, state: receipt }] : []
-  })
+  // Waiting is already in ready. A missing dedup mark can be older than the buffer, so keep its receipt.
+  return store.db
+    .prepare(
+      `select m.message_id, m.receipt as state from core_message_meta m
+       left join core_dedup d on d.key = 'cm:' || m.message_id
+       where m.receipt != 'waiting' and coalesce(d.seq, 0) <= ?
+         and m.updated_at >= coalesce((select created_at from core_events where seq <= ? order by seq desc limit 1), 0)`,
+    )
+    .all(since, since) as Snapshot['receipts']
 }
 
 /** How each app view that ended after `since` ended: `app.update` is the only place that says so. */

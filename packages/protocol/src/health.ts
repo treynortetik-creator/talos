@@ -22,8 +22,7 @@ export const DISK_RECOVERED_BYTES = 4 * 1024 ** 3
  */
 export const RELAY_STORAGE_LOW = {
   error: 'relay_storage_low',
-  message:
-    'The Talos server is almost out of storage, so it takes no new files. Free up space or make its volume bigger, then try again.',
+  message: 'The server is low on space and can’t take new files. Tell whoever runs your Talos server.',
 } as const
 
 /** `no_alert_path` = 0 push subscriptions AND ntfy off AND no iPhone reachable by APNs. */

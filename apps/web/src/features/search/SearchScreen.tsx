@@ -7,6 +7,7 @@ import { useLocation, useNavigate, useNavigationType } from 'react-router'
 import { SearchFallbackError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { clockTime, dayLabel } from '../../lib/format.ts'
 import { macWords } from '../../lib/hostWords.ts'
+import { isPlainReason } from '../../lib/plainReason.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { IconChevron, IconClose, IconSearch } from '../../ui/icons.tsx'
 import { Button, Input } from '../../ui/index.ts'
@@ -18,10 +19,8 @@ import { HitRow } from './HitRow.tsx'
 import {
   type CachedPage,
   cachedPage,
-  clearRecent,
   filtersFor,
   hitAuthor,
-  loadRecent,
   MIN_CHARS,
   plainHit,
   pushRecent,
@@ -30,6 +29,7 @@ import {
   SEARCH_WORDS,
   type TimeRange,
 } from './logic.ts'
+import { RecentSearches } from './RecentSearches.tsx'
 import { useSearchEntry } from './searchEntry.ts'
 import { ThreadNames, useThreadsNamed } from './ThreadNames.tsx'
 import { useSearchRequest } from './useSearchRequest.ts'
@@ -73,13 +73,15 @@ const appendNew = (prev: SearchHitT[], next: SearchHitT[]): SearchHitT[] => {
 function errorText(e: unknown, more = false): string {
   if (e instanceof TalosClientError) {
     if (e.code === 'rate_limited') return 'Too many searches at once. Give it a few seconds.'
-    if (e.code === 'search_unavailable') return e.message || 'Search is not ready on your Mac yet.'
+    if (e.code === 'search_unavailable')
+      return isPlainReason(e.message) ? e.message : 'Search isn’t ready on your Mac. Try again in a minute.'
     if (e.code === 'bad_query')
       return more
         ? 'Those results changed while you were reading. Search again.'
         : 'That search is not valid. Try different words.'
-    if (e.code === 'sig_invalid' || e.code === 'device_not_pinned') return 'Your Mac has not confirmed this device yet.'
-    if (e.message) return e.message
+    if (e.code === 'sig_invalid' || e.code === 'device_not_pinned')
+      return 'Your Mac couldn’t confirm this request. Check that this device is connected in Talos on your Mac.'
+    if (isPlainReason(e.message)) return e.message
   }
   return 'Search failed. Try again.'
 }
@@ -113,7 +115,6 @@ function SearchEntry() {
   const [totalIsEstimate, setTotalIsEstimate] = useState(false)
   const [index, setIndex] = useState<'ready' | 'indexing' | 'dirty'>('ready')
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
-  const [recent, setRecent] = useState<string[]>(() => loadRecent())
   const gen = useRef(0)
   const lastSort = useRef(sort)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -140,7 +141,8 @@ function SearchEntry() {
     if (fallback) return searchDevice(fallback)
     if (more) setStatus({ kind: 'loading' })
     try {
-      if (!client.search) throw new TalosClientError('search_unavailable', 'Search is not available in this build.')
+      if (!client.search)
+        throw new TalosClientError('search_unavailable', 'This version of Talos can’t search. Update Talos.')
       const r = await client.search.search({ q, filters, sort, cursor, limit: PAGE_SIZE })
       if (press.current) await press.current
       if (mine !== gen.current) return
@@ -228,7 +230,7 @@ function SearchEntry() {
                 value: text,
                 onClear: () => setText(''),
                 onEnter: () => {
-                  setRecent(pushRecent(q))
+                  pushRecent(q)
                   submit()
                 },
               })}
@@ -317,7 +319,7 @@ function SearchEntry() {
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto" data-testid="search-results" onPointerDown={hold}>
-        <ThreadNames key={q} named={named} word={q} />
+        <ThreadNames key={q} named={named} word={q} onOpen={() => pushRecent(q)} />
         <SearchNotice
           status={status}
           offline={fallback !== null}
@@ -336,35 +338,7 @@ function SearchEntry() {
               Type at least {MIN_CHARS} letters. {SEARCH_WORDS} Put "quotes" around a phrase and a - before a word to
               leave it out.
             </p>
-            {recent.length > 0 && (
-              <div className="mt-4 flex flex-col gap-1" data-testid="search-recent">
-                <div className="flex items-center justify-between">
-                  <h2 className="m-0 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2">
-                    Recent
-                  </h2>
-                  <button
-                    type="button"
-                    className="min-h-11 px-2 text-sm text-text-2"
-                    onClick={() => {
-                      clearRecent()
-                      setRecent([])
-                    }}
-                  >
-                    Clear
-                  </button>
-                </div>
-                {recent.map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    className="min-h-11 rounded-button px-2 text-left text-sm hover:bg-surface"
-                    onClick={() => setText(r)}
-                  >
-                    {r}
-                  </button>
-                ))}
-              </div>
-            )}
+            {!q && <RecentSearches onPick={setText} />}
           </div>
         )}
         {status.kind === 'loading' && hits.length === 0 && (

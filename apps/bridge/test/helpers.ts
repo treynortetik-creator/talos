@@ -300,6 +300,16 @@ export async function eventually(check: () => void | Promise<void>, timeoutMs = 
   }
 }
 
+export const waitConsumed = (x: Harness, id: string, timeoutMs = 3000) =>
+  x.relay.expectFrame('ack', (a) => a.ref === id && a.stage === 'consumed', { direction: 'from_bridge', timeoutMs })
+
+/** Every frame the bridge wrote before this has reached the relay (its pong comes back on the same socket, in order), and every frame the relay sent before it has REACHED the bridge (its queues may still be working). */
+export const pinged = async (x: { relay: FakeRelay }) => {
+  const nonce = `after-${newUlid().slice(-12)}`
+  x.relay.sendToBridge({ type: 'ping', nonce }, { durable: false })
+  await x.relay.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'from_bridge' })
+}
+
 /** The bridge pings every 25 s of injected time and the fake relay pongs; silence past this means the last pong has not landed yet. */
 const PONG_DUE_MS = 25_000
 

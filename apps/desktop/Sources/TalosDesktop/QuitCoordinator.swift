@@ -44,6 +44,7 @@ final class QuitCoordinator {
   /// A logout, restart or shutdown was announced: a held quit ends at once and a new one never waits.
   func systemWillPowerOff() {
     powerOffAt = hooks?.uptime() ?? ProcessInfo.processInfo.systemUptime
+    CrashReopen.stop()
     if driver?.isRunning == true { complete() }
   }
 
@@ -57,6 +58,7 @@ final class QuitCoordinator {
   }
 
   func shouldTerminate() -> NSApplication.TerminateReply {
+    CrashReopen.stop()
     if finished { return .terminateNow }
     guard let h = hooks else { return .terminateNow }
     h.markQuit()

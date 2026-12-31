@@ -41,7 +41,7 @@ svg.ic { width: 1.15em; height: 1.15em; vertical-align: -0.2em; flex: none; }
 .masthead { position: relative; height: 290px; overflow: hidden; border-bottom: 1px solid var(--line-hi); background: #05060a; }
 .hero {
   position: absolute; inset: 0;
-  background: url("/static/hero.jpg") right 18% / cover no-repeat;
+  background: url("hero.jpg") right 18% / cover no-repeat;
   -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 42%);
   mask-image: linear-gradient(90deg, transparent 0%, #000 42%);
   opacity: .92;

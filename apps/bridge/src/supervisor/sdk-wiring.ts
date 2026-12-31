@@ -31,6 +31,7 @@ export type SdkRunnerPieces = {
   /** An SDK session read `authentication_failed`: the line the owner is to be told, or null (sdk-thread/auth-expiry.ts). */
   authExpired?: (thread: string) => ExpiryLine | null
   signInHeard?: (m: SdkMessage) => void
+  replyChanged?: (owner: string) => void
   /** Test seams: the SDK's query and the clock (default: the real ones). */
   queryFn?: SdkQueryFn
   clock?: Clock
@@ -179,6 +180,7 @@ export function startSdkRunner(d: SdkRunnerPieces) {
     hubSock: join(d.home, 'run', 'hub.sock'),
     ...(d.authExpired ? { authExpired: d.authExpired } : {}),
     ...(d.signInHeard ? { signInHeard: d.signInHeard } : {}),
+    ...(d.replyChanged ? { replyChanged: d.replyChanged } : {}),
     ...(d.link.ledger ? { ledger: d.link.ledger } : {}),
   })
   d.link.bind(sdk.runner)

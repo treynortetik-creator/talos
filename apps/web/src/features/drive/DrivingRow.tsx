@@ -37,8 +37,8 @@ export function DrivingRow({ readOnly }: { readOnly: boolean }) {
           : block === 'mac' // not connected: the settings screen says so once, above the section
             ? macWords('Your Mac is offline, so this can’t be changed right now.')
             : active && until
-              ? `On until ${new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Every reply is sent as text and read to you. Keep Talos open on screen.`
-              : 'Every reply comes as text at once and is read to you a moment later. Turns itself off after 2 hours.'}
+              ? `On until ${new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. You’ll hear replies from your chosen chat. Keep Talos open on screen.`
+              : 'Hear replies from your main chat or pick another on the driving screen. Turns itself off after 2 hours.'}
       </p>
       {error && (
         <p role="alert" className="m-0 text-sm text-danger">

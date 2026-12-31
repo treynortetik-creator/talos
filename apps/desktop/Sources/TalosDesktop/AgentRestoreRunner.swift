@@ -62,7 +62,7 @@ final class AgentRestoreRunner {
       guard mine == run else { return }
       guard let ready else { return on(.failed(.noTools)) }
       let code = Pipe()
-      let env = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin"]
+      let env = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin", "TALOS_COPY_VERSION": SupervisorController.appVersion]
       let args = ["-I", "-B", "-", what, file.path, AutoSetup.cloneFolder(home: NSHomeDirectory()), "--without=" + without.joined(separator: ",").lowercased()]
       guard let lines = start([ready.python] + args, env: env, input: code) else { return on(.failed(.noTools)) }
       // off the main thread: a pipe holds less than the script. A python that ended early must not end Talos with it (SIGPIPE)

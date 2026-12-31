@@ -159,6 +159,7 @@ final class DropCounter: NSObject, WKScriptMessageHandlerWithReply {
     if let key = body["setting"] as? String {
       if let k = MacSettingKey(rawValue: key), k.needsPress || k == .keepAwakeOnAC { window?.settingPressed(k) }
       if key == MacSettingsNativeRow.joinServer.rawValue { window?.joinPressed() }
+      if key == "schedule_control", window?.takeScheduleControlPress() == true { WebController.shared.openScheduleControl(message) }
     } else if let id = body["copy"] as? String {
       request = window?.copyPressed(id)
     } else if body["aimed"] != nil {
@@ -287,6 +288,11 @@ final class WebNSWindow: NSWindow {
   func takeJoinPress() -> Bool {
     let pressed = settingsPress.take(.joinServer as MacSettingsNativeRow, now: activationClock())
     return pressed && isKeyForActivation()
+  }
+
+  func takeScheduleControlPress() -> Bool {
+    settingAimedAt()
+    return settingsPress.takeScheduleControl(now: activationClock()) && isKeyForActivation()
   }
 
   func copyPressed(_ id: String) -> String? {

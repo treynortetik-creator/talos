@@ -3,15 +3,12 @@ import Security
 import TalosPushCore
 import WidgetKit
 
-/// The narrow key of the owner's lists on the Home Screen (`HomeList.Key`): one Keychain item per paired Mac, named by the profile's `keyId`
+/// The narrow key of the widget on the Home Screen (`HomeList.Key`): one Keychain item per paired Mac, named by the profile's `keyId`
 /// (the phone minted it, a server cannot choose it), in the group the app and its extensions share, "after first unlock, this device
 /// only". The app writes and deletes it; the widget reads it. Deleting it also closes what the widget keeps on disk, which is sealed
 /// with it. Nothing here is logged.
 enum HomeListKeys {
     private static let service = "app.talos.widgets"
-    /// The owner's list; the widget Talos has a kind of its own.
-    static let widgetKind = "TalosHomeList"
-    static let todayKind = "TalosHomeToday"
 
     private static func query(_ keyId: String?) -> [CFString: Any]? {
         guard let group = NativeKeyStore.group() else { return nil }
@@ -41,7 +38,7 @@ enum HomeListKeys {
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 
-    /// A sign-out, or the Mac was removed: the key goes, and the widgets are drawn again without its lists.
+    /// A sign-out, or the Mac was removed: the key goes, and the widget is drawn again without its words.
     static func clear(keyId: String) {
         guard let q = query(keyId) else { return }
         SecItemDelete(q as CFDictionary)

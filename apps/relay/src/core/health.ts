@@ -213,8 +213,9 @@ export class HealthWatch {
           this.fire('mac_back', (st) => (st.heard === 'up' ? { heard: 'down' } : null))
         }
       }
-      this.modRule(now, quiet)
-      this.diskRule(quiet)
+      const beat = this.beatLive ? this.lastBeat() : null
+      this.modRule(now, quiet, beat)
+      this.diskRule(quiet, beat?.disk_free_bytes)
       return
     }
     const downSince = this.downSince()
@@ -241,8 +242,8 @@ export class HealthWatch {
     )
   }
 
-  private modRule(now: number, quiet: boolean): void {
-    const m = this.modQuiet(now)
+  private modRule(now: number, quiet: boolean, beat: HealthBeatT | null): void {
+    const m = this.modQuiet(now, beat)
     if (!m) {
       if (this.st.mod_notified && this.beatLive) this.update({ mod_notified: false })
       if (this.beatLive) this.settled('mod_quiet')
@@ -259,8 +260,7 @@ export class HealthWatch {
    * still holds), and the episode ends only when free space is back above DISK_RECOVERED_BYTES, so a disk hovering at the
    * line cannot push twice. A bridge too old to report free space never raises it.
    */
-  private diskRule(quiet: boolean): void {
-    const free = this.lastBeat()?.disk_free_bytes
+  private diskRule(quiet: boolean, free: number | undefined): void {
     if (!this.beatLive || free === undefined) return
     if (free >= DISK_RECOVERED_BYTES) {
       if (this.st.disk_notified) this.update({ disk_notified: false })
@@ -273,8 +273,7 @@ export class HealthWatch {
   }
 
   /** Bridge online, a live beat, the mod expected and silent for longer than MOD_QUIET_MIN. */
-  private modQuiet(now: number): boolean {
-    const beat = this.lastBeat()
+  private modQuiet(now: number, beat: HealthBeatT | null): boolean {
     if (!beat || !this.beatLive || !beat.mod.expected || beat.mod.state === 'alive') return false
     // the quiet spell counts from the mod's last sync OR the first beat of this connection, whichever is later: a Mac that
     // slept, or a bridge that restarted, has not had MOD_QUIET_MIN minutes of silence yet
@@ -347,7 +346,7 @@ export class HealthWatch {
     const downSince = online ? null : this.downSince()
     const macProblems: MacProblemT[] = []
     if (!online && downSince !== null && now - downSince > BRIDGE_GONE_MS) macProblems.push('bridge_offline')
-    if (online && this.modQuiet(now)) macProblems.push('mod_quiet')
+    if (online && this.modQuiet(now, beat)) macProblems.push('mod_quiet')
     // A refusal counts only if it came after the bridge went away: a stray bad hello while the real bridge was online must
     // not show up later as "the server turned away its key" the first time the Mac sleeps.
     const refusedAt = online ? null : bridgeAuthRefusedAt()

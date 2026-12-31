@@ -30,6 +30,7 @@ import {
   unreadableOwner,
 } from './outbox-rows.ts'
 import { dropPushLast } from './push-last.ts'
+import { DAY_MS } from './util.ts'
 import { WentBack } from './went-back.ts'
 
 export type { MediaRow } from './media-blobs.ts'
@@ -88,12 +89,31 @@ export type RelayStep =
 export class Store {
   readonly steps = new LoopSteps<RelayStep>()
   readonly wentBack = new WentBack(this)
+  // Reuse the statements on every ping and message. Only the SQL stays here, never a result or a frame.
+  private readonly sequence
+  private readonly readState
+  private readonly listStateKeys
+  private readonly resendPending
+  private readonly lookupSeen
+  private readonly insertEvent
   constructor(
     readonly db: Database.Database,
     readonly crypto: CryptoService,
     private clock: Clock,
     private log?: Pick<Logger, 'error'>,
   ) {
+    this.sequence = db.prepare("select coalesce(max(seq), 0) from sqlite_sequence where name = 'core_events'").pluck()
+    this.readState = db.prepare('select value from core_state where key = ?').pluck()
+    this.listStateKeys = db.prepare('select key from core_state where substr(key, 1, ?) = ?').pluck()
+    this.resendPending = db.prepare(
+      "select 1 from core_outbox where delivered = 0 and expires_at > ? and type != 'problem.item' and quarantined_at is null limit 1",
+    )
+    this.lookupSeen = db
+      .prepare('select seq from core_dedup where key = ? union all select seq from core_events where frame_id = ?')
+      .pluck()
+    this.insertEvent = db.prepare(
+      'insert into core_events (frame_id, type, thread_id, audience, counts_unread, body, created_at) values (?, ?, ?, ?, ?, ?, ?)',
+    )
     this.deleted = new DeletedThreads(db, () => this.getConfig())
   }
   readonly deleted: DeletedThreads
@@ -111,20 +131,25 @@ export class Store {
     const frameId = String(args.frame.id)
     const counts = args.countsUnread === true && !(args.threadId && this.deleted.has(args.threadId))
     const tx = this.db.transaction(() => {
-      const info = this.db
-        .prepare(
-          "insert into core_events (frame_id, type, thread_id, audience, counts_unread, body, created_at) values (?, ?, ?, ?, ?, x'00', ?)",
-        )
-        .run(frameId, String(args.frame.type), args.threadId ?? null, args.audience, counts ? 1 : 0, now)
-      const seq = Number(info.lastInsertRowid)
-      this.wentBack.onAppend(seq)
+      // Read the AUTOINCREMENT high-water mark inside the write transaction, including jumps after a restore.
+      // SQLite still assigns the number. Never commit a sealed frame under a different one.
+      const seq = this.maxSeq() + 1
       const stamped = { ...args.frame, relay: { seq, received_at: new Date(now).toISOString() } } as StoredFrame
-      this.db
-        .prepare('update core_events set body = ? where seq = ?')
-        .run(sealJson(this.crypto, stamped, `core_events:${frameId}`), seq)
+      const body = sealJson(this.crypto, stamped, `core_events:${frameId}`)
+      const info = this.insertEvent.run(
+        frameId,
+        String(args.frame.type),
+        args.threadId ?? null,
+        args.audience,
+        counts ? 1 : 0,
+        body,
+        now,
+      )
+      if (info.lastInsertRowid !== seq) throw new Error('unexpected event sequence')
+      this.wentBack.onAppend(seq)
       return stamped
     })
-    return tx()
+    return tx.immediate()
   }
 
   private openEvent(row: { frame_id: string; body: Buffer }): StoredFrame {
@@ -156,13 +181,7 @@ export class Store {
   }
 
   maxSeq(): number {
-    return (
-      (
-        this.db.prepare('select coalesce(max(seq), 0) m from sqlite_sequence where name = ?').get('core_events') as
-          | { m: number }
-          | undefined
-      )?.m ?? 0
-    )
+    return this.sequence.get() as number
   }
 
   /**
@@ -265,9 +284,8 @@ export class Store {
 
   // ---- seen ids -------------------------------------------------------------------------------------------------
   seen(key: string): number | undefined {
-    const q = 'select seq from core_dedup where key = ? union all select seq from core_events where frame_id = ?' // an of: id is swept at dedupMs, its event at BUFFER_DAYS
-    const r = this.db.prepare(q).get(key, key.startsWith('of:') ? key.slice(3) : null) as { seq: number } | undefined
-    return r?.seq
+    // An of: id is swept at dedupMs, its event at BUFFER_DAYS.
+    return this.lookupSeen.get(key, key.startsWith('of:') ? key.slice(3) : null) as number | undefined
   }
   remember(key: string, seq: number): void {
     this.db
@@ -404,6 +422,10 @@ export class Store {
   }
   outboxDepth(): number {
     return outboxDepthOf(this.db, this.clock.now())
+  }
+  /** A delivered frame still counts toward queue depth, but waits for a reconnect. Reports use the slow check. */
+  needsResend(): boolean {
+    return !!this.resendPending.get(this.clock.now())
   }
   /** Replaces a stored frame's body (used when a hook.event is re-marked `backlog`). */
   rewriteEvent(frame: StoredFrame): void {
@@ -615,7 +637,10 @@ export class Store {
   }
   private withReceipt(receipt: 'waiting' | 'not_delivered'): string[] {
     const rows = this.db
-      .prepare('select message_id from core_message_meta where receipt = ? order by updated_at desc limit 200')
+      .prepare(
+        `select message_id from core_message_meta where receipt in ('waiting','not_delivered') and receipt = ?
+         order by updated_at desc limit 200`,
+      )
       .all(receipt) as Array<{ message_id: string }>
     return rows.map((r) => r.message_id)
   }
@@ -623,8 +648,8 @@ export class Store {
   // ---- state ------------------------------------------------------------------------------------------------------
 
   getState(key: string): string | null {
-    const r = this.db.prepare('select value from core_state where key = ?').get(key) as { value: Buffer } | undefined
-    return r ? r.value.toString('utf8') : null
+    const value = this.readState.get(key) as Buffer | undefined
+    return value?.toString('utf8') ?? null
   }
   setState(key: string, value: string): void {
     this.db.prepare('insert or replace into core_state (key, value) values (?, ?)').run(key, Buffer.from(value))
@@ -634,10 +659,7 @@ export class Store {
   }
   /** Every state key that starts with `prefix` (a plain prefix, not a LIKE pattern). */
   stateKeys(prefix: string): string[] {
-    const rows = this.db
-      .prepare('select key from core_state where substr(key, 1, ?) = ?')
-      .all(prefix.length, prefix) as Array<{ key: string }>
-    return rows.map((r) => r.key)
+    return this.listStateKeys.all(prefix.length, prefix) as string[]
   }
 
   getConfig(): AgentConfigT | null {
@@ -714,6 +736,14 @@ export class Store {
   }
   deleteSub(endpoint: string): void {
     this.db.prepare('delete from core_push_subs where endpoint = ?').run(endpoint)
+  }
+  mayHaveSubs(): boolean {
+    try {
+      return !!this.db.prepare('select 1 from core_push_subs limit 1').get()
+    } catch {
+      // Let the normal delivery path count and report a failed read.
+      return true
+    }
   }
   /**
    * Every readable subscription. A row that no longer decrypts is skipped and reported through `onUnreadable` (its
@@ -985,6 +1015,13 @@ export class Store {
         )
         .run(cutoff, JSON.stringify([...held]))
       this.db.prepare('delete from core_message_meta where updated_at < ?').run(cutoff)
+      // The daily budgets use both timestamps: the file can finish writing after the share started.
+      this.db
+        .prepare(
+          `delete from core_share_uploads where created_at < ?
+         and not exists (select 1 from core_media m where m.media_id = core_share_uploads.media_id and m.created_at > ?)`,
+        )
+        .run(now - DAY_MS, now - DAY_MS)
       const mediaIds = expiredMedia(this.db, cutoff, keepMedia)
       // Evicted rows past 90 days are clutter. Delete before evicting: a row evicted now must outlive removeFiles (#1743).
       this.db.prepare('delete from core_media where evicted = 1 and created_at < ?').run(now - EVICTED_MEDIA_ROW_MS)

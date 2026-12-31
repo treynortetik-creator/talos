@@ -7,7 +7,8 @@ import { type CardT, newId, sha256Hex } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { NO_ANSWER_YET } from '../src/permission/question-words.ts'
 import { copyToInbox } from '../src/worker/inbox.ts'
-import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
+import { eventually, type Harness, sleep, startHarness, waitConsumed } from './helpers.ts'
+import { realPython } from './python.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -123,7 +124,6 @@ const updates = (x: Harness, cardId: string) =>
   x.relay.frames
     .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'card.update' && f.frame.card_id === cardId)
     .map((f) => f.frame as { state: string; reason?: string; result?: { text: string } })
-const quiet = () => sleep(t(300)) // timing-ok: negative window: nothing more is sent
 
 test('a thread session’s question goes to that thread (and the card speaks of that session)', async () => {
   const x = await start()
@@ -145,8 +145,8 @@ describe('a phone answer is the agent’s answer', () => {
     const call = hook(x.home, permLine(asked(Q1, Q2)))
     await eventually(() => expect(questionCards(x)).toHaveLength(2))
     const [a, b] = questionCards(x) as [CardT, CardT]
-    await x.app.resolveCard(b, 'primary', b.payload_hash, { choice: 1 })
-    await quiet()
+    const tap = await x.app.resolveCard(b, 'primary', b.payload_hash, { choice: 1 })
+    await waitConsumed(x, tap.id)
     expect(call.lines).toHaveLength(0)
     await x.app.resolveCard(a, 'primary', a.payload_hash, { choice: 0 })
     expect(await call.result).toMatchObject({
@@ -160,15 +160,13 @@ describe('a phone answer is the agent’s answer', () => {
     const call = hook(x.home, permLine(asked(Q1)))
     await eventually(() => expect(questionCards(x)).toHaveLength(1))
     const card = questionCards(x)[0] as CardT
-    for (const extra of [{ choice: 7 }, { choice: 0, text: 'sneaky' }, { choice: 2 }, {}]) {
-      await x.app.resolveCard(card, 'primary', card.payload_hash, extra)
+    // Wait for each refusal so the next tap reaches a pending card.
+    for (const extra of [{ choice: 7 }, { choice: 0, text: 'sneaky' }, { choice: 2 }, {}, null]) {
+      const tap = await x.app.resolveCard(card, extra ? 'primary' : 'kill', card.payload_hash, extra ?? {})
+      await x.app.expectFrame('error', (f) => f.ref === tap.id, { direction: 'in' })
+      expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
+      expect(call.lines).toHaveLength(0)
     }
-    await quiet()
-    expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
-    expect(call.lines).toHaveLength(0)
-    await x.app.resolveCard(card, 'kill', card.payload_hash) // a Kill is no answer either
-    await quiet()
-    expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
     ;(x.bridge.ctx.questions as unknown as { byCard: Map<string, unknown> }).byCard.clear() // as if a new process had just started
     x.bridge.ctx.questions?.sweepStale() // a card left by a process that died reads as expired at once
     await eventually(() => expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('expired'))
@@ -246,7 +244,7 @@ test('the agent is told exactly the fixed words for the unanswered ones, ONCE; t
   await eventually(() =>
     expect(updates(x, b.id).some((u) => u.state === 'expired' && u.reason === 'unblocked')).toBe(true),
   )
-  await quiet()
+  await sleep(t(300)) // timing-ok: negative window: no second answer on the hook socket
   expect(call.lines).toHaveLength(1) // once
 })
 
@@ -264,7 +262,7 @@ describe('the real kit hook', () => {
       permission_suggestions: [],
     })
   const run = (home: string, input: unknown) =>
-    Bun.spawn(['python3', KIT], {
+    Bun.spawn([realPython(), KIT], {
       env: { PATH: process.env.PATH ?? '', HOME: '/nonexistent', TALOS_APP_HOME: home },
       stdin: new Blob([stdin(input)]),
       stdout: 'pipe',
@@ -318,7 +316,7 @@ describe('the real kit hook: a restarted bridge, and answers only where they bel
       permission_suggestions: [],
     })
   const spawnHook = (home: string, tool: string, input: unknown, env: Record<string, string> = {}) =>
-    Bun.spawn(['python3', KIT], {
+    Bun.spawn([realPython(), KIT], {
       env: { PATH: process.env.PATH ?? '', HOME: '/nonexistent', TALOS_APP_HOME: home, ...env },
       stdin: new Blob([hookIn(tool, input)]),
       stdout: 'pipe',

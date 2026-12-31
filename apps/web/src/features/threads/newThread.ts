@@ -60,7 +60,7 @@ function awayNote(s: Pick<ClientState, 'connection' | 'presence'>): string {
 
 const notMade = (e: unknown): string =>
   e instanceof TalosClientError && (e.code === 'mac_offline' || connectionRefusal(e))
-    ? "Your Mac didn't answer. Your message is still here."
+    ? "Your Mac didn't answer. Your message is still here. Check the thread list before trying again."
     : friendlyPatchError(e, 'threads')
 
 const modelOf = (t: ThreadT) => t.session_opts?.model ?? 'inherit'
@@ -89,7 +89,7 @@ export function useThreadStarter(
   const rich = useFeature(THREADS_FEATURE) === 'on'
   const limit = useThreadLimit()
   const link = useTalos(awayNote)
-  const away = link || (agent && !agent.ready ? `${agent.name} isn’t ready on your Mac right now.` : '')
+  const away = link || (agent && !agent.ready ? `${agent.name} isn’t ready on your Mac. Choose another agent.` : '')
   const wanted = agent?.id
   const wantedName = agent?.name
   const starting = useMaking((s) => s.starting)
@@ -157,7 +157,7 @@ export function useThreadStarter(
           // a Mac that does not know the choice made another thread than the one asked for: the message does not go there
           if (!asWanted(made))
             throw new ThreadNotMade(
-              `Your Mac can’t start a thread with ${wantedName ?? 'that model'} right now. Your message was not sent.`,
+              `Your Mac can’t start a thread with ${wantedName ?? 'that model'}. Nothing was sent. Choose another option.`,
             )
           return thread.id
         }

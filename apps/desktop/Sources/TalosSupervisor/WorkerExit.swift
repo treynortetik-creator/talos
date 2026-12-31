@@ -112,6 +112,7 @@ extension WorkerManager {
     rt[id]?.stopAdopted = false
     rt[id]?.entry.pane_pid = 0
     rt[id]?.needsYouPrompt = nil
+    rt[id]?.recordsChecked = true  // no pane, so nothing on it waits
     rt[id]?.entry.turn_started_at = nil  // a turn with no pane has not finished: `last_turn_at` stays the last one that did
     rt[id]?.cut = CutTurnWatch()  // nothing of a launch that is over
     rt[id]?.flaggedPrompt = nil

@@ -42,6 +42,7 @@ import {
   type WorkerSnapshot,
 } from '../worker-lifecycle/index.ts'
 import { connectOnce } from './api-reach.ts'
+import { appCrashWatch } from './app-crash.ts'
 import { CONTROL_WORDS, queueControl, stopMarkerKind, stoppedAfter } from './control-file.ts'
 import { handOffConversationSeen, handOffSessionId } from './desktop-session-handoff.ts'
 import { firstStartWiring } from './first-start-wiring.ts'
@@ -507,7 +508,8 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   const audit = auditTo(join(home, SUPERVISOR_FILES.log))
   auditInvoked(audit) // before any refusal: a start that exits silently still leaves this line (#1277)
   // the app's own helper (its plist is marked) never takes the Linux path: before the lock, any Main or any tmux
-  if (process.env.TALOS_SUPERVISE_APP === '1' && !isMacAppHome(home, userHome)) return refusedMoved(io, audit, home)
+  const appHelper = process.env.TALOS_SUPERVISE_APP === '1'
+  if (appHelper && !isMacAppHome(home, userHome)) return refusedMoved(io, audit, home)
   // the mark is the plist's word to this process alone: no login-shell read, thread session or tool below may inherit it
   delete process.env.TALOS_SUPERVISE_APP
   if (movedAway(home)) {
@@ -722,7 +724,13 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   const control = join(home, SUPERVISOR_FILES.control)
   rmSync(control, { force: true }) // a request no supervisor was there to take is not this one's
   // the owner's stop holds across restarts and reboots, until their start; the lock is read back right before Main is touched (a takeover race settles here)
-  const pollControl = mainControlPoll(home, main, audit)
+  const crashes = appHelper && macMain ? appCrashWatch(home, userHome, audit) : undefined
+  crashes?.tick()
+  const pollMain = mainControlPoll(home, main, audit)
+  const pollControl = () => {
+    crashes?.tick() // also during a long first start, before the regular timer is running
+    return pollMain()
+  }
   const started = await startInOrder({
     holdsLock: () => lockHeldAtStart(home, io.lockStartOf, io.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)))),
     lockLost: () => {
@@ -734,6 +742,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     makeLifecycle,
   })
   if (!started) {
+    crashes?.close()
     // lost the takeover race to another supervisor: it is the owner, so this one leaves quietly (see the lock check above)
     audit('another_supervisor_running', { pid: String(process.pid) })
     return 0
@@ -750,6 +759,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       resolveClaude: (e) => resolveOnPath(launchCfg()?.claudePath ?? 'auto', e),
       authExpired: (thread) => main.signInLine(signIn?.expired(thread)),
       signInHeard: (m) => main.threadSignIn(m),
+      replyChanged: main.bridge.replyChanged,
     },
     userHome,
   )
@@ -773,6 +783,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     await quitInOrder({
       stopTimers: () => {
         clearInterval(timer)
+        crashes?.close()
         wakeWatch.close()
         stopPhoneRestarts()
         signIn?.cancel()
@@ -828,6 +839,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     sdk.tick() // never behind Main: its pass can take long, a thread's wake must not wait for it
     wakeMain()
   })
+  main.bridge.onWake = onWake
   const wakeWatch = watchWakes({ home, onWake })
   process.once('SIGTERM', () => void quit('SIGTERM', mac ? 143 : 0))
   process.once('SIGINT', () => void quit('SIGINT', mac ? 130 : 0))

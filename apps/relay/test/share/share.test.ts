@@ -160,11 +160,11 @@ describe('share tokens', () => {
     const w = await offline()
     const { secret } = await mint(w.relay, ['text', 'files'])
     const db = w.relay.relay.services.db
-    db.prepare('insert into core_share_uploads (media_id, size, created_at) values (?, ?, ?)').run(
-      'md_01JBF3V7Q8K2M4N6P8R0S2T43M',
-      199 * 1024 * 1024,
-      Date.now(),
-    )
+    const add = db.prepare('insert into core_share_uploads (media_id, size, created_at) values (?, ?, ?)')
+    add.run('old', 1, Date.now() - 86_401_000)
+    add.run('today', 199 * 1024 * 1024, Date.now())
+    w.relay.runtime.hub.sweep()
+    expect(db.prepare('select media_id from core_share_uploads').pluck().all()).toEqual(['today'])
     const fd = new FormData()
     fd.append('file', new Blob([new Uint8Array(2 * 1024 * 1024) as BlobPart], { type: 'image/png' }), 'x.png')
     expect((await post(w.relay, secret, fd)).status).toBe(429)

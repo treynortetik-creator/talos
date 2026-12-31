@@ -85,8 +85,11 @@ extension WorkerManager.Runtime {
     e.needs_you =
       WorkerManager.offerStates.contains(entry.state)
       ? needsYouPrompt.flatMap { p in
-        needsYouAt.map { .init(kind: p, since: $0, resets_at: p == UsageLimitScreen.kind ? needsYouResetsAt : nil) }
-      } : nil
+        needsYouAt.map {
+          .init(kind: p, since: $0, resets_at: p == UsageLimitScreen.kind ? needsYouResetsAt : nil, menu: flaggedPrompt == nil ? nil : needsYouMenu)
+        }
+        // adopted, and its pane not looked at for long enough yet: the last launch's word stands until a look finds a prompt or none (`recordsChecked`)
+      } ?? (recordsChecked ? nil : entry.needs_you) : nil
     // the deaf-thread alarm's Needs you (WorkerDeaf.swift): from when the refusals began, so the push is not delayed by the long wait
     if e.needs_you == nil, deaf.watch.needsYou, WorkerManager.offerStates.contains(entry.state), let since = deaf.watch.sinceWall {
       e.needs_you = .init(kind: WorkerNotice.refusedKind, since: ISOTime.string(since), resets_at: nil)

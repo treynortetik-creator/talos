@@ -318,7 +318,7 @@ targets:
       configs:
         Debug:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
-  # The Home Screen's widgets: Talos, Today and the owner's list, which ask the paired Mac's server with a narrow key from the shared
+  # The Home Screen's widget, Talos, which asks the paired Mac's server with a narrow key from the shared
   # Keychain group (HomeListSync.swift). Not in TalosFollowWidget, because its Data Protection holds for a whole extension.
   TalosHomeWidget:
     type: app-extension

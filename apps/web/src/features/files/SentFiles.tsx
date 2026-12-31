@@ -2,8 +2,8 @@
 // rows under day headings; a desktop gets a table whose Thread column jumps to the message, with audio playable in the row.
 // A file the Mac removed stays listed, greyed, name and date only. The list is asked for each time this mounts.
 
-import type { PageInfoT, SentFileT } from '@talos-app/protocol'
-import { useEffect, useState } from 'react'
+import { type AttachmentRefT, type PageInfoT, type SentFileT, sentFileType } from '@talos-app/protocol'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { clockTime, formatDuration, timeLabel } from '../../lib/format.ts'
 import { Button, cn, Input } from '../../ui/index.ts'
@@ -16,6 +16,9 @@ import { pageFrameUrl, pageShareLabel } from '../pages/pagesData.ts'
 import { Marked } from '../search/Marked.tsx'
 import { audioLineText, useAudioLine } from '../threads/AudioLines.tsx'
 import { useAudio } from '../threads/audioPlayer.ts'
+import { ImageViewer } from '../threads/ImageViewer.tsx'
+import { eachOnce } from '../threads/pictures.ts'
+import { useListViewer } from '../threads/useImageViewer.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { fileNameMatches, type LibraryRow, pageMatches } from './libraryLogic.ts'
 import { Opener } from './Opener.tsx'
@@ -67,11 +70,13 @@ export function SentFiles({
   const from = (f: SentFileT) => (f.author === 'owner' ? 'you' : agent)
   const anyRemoved = s.files.some((f) => f.removed)
   const [openPage, setOpenPage] = useState<PageInfoT | null>(null)
+  const { viewer, openViewer, closeViewer } = useListViewer()
+  const list = useRef<HTMLDivElement>(null)
   const rows = s.rows
   // In "This thread" every row is this thread's: its name would only repeat itself
   const hideThread = !!here && s.filters.threadId === here
   const narrowed = filtersOn(hideThread ? { ...s.filters, threadId: '' } : s.filters)
-  const props = { rows, o, threadName, onPage: setOpenPage, hideThread }
+  const props = { rows, o, threadName, onPage: setOpenPage, onPicture: openViewer, hideThread }
   // the Mac is away (or too old) but the relay's pages are here: list them and say why the files are not
   const pagesOnly = s.unavailable !== null && rows.length > 0
 
@@ -103,7 +108,7 @@ export function SentFiles({
         </div>
       )}
       {(!here || !folded) && <Filters onClose={onClose} s={s} threads={threads} agent={agent} here={here} />}
-      <div className="min-h-0 flex-1 overflow-y-auto" data-testid="sent-files-scroll">
+      <div ref={list} className="min-h-0 flex-1 overflow-y-auto" data-testid="sent-files-scroll">
         {pagesOnly && (
           <p role="status" className="m-0 px-3 pt-2 text-sm text-text-2" data-testid="sent-files-unavailable">
             {s.unavailable === SENT_TEXT.offline ? SENT_TEXT.filesNeedMac : s.unavailable}
@@ -171,7 +176,7 @@ export function SentFiles({
         )}
         {s.more && !s.unavailable && (
           <div className="flex justify-center p-2">
-            <Button variant="ghost" onClick={s.more} disabled={s.loading}>
+            <Button variant="ghost" onClick={() => void s.more?.()} disabled={s.loading}>
               {s.loading ? SENT_TEXT.loading : SENT_TEXT.more}
             </Button>
           </div>
@@ -185,6 +190,7 @@ export function SentFiles({
         )}
       </div>
       <PageOverlay page={openPage} onClose={() => setOpenPage(null)} />
+      <SentPictures picture={viewer} onClose={closeViewer} s={s} rows={rows} list={list} />
     </div>
   )
 }
@@ -205,6 +211,33 @@ function PageOverlay({ page, onClose }: { page: PageInfoT | null; onClose: () =>
   )
 }
 
+/** A picture of the list opened in the viewer; its arrows go down and up the list. */
+function SentPictures({
+  picture,
+  onClose,
+  s,
+  rows,
+  list,
+}: {
+  picture: AttachmentRefT | null
+  onClose: () => void
+  s: SentFilesState
+  rows: LibraryRow[]
+  list: RefObject<HTMLElement | null>
+}) {
+  const files = picture ? rows.flatMap((r) => (r.kind === 'file' && !r.f.removed ? r.f.file : [])) : []
+  return (
+    <ImageViewer
+      att={picture}
+      onClose={onClose}
+      pictures={eachOnce(files.filter((f) => sentFileType(f) === 'images'))}
+      more={(d) => (d > 0 && !s.loading ? s.more?.() : undefined)}
+      unread={{ after: s.hasMore }}
+      list={list}
+    />
+  )
+}
+
 /** The one list's Files group: names matching the typed word, in every thread, opened the same way as in the list. */
 export function SentMatches({ word, kept }: { word: string; kept?: KeptFilters }) {
   const s = useSentFiles({ from: 'any' }, kept)
@@ -212,6 +245,8 @@ export function SentMatches({ word, kept }: { word: string; kept?: KeptFilters }
   const threads = useTalos((st) => st.threads)
   const agent = useAgentName()
   const [openPage, setOpenPage] = useState<PageInfoT | null>(null)
+  const { viewer, openViewer, closeViewer } = useListViewer()
+  const list = useRef<HTMLDivElement>(null)
   const { setNameInput } = s
   useEffect(() => setNameInput(word), [word, setNameInput])
   // the filter follows the box a moment later: until then, rows of the older word are dropped here
@@ -222,7 +257,8 @@ export function SentMatches({ word, kept }: { word: string; kept?: KeptFilters }
   )
   // read this far without a match, and there is more to read
   const notYet = rows.length === 0 && s.filters.name === word && !s.loading && !!s.more
-  if (rows.length === 0 && !s.error && !s.unavailable && !s.pagesFailed && !notYet) return null
+  // an open picture stays while a reconnect asks for the list again
+  if (rows.length === 0 && !viewer && !s.error && !s.unavailable && !s.pagesFailed && !notYet) return null
   return (
     <section aria-label="Files" className="px-2">
       <h2 className="m-0 px-2 pt-4 text-sm font-semibold text-text-2">Files</h2>
@@ -236,20 +272,24 @@ export function SentMatches({ word, kept }: { word: string; kept?: KeptFilters }
           {s.pagesFailed ? SENT_TEXT.pagesFailed : SENT_TEXT.noMatchYet}
         </p>
       )}
-      <List
-        rows={rows}
-        o={o}
-        from={(f) => (f.author === 'owner' ? 'you' : agent)}
-        threadName={(id) => threads.find((t) => t.id === id)?.name ?? id}
-        onPage={setOpenPage}
-        mark={word}
-      />
+      <div ref={list}>
+        <List
+          rows={rows}
+          o={o}
+          from={(f) => (f.author === 'owner' ? 'you' : agent)}
+          threadName={(id) => threads.find((t) => t.id === id)?.name ?? id}
+          onPage={setOpenPage}
+          onPicture={openViewer}
+          mark={word}
+        />
+      </div>
       {s.more && (
-        <Button variant="ghost" onClick={s.more} disabled={s.loading}>
+        <Button variant="ghost" onClick={() => void s.more?.()} disabled={s.loading}>
           {s.loading ? SENT_TEXT.loading : SENT_TEXT.more}
         </Button>
       )}
       <PageOverlay page={openPage} onClose={() => setOpenPage(null)} />
+      <SentPictures picture={viewer} onClose={closeViewer} s={s} rows={rows} list={list} />
     </section>
   )
 }
@@ -444,6 +484,7 @@ type RowProps = {
   threadName: (id: string) => string
   /** A published page opens full screen in its sandboxed frame. */
   onPage: (p: PageInfoT) => void
+  onPicture: (picture: AttachmentRefT) => void
   hideThread?: boolean
   /** The typed word, marked in the names (phone list). */
   mark?: string
@@ -483,7 +524,7 @@ const stateWords = (st: OpenState | undefined) =>
             ? SENT_TEXT.removedForever
             : null
 
-function List({ rows, o, from, threadName, onPage, hideThread, mark }: RowProps) {
+function List({ rows, o, from, threadName, onPage, onPicture, hideThread, mark }: RowProps) {
   const links = usePageLinks()
   const thread = (id: string) => (hideThread ? '' : ` · ${threadName(id)} thread`)
   const named = (name: string) => (mark === undefined ? name : <Marked text={name} word={mark} />)
@@ -526,7 +567,12 @@ function List({ rows, o, from, threadName, onPage, hideThread, mark }: RowProps)
                   data-kind="file"
                   data-removed={f.removed || undefined}
                 >
-                  <Opener f={f} o={o} className={cn(row, f.removed ? 'opacity-50' : 'hover:bg-surface-2')}>
+                  <Opener
+                    f={f}
+                    o={o}
+                    onPicture={onPicture}
+                    className={cn(row, f.removed ? 'opacity-50' : 'hover:bg-surface-2')}
+                  >
                     <Tile f={f} />
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate font-medium">{named(f.file.name)}</span>
@@ -551,7 +597,7 @@ function List({ rows, o, from, threadName, onPage, hideThread, mark }: RowProps)
   )
 }
 
-function Table({ rows, o, threadName, onPage }: Omit<RowProps, 'from'>) {
+function Table({ rows, o, threadName, onPage, onPicture }: Omit<RowProps, 'from'>) {
   const links = usePageLinks()
   const now = Date.now()
   const th = 'px-2 py-2 text-left text-xs font-semibold text-text-2'
@@ -628,6 +674,7 @@ function Table({ rows, o, threadName, onPage }: Omit<RowProps, 'from'>) {
                   <Opener
                     f={f}
                     o={o}
+                    onPicture={onPicture}
                     className="flex min-h-11 max-w-full items-center gap-2 truncate text-left font-medium hover:underline"
                   >
                     {isAudio(f) && !f.removed && <span aria-hidden="true">▶</span>}

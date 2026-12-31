@@ -187,7 +187,7 @@ export class LiveReplyFeed {
     for (const f of from) this.lookAt(f, again)
   }
 
-  private lookAt(from: string, again = false): void {
+  lookAt(from: string, again = false): void {
     if (!this.on || (from === '' && !this.mainOn)) return
     try {
       const f = readLiveReply(this.ctx.paths.home, from)

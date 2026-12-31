@@ -116,7 +116,7 @@ export async function runEnrollment(
   client: SocketClient,
 ): Promise<{ deviceId: string; words: string[]; alreadyPinned?: true }> {
   const normalized = normalizeEnrollCode(code)
-  if (!normalized) throw new EnrollError('invalid_link', 'This setup link is not valid.')
+  if (!normalized) throw new EnrollError('invalid_link', 'This setup link is not valid. Paste the complete link.')
   const codeAuth = deriveEnrollAuth(normalized)
   const failed = (e: unknown, words: string) => {
     const { text, why } = failure(e, words, [code, normalized, codeAuth])
@@ -174,7 +174,7 @@ export async function runEnrollment(
       }
       status = await useSession.getState().refresh()
       if (status !== 'authed')
-        throw new EnrollError('failed', "Your passkey is saved, but Talos couldn't sign you in on this device.")
+        throw new EnrollError('failed', "Talos couldn't confirm your sign-in. Try signing in with your passkey.")
     }
     const pinDevice = async (key: DeviceKey) => {
       const binding = bindingMac(deriveEnrollBind(normalized), key.deviceId, key.publicJwk)
@@ -235,7 +235,8 @@ export async function runEnrollment(
       }
       throw new EnrollError('expired', 'This link expired.', failed(e, 'This link expired.').why)
     }
-    if (e instanceof HttpError && e.status === 429) throw new EnrollError('rate_limited', 'Too many tries.')
+    if (e instanceof HttpError && e.status === 429)
+      throw new EnrollError('rate_limited', 'Too many tries. Wait a minute.')
     if (e instanceof TalosClientError && e.code === 'rate_limited') throw new EnrollError('rate_limited', e.message)
     console.warn('device setup failed:', e)
     throw failed(e, failureWords(e))

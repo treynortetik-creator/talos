@@ -117,18 +117,20 @@ struct SignInPanel: View {
               .settingsFont(alone: .caption, page: 12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
       }
-      Text("Or run it yourself in Terminal:").settingsFont(alone: .caption, page: 12).foregroundStyle(.secondary)
-      HStack(alignment: .firstTextBaseline) {
-        Text(command).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-          .blur(radius: web.hidePrivateDetails ? 7 : 0)
-          .fixedSize(horizontal: false, vertical: true)
-        Spacer()
-        Button(copied ? "Copied" : "Copy") {
-          SignInAction.copy(command)
-          copied = true
+      DisclosureGroup(OnboardingCopy.details) {
+        Text("Copy the sign-in command below.").settingsFont(alone: .caption, page: 12).foregroundStyle(.secondary)
+        HStack(alignment: .firstTextBaseline) {
+          Text(command).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+            .blur(radius: web.hidePrivateDetails ? 7 : 0)
+            .fixedSize(horizontal: false, vertical: true)
+          Spacer()
+          Button(copied ? "Copied" : "Copy") {
+            SignInAction.copy(command)
+            copied = true
+          }
         }
+        Text(SignInHelp.how).settingsFont(alone: .caption, page: 12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
-      Text(SignInHelp.how).settingsFont(alone: .caption, page: 12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
     .task {
       let cfg = model.supervisor.currentConfig()

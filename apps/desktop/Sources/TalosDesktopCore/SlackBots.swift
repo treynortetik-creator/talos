@@ -71,9 +71,9 @@ public enum SlackBots {
     return lines.last { !$0.isEmpty } ?? ""
   }
 
-  public static let couldNotRun = "Couldn't run talos-app, so nothing was saved."
-  public static let noPrompt = "talos-app did not ask for the token, so nothing was sent."
-  public static let timedOut = "talos-app did not finish in time. The token may or may not be saved: check the status above."
+  public static let couldNotRun = "Talos couldn’t start the save. Paste the token and try again."
+  public static let noPrompt = "Talos couldn’t accept the token. Paste it and try again."
+  public static let timedOut = "The save took too long. Check the status above before trying again."
   public static let nothingToSave = "Paste the bot token first."
 
   /// What the secure field holds. `take()` is the only way out: it trims, hands the bytes over and empties the field in the same

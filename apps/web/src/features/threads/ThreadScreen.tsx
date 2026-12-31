@@ -21,7 +21,7 @@ import { UndoStrip } from '../inbox/undo.tsx'
 import { PANES_QUERY, PaneToolbar, useAvailablePanes } from '../panes/Panes.tsx'
 import { PhoneHeader } from '../phone/PhoneHeader.tsx'
 import { usePhonePanel } from '../phone/phoneStore.ts'
-import { ContextView, InboxScreen, ItemSheet, ThreadSearchPanel } from '../registry.ts'
+import { ContextView, Hints, InboxScreen, ItemSheet, ThreadSearchPanel } from '../registry.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { MainTop } from '../start/MainTop.tsx'
 import { AgentMark } from '../thread-sessions/AgentMark.tsx'
@@ -380,6 +380,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
           />
         </TimelineScrollProvider>
         {item && <ItemSheet item={item} onClose={() => setItem(null)} />}
+        <Hints threadId={threadId} phone={phone} />
       </div>
       {covered && (
         <ThreadSearchPanel threadId={threadId} onClose={closeSearch} onFind={findBar.findHit} tools={turnList} />

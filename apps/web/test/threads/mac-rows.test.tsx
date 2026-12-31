@@ -1,12 +1,8 @@
 import type { MessageT } from '@talos-app/protocol'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MessageView } from '../../src/features/threads/MessageView.tsx'
-import { ClientProvider } from '../../src/lib/client.ts'
-import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
-import { createMemoryStorage } from '../../src/lib/storage.ts'
-import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
+import { messageTree } from '../helpers/message.tsx'
 
 vi.mock('../../src/lib/native/detect.ts', async (orig) => ({
   ...(await orig<typeof import('../../src/lib/native/detect.ts')>()),
@@ -33,15 +29,7 @@ describe('handoff row', () => {
     }) as MessageT
 
   function mount(m: MessageT) {
-    return render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={setup({})}>
-          <MetaProvider store={createMetaStore()}>
-            <MessageView message={m} cards={[]} inbox={[]} onOpenImage={() => {}} onOpenItem={() => {}} />
-          </MetaProvider>
-        </ClientProvider>
-      </StorageProvider>,
-    )
+    return render(messageTree(m, setup({})))
   }
 
   describe('hand-off rows', () => {

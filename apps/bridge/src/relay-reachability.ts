@@ -72,8 +72,7 @@ const TRIES = 'Talos keeps trying by itself.'
 const retried = (cause: RelayTroubleCause, reason: string, fix: string): RelayTrouble =>
   fail(cause, reason, `${TRIES} ${fix}`)
 /** For an owner who may not run the server. */
-const IF_IT_LASTS =
-  'If it lasts longer than a few minutes, turn off any VPN or firewall, try another network, or tell whoever runs your Talos server.'
+const IF_IT_LASTS = 'If this lasts more than a few minutes, try another network or tell whoever runs your Talos server.'
 
 /** No dial was made at all: the bridge has nothing to say who it is with. */
 export const KEY_UNREADABLE = retried(
@@ -122,7 +121,7 @@ export function classifyReachability(facts: ReachabilityFacts): RelayTrouble {
       return retried(
         'dns_failed',
         "This network can't find the address of the Talos server.",
-        'Check that the internet works. If it does, turn off any VPN or content blocker, try another network, or tell whoever runs your Talos server.',
+        'Try another internet connection. If that does not help, tell whoever runs your Talos server.',
       )
     case 'refused':
       return retried('refused', 'The Talos server is stopped, or something on this network blocks it.', IF_IT_LASTS)
@@ -130,7 +129,7 @@ export function classifyReachability(facts: ReachabilityFacts): RelayTrouble {
       return retried(
         'tls_failed',
         'The connection to the Talos server cannot be made secure.',
-        "Check this computer's date and time. If they are right, turn off any VPN, try another network, or tell whoever runs your Talos server.",
+        "Check this computer's date and time. If they are right, tell whoever runs your Talos server.",
       )
     case 'unknown_certificate':
       return retried(

@@ -2,7 +2,7 @@
 // reads, but for its one request file, sdk-thread/host-gate.ts; nothing crosses in argv or env). The adapter that reads them is here,
 // so the contract with the app lives in this file and host-gate.ts:
 //   login-env.json   the login environment, a JSON object of strings (secrets: never logged or audited)
-//   seal-ok          `ok <unix-seconds>`, rewritten at every seal check; older than SEAL_MAX_AGE_S, or ahead by more than
+//   seal-ok          `ok <unix-seconds>`, refreshed while the checks pass, older than SEAL_MAX_AGE_S, or ahead by more than
 //                    SEAL_MAX_AHEAD_S, is not ok
 //   sandbox/<hash>.json, why   the per-folder sandbox block and the app's reason for a refusal (host-gate.ts)
 // The Mac host is built for the Mac app’s home (startSupervisorSdk). The sandbox and the seal stay the app's: the bridge builds no rule and checks nothing beyond what the files say.

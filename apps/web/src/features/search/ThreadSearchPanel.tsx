@@ -26,8 +26,9 @@ import { type KeptFilters, keptWords, NOTHING_KEPT } from '../files/sentLogic.ts
 import { threadFilesPath, useThreadFilesOn } from '../files/threadFilesLink.ts'
 import { useAnswererName, useAnswererNames } from '../thread-sessions/threadAgent.ts'
 import { HitRow } from './HitRow.tsx'
-import { hitAuthor, MIN_CHARS, plainHit, SEARCH_WORDS, threadsNamed } from './logic.ts'
+import { hitAuthor, MIN_CHARS, plainHit, pushRecent, SEARCH_WORDS, threadsNamed } from './logic.ts'
 import { Marked } from './Marked.tsx'
+import { RecentSearches } from './RecentSearches.tsx'
 import { searchOwner, TAB_KEY, type ThreadSearchMemo, threadSearchMemo } from './threadSearchMemo.ts'
 import { useSearchHits } from './useSearchHits.ts'
 
@@ -314,7 +315,15 @@ export function ThreadSearchPanel({
 
   // Escape is this panel's and goes no further: in the box it clears the text first and closes on an empty box (ui/keys.ts);
   // on a hit row it closes. A held, modified or input-method Esc closes nothing. Arrow keys walk between the box and the hits.
-  const boxKeys = searchBoxKeys({ value: text, onClear: () => setText(''), onClose, onEnter: submit })
+  const boxKeys = searchBoxKeys({
+    value: text,
+    onClear: () => setText(''),
+    onClose,
+    onEnter: () => {
+      pushRecent(q)
+      submit()
+    },
+  })
   const onKeyDown = (e: KeyboardEvent) => {
     // Portaled sheets (for example Browse turns) own their own keys, including Escape.
     if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return
@@ -363,6 +372,7 @@ export function ThreadSearchPanel({
   const park = () => {
     if (left.current === location.key) return false
     left.current = location.key
+    pushRecent(q)
     const threadSearch: ThreadSearchMemo = { q: text, all, who: searchOwner(), kept }
     nav(location, { replace: true, state: { ...(location.state as object | null), threadSearch } })
     return true
@@ -409,6 +419,7 @@ export function ThreadSearchPanel({
         onKeyDown={boxKeys}
         onClose={onClose}
       />
+      {!q && <RecentSearches compact onPick={setText} />}
       {!q && (
         <SearchTabs tab={tab} onPick={pick} threadId={threadId} folderOn={folderOn} kept={kept} onFilters={setKept}>
           {tools}
@@ -478,7 +489,10 @@ export function ThreadSearchPanel({
                       {...(h.attachment?.name ? { file: h.attachment.name } : {})}
                       onOpen={() => {
                         const drawn = h.match_in === 'text' || h.match_in === 'card'
-                        if (drawn && h.thread_id === threadId && onFind?.(q, h.message_id)) return
+                        if (drawn && h.thread_id === threadId && onFind?.(q, h.message_id)) {
+                          pushRecent(q)
+                          return
+                        }
                         if (park()) nav(`/t/${h.thread_id}?m=${h.message_id}`)
                       }}
                     />
@@ -525,7 +539,10 @@ export function ThreadSearchPanel({
               <button
                 type="button"
                 className="mt-3 min-h-11 w-full border-t border-line/60 px-4 text-left text-accent-text [overflow-wrap:anywhere]"
-                onClick={() => setAll(true)}
+                onClick={() => {
+                  pushRecent(q)
+                  setAll(true)
+                }}
               >
                 Search all threads for “{q}”
               </button>

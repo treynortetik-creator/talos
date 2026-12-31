@@ -25,6 +25,6 @@ export const MD_TEXT = {
   loadMore: (shown: number, total: number) => `Showing part ${shown} of ${total}. Show more`,
   showAll: 'Show all',
   largeNote: (parts: number) => `Large file. It is drawn in ${parts} parts as you scroll.`,
-  failed: (name: string) => macWords(`Couldn't read ${name}. Your Mac may be offline, or the file is gone.`),
+  failed: (name: string) => macWords(`Couldn’t read ${name}. Check that the file is still on your Mac.`),
   retry: 'Retry',
 } as const

@@ -261,6 +261,9 @@ export class MainRuntime {
     this.queue = next.catch(() => {})
     return next
   }
+  get bridge() {
+    return this.sdk.bridge
+  }
   status() {
     return this.active.status()
   }

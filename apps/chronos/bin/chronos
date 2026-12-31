@@ -4,6 +4,7 @@
   chronos env                          shell assignments for the bash scripts
   chronos due                          jobs the tick would start right now (id|date); changes nothing
   chronos list                         every job, its schedule, on | paused | disabled, and next fire time
+  chronos open                         open the control page in your browser
   chronos busy                         every live claim (a clock run, a Run now, a trigger event run): id|claim; nothing printed = no run is going
   chronos hold | unhold                stop / allow new starts while Talos's update replaces these files (the PAUSED marker; an owner's own pause is never touched)
   chronos claim <id> [YYYY-MM-DD[THHMM]] [--unattended]   atomic claim: CLAIMED | ALREADY_DONE | FAILED_TODAY | RUNNING_ELSEWHERE | NOT_DUE
@@ -61,7 +62,12 @@ def main(argv):
     except RuntimeError as e:
         sys.stderr.write("chronos: %s\n" % e)
         return 3
-    if cmd == "env":
+    if cmd == "open" and not args:
+        import chronos_ui
+        if not chronos_ui.open_page(cfg):
+            sys.stderr.write("Couldn’t open the control page.\n")
+            return 1
+    elif cmd == "env":
         print(C.shell_env(cfg))
     elif cmd == "due":
         if C.test_seam("CHRONOS_TEST_BLOCK_FIFO"):   # tests only: block in the kernel like a stuck privacy check does

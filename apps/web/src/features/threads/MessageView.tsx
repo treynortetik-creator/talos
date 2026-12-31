@@ -1,5 +1,5 @@
 import type { AttachmentRefT, CardT, InboxItemT, MessageRefT, MessageT } from '@talos-app/protocol'
-import { knownSummary, ownValue, readContextText } from '@talos-app/protocol'
+import { knownSummary, ownValue, QUESTION_LINE, readContextText } from '@talos-app/protocol'
 import { createContext, memo, type RefObject, useContext, useEffect, useId, useRef, useState } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router'
 import { announceCopy } from '../../lib/announceCopy.ts'
@@ -33,6 +33,7 @@ import { relayHolds } from './media.ts'
 import { PRESS_MS, REVEAL } from './messageRow.ts'
 import { NearView } from './NearView.tsx'
 import { OwnerText } from './OwnerText.tsx'
+import { QuestionLine } from './QuestionLine.tsx'
 import { QuietLines } from './QuietLines.tsx'
 import { quotesAtSelection } from './QuoteSelection.tsx'
 import { focusBox, quoteOf } from './quote.ts'
@@ -184,21 +185,26 @@ function SendState({ m }: { m: MessageT }) {
       </div>
     )
   }
-  if (failed === 'final') {
+  if (failed === 'replace' || failed === 'final') {
     return (
       <div className="flex flex-wrap items-center justify-end">
         <p role="status" data-testid="send-failed" className="m-0 text-sm text-danger">
-          {m.kind === 'voice_note' ? "Couldn't send this voice note." : "Couldn't send this message."}
+          {m.kind === 'voice_note'
+            ? "Couldn't send this voice note."
+            : failed === 'replace'
+              ? 'This file can’t be sent. Copy any text you need, then remove the message and choose a different file.'
+              : "Couldn't send this message."}
         </p>
-        {waiting && ( // a limit or a full server passes, and the file is still on this device
-          <button
-            type="button"
-            onClick={() => 'retryMessage' in client && (client as SocketClient).retryMessage(m.id)}
-            className="block min-h-11 rounded-pill px-3 text-sm text-accent-text underline"
-          >
-            Try again
-          </button>
-        )}
+        {waiting &&
+          failed !== 'replace' && ( // a limit or a full server passes, and the file is still on this device
+            <button
+              type="button"
+              onClick={() => 'retryMessage' in client && (client as SocketClient).retryMessage(m.id)}
+              className="block min-h-11 rounded-pill px-3 text-sm text-accent-text underline"
+            >
+              Try again
+            </button>
+          )}
         <FailedActions m={m} removeOnly={Boolean(waiting)} />
       </div>
     )
@@ -208,8 +214,8 @@ function SendState({ m }: { m: MessageT }) {
       <div className="flex flex-wrap items-center justify-end">
         <p role="status" data-testid="send-not-delivered" className="m-0 text-sm text-danger">
           {m.kind === 'voice_note'
-            ? "This voice note did not reach your agent, and it's no longer waiting."
-            : "This message did not reach your agent, and it's no longer waiting."}
+            ? 'This voice note did not reach your agent. Record it again.'
+            : 'This message did not reach your agent. Choose Edit to send it again.'}
         </p>
         <FailedActions m={m} />
       </div>
@@ -927,6 +933,7 @@ export const MessageView = memo(function MessageView({
   }
   const context = m.author === 'system' ? readContextText(m.text ?? '') : undefined
   if (context) return <ContextCard r={context} id={m.id} />
+  if (m.author === 'system' && m.text?.startsWith(QUESTION_LINE)) return <QuestionLine message={m} text={m.text} />
   if (m.author === 'system') {
     const failed = /security check/i.test(m.text ?? '')
     // the way back from a changed setting is the notice's last line: behind a tap

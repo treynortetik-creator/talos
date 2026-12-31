@@ -122,10 +122,13 @@ export function needsYouField(state: WorkerStateT, n: NoticeRuntime): WorkerNeed
   return { kind: n.needsYou, since: n.needsYouAt, ...(n.needsYouResetsAt ? { resets_at: n.needsYouResetsAt } : {}) }
 }
 
-/** The entry as published: `needs_you` from the notices, never a value read back from an earlier file. */
+/**
+ * The entry as published: `needs_you` from the notices. The value read back from the last supervisor's file stands only until this one has
+ * looked at the pane long enough to find a prompt or none (`recordsChecked`), or the pane is gone.
+ */
 export function withNeedsYou(e: WorkerEntryT, n: NoticeRuntime): WorkerEntryT {
-  const { needs_you: _old, ...rest } = e
-  const needs = needsYouField(e.state, n)
+  const { needs_you: old, ...rest } = e
+  const needs = needsYouField(e.state, n) ?? (hasPane(e.state) && !n.recordsChecked ? old : undefined)
   return needs ? { ...(rest as WorkerEntryT), needs_you: needs } : (rest as WorkerEntryT)
 }
 
@@ -178,7 +181,7 @@ export function withPointerHold(
 
 /** What changes `needs_you` across all workers: published at the tick it changes, not at the next heartbeat. */
 export const needsYouSignature = (ws: Iterable<{ id: string; entry: WorkerEntryT; notes: NoticeRuntime }>): string =>
-  JSON.stringify([...ws].map((w) => [w.id, needsYouField(w.entry.state, w.notes) ?? null]))
+  JSON.stringify([...ws].map((w) => [w.id, withNeedsYou(w.entry, w.notes).needs_you ?? null]))
 
 /**
  * Every worker's entry as workers.json carries it, and this supervisor's own fields: the idle clock (never a value read back

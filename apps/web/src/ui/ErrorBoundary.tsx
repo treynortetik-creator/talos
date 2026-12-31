@@ -1,5 +1,5 @@
 // Error isolation: one malformed frame or a failed lazy chunk must never blank the whole app.
-//   <AppErrorBoundary>   top level: "Something broke" with a Reload button (also catches a post-deploy chunk 404).
+//   <AppErrorBoundary>   top level: "Talos couldn’t show this screen" with a Reload button (also catches a post-deploy chunk 404).
 //   <RowErrorBoundary>   per timeline row: a quiet "Couldn't show this message" line, the rest of the thread stays.
 import { Component, type ErrorInfo, type ReactNode, useState } from 'react'
 import { reportCaught } from '../features/problems/controller.ts'
@@ -82,12 +82,10 @@ export class AppErrorBoundary extends Component<Props, State> {
         <div className="flex max-w-[360px] flex-col items-center gap-4 text-center">
           <Mascot state={chunk ? 'pleased' : 'worried'} size={120} decorative />
           <h1 className="m-0 font-display text-2xl font-semibold">
-            {chunk ? 'New version available' : 'Something broke'}
+            {chunk ? 'Part of Talos didn’t load' : 'Talos couldn’t show this screen'}
           </h1>
           <Meander className="w-32" />
-          <p className="m-0 text-text-2">
-            {chunk ? 'Reload to get the latest version.' : 'Your messages are safe. Reload to try again.'}
-          </p>
+          <p className="m-0 text-text-2">Reload to try again.</p>
           <button
             type="button"
             onClick={() => pageReload.reload()}
@@ -181,7 +179,7 @@ export class RowErrorBoundary extends Component<RowProps, RowState> {
     if (!this.state.error) return this.props.children
     return (
       <div role="status" data-testid="msg-broken" className="px-4 py-2 text-center text-sm text-text-2">
-        Couldn't show this message.
+        Couldn't show this message. Report it as a bug.
       </div>
     )
   }

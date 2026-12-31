@@ -13,7 +13,8 @@ import { WorkersReader } from '../worker/files.ts'
 import type { RouteRow, WorkerStore } from '../worker/store.ts'
 
 export const WAKE_NOTE_PREFIX = 'You asked to be woken: '
-export const WAKE_WAITING_LINE = "A reminder from this thread's session is waiting until its session runs again."
+/** Said of a reminder and of the answer to a private card alike. */
+export const WAKE_WAITING_LINE = "A note for this thread's session is waiting until its session runs again."
 /** A kept wake is looked at again this often, until its session takes it or its thread is deleted or switched off. */
 export const WAKE_RECHECK_MS = 10 * 60_000
 
@@ -90,7 +91,7 @@ export function recheckWake(r: WakeRouter, row: RouteRow): boolean {
   return true
 }
 
-/** One line covers the reminders already waiting in the thread, including after a restart. */
+/** One line covers the notes already waiting in the thread, including after a restart. */
 function tellWaiting(r: WakeRouter, thread: string, wakes: string[]): void {
   if (!r.store.tellWakesOnce(wakes, r.ctx.clock.now())) return
   void postSystemNotice(r.ctx, WAKE_WAITING_LINE, { thread: threadRef(r.ctx, thread) }).catch((e) =>

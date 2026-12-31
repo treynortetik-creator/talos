@@ -383,7 +383,7 @@ From the phone:
 
 ## If your Mac dies or is stolen
 
-You can carry on with a new Mac, but not from the phone alone. You need the new Mac and your Railway login. Nothing in
+You can carry on with a new Mac, but not from the phone alone. Nothing in
 Talos copies your files off the Mac by itself. The weekly snapshot is a git commit on the same Mac, so it is lost with
 it. Without your own copy, your notes, your older messages, your schedules and your settings are gone.
 
@@ -391,8 +391,9 @@ Steps marked **(not tested)** come from reading the code and the other guides.
 
 ### Before it happens
 
-1. **Copy your Talos folders to an encrypted drive that you keep apart from the Mac.** Talos can keep running. On the Mac,
-   open **Settings, This Mac, Accounts** and press **Make a copy…** **(not tested)**. Or open Terminal and run this, with
+1. **Copy your Talos folders to an encrypted drive that you keep apart from the Mac.** Before a move, wait for your agent to
+   finish working. Open **Settings, This Mac, Accounts**, check which project folders will come along and press **Make a copy…**.
+   That page warns you after a month. Copies do not expire. Or open Terminal and run this, with
    your drive's name:
 
    ```bash
@@ -408,9 +409,8 @@ Steps marked **(not tested)** come from reading the code and the other guides.
    only on a drive that asks for a password.** From Talos's and the scheduler's own folders only what a restore needs goes in:
    their keys, saved keys, sign-ins and `.env` files are left out, and so is a relay that runs on this Mac, which is set up
    fresh. Your agent's folder goes in whole, `.env` files too. Folders outside it (a thread's own folder, a project) go in only if you
-   add them; the last lines name the ones that are not. After a restore you pair
-   your phone if you took the long way below, sign in, enter saved keys again and give webhooks new secrets. If `bridge.env` sets `TALOS_APP_HISTORY_DAYS`,
-   set it again before you start an agent restored the long way, or older messages are deleted.
+   add them; the last lines name the ones that are not. After a restore, sign in, enter saved keys again and give webhooks new secrets.
+   If `bridge.env` sets `TALOS_APP_HISTORY_DAYS`, set it again before you start an agent restored the long way.
    Check:
    the last lines say `Done:` and name the file, and your agent's folder is in the list. If it also says `NOT packed`, read that
    list. To add a folder, run the command again with the folder's path in quotes after the drive. A second copy on the same day
@@ -433,7 +433,7 @@ Steps marked **(not tested)** come from reading the code and the other guides.
    named. For one in Documents, on the Desktop or in Downloads, macOS may ask you first.
 
    The agent's own browser is left out, because it locks its files while it runs. On a new Mac, sign in to its sites again.
-2. **Sign in to Railway in your phone's browser** with the Mac switched off. Check: you can open the relay's Variables page.
+2. **If you use Railway**, sign in from your phone's browser with the Mac switched off. Check that you can open the relay's Variables page.
 3. **Keep these in a password manager on your phone:** `DATA_KEY`, and your Railway, GitHub and Claude logins. Check: none
    of them needs the Mac for a second step.
 4. **Pair a second device** ([Connect your phone](#connect-your-phone)). Check: `talos-app devices` lists both.
@@ -457,12 +457,18 @@ You don't need a new Mac for this. If the iPhone app is closed, open your relay 
 Until this is done, the web app shows about the last 7 days of messages. The iPhone app closes 24 hours after it last
 reached your Mac. The agent, schedules and approvals don't work.
 
-**The short way, with a copy of your folders and a phone or browser that is still connected:** install the Mac app and open it. On the
-first screen press **I have a copy of my agent**, choose the file and follow the screens: your Claude sign-in, your passkey, four words
-on the connected device. The new Mac's account may have another name. Phones and browsers stay connected, and schedules come back
-paused. The copy must be made by version 0.1.61 or newer. **(not tested on a second Mac)**
+Work done after the copy stays on the old Mac. Install the latest Mac app and open it. On the first screen
+press **I have a copy of my agent**, choose the file and follow the screens to sign in to Claude. The new Mac's account may have
+another name. The copy must be made by version 0.1.61 or newer. **(not tested on a second Mac)**
 
-The long way is for an older copy, or when no device is connected any more:
+- **With Railway**, use your passkey and check the four words on a connected phone or browser. Your devices stay connected.
+- **With the server inside the app**, Talos starts a new server. To reconnect a phone, choose **Use Talos on your phone** in the
+  Talos menu. Your published pages and which messages you read stay on the old Mac.
+
+Open **Schedules** and check the times before turning each schedule back on. A schedule may also run right away to catch up. If you still have
+the old Mac, shut it down once your agent is back.
+
+The long way below is for an older copy or a server on Railway with no connected device.
 
 1. **Do steps 1 and 2 of [`SETUP.md`](../SETUP.md):** the tools, your Claude sign-in and your copy of the code. If you have a
    copy of your folders, your Mac user name must be the same as before, because the copy holds full paths. If it is

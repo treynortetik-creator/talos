@@ -48,7 +48,7 @@ import {
 import { lastPushLine } from './plainPushWords.ts'
 
 /** What the row and the Home card say when Turn on worked but the words did not. */
-export const TEXT_FAILED_NOTE = "Notifications are on, but message words didn't turn on."
+export const TEXT_FAILED_NOTE = 'Notifications are on. Try turning on message text again.'
 
 export type NativePushView =
   | { kind: 'hidden' }
@@ -450,7 +450,7 @@ export async function setNativeText(d: Deps, on: boolean): Promise<void> {
         rich: ok,
         textFailed: !ok,
         ...(ok ? { pendingRevoke: false } : {}),
-        note: ok ? 'Message text is on.' : "Couldn't turn on message text. Notifications still work.",
+        note: ok ? 'Message text is on.' : TEXT_FAILED_NOTE,
       })
     } else {
       setTextChoice('off')

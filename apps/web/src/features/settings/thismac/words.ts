@@ -40,10 +40,10 @@ export const MAC_REASON_WORDS: Record<MacFailure, string> = {
   locked_while_threads_run: 'Stop your thread agents to change this.',
   locked_while_agent_and_threads_run: 'Stop your agent and your thread agents to change this.',
   always_on: 'Your agent keeps working when you quit Talos. To stop it too, use Quit Talos and stop my agent in Setup.',
-  unknown_thread: 'That thread no longer exists.',
-  could_not_save: 'Your Mac could not save that.',
-  not_available: "This isn't available on this Mac right now.",
-  no_answer: "Your Mac didn't answer, so this may not have changed.",
+  unknown_thread: 'That thread is gone. Choose another thread.',
+  could_not_save: 'Your Mac couldn’t save that setting. Try again in a moment.',
+  not_available: 'This control isn’t available here. Check Settings on your Mac.',
+  no_answer: 'Your Mac didn’t answer. Check the setting before trying again.',
 }
 
 /** In the picture of a bug report, where this Mac's settings stand. */

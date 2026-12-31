@@ -127,15 +127,15 @@ export function refusalWords(e: unknown): string {
   const code = (e as { code?: string } | null)?.code
   switch (code) {
     case 'already_running':
-      return 'Already running'
+      return 'This job is running. Wait for it to finish.'
     case 'headless_blocked':
-      return 'Background runs are off'
+      return 'Background runs are off. Check the scheduler on your computer.'
     case 'held':
       return 'On hold: review the change first'
     case 'mac_offline':
       return macWords('Your Mac is offline. Try again when it is back.')
     case 'schedule_not_found':
-      return 'That job is gone.'
+      return 'That job is gone. Reopen the schedule list.'
     case 'internal':
       return "Your Mac didn't answer. Check whether it happened before you try again."
     default: {
@@ -144,7 +144,7 @@ export function refusalWords(e: unknown): string {
       if (isBackupRefusal(why)) return BACKUP_REFUSAL
       // the Mac's own promise that nothing happened is kept, without the raw reason after it
       return why.startsWith('Nothing was changed')
-        ? "That didn't work. Nothing was changed."
+        ? 'Nothing changed. Reopen the schedule and try again.'
         : "That didn't work. Check what changed before you try again."
     }
   }

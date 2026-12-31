@@ -4,14 +4,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useComposerStore } from '../../src/features/composer/composerStore.ts'
-import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { ThreadList } from '../../src/features/threads/ThreadList.tsx'
 import { ClientProvider, type TalosClient } from '../../src/lib/client.ts'
-import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
 import { setPlatform, webPlatform } from '../../src/lib/platform.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
+import { messageTree } from '../helpers/message.tsx'
 
 afterEach(() => {
   cleanup()
@@ -99,17 +98,7 @@ const msg = (over: Partial<MessageT> = {}): MessageT =>
     created_at: '2026-10-28T15:00:00.000Z',
     ...over,
   }) as MessageT
-function mountMsg(m: MessageT, client: TalosClient = setup({})) {
-  return render(
-    <StorageProvider storage={createMemoryStorage()}>
-      <ClientProvider client={client}>
-        <MetaProvider store={createMetaStore()}>
-          <MessageView message={m} cards={[]} inbox={[]} onOpenImage={() => {}} onOpenItem={() => {}} />
-        </MetaProvider>
-      </ClientProvider>
-    </StorageProvider>,
-  )
-}
+const mountMsg = (m: MessageT, client: TalosClient = setup({})) => render(messageTree(m, client))
 
 it('Unmute gives a needs_you thread back needs_you, not all', async () => {
   const client = listClient()

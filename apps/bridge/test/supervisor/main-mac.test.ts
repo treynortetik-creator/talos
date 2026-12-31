@@ -42,8 +42,8 @@ import { macMainWiring } from '../../src/supervisor/main-mac-wiring.ts'
 import { MainRuntime } from '../../src/supervisor/main-runtime.ts'
 import { MainSdkHost } from '../../src/supervisor/main-sdk.ts'
 import { systemIdentity } from '../../src/supervisor/proc.ts'
-import { WorkerStore } from '../../src/worker/store.ts'
 import { startHarness } from '../helpers.ts'
+import { seedHistory } from './empty-history.ts'
 import { cleanFakeMainHosts, FakeHost } from './fake-main-host.ts'
 
 // #2078: most tests here build at least one world() (folders, files, a SQLite store) and the table tests build one per case, so a
@@ -101,9 +101,7 @@ function world(runtime: 'cli' | 'sdk' | undefined) {
   const save = () => writeFileSync(join(home, 'supervisor.json'), JSON.stringify(cfg))
   save()
   appFacts(home, agent)
-  const history = openHistory(join(home, 'history.sqlite'))
-  new WorkerStore(history.db)
-  history.close()
+  seedHistory(home)
   const sdk = fakeSdkQuery({})
   const hostPane = new FakeHost()
   let now = 100

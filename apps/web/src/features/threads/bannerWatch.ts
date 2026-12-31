@@ -24,7 +24,8 @@ export function watchForBanner(
   /** The Mac companion may take a reply (true): the page holds it for him and shows no banner; false shows it as always. */
   hold: (b: Banner) => boolean = () => false,
 ): () => void {
-  const fired = new Set<string>()
+  const fired = new Map<string, number>()
+  let sweepAt = 0
   const counted = new Map<string, MessageT[]>()
   let arrivalBaseline: ClientState['messages'] | undefined
   let previous = store.getState()
@@ -47,6 +48,12 @@ export function watchForBanner(
     }
     if (!arrivalBaseline || s.unread === before.unread) return
 
+    // A replay too old to earn a banner needs no duplicate check. Catch-up can arrive out of order.
+    const at = now() + (s.clockOffset ?? 0)
+    if (at >= sweepAt) {
+      for (const [id, time] of fired) if (at - time > FRESH_REPLY_MS) fired.delete(id)
+      sweepAt = at + FRESH_REPLY_MS
+    }
     const found: { banner: Banner; time: number }[] = []
     for (const [tid, n] of Object.entries(s.unread)) {
       const old = ownValue(before.unread, tid) ?? 0
@@ -64,8 +71,8 @@ export function watchForBanner(
       const m = [...rows].reverse().find((row) => row.author === 'agent' && !priorIds.has(row.id))
       if (!m || fired.has(m.id)) continue
       const time = Date.parse(m.created_at)
-      if (!Number.isFinite(time) || now() + (s.clockOffset ?? 0) - time > FRESH_REPLY_MS) continue
-      fired.add(m.id)
+      if (!Number.isFinite(time) || at - time > FRESH_REPLY_MS) continue
+      fired.set(m.id, time)
       found.push({
         time,
         banner: {

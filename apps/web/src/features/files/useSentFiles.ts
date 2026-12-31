@@ -79,8 +79,8 @@ export function useSentFiles(start: Partial<SentFilterState> = {}, kept: Partial
   }, [nameInput])
 
   const ask = useCallback(
-    async (cursor: string | null) => {
-      if (!sent) return
+    async (cursor: string | null): Promise<boolean> => {
+      if (!sent) return false
       const g = cursor ? gen.current : ++gen.current
       setLoading(true)
       setError(null)
@@ -88,7 +88,7 @@ export function useSentFiles(start: Partial<SentFilterState> = {}, kept: Partial
         let cur = cursor
         for (let hops = 0; ; hops++) {
           const page = await sent({ filters: filtersFor(filters, Date.now()), cursor: cur, limit: PAGE })
-          if (g !== gen.current) return
+          if (g !== gen.current) return false
           // a row already shown is not shown twice; worked out from the list as it is now (a state updater runs later)
           const shown = cur ? filesRef.current : []
           const seen = new Set(shown.map(rowKey))
@@ -100,7 +100,7 @@ export function useSentFiles(start: Partial<SentFilterState> = {}, kept: Partial
           // the same cursor back is a loop (a forged answer): the list ends there
           if (nc !== null && nc === cur) {
             setNext(null)
-            return
+            return true
           }
           // the Mac cut a page short at its scan cap with nothing for this filter: read on by itself a few times, so a
           // filter over a long history still finds what is further back; after that, Show more goes on
@@ -116,10 +116,11 @@ export function useSentFiles(start: Partial<SentFilterState> = {}, kept: Partial
             continue
           }
           setNext(nc)
-          return
+          return true
         }
       } catch (e) {
         if (g === gen.current) setError(say(e))
+        return false
       } finally {
         if (g === gen.current) setLoading(false)
       }
@@ -175,7 +176,8 @@ export function useSentFiles(start: Partial<SentFilterState> = {}, kept: Partial
     pagesFailed,
     /** Pages are in this view (Everything or Pages) and the first request for them is still out. */
     pagesPending: !pagesSettled && filters.kind !== 'files',
-    more: next ? () => void ask(next) : null,
+    /** Answers whether it came. */
+    more: next ? () => ask(next) : null,
     hasMore: next !== null,
     days,
     loading,

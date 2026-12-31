@@ -1,6 +1,8 @@
 // The snoozes as this device shows them, shared by Home and the nav badge so the two counts cannot drift: a snooze made on Home
 // reaches every reader at once. The stored text is what is drawn; the map is parsed from it and kept while the text is unchanged.
 // The owner's other devices get them through the config (SnoozeSync.tsx sends and takes them over).
+// Rows named `hint:*` are not snoozes: they remember which first-use hints this person has seen (features/hints), far in the
+// future, so every device knows it. Nothing on Home or the bell looks them up, since those read rows by a card's or thread's id.
 import { type AgentConfigT, type CardT, cardExpiryMs, type SnoozeT } from '@talos-app/protocol'
 import { useSyncExternalStore } from 'react'
 

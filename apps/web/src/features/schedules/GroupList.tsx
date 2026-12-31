@@ -63,7 +63,8 @@ function Row({
   const defaultThread = useTalos((st2) => st2.config?.default_thread ?? 'general')
   const [busy, setBusy] = useState(false)
   const paused = snap?.health.paused_all ?? false
-  const off = !s.enabled || paused || s.kind === 'command' || s.when.type === 'events'
+  // After a move even fixed tasks and event jobs are paused individually and can be resumed here.
+  const off = !s.enabled || paused || (!s.paused && (s.kind === 'command' || s.when.type === 'events'))
   const held = onHold(s, snap?.health ?? null)
   const st: JobStatus = off
     ? {
@@ -90,9 +91,7 @@ function Row({
       }
     : t.status(s)
   // a held job has no switch at all: it will not run, and the scheduler refuses every change to it but the review
-  // one that is paused by itself (all of them, on a new Mac) is turned on here, also when it runs a command or on events
-  const resumable = s.enabled && s.paused && !paused
-  const canPause = (!off || resumable) && !held && t.macOnline
+  const canPause = !off && !held && t.macOnline
   const eventsOnly = s.when.type === 'events'
   const [turnOn, setTurnOn] = useState(false)
 
@@ -186,7 +185,7 @@ function Row({
           )}
         </>
       )}
-      {off && !resumable && !held && s.kind !== 'command' && (!s.enabled || eventsOnly) ? (
+      {off && !held && s.kind !== 'command' && (!s.enabled || eventsOnly) ? (
         <Switch
           aria-label={fill(COPY.switchOn, { name: s.name })}
           checked={false}

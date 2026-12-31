@@ -959,7 +959,7 @@ if [ "$NOLOAD" = 1 ] && [ "$CHRONOS_RAN" = 1 ]; then
   say ""
   say "Chronos is installed but NOT running (--no-load), and nothing serves its web UI yet. To start it by hand:"
   say "  scheduler, every 5 minutes:  launchctl bootstrap gui/\$(id -u) $_ag/io.github.chronos.tick.plist"
-  say "  web UI (then open http://127.0.0.1:4747/, or the port you chose):"
+  say "  web UI (then open it with:  CHRONOS_CONFIG=$CFG $CHRONOS_RUNTIME/bin/chronos open):"
   say "                                launchctl bootstrap gui/\$(id -u) $_ag/io.github.chronos.ui.plist"
   say "                   or, in a terminal:  CHRONOS_CONFIG=$CFG python3 $CHRONOS_RUNTIME/ui/server.py"
 fi

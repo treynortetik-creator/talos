@@ -185,7 +185,8 @@ export function createOutboxQueue(c: SocketCtx) {
         } as MessageT)
       } catch {}
     }
-    for (const e of entries) if (e.held) c.markFailed(e.clientMsgId, e.held === 'final' ? 'final' : 'retry')
+    for (const e of entries)
+      if (e.held) c.markFailed(e.clientMsgId, e.held === 'replace' ? 'replace' : e.held === 'final' ? 'final' : 'retry')
     c.refreshQueued()
   }
   async function dropFromOutbox(frameId: string) {

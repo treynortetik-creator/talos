@@ -9,7 +9,7 @@ import { discover } from './discovery.ts'
 import { listText } from './format.ts'
 import { removedTriggersLine } from './removed-triggers.ts'
 
-const USAGE = 'usage: talos-app schedules [on | adopt [--yes] | notify <message>]'
+const USAGE = 'usage: talos-app schedules [open | on | adopt [--yes] | notify <message>]'
 
 const discovery = (env: BridgeEnv) =>
   discover(env, {
@@ -38,6 +38,11 @@ export async function cmdSchedules(env: BridgeEnv, args: string[], rawIo: CliIO)
     return adopt(env, io, rest.includes('--yes'))
   }
   if (sub === 'on' && !rest.length) return turnOn(env, io)
+  if (sub === 'open' && !rest.length) {
+    const { chronos } = await discovery(env)
+    if ((await chronos?.raw(['open'])) !== true) throw new Error('Couldn’t open the control page.')
+    return
+  }
   if (sub === 'notify') return notify(env, rest, io)
   throw new Error(USAGE)
 }

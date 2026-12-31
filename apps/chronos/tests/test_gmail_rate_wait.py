@@ -47,13 +47,12 @@ class GmailEventsWaitForBudget(unittest.TestCase):
         h = Home([dict(id="triage", name="Triage", enabled=True, clock=False, triggers=[dict(type="gmail", query="label:customers")])])
         self.addCleanup(h.cleanup)
         fake = h.root + "/fake-gmail.py"
-        open(fake, "w").write('#!/usr/bin/env python3\nimport json, sys, os\n'
+        open(fake, "w").write('import json, sys, os\n'
                               'box = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "inbox.json")))\n'
                               'result = {"emails": box[: int(sys.argv[2])]}\n'
                               'if %r: result["total"] = len(box)\n'
                               'print(json.dumps(result))\n' % with_total)
-        os.chmod(fake, 0o755)
-        h.cfg["gmail_command"] = shlex.quote(fake)
+        h.cfg["gmail_command"] = shlex.join([sys.executable, fake])
         h.write_cfg()
         return h
 

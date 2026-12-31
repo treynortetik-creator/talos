@@ -11,6 +11,7 @@ import { readWake } from '../src/worker/files.ts'
 import { WorkerStore } from '../src/worker/store.ts'
 import { writeTrip } from './dedicated-trip.ts'
 import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { realPython } from './python.ts'
 
 // the waits of one test (the harness's start, an owner answer, the hook's reply) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
@@ -257,7 +258,7 @@ describe('the real hook script, end to end', () => {
       ...extra,
     })
   function runHook(env: Record<string, string>, stdin: string) {
-    const p = Bun.spawn(['python3', HOOK], {
+    const p = Bun.spawn([realPython(), HOOK], {
       // Claude Code starts its hooks with setsid on macOS and Linux.
       detached: true,
       env: {
@@ -402,7 +403,7 @@ describe('the real hook script, end to end', () => {
       const seen = join(fakeHome, 'seen')
       const fake = Bun.spawn(
         [
-          'python3',
+          realPython(),
           '-c',
           `import os,socket,sys\nos.chdir(sys.argv[1])\ns=socket.socket(socket.AF_UNIX);s.bind(sys.argv[2]);s.listen(1);open('up','w').write('1')\nc,_=s.accept();c.settimeout(2)\ntry:\n  d=c.recv(65536)\nexcept Exception:\n  d=b''\nopen('seen','wb').write(d)\nc.sendall(b'{"t":"perm_result","id":"x","decision":"allow"}\\n')`,
           fakeHome,

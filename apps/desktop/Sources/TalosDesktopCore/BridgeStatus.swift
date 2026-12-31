@@ -133,8 +133,8 @@ extension BridgeStatus {
   }
 }
 
-/// `status.json` as it was decoded last. The bridge writes it every 15 s and the app reads it every second: the same bytes are not decoded
-/// again. How old the status is and whether its process lives is for the reader to judge, each time.
+/// `status.json` as it was decoded last. The app reads it every second and decodes it when the bytes change.
+/// How old the status is and whether its process lives is for the reader to judge, each time.
 public struct BridgeStatusMemo {
   private var bytes: Data?
   private var status: BridgeStatus?

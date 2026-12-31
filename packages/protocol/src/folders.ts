@@ -19,11 +19,11 @@ export const FOLDER_PATH_MAX = 512
 
 /** What the Mac says, in one place. The refusal is the same for a missing folder and a refused one: no oracle. */
 export const FOLDER_WORDING = {
-  refused: "That folder can't be opened.",
+  refused: 'Talos can’t open that folder. Choose another folder.',
   slow: 'This folder is slow to open. Try again in a moment.',
   /** The folder is not refused, but the system will not let Talos open it (macOS privacy folders such as Documents, Desktop and Downloads, or a file mode). */
   noAccess: "macOS hasn't given Talos access to this folder.",
-  notReady: 'Your Mac is not ready to list folders.',
+  notReady: 'Your Mac isn’t ready to list folders. Try again in a moment.',
   hiddenCount: (n: number) => `${n} more not shown`,
 } as const
 

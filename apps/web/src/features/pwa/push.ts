@@ -111,7 +111,7 @@ export async function enablePush(): Promise<void> {
     // and the next open does not quietly subscribe.
     setPushOff(true)
     st.getState().refresh()
-    st.setState({ message: "Couldn't turn notifications on." })
+    st.setState({ message: "Couldn't turn notifications on. Check notification settings on this device." })
   } finally {
     st.setState({ busy: false })
   }

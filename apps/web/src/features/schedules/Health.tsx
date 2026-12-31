@@ -165,7 +165,7 @@ export function FixSheet({
       : banner.code === 'run_hung'
         ? gone
           ? 'Your scheduler was restarted.'
-          : 'Your scheduler was restarted, but the stuck run is still going. Stop that run itself (its process is named in the steps above), then check back.'
+          : 'The scheduler restarted, but the stuck job is still running. Follow the steps above to stop that job.'
         : `Restarted. Your scheduler is checking in again.${gone ? '' : ' The banner updates when it has.'}`
   // Retry is offered while background runs are blocked: once it is not, the test is over and there is no banner left to wait for.
   const canRetry = !gone && banner.retry

@@ -2,6 +2,9 @@
 
 ## Since 0.5.1 (in Talos, no version of its own)
 
+- **The web UI opens only through a one-time link (B-01).** `chronos open`, or Control page in Talos's Schedules, gives a browser its own cookie. Without
+  it nothing is shown, and the UI token is no longer handed to any local program that asks.
+  A Talos update starts the page's server again, also when Chronos runs from the checkout itself.
 - **The State Sweep, and an overnight check with nothing to review, run without Claude.** Chronos runs the kit's own script and keeps its output as
   the report (`LOCAL_JOBS` in `lib/chronoslib.py`). Only for the job as shipped: one whose words changed goes to Claude as before.
 - **A one-shot can stay at its moment when the Mac changes zone.** `when` of a one-shot takes a `zone`, stored as `once_zone`; `version` lists the

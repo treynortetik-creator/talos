@@ -33,8 +33,8 @@ import {
   advanceSteps,
   type Harness,
   pastClaimDeadline,
+  pinged,
   pushCardResolvePastRelay,
-  sleep,
   startHarness,
   waitFor,
 } from './helpers.ts'
@@ -149,8 +149,7 @@ test('a restart does not publish a second card for the same dialog', async () =>
   again.setRelayFeatures(FLAGGED.relayFeatures)
   writeWorkers(x, { trip: trust(x) })
   again.tick()
-  // timing-ok: negative window: still exactly one dialog card after the other bridge's tick
-  await sleep(50)
+  await pinged(x)
   again.stop()
   expect(dialogCards(x)).toHaveLength(1)
 })
@@ -217,9 +216,10 @@ describe('what the Mac reports', () => {
     const x = await start({ clock })
     const card = await show(x, trust(x))
     await tapUntilAnswered(x, clock, card)
-    await advanceSteps(clock, DIALOG_RESULT_WAIT_MS - 10_000, 5_000)
+    await advanceSteps(clock, DIALOG_RESULT_WAIT_MS - 10_000, 5_000, x.bridge.client)
+    await pinged(x)
     expect(lastUpdate(x, card.id)?.state).toBe('resolved')
-    await advanceSteps(clock, 10_000, 5_000)
+    await advanceSteps(clock, 10_000, 5_000, x.bridge.client)
     await waitFor(() => lastUpdate(x, card.id)?.state === 'failed', 4000, 'unconfirmed')
     expect((lastUpdate(x, card.id) as Upd).result).toMatchObject({ ok: false, ran: 'unknown' })
     expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(false)
@@ -261,8 +261,7 @@ describe('links are refused', () => {
     )
     symlinkSync(elsewhere, file(x, 'trip', 'dialog-result.json'))
     x.bridge.optionCTick()
-    // timing-ok: negative window: the card is resolved once; nothing is written through the link
-    await sleep(50)
+    await pinged(x)
     expect(lastUpdate(x, card.id)?.state).toBe('resolved')
     expect(existsSync(elsewhere)).toBe(true)
   })

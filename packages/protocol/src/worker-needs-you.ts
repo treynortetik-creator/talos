@@ -59,6 +59,23 @@ export function needsYouStep(kind: unknown, place: string = NEEDS_YOU_MAC_PLACE)
     ? (NEEDS_YOU_STEPS[kind] as (place: string) => string)(place)
     : undefined
 }
+/** How the thread's line about a question without a card starts, and how it ends on a Mac (SupervisorNotice.workerPromptLine). The app finds the line by it. */
+export const QUESTION_LINE = 'This thread is waiting for your answer to a question from Claude.'
+export const QUESTION_LINE_NO_CARD =
+  ' Talos could not put it on a card, so nothing was pressed and it still waits for your answer.'
+/** In `app_features`: the Mac app keeps a wait and its `since` over a relaunch until it has looked again, so a wait that is gone is over. */
+export const QUESTION_WAIT_FEATURE = 'question-wait'
+export const CLAUDE_MENU_CHOICES_MAX = 6
+/**
+ * A menu of Claude Code's own that Talos has no name for, as the pane shows it: its title and what its choices are called, each only when it
+ * was read for sure. Screen text, which a command's output can fake: the app shows it as a quotation, no agent is given it and nothing acts on it.
+ */
+export const ClaudeMenu = z.object({
+  title: z.string().min(1).max(400).optional().catch(undefined),
+  choices: z.array(z.string().min(1).max(400)).min(2).max(CLAUDE_MENU_CHOICES_MAX).optional().catch(undefined),
+})
+export type ClaudeMenuT = z.infer<typeof ClaudeMenu>
+
 /**
  * The session waits on the owner (a dialog or a prompt on its pane), since when. The supervisor raises it where it posts
  * "waiting on ..." and clears it when the prompt goes. `kind` is clipped, never refused; anything else that does not fit reads as none.
@@ -74,6 +91,7 @@ export const WorkerNeedsYou = z.object({
    * moment after it read it, in the zone the screen names, else the supervisor's own. Absent when it cannot be parsed.
    */
   resets_at: IsoTs.optional().catch(undefined),
+  menu: ClaudeMenu.optional().catch(undefined),
 })
 export type WorkerNeedsYouT = z.infer<typeof WorkerNeedsYou>
 

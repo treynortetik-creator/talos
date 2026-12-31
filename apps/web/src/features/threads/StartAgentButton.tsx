@@ -58,7 +58,7 @@ export function StartAgentButton() {
     try {
       await client.sendOwnerFrame({ type: 'agent.recover', control_id, action: mainControl ? 'start' : 'restart' })
     } catch {
-      settle('Could not reach your computer. Nothing was changed.', false) // nothing went out: the button is there to try again
+      settle('Your computer didn’t answer. Check whether the agent started before trying again.', false) // the button is there to try again
     }
   }
   return (

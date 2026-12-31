@@ -18,7 +18,7 @@ import { OfferedAgents, otherAgent } from './thread-agent.ts'
 import { clipUnits } from './untrusted.ts'
 import { PendingWakes } from './wake-me.ts'
 import { WorkerLimitWait } from './worker-limit-wait.ts'
-import { WORKER_NEEDS_YOU_KIND_MAX, WorkerNeedsYou, WorkerPointerHold } from './worker-needs-you.ts'
+import { ClaudeMenu, WORKER_NEEDS_YOU_KIND_MAX, WorkerNeedsYou, WorkerPointerHold } from './worker-needs-you.ts'
 import { WORKERS_UNREADABLE_KEY } from './workers-unreadable.ts'
 
 // ---- the per-thread switch (OPTION-C 9.1) -----------------------------------------------------------------------
@@ -442,8 +442,18 @@ export const WorkerStoppedWhy = z.enum([...WORKER_STOPPED_WHY, 'unknown'])
 export type WorkerStoppedWhyT = z.infer<typeof WorkerStoppedWhy>
 export * from './worker-needs-you.ts'
 
+export const ThreadPermissionMode = z.enum(['auto', 'ask', 'bypass'])
+/** The running chat shown in the menu. A resumed chat can have the same session id and a different start. */
+export const ThreadPermissions = z.strictObject({ mode: ThreadPermissionMode, session: SessionUuid, started: IsoTs })
+export type ThreadPermissionsT = z.infer<typeof ThreadPermissions>
+
 export const WorkerEntry = z.object({
   state: WorkerState,
+  /** For display only. An older runner, or one without a confirmed mode, offers no menu. */
+  sdk_permission: z
+    .enum([...ThreadPermissionMode.options, 'inherit'])
+    .optional()
+    .catch(undefined),
   session_id: SessionUuid.nullable().default(null),
   previous_ids: z.array(SessionUuid).max(5).default([]),
   tmux: z.string().regex(/^t-[a-z][a-z0-9_]{0,31}$/),
@@ -823,11 +833,14 @@ export const StatusNeedsYou = z.object({
   since: IsoTs,
   step: z.string().min(1).max(300).optional().catch(undefined),
   resets_at: IsoTs.optional().catch(undefined),
+  /** Already cleaned (`cleanClaudeMenu`). An older bridge sends none, an older page strips it. */
+  menu: ClaudeMenu.optional().catch(undefined),
 })
 export type StatusNeedsYouT = z.infer<typeof StatusNeedsYou>
 
 export const WorkerStatusItem = z.object({
   runtime: ThreadRuntime.optional().catch(undefined),
+  permissions: ThreadPermissions.optional().catch(undefined),
   thread_id: ThreadId,
   state: WorkerStatusState,
   model: WorkerModel.optional().catch(undefined),

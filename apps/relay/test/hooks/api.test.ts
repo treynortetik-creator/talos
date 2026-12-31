@@ -1,21 +1,17 @@
-import { signStandard } from '@talos-app/integrations'
+import { routes, signBridgeHttp } from '@talos-app/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { resetAuthImplementation } from '../../src/auth/contract.ts'
+import { buildApp } from '../../src/routes.ts'
+import { afterEachReset, makeHarness, ORIGIN } from '../auth/helpers.ts'
 import { setup } from './harness.ts'
 
-afterEach(() => resetAuthImplementation())
+afterEach(afterEachReset)
 
 describe('catalog and connections API', () => {
   it('needs a session', async () => {
     const s = setup()
-    for (const [m, p] of [
-      ['GET', '/api/integrations/catalog'],
-      ['GET', '/api/connections'],
-      ['POST', '/api/connections'],
-      ['GET', '/api/inbox'],
-    ] as const) {
-      const res = await s.app.request(`${s.f.services.env.PUBLIC_ORIGIN}${p}`, { method: m })
-      expect(res.status, `${m} ${p}`).toBe(401)
+    for (const route of [routes.catalog, routes.connectionsList, routes.connectionCreate, routes.inboxList]) {
+      const res = await s.app.request(s.f.services.env.PUBLIC_ORIGIN + route.path, { method: route.method })
+      expect(res.status, `${route.method} ${route.path}`).toBe(401)
     }
   })
 
@@ -23,10 +19,8 @@ describe('catalog and connections API', () => {
     const s = setup()
     const made = await s.create('generic')
     expect(made.secret).toMatch(/^whsec_/)
-    const got = await (await s.api('GET', `/api/connections/${made.id}`)).json()
-    expect(JSON.stringify(got)).not.toContain(made.secret)
-    expect(JSON.stringify(await (await s.api('GET', '/api/connections')).json())).not.toContain(made.secret)
-    // encrypted at rest
+    for (const path of [`/api/connections/${made.id}`, '/api/connections'])
+      expect(JSON.stringify(await (await s.api('GET', path)).json())).not.toContain(made.secret)
     const row = s.f.db.prepare('select secret_enc from hooks_connections').get() as { secret_enc: Buffer }
     expect(row.secret_enc.includes(made.secret)).toBe(false)
   })
@@ -37,13 +31,46 @@ describe('catalog and connections API', () => {
     await s.send('generic', c.id, c.secret, { title: 'x' })
     await s.drain()
     expect((await s.api('DELETE', `/api/connections/${c.id}`)).status).toBe(204)
-    // the dialog promises "Existing inbox items stay": the events are the inbox items
     expect(s.count('hooks_events')).toBe(1)
     expect((await s.send('generic', c.id, c.secret, { title: 'again' })).status).toBe(404)
   })
-})
 
-describe('rotate', () => {
+  it('removing a device also pauses the connections it set up', async () => {
+    const h = await makeHarness()
+    const app = buildApp(h.fake.services)
+    const phone = await h.loginPinned()
+    const device = h.state.core.devices()[0]?.id
+    const other = await h.loginPinned()
+    const path = '/api/connections'
+    const send = (method: string, p: string, body: unknown, Cookie: string) =>
+      app.request(p, {
+        method,
+        headers: { Origin: ORIGIN, 'X-Talos-CSRF': '1', 'Content-Type': 'application/json', Cookie },
+        ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
+      })
+    const create = async (cookie: string, name: string) =>
+      (await send('POST', path, { integration: 'generic', name }, cookie)).json() as Promise<{ id: string }>
+    const paused = async () =>
+      routes.connectionsList.res
+        .parse(await (await send('GET', path, null, other)).json())
+        .filter((c) => c.status === 'paused' && c.paused_by_device_removal)
+        .map((c) => c.name)
+        .sort()
+    await create(phone, 'First')
+    const renewed = await create(other, 'Second')
+    await create(other, 'Third')
+    expect((await send('POST', `${path}/${renewed.id}/rotate`, {}, phone)).status).toBe(200)
+    expect((await send('POST', `/api/devices/${device}/revoke`, {}, other)).status).toBe(204)
+    expect(await paused()).toEqual(['First', 'Second'])
+    expect((await send('PATCH', `${path}/${renewed.id}`, { status: 'active' }, other)).status).toBe(200)
+    // the Mac names a removed device again at each connect: what was switched on since stays on
+    const again = `/bridge/devices/${device}/revoke`
+    const signed = { ...h.bridgeKey, method: 'POST', pathWithQuery: again, body: '{}' }
+    const Authorization = await signBridgeHttp({ ...signed, ts: Math.floor(h.fake.clock.now() / 1000) })
+    expect((await app.request(again, { method: 'POST', headers: { Authorization }, body: '{}' })).status).toBe(200)
+    expect(await paused()).toEqual(['First'])
+  })
+
   it('the old secret keeps working for 24 hours, the new one works at once', async () => {
     const s = setup()
     const c = await s.create('generic')
@@ -57,12 +84,8 @@ describe('rotate', () => {
 })
 
 describe('Apps Script claim', () => {
-  const claim = (s: ReturnType<typeof setup>, id: string, code: unknown, integration = 'gmail') =>
-    s.app.request(`${s.f.services.env.PUBLIC_ORIGIN}/hook/${integration}/${id}/claim`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ claim_code: code }),
-    })
+  const claim = (s: ReturnType<typeof setup>, id: string, code: string) =>
+    s.post('gmail', `${id}/claim`, JSON.stringify({ claim_code: code }), { 'content-type': 'application/json' })
 
   it('the code works once, then 410, and the secret it returns signs real deliveries', async () => {
     const s = setup()
@@ -73,17 +96,8 @@ describe('Apps Script claim', () => {
     const { secret } = (await first.json()) as { secret: string }
     expect(secret).toMatch(/^whsec_/)
     expect((await claim(s, c.id, c.claim_code)).status).toBe(410)
-    const body = JSON.stringify({
-      v: 1,
-      items: [{ message_id: 'x1', subject: 'hi', from: 'a@example.com', text: 't' }],
-    })
-    const res = await s.post(
-      'gmail',
-      c.id,
-      body,
-      signStandard({ secret, id: 'gm_1', timestampS: Math.floor(s.f.clock.now() / 1000), body }),
-    )
-    expect(res.status).toBe(200)
+    const body = { v: 1, items: [{ message_id: 'x1', subject: 'hi', from: 'a@example.com', text: 't' }] }
+    expect((await s.send('gmail', c.id, secret, body, { id: 'gm_1' })).status).toBe(200)
   })
 
   it('a wrong code is refused, five wrong codes burn the real one', async () => {

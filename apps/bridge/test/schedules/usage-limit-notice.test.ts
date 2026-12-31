@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test'
 import { noticesFor } from '../../src/schedules/service-snapshot.ts'
+import { Sidecar } from '../../src/schedules/sidecar.ts'
+import { testTempDir } from '../temp-dirs.ts'
 
 const id = 'daily-digest'
 const now = () => Date.parse('2026-10-05T12:00:00Z')
@@ -17,9 +19,7 @@ const noticesWith = async (summary?: string, outcomes: string[] = []) => {
     chronos: () => ({ unsent: outcomes.map((outcome, i) => ({ id, outcome, run_id: run_id.slice(0, -1) + i })) }),
     threadOfJob: () => ({ id: 'general' }),
     ctx: { clock: { now }, store: { addMessage() {}, outboxGet() {} }, transport: { sendDurable } },
-    toldResults: new Set(),
-    markAll() {}, // a full disk: no mark is ever on file
-    sidecar: { wasNotified: () => false },
+    sidecar: new Sidecar(testTempDir('notice-'), () => false), // no mark can reach the file
     reportFailure: (_s: unknown, status: string) => reported.push(status),
   }
   await noticesFor.call(fake as never, snap as never)

@@ -131,7 +131,8 @@ final class TalosAppDelegate: NSObject, NSApplicationDelegate {
         let web = WebController.shared
         let open = self?.launchGate.shouldOpen(
           enabled: start.config.openWindowAtLaunch, setUp: start.hasFile,
-          rescueRelaunch: RelaunchWatchdog.isRelaunch(CommandLine.arguments), setupHolds: SetupHold.holds(.unasked))
+          rescueRelaunch: RelaunchWatchdog.isRelaunch(CommandLine.arguments) || RelaunchWatchdog.isAfterCrash(CommandLine.arguments),
+          setupHolds: SetupHold.holds(.unasked))
         if open == true { web.show() }
       }
     }

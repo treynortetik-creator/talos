@@ -153,6 +153,7 @@ async function look(ctx: BridgeContext, post: (text: string) => Promise<unknown>
     before = undefined
   }
   const now = read(ctx, before ?? undefined)
+  if (before && JSON.stringify(before) === JSON.stringify(now)) return 0
   // An upgrade's first run (a snapshot with no earlier one) tells nothing: a change made between the upgrade and this first look is
   // not told. Accepted (R2): the alternative is a row for every peer, inbox and device that already existed.
   if (!before) {

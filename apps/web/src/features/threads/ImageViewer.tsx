@@ -1,16 +1,20 @@
 // Full-viewport image viewer: fits the image to 92% of the screen (small images scale up), wheel / trackpad-pinch /
 // touch-pinch zoom about the pointer up to 8x, drag to pan, double-click or double-tap toggles fit and 2x, keys + - 0.
-// On touch, a photo that is not zoomed in follows one finger up or down and closes when let go far enough or with a flick.
+// On touch, a photo that is not zoomed in follows one finger up or down and closes when let go far enough or with a flick;
+// sideways it goes to the picture before or after it, as Left and Right do (pictures.ts).
 // Radix Dialog supplies the focus trap, Escape, scroll lock and aria-modal; the transform is written straight to the
 // element (no React renders per wheel tick). Save / Share (audit L15) is a plain link to the file: a browser downloads it,
 // and the iPhone shell opens relay /media/ URLs in its system preview, which has Share.
 
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { type AttachmentRefT, RELAY_STORAGE_LOW } from '@talos-app/protocol'
-import { useEffect, useRef } from 'react'
-import { IconClose } from '../../ui/icons.tsx'
+import { type RefObject, useEffect, useRef, useState } from 'react'
+import { cn } from '../../ui/cn.ts'
+import { IconBack, IconChevron, IconClose } from '../../ui/icons.tsx'
 import { reducedMotion, SWIPE_MS, SWIPE_SLOP_PX, speedometer, swipeCloses } from '../../ui/swipeClose.ts'
-import { useMediaSrc } from './media.ts'
+import { MediaStatus } from './MediaStatus.tsx'
+import { removedAfterDays, useMediaSrc } from './media.ts'
+import { type MorePictures, showPicture, useMorePictures } from './pictures.ts'
 import { ShareButton } from './ShareButton.tsx'
 
 export const FIT_FRACTION = 0.92
@@ -50,7 +54,70 @@ export function rememberOpener(el: HTMLElement | null) {
   opener = el
 }
 
-export function ImageViewer({ att, onClose }: { att: AttachmentRefT | null; onClose: () => void }) {
+const ROUND =
+  'z-10 grid size-11 place-items-center rounded-pill bg-black/60 text-white focus-visible:outline-2 focus-visible:outline-focus'
+
+/** The picture before or after, or nothing at an end. */
+type Step = (d: -1 | 1) => (() => void) | undefined
+
+export function ImageViewer({
+  att: opened,
+  onClose,
+  pictures,
+  more,
+  unread,
+  list,
+}: {
+  att: AttachmentRefT | null
+  onClose: () => void
+  /** What the arrows go through, in the order it stands on the screen behind. */
+  pictures: AttachmentRefT[]
+  more?: MorePictures | undefined
+  /** Where there are more that are not loaded: the count is then not known. */
+  unread?: { before?: boolean; after?: boolean }
+  /** Holds those pictures: the one shown last has the focus there after closing. */
+  list: RefObject<HTMLElement | null>
+}) {
+  const [moved, setMoved] = useState<{ att: AttachmentRefT; said: string } | null>(null)
+  if (!opened && moved) setMoved(null)
+  const att = opened && (moved?.att ?? opened)
+  const backTo = useRef<string | undefined>(undefined)
+  if (att) backTo.current = moved?.att.media_id
+  // a list asked for again (after a reconnect) can come back without this picture: the last one that had it goes on
+  const held = useRef<AttachmentRefT[]>([])
+  const listed = pictures.some((p) => p.media_id === att?.media_id)
+  if (listed || !att) held.current = att ? pictures : []
+  const all = held.current
+  const at = all.findIndex((p) => p.media_id === att?.media_id)
+  const stepped = useMorePictures(at, all.length, more)
+  const nameOf = (i: number, p: AttachmentRefT) =>
+    all.length < 2 || i < 0 || !listed || unread?.before
+      ? p.name
+      : `Picture ${i + 1}${unread?.after ? '' : ` of ${all.length}`}, ${p.name}`
+  const step: Step = (d) => {
+    const to = at < 0 ? undefined : all[at + d]
+    if (!to) return void stepped(d)
+    return () => {
+      stepped(d)
+      setMoved({ att: to, said: nameOf(at + d, to) })
+    }
+  }
+  const arrow = (d: -1 | 1) =>
+    all[at + d] && (
+      <button
+        type="button"
+        aria-label={d < 0 ? 'Previous picture' : 'Next picture'}
+        onClick={() => step(d)?.()}
+        // a finger swipes; there the buttons are only for a screen reader
+        className={cn(
+          ROUND,
+          'absolute top-1/2 -translate-y-1/2 pointer-coarse:sr-only',
+          d < 0 ? 'left-[max(0.5rem,env(safe-area-inset-left))]' : 'right-[max(0.5rem,env(safe-area-inset-right))]',
+        )}
+      >
+        {d < 0 ? <IconBack width={20} height={20} /> : <IconChevron width={20} height={20} />}
+      </button>
+    )
   return (
     <DialogPrimitive.Root open={att !== null} onOpenChange={(o) => !o && onClose()}>
       <DialogPrimitive.Portal>
@@ -59,15 +126,26 @@ export function ImageViewer({ att, onClose }: { att: AttachmentRefT | null; onCl
           data-testid="image-viewer"
           onCloseAutoFocus={(e) => {
             e.preventDefault()
-            if (opener?.isConnected) opener.focus({ preventScroll: true })
+            const shown = backTo.current && list.current?.querySelector(`[data-picture="${backTo.current}"]`)
+            if (shown) showPicture(shown)
+            else if (opener?.isConnected) opener.focus({ preventScroll: true })
           }}
           className="fixed inset-0 z-50 overflow-hidden bg-black/90 text-white outline-none"
         >
-          <DialogPrimitive.Title className="sr-only">{att?.name ?? 'Image'}</DialogPrimitive.Title>
-          {att && <ZoomStage key={att.media_id} att={att} onClose={onClose} />}
+          <DialogPrimitive.Title className="sr-only">{att ? nameOf(at, att) : 'Image'}</DialogPrimitive.Title>
+          <p role="status" className="sr-only">
+            {/* a new node each time: two pictures can have the same name */}
+            {moved && <span key={moved.att.media_id}>{moved.said}</span>}
+          </p>
+          {att && <ZoomStage key={att.media_id} att={att} onClose={onClose} step={step} />}
+          {at >= 0 && arrow(-1)}
+          {at >= 0 && arrow(1)}
           <DialogPrimitive.Close
             aria-label="Close"
-            className="absolute right-[max(0.5rem,env(safe-area-inset-right))] top-[max(0.5rem,env(safe-area-inset-top))] z-10 grid size-11 place-items-center rounded-pill bg-black/60 text-white focus-visible:outline-2 focus-visible:outline-focus"
+            className={cn(
+              ROUND,
+              'absolute right-[max(0.5rem,env(safe-area-inset-right))] top-[max(0.5rem,env(safe-area-inset-top))]',
+            )}
           >
             <IconClose width={20} height={20} />
           </DialogPrimitive.Close>
@@ -77,12 +155,12 @@ export function ImageViewer({ att, onClose }: { att: AttachmentRefT | null; onCl
   )
 }
 
-function ZoomStage({ att, onClose }: { att: AttachmentRefT; onClose: () => void }) {
+function ZoomStage({ att, onClose, step }: { att: AttachmentRefT; onClose: () => void; step: Step }) {
   const { src, onError, state, relayFull, retry } = useMediaSrc(att)
   // The notices sit beside the stage, not inside it: the stage captures the pointer, which would swallow a tap on Retry.
   return (
     <>
-      <ZoomImage att={att} src={src} onError={onError} onClose={onClose} />
+      <ZoomImage att={att} src={src} onError={onError} onClose={onClose} step={step} />
       {state === 'ok' && <ShareButton att={att} floating />}
       {state === 'fetching' && (
         <p
@@ -91,6 +169,17 @@ function ZoomStage({ att, onClose }: { att: AttachmentRefT; onClose: () => void 
           className="pointer-events-none absolute inset-0 grid place-items-center text-sm"
         >
           Getting this image from your Mac…
+        </p>
+      )}
+      {state === 'removed' && (
+        <p className="pointer-events-none absolute inset-0 grid place-items-center px-6 text-center text-sm">
+          <MediaStatus
+            state={state}
+            what={att.name}
+            relayFull={relayFull}
+            removedDays={removedAfterDays(att.media_id)}
+            onRetry={retry}
+          />
         </p>
       )}
       {(state === 'failed' || state === 'unopened') && (
@@ -124,17 +213,21 @@ export function ZoomImage({
   src,
   onError,
   onClose,
+  step,
 }: {
   att: Pick<AttachmentRefT, 'name' | 'width' | 'height'>
   src: string
   onError: () => void
   onClose: () => void
+  step?: Step
 }) {
   const stageRef = useRef<HTMLDivElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
   const tf = useRef<Transform>(FIT)
   const closeRef = useRef(onClose)
   closeRef.current = onClose
+  const stepRef = useRef(step)
+  stepRef.current = step
   const base = useRef({ w: 0, h: 0 }) // displayed size at fit (before the transform scale)
 
   useEffect(() => {
@@ -200,27 +293,38 @@ export function ZoomImage({
     let lastTap = 0
     let lastTapPos = { x: 0, y: 0 }
     let lastType = ''
-    // The swipe that closes: 'maybe' until the finger has shown its direction, 'off' until every finger is up again.
-    let swipe: 'off' | 'maybe' | 'on' | 'closing' = 'off'
-    let swipeY = 0 // where the finger was when the photo began to follow it
+    // 'on' is the swipe that closes, 'side' the one to another picture: 'maybe' until the finger has shown its direction,
+    // 'off' until every finger is up again, 'leaving' while the photo flies off.
+    let swipe: 'off' | 'maybe' | 'on' | 'side' | 'leaving' = 'off'
+    let swipeAt = 0 // where the finger was when the photo began to follow it
     let speed = speedometer()
-    let closeTimer: ReturnType<typeof setTimeout> | undefined
+    let leaveTimer: ReturnType<typeof setTimeout> | undefined
     const root = stage.closest<HTMLElement>('[role="dialog"]') ?? stage
-    const pull = (dy: number, smooth = false) => {
+    const pull = (dy: number, smooth = false, dx = 0) => {
       const ease = smooth && !reducedMotion() ? `${SWIPE_MS}ms ease-out` : ''
       el.style.transition = ease ? `translate ${ease}` : 'none'
       root.style.transition = ease ? `background-color ${ease}` : 'none'
-      el.style.translate = dy ? `0 ${dy}px` : ''
+      el.style.translate = dy || dx ? `${dx}px ${dy}px` : ''
       root.style.backgroundColor = dy ? `rgb(0 0 0 / ${0.9 * Math.max(0, 1 - Math.abs(dy) / (view().h * 0.6))})` : ''
     }
     const endSwipe = (e: PointerEvent) => {
-      const dy = e.clientY - swipeY
+      const dy = e.clientY - swipeAt
       const vy = speed(e.timeStamp, e.clientY)
       if (e.type === 'pointercancel' || !swipeCloses(dy, vy)) return pull(0, true)
-      swipe = 'closing'
+      swipe = 'leaving'
       if (reducedMotion()) return closeRef.current()
       pull(Math.sign(dy) * view().h, true)
-      closeTimer = setTimeout(() => closeRef.current(), SWIPE_MS)
+      leaveTimer = setTimeout(() => closeRef.current(), SWIPE_MS)
+    }
+    const endSide = (e: PointerEvent) => {
+      const dx = e.clientX - swipeAt
+      const vx = speed(e.timeStamp, e.clientX)
+      const go = e.type !== 'pointercancel' && swipeCloses(dx, vx) && stepRef.current?.(dx < 0 ? 1 : -1)
+      if (!go) return pull(0, true)
+      if (reducedMotion()) return go()
+      swipe = 'leaving'
+      pull(0, true, Math.sign(dx) * view().w)
+      leaveTimer = setTimeout(go, SWIPE_MS)
     }
     const snapshot = () => {
       const p = [...pts.values()]
@@ -236,7 +340,7 @@ export function ZoomImage({
         : { t: tf.current, mid: { x: a.x, y: a.y }, dist: 0 }
     }
     const onDown = (e: PointerEvent) => {
-      if (swipe === 'closing') return
+      if (swipe === 'leaving') return
       try {
         stage.setPointerCapture(e.pointerId)
       } catch {}
@@ -247,7 +351,7 @@ export function ZoomImage({
         swipe = e.pointerType === 'touch' && tf.current.s <= 1 ? 'maybe' : 'off'
         speed = speedometer()
       } else {
-        if (swipe === 'on') pull(0, true)
+        if (swipe === 'on' || swipe === 'side') pull(0, true)
         swipe = 'off'
       }
       start = snapshot()
@@ -262,12 +366,17 @@ export function ZoomImage({
       if (swipe === 'maybe') {
         const dx = Math.abs(cur.mid.x - start.mid.x)
         const dy = Math.abs(cur.mid.y - start.mid.y)
-        if (Math.max(dx, dy) > SWIPE_SLOP_PX) swipe = dy > dx ? 'on' : 'off'
-        swipeY = e.clientY
+        if (Math.max(dx, dy) > SWIPE_SLOP_PX) swipe = dy > dx ? 'on' : stepRef.current ? 'side' : 'off'
+        swipeAt = swipe === 'side' ? e.clientX : e.clientY
       }
       if (swipe === 'on') {
         speed(e.timeStamp, e.clientY)
-        pull(e.clientY - swipeY)
+        pull(e.clientY - swipeAt)
+        return
+      }
+      if (swipe === 'side') {
+        speed(e.timeStamp, e.clientX)
+        pull(0, false, e.clientX - swipeAt)
         return
       }
       if (pts.size >= 2 && start.dist) {
@@ -284,6 +393,7 @@ export function ZoomImage({
       stage.style.cursor = tf.current.s > 1 ? 'grab' : ''
       start = snapshot()
       if (swipe === 'on') endSwipe(e)
+      else if (swipe === 'side') endSide(e)
       // Double-tap on touch toggles fit / 2x (mouse uses dblclick).
       if (e.pointerType === 'touch' && !moved && pts.size === 0 && onImage(e)) {
         const now = e.timeStamp
@@ -311,6 +421,8 @@ export function ZoomImage({
       if (e.key === '+' || e.key === '=') zoomCentre(tf.current.s * 1.25)
       else if (e.key === '-' || e.key === '_') zoomCentre(tf.current.s / 1.25)
       else if (e.key === '0') apply(FIT, true)
+      else if (tf.current.s <= 1 && stepRef.current && (e.key === 'ArrowLeft' || e.key === 'ArrowRight'))
+        stepRef.current(e.key === 'ArrowLeft' ? -1 : 1)?.()
       else return
       e.preventDefault()
     }
@@ -326,7 +438,7 @@ export function ZoomImage({
     el.addEventListener('load', layout)
     layout()
     return () => {
-      clearTimeout(closeTimer) // closed another way during the flight: a second close would leave the thread
+      clearTimeout(leaveTimer) // closed another way during the flight: a second close would leave the thread
       stage.removeEventListener('wheel', onWheel)
       stage.removeEventListener('pointerdown', onDown)
       stage.removeEventListener('pointermove', onMove)

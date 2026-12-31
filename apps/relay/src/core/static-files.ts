@@ -8,7 +8,7 @@ import { parseRange } from './media.ts'
 const asBody = (b: Uint8Array): BodyInit => b as unknown as BodyInit
 
 // Key by the actual file, including .br and .gz. Hono writes the buffer (or a range view) directly to the socket.
-const CACHE_BYTES = 32 * 1024 * 1024
+const CACHE_BYTES = 2 * 1024 * 1024
 const files = new Map<string, { version: string; bytes: Buffer<ArrayBuffer> }>()
 let held = 0
 

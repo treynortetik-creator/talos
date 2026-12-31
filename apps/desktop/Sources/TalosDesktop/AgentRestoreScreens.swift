@@ -45,7 +45,11 @@ struct CopyScreen: View {
         case .found(let f) where !f.kept.isEmpty:
           IconHeading(icon: "folder.badge.minus", color: OB.muted, title: AgentRestore.notMovedTitle, text: AgentRestore.refusedBody(f.kept))
           muted(AgentRestore.refusedWay(f.kept))
-        case .found(let f): found(f)
+        case .found(let f):
+          ViewThatFits(in: .vertical) {
+            VStack(alignment: .leading, spacing: 20) { found(f) }
+            ScrollView { VStack(alignment: .leading, spacing: 20) { found(f) }.padding(.vertical, 12) }
+          }
         case .oldSettings:
           IconHeading(icon: "clock.arrow.circlepath", color: OB.muted, title: AgentRestore.title(.oldSettings), text: AgentRestore.words(.oldSettings))
           muted(AgentRestore.putAsideBody)
@@ -84,6 +88,7 @@ struct CopyScreen: View {
 
   @ViewBuilder private func found(_ f: AgentRestore.Found) -> some View {
     IconHeading(icon: "externaldrive.badge.checkmark", color: OB.done, title: AgentRestore.foundTitle, text: AgentRestore.foundBody(f))
+    muted(AgentRestore.next, size: 14)
     PaperCard {
       Text(AgentRestore.notBack).font(OB.body(15, .semibold)).padding(.bottom, 4)
       if f.server == nil {
@@ -98,7 +103,6 @@ struct CopyScreen: View {
       OB.line.frame(height: 1)
       row("link.badge.plus", AgentRestore.hooksTitle, AgentRestore.hooksBody)
     }
-    muted(AgentRestore.next, size: 14)
   }
 
   private func row(_ icon: String, _ title: String, _ text: String) -> some View {

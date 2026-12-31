@@ -6,6 +6,7 @@ import { FILES_PUT_FEATURE, FILES_PUT_MAX_BYTES, type Host } from '@talos-app/pr
 import { type DragEvent, useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { hostFrom, macWords } from '../../lib/hostWords.ts'
+import { isPlainReason } from '../../lib/plainReason.ts'
 import { UploadStalledError, uploadWithStallLimit } from '../../lib/uploadStall.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
@@ -21,22 +22,21 @@ export const UPLOAD_TEXT = {
   busy: 'One upload at a time: wait for this one to finish.',
   folderDrop: 'Folders can’t be uploaded: drop the files inside it.',
   relay: "The upload didn't reach Talos. Try again.",
-  some: (failed: string[]) => `Not put: ${failed.join('; ')}`,
+  some: (failed: string[]) => `Couldn’t upload: ${failed.join('; ')}`,
   root: 'this folder',
   sending: (name: string) => `Uploading ${name}…`,
   done: (name: string, where: string) => `Put ${name} in ${where}.`,
   renamed: (asked: string, got: string, where: string) => `${asked} was taken, so it is ${got} in ${where}.`,
   nameTooLong: (name: string) => `${name} has a name over ${NAME_MAX} characters. Shorten the name and try again.`,
-  tooLarge: (name: string) => `${name} is larger than 50 MB.`,
+  tooLarge: (name: string) => `${name} is larger than 50 MB. Choose a smaller file.`,
   failed: "Your Mac didn't take that file. Try again.",
   get offline() {
-    return macWords("Your Mac is offline, so files can't be put in its folders.")
+    return macWords('Your Mac is offline. Upload files when it’s back online.')
   },
 } as const
 
 /** Why the bytes did not go up: the client's or the relay's reason (no room, a limit, too big), else that they never got there. */
-const uploadWords = (e: unknown, host: Host | null): string =>
-  (e instanceof TalosClientError ? e.message : uploadFailureNote(e, host)) || UPLOAD_TEXT.relay
+const uploadWords = (e: unknown, host: Host | null): string => uploadFailureNote(e, host) ?? UPLOAD_TEXT.relay
 
 const where = (dir: string) => (dir === '' ? UPLOAD_TEXT.root : dir)
 const dirOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
@@ -129,7 +129,9 @@ export function useFilesUpload(b: FilesBrowser): FilesUploader {
               ? UPLOAD_TEXT.done(got.name, where(dir))
               : UPLOAD_TEXT.renamed(file.name, got.name, where(dir))
         } catch (e) {
-          failed.push(`${file.name}: ${e instanceof TalosClientError && e.message ? e.message : UPLOAD_TEXT.failed}`)
+          failed.push(
+            `${file.name}: ${e instanceof TalosClientError && isPlainReason(e.message) ? e.message : UPLOAD_TEXT.failed}`,
+          )
         }
         // listed again either way: an answer that never came may still mean the file is there
         if (here()) b.reload(dir)

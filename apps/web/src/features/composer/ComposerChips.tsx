@@ -17,9 +17,10 @@ import { formatBytes } from '../../lib/format.ts'
 import { IconClose, IconFile, IconPencil } from '../../ui/icons.tsx'
 import { Button, Dialog, DialogContent, DialogTitle } from '../../ui/index.ts'
 import { lazyPage, PartCover } from '../../ui/lazyPanel.tsx'
+import { hintUsed } from '../hints/hints.ts'
 import { ImageAnnotationDialog } from '../registry.ts'
 import { type Chip, replaceChipFile, uploadChip, useComposerStore } from './composerStore.ts'
-import { isTooBigNote } from './uploadError.ts'
+import { needsAnotherFile } from './uploadError.ts'
 import type { Note } from './useComposerSend.ts'
 
 const Viewer = lazyPage(
@@ -29,7 +30,7 @@ const Viewer = lazyPage(
 )
 
 /** The picture types a canvas can write back (T3 leaves HEIC out too); a GIF would lose its movement. */
-const canDrawOn = (file: File) => /^image\/(png|jpeg|webp)$/.test(file.type)
+export const canDrawOn = (file: File) => /^image\/(png|jpeg|webp)$/.test(file.type)
 
 class DraftPreview extends Component<{ chip: Chip; onClose: () => void; children: ReactNode }> {
   override state = { failed: false }
@@ -221,7 +222,7 @@ export function ChipList({
                   ? `Saved here · ${formatBytes(c.local.file.size)}`
                   : ''}
           </span>
-          {c.state === 'error' && c.file && !isTooBigNote(c.note) && (
+          {c.state === 'error' && c.file && !needsAnotherFile(c.note) && (
             <button
               type="button"
               data-testid="chip-retry"
@@ -244,7 +245,10 @@ export function ChipList({
               aria-describedby={`${nameId}-${index}`}
               title="Draw on this picture"
               className="grid size-8 place-items-center"
-              onClick={() => setDrawing(c.key, () => [])}
+              onClick={() => {
+                hintUsed('draw')
+                setDrawing(c.key, () => [])
+              }}
             >
               <IconPencil width={16} height={16} />
             </button>

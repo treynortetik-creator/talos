@@ -107,7 +107,7 @@ export class Hub implements Bus {
   private stoppedNotified = false
   private pingTimer: unknown = null
   private resendTimer: unknown = null
-  private resendLong = false
+  private checkResendAt = 0
   private stopped = false
   private config: ReturnType<Store['getConfig']>
   /** `config` as the Mac sent it: only for the apps' `ready` (deviceConfig). The relay itself reads `config`. */
@@ -403,7 +403,7 @@ export class Hub implements Bus {
     this.stopped = false
     this.schedules.start()
     this.armPing()
-    this.armResend()
+    if (this.bridgeOnline()) this.armResend()
     for (const c of this.d.store.allPendingCards())
       cardsFrames.scheduleCardExpiry.call(this.cardsCtx, c.id, c.expires_at)
     if (bridgeSeenAt(this.d.store) > 0 && !this.bridge) this.armSessionStopped()
@@ -634,8 +634,10 @@ export class Hub implements Bus {
 
   /** The live half: send to the Mac if it is here, re-arm the resend timer, tell the apps the queue changed. */
   private afterEnqueue(stamped: StoredFrame): void {
-    if (this.bridgeOnline()) this.deliverStored(stamped)
-    if (this.resendLong) this.armResend()
+    if (this.bridgeOnline()) {
+      this.armResend()
+      this.deliverStored(stamped)
+    }
     this.broadcastPresence()
   }
 
@@ -654,15 +656,18 @@ export class Hub implements Bus {
     this.sendBridge(out)
   }
 
-  /** The resend loop ticks every second while the outbox has frames, every 30 s while it is empty (`afterEnqueue` speeds it up). */
-  private armResend(delayMs = 1000): void {
-    if (this.stopped) return
-    if (this.resendTimer) this.d.clock.clearTimeout(this.resendTimer)
-    this.resendLong = delayMs > 1000
+  /** Only undelivered frames need the fast loop. A reconnect replays the queue even if the Mac was away for days. */
+  private armResend(): void {
+    if (this.stopped || this.resendTimer !== null) return
     this.resendTimer = this.d.clock.setTimeout(() => {
-      const depth = resendPass(this.d.log, () => this.resendDue(), this.d.store)
-      this.armResend(depth > 0 ? 1000 : 30_000)
-    }, delayMs)
+      this.resendTimer = null
+      if (this.bridgeOnline()) this.retryOutbox()
+    }, 1000)
+  }
+
+  private retryOutbox(): void {
+    this.checkResendAt = this.d.clock.now() + 30_000
+    if (resendPass(this.d.log, () => this.resendDue(), this.d.store)) this.armResend()
   }
 
   private resendDue(): void {
@@ -680,6 +685,7 @@ export class Hub implements Bus {
   /** On every bridge hello: all unconsumed frames, in relay.seq order, original bytes. */
   private resendAllUnconsumed(): void {
     const rows = this.d.store.outboxAll()
+    if (rows.length) this.armResend()
     this.d.store.steps.time('resending waiting messages', () => {
       for (const row of rows) {
         if (row.consumable || !row.delivered) this.deliverStored(row.frame)
@@ -703,11 +709,12 @@ export class Hub implements Bus {
   presence(): PresenceT {
     // A redeploy stops the hub before it writes the close time, so the stored time can be days old for a bridge that only waits out
     // its reconnect backoff. Never report it gone for longer than this process has been up (as HealthWatch.downSince clamps), or the app says "asleep, last seen 3 d ago" on a healthy Mac.
-    const stored = bridgeSeenAt(this.d.store)
-    const last = this.bridgeOnline() ? this.d.clock.now() : stored > 0 ? Math.max(stored, this.upSince) : 0
+    const online = this.bridgeOnline()
+    const stored = online ? 0 : bridgeSeenAt(this.d.store)
+    const last = online ? this.d.clock.now() : stored > 0 ? Math.max(stored, this.upSince) : 0
     const newMac = newMacStamp(this.d.store.db)
     return {
-      bridge_online: this.bridgeOnline(),
+      bridge_online: online,
       legacy_threads: this.legacyThreads,
       last_seen: last ? new Date(last).toISOString() : null,
       queue_depth: this.d.store.outboxDepth(),
@@ -715,7 +722,7 @@ export class Hub implements Bus {
       ...(isBridgeSuperseded(this.d.store) ? { superseded: true } : {}),
       ...(newMac === null ? {} : { new_mac: newMac }),
       // Main's state only from a live bridge; without one, whether the Mac can still restart it
-      ...(this.bridgeOnline() ? bridgeMainPresence(this.d.store) : this.helperRestart.presence()),
+      ...(online ? bridgeMainPresence(this.d.store) : this.helperRestart.presence()),
     }
   }
 
@@ -808,14 +815,15 @@ export class Hub implements Bus {
     const { stepup_token: _drop, ...clean } = raw
     let stamped: StoredFrame
     try {
-      stamped = this.d.store.db.transaction((): StoredFrame => {
+      const write = this.d.store.db.transaction((): StoredFrame => {
         const s = this.d.store.appendEvent({ frame: clean, audience, threadId: threadId ?? undefined })
         this.d.store.remember(`of:${frame.id}`, s.relay.seq)
         for (const k of extraKeys) this.d.store.remember(k, s.relay.seq)
         alsoWrite?.()
         this.enqueueRow(s, this.d.env.BUFFER_DAYS * DAY_MS)
         return s
-      })()
+      })
+      stamped = write.immediate()
     } catch (e) {
       this.d.log.error({ err: errName(e), type: frame.type }, 'owner frame not stored')
       this.appError(a, 'internal', 'The relay could not save that. Nothing was sent; try again.', frame.id)
@@ -922,7 +930,11 @@ export class Hub implements Bus {
       const b = this.bridge
       if (b?.authed) {
         if (now - b.lastInbound > DEAD_MS) b.conn.terminate()
-        else b.conn.send(ping(this.d.store.maxSeq()))
+        else {
+          b.conn.send(ping(this.d.store.maxSeq()))
+          // The slow check (reports, or a write by an overlapping deploy) shares the keep-alive wakeup.
+          if (this.resendTimer === null && now >= this.checkResendAt) this.retryOutbox()
+        }
       }
       this.armPing()
     }, PING_MS)
@@ -963,6 +975,8 @@ export class Hub implements Bus {
     const now = this.d.clock.now() // one "now", before the report pass: the report covers all the delete takes (#1613)
     const bufferMs = this.d.env.BUFFER_DAYS * DAY_MS
     this.d.media.removeExpired(now - bufferMs) // files first: they make room for every write below (#2327)
+    // A quiet relay may never reach the size check in rememberRef. Volatile refs still suppress late errors.
+    for (const [id, ref] of this.refs) if (!ref.volatile && now - ref.at > REF_TTL_MS) this.refs.delete(id)
     this.pruneHistoryReqs()
     this.ephemeral.prune()
     this.appRouter.prune()

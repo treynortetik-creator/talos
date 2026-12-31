@@ -55,7 +55,7 @@ export type DialogCardProps = {
   hash: string
   now: number
   busy: boolean
-  error: string | null
+  error: ReactNode
   /** The rendered hash no longer matches the card the Mac signed. */
   altered: boolean
   /** A tap was sent from this device and the card has not changed yet. */
@@ -317,9 +317,9 @@ export function DialogCard({
             </fieldset>
           )}
           {error ? (
-            <p role="alert" className="mt-2 text-sm text-danger">
+            <div role="alert" className="mt-2 text-sm text-danger">
               {error}
-            </p>
+            </div>
           ) : null}
           {d.dialog_kind === 'agent_question' ? null : (
             <p data-testid="dialog-footnote" className="mt-3 text-xs text-text-2">

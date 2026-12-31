@@ -6,6 +6,7 @@ paused-jobs/
 PAUSED
 chronos.beat
 ui-token
+ui-access/
 *.lock
 *.tmp.*
 # config can hold notify commands and paths; the template is examples/config.json

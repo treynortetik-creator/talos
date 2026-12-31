@@ -103,7 +103,8 @@ struct AgentCopyCard: View {
   @ViewBuilder private func action(old: Bool) -> some View {
     switch copy.state {
     case .notThere: button(AgentCopy.chooseDrive, .primary) { copy.chooseDrive(config: model.configNow) }
-    case .failed(.onThisMac), .failed(.inside): button(AgentCopy.chooseDrive, .primary) { copy.chooseDrive(config: model.configNow) }
+    case .failed(.onThisMac), .failed(.inside), .failed(.full), .failed(.readOnly), .failed(.tooBig), .failed(.check):
+      button(AgentCopy.chooseDrive, .primary) { copy.chooseDrive(config: model.configNow) }
     case .failed: button(AgentCopy.tryAgain, .primary) { copy.again(config: model.configNow) }
     default:
       if copy.last == nil {
@@ -129,10 +130,10 @@ struct AgentCopyCard: View {
         if last.broken > 0 { caption(AgentCopy.brokenNote, SP.orange) }
         caption(AgentCopy.stayedNote)
         caption(AgentCopy.eject)
-        caption(AgentCopy.notIn)
       } else {
         caption(AgentCopy.what)
       }
+      caption(AgentCopy.notIn)
       if WebController.shared.onOwnServer { caption(AgentCopy.notInOwnServer) }
     }
   }

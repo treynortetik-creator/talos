@@ -109,7 +109,7 @@ extension SettingsView {
       {
         Button(title) { model.perform(action) }
       }
-      if model.failedStop { Button("Start a new conversation") { model.startNewConversation() } }
+      if model.failedStop, model.notRunningCard?.action != .startNewConversation { Button("Start a new conversation") { model.startNewConversation() } }
       if StatusMenuModel.offersQuitAndStop(keepsAgent: model.hostKind == .tmux, onSdk: model.mainOnSdk) {
         // the menu's Quit leaves such an agent running; this ends it. A thread that runs without a window may keep running.
         Button(MacWords.quitAndStopMyAgent) { model.stopThenQuit() }

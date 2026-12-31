@@ -287,7 +287,8 @@ STAGE=""; rm -rf "$BK"; BK=""
 rm -f "$HOME_DIR/timer-removed"   # uninstall.sh's note that the owner took the timer out: it is in again
 
 CHVER="$("$PY" "$SRC/bin/chronos" --version 2>/dev/null || echo chronos)"
-if [ "$LOAD" = 1 ]; then SCHED_NOTE="scheduler loaded"; UI_NOTE="UI http://127.0.0.1:$PORT/"
+OPEN_PAGE="$(printf 'CHRONOS_CONFIG=%q %q %q open' "$CONFIG" "$PY" "$INSTALL_DIR/bin/chronos")"
+if [ "$LOAD" = 1 ]; then SCHED_NOTE="scheduler loaded"; UI_NOTE="UI $OPEN_PAGE"
 else SCHED_NOTE="scheduler NOT loaded (--no-load)"; UI_NOTE="UI NOT running (--no-load)"; fi
 [ "$UI" = 1 ] || UI_NOTE="no UI (--no-ui)"
 if [ "$QUIET" = 1 ]; then
@@ -297,13 +298,14 @@ fi
 echo
 echo "Chronos is installed."
 if [ "$LOAD" = 1 ]; then
-  [ "$UI" = 1 ] && echo "  UI:         http://127.0.0.1:$PORT/"
+  [ "$UI" = 1 ] && echo "  UI:         $OPEN_PAGE"
 else
   echo "  Nothing is running yet (--no-load). Start it by hand:"
   echo "    Scheduler (every 5 minutes, what launchd does):  launchctl bootstrap gui/\$(id -u) $AGENTS/io.github.chronos.tick.plist"
   echo "                              or one tick right now:  CHRONOS_CONFIG=$CONFIG bash $INSTALL_DIR/bin/chronos-tick.sh"
   [ "$UI" = 1 ] && echo "    UI:  launchctl bootstrap gui/\$(id -u) $AGENTS/io.github.chronos.ui.plist"
-  [ "$UI" = 1 ] && echo "         or in a terminal:  CHRONOS_CONFIG=$CONFIG python3 $INSTALL_DIR/ui/server.py   (then open http://127.0.0.1:$PORT/)"
+  [ "$UI" = 1 ] && echo "         or in a terminal:  CHRONOS_CONFIG=$CONFIG python3 $INSTALL_DIR/ui/server.py"
+  [ "$UI" = 1 ] && echo "         $OPEN_PAGE"
 fi
 echo "  Config:     $CONFIG"
 echo "  Jobs:       $JOBS_FILE  (prompts in $JOBS_DIR/<id>/prompt.md)"

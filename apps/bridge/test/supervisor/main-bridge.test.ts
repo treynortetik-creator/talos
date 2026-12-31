@@ -2,27 +2,52 @@ import { expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { t, waitFor } from '@talos-app/testkit'
 import { paths } from '../../src/config.ts'
+import type { BridgeContext } from '../../src/context.ts'
 import { newStoredKey, writeKeyFile } from '../../src/keys.ts'
 import { mcpEntry } from '../../src/mcp-config.ts'
 import { releaseLock, takeLock } from '../../src/supervisor/lock.ts'
 import { MainBridge } from '../../src/supervisor/main-bridge.ts'
 import { readBridgePid } from '../../src/supervisor/takeover.ts'
+import { bridgeNotices, supervisorNotices } from '../../src/supervisor/wake-notices.ts'
 import { startHarness } from '../helpers.ts'
+
+async function hosted() {
+  const phone = await startHarness({ startBridge: false })
+  const { home } = phone
+  const entry = mcpEntry(join(import.meta.dir, '../..'), home, home)
+  const env = { HOME: home, PATH: process.env.PATH, TALOS_APP_BRIDGE: '1', TALOS_APP_MAIN_RUNTIME: 'sdk' }
+  const options = (): Options => ({ cwd: home, env, mcpServers: { 'talos-app': entry } })
+  writeFileSync(join(home, 'bridge.env'), `TALOS_APP_RELAY_URL=${phone.relay.httpUrl}\n`)
+  expect(takeLock(home)).toBe(true)
+  const stop = () => Promise.resolve(releaseLock(home)).then(() => phone.stop())
+  return { home, options, stop, holder: () => readBridgePid(join(home, 'bridge.pid'))?.record }
+}
+
+test('a saved message and a changed reply are told at once, and only a real thread is looked at', async () => {
+  const heard: string[] = []
+  const session = { replyChanged: (o: string) => heard.push(o) }
+  const ctx = { session } as unknown as BridgeContext
+  const server = new Server({ name: 'bridge', version: '1' })
+  const client = new Client({ name: 'supervisor', version: '1' })
+  bridgeNotices(server, ctx)
+  const changed = supervisorNotices(client, () => heard.push('wake'))
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await Promise.all([server.connect(b), client.connect(a)])
+  for (const owner of ['../x', '', 'trip']) changed(owner)
+  ctx.wakeSupervisor?.()
+  await waitFor(() => heard.length === 3, 1000, 'both signals')
+  expect(heard).toEqual(['', 'trip', 'wake'])
+})
 
 test(
   'reuses the bridge while build, key and address stay, replaces it when one changes, and refuses one another client holds',
   async () => {
-    const phone = await startHarness({ startBridge: false })
-    const { home } = phone
-    const entry = mcpEntry(join(import.meta.dir, '../..'), home, home)
-    const options = (): Options => ({
-      cwd: home,
-      env: { HOME: home, PATH: process.env.PATH, TALOS_APP_BRIDGE: '1', TALOS_APP_MAIN_RUNTIME: 'sdk' },
-      mcpServers: { 'talos-app': entry },
-    })
-    writeFileSync(join(home, 'bridge.env'), `TALOS_APP_RELAY_URL=${phone.relay.httpUrl}\n`)
+    const { home, options, stop, holder } = await hosted()
     let build = 'first'
     let birth = 'original'
     const bridge = new MainBridge(
@@ -30,8 +55,6 @@ test(
       () => birth,
     )
     const other = new MainBridge()
-    const holder = () => readBridgePid(join(home, 'bridge.pid'))?.record
-    expect(takeLock(home)).toBe(true)
     try {
       await bridge.attach(options(), home)
       const first = holder()!
@@ -57,8 +80,7 @@ test(
     } finally {
       await other.close()
       await bridge.close()
-      releaseLock(home)
-      await phone.stop()
+      await stop()
     }
   },
   t(30_000),
@@ -67,34 +89,17 @@ test(
 test(
   'restarts a killed hosted bridge without waiting for an owner request',
   async () => {
-    const phone = await startHarness({ startBridge: false })
-    const { home } = phone
-    const entry = mcpEntry(join(import.meta.dir, '../..'), home, home)
-    const options: Options = {
-      cwd: home,
-      env: { HOME: home, PATH: process.env.PATH, TALOS_APP_BRIDGE: '1', TALOS_APP_MAIN_RUNTIME: 'sdk' },
-      mcpServers: { 'talos-app': entry },
-    }
-    writeFileSync(join(home, 'bridge.env'), `TALOS_APP_RELAY_URL=${phone.relay.httpUrl}\n`)
+    const { home, options, stop, holder } = await hosted()
     const bridge = new MainBridge(undefined, undefined, undefined, { baseMs: 20 })
-    expect(takeLock(home)).toBe(true)
-    const holder = () => readBridgePid(join(home, 'bridge.pid'))?.record
     try {
-      await bridge.attach(options, home)
+      await bridge.attach(options(), home)
       const first = holder()!
       process.kill(first.pid, 'SIGKILL')
-      await waitFor(
-        () => {
-          const pid = holder()?.pid
-          return pid !== undefined && pid !== first.pid && bridge.owns(pid)
-        },
-        15000,
-        'a replacement bridge',
-      )
+      const now = () => holder()?.pid ?? first.pid
+      await waitFor(() => now() !== first.pid && bridge.owns(now()), 15000, 'a replacement bridge')
     } finally {
       await bridge.close()
-      releaseLock(home)
-      await phone.stop()
+      await stop()
     }
   },
   t(45_000),

@@ -56,6 +56,8 @@ export function ComposerToolbar(p: {
   onPutBack: (id: string) => void
   onDeleteSaved: (id: string) => void
   canSend: boolean
+  /** Send waits for a file, but can be pressed already. Not once it was. */
+  canHold: boolean
   /** What Send waits for (an attachment still uploading, a photo the phone is still getting), in words; a tap says so. */
   waiting: string | undefined
   tooLong: boolean
@@ -80,6 +82,12 @@ export function ComposerToolbar(p: {
     const t = setTimeout(() => setJustSent(false), 600)
     return () => clearTimeout(t)
   }, [justSent])
+  // The same when a held message goes by itself, under a tap that was meant for Send
+  const { waiting } = p
+  const off = p.tooLong || !(p.canSend || p.canHold)
+  useEffect(() => {
+    if (waiting) return () => setJustSent(true)
+  }, [waiting])
   // iPhone Safari's own sheet offers photos, camera and files, so + opens it at once, unless there is a draft to set aside
   const straightToFiles = p.iosWeb && !p.canSetAside
   const attachButton = (
@@ -278,14 +286,14 @@ export function ComposerToolbar(p: {
         <button
           type="button"
           aria-label="Send"
-          aria-disabled={!p.canSend || p.tooLong || undefined}
+          aria-disabled={off || undefined}
           // A click must not pull focus off the box.
           onMouseDown={(e) => e.preventDefault()}
           title={p.waiting ?? sendKey}
           data-waiting={p.waiting !== undefined || undefined}
           onClick={(e) => {
             if (!p.canSend) {
-              if (p.waiting) p.onSend() // sends nothing: the box says what it is waiting for
+              if (p.waiting) p.onSend() // sends nothing yet: the box says what it is waiting for
               return
             }
             p.onSend()
@@ -296,7 +304,7 @@ export function ComposerToolbar(p: {
           }}
           className={cn(
             'composer-send grid size-[min(2.75rem,52px)] shrink-0 place-items-center rounded-pill bg-accent text-on-accent transition-opacity duration-[var(--dur-1)]',
-            (!p.canSend || p.tooLong) && 'opacity-40',
+            off && 'opacity-40',
           )}
         >
           {p.waiting ? (

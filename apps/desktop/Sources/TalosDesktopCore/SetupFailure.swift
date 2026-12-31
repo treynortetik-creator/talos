@@ -157,6 +157,7 @@ public struct SetupFailure: Equatable, Sendable {
   /// Only a stop that may be the internet gets the offline check (a folder problem is never the internet).
   public var mayBeNetwork: Bool { kind == .download || kind == .versionCheck || kind == .needsChoice }
   public var primary: Primary? {
+    if kind == .python && Self.needsNewCopy(log) { return nil }
     switch kind {
     case .folderNeedsUpdate: return .updateIt
     case .copyFound: return .getFresh
@@ -194,6 +195,10 @@ public struct SetupFailure: Equatable, Sendable {
   /// Both parts as one line, for where there is no heading.
   public var line: String { "\(heading). \(sentence)" }
 
+  public static func needsNewCopy(_ log: String) -> Bool {
+    log.contains("The python inside this Talos") || log.contains("This copy of Talos does not pass")
+  }
+
   /// The app's own python could not be set up on a Mac that has no other. It comes inside the app and is copied, never downloaded, so the
   /// internet is never the cause. A cause the owner can do something about has its own sentence, told by the installer's words in `log`
   /// (`PythonInstaller.ensure`, `BundledPython.holdReason`).
@@ -205,7 +210,7 @@ public struct SetupFailure: Equatable, Sendable {
       sentence = "A part it needs (Python) didn\u{2019}t answer. Your Mac may be asking you something about it. Answer that, then press Try again."
     } else if log.contains("it was still being set up when") {
       sentence = "A part it needs (Python) isn\u{2019}t set up yet. Wait a minute, then press Try again."
-    } else if log.contains("The python inside this Talos") || log.contains("This copy of Talos does not pass") {
+    } else if needsNewCopy(log) {
       sentence = "A part it needs (Python) can\u{2019}t be used from this copy of Talos. Install Talos again on your Mac."
     } else {
       sentence = "A part it needs (Python) couldn\u{2019}t be set up. Press Try again."

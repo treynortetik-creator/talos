@@ -14,7 +14,7 @@ import { foldQueryWords, foldWords } from '../../lib/paletteSearch.ts'
 
 export const MIN_CHARS = 2
 export const RECENT_KEY = 'talos.search.recent'
-export const RECENT_MAX = 10
+export const RECENT_MAX = 5
 
 export function hitAuthor(hit: Pick<SearchHitT, 'heartbeat' | 'via' | 'author'>, agent: string): string {
   if (hit.heartbeat) return 'Heartbeat'
@@ -272,7 +272,7 @@ export function rankedHits(shown: SearchHitT[], ranked: SearchHitT[], first = 10
   return hits.concat(added.slice(i), ranked.slice(first))
 }
 
-// ---- the last 10 queries per device (a per-viewer convenience: every access guarded) ------------------------------------
+// ---- the last five queries per device (a per-viewer convenience: every access guarded) ------------------------------------
 
 export function loadRecent(): string[] {
   try {
@@ -289,6 +289,7 @@ export function pushRecent(q: string): string[] {
   const next = [t, ...loadRecent().filter((x) => x !== t)].slice(0, RECENT_MAX)
   try {
     localStorage.setItem(RECENT_KEY, JSON.stringify(next))
+    window.dispatchEvent(new Event(RECENT_KEY))
   } catch {
     // private window or blocked storage: the list just doesn't persist
   }
@@ -298,6 +299,7 @@ export function pushRecent(q: string): string[] {
 export function clearRecent(): void {
   try {
     localStorage.removeItem(RECENT_KEY)
+    window.dispatchEvent(new Event(RECENT_KEY))
   } catch {
     // nothing stored
   }

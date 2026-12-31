@@ -9,7 +9,7 @@ import { cmdErrors } from '../src/problems/cli.ts'
 import { ProblemService, SCREENSHOT_TRIES } from '../src/problems/service.ts'
 import { problemDirs } from '../src/problems/store.ts'
 import { refusedForWorkers } from '../src/worker/cli-refusal.ts'
-import { type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
+import { type Harness, startHarness, systemNotices, tempHome, waitConsumed, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -50,20 +50,13 @@ const open = (home: string) => {
 const readOpen = (home: string, f: string) => JSON.parse(readFileSync(join(problemDirs(home).open, f), 'utf8'))
 const consumed = (hh: Harness, id: string) =>
   hh.relay.rec.of('ack', 'from_bridge').some((a) => a.ref === id && (a as { stage?: string }).stage === 'consumed')
-const systemRows = (hh: Harness) => {
-  const seen = new Set<string>()
-  for (const r of hh.relay.rec.of('reply', 'from_bridge')) {
-    if (r.message.author === 'system') seen.add(r.message.id)
-  }
-  return seen.size
-}
 
 describe('problem.item on a live bridge', () => {
   test('files under problems/open as a 0600 file marked external, answers consumed after, wakes nobody', async () => {
     h = await startHarness()
     const p = problem()
     h.relay.sendToBridge(item(p), { durable: true })
-    await waitFor(() => consumed(h as Harness, p.id), 5000, 'consumed')
+    await waitConsumed(h, p.id, 5000)
     const files = open(h.home)
     expect(files).toHaveLength(1)
     const path = join(problemDirs(h.home).open, files[0] as string)
@@ -72,7 +65,11 @@ describe('problem.item on a live bridge', () => {
     expect(rec).toMatchObject({ v: 1, trust: 'external', source: 'web', kind: 'auto', count: 1, name: 'TypeError' })
     expect(rec.fingerprint).toBe(`${files[0]}`.replace('.json', ''))
     expect(h.notes).toHaveLength(0) // no ctx.emit: the agent is not told
-    await waitFor(() => systemRows(h as Harness) === 1, 5000, 'one inbox notice')
+    await h.relay.expectFrame('reply', (f) => f.message.author === 'system', {
+      direction: 'from_bridge',
+      timeoutMs: 5000,
+    })
+    expect(systemNotices(h)).toHaveLength(1)
   })
 
   test('a write that fails is NOT consumed (the relay keeps it) and is told as a warning; fixed, the resend files it', async () => {
@@ -94,7 +91,7 @@ describe('problem.item on a live bridge', () => {
     const { rmSync } = await import('node:fs')
     rmSync(join(h.home, 'problems'))
     h.relay.sendToBridge(item(p), { durable: true }) // what the relay's own resend does
-    await waitFor(() => consumed(h as Harness, p.id), 5000, 'consumed after the fix')
+    await waitConsumed(h, p.id, 5000)
     expect(open(h.home)).toHaveLength(1)
   })
 })

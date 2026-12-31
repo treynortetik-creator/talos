@@ -174,7 +174,7 @@ describe('reload names unfinished', () => {
     const { client } = await restart(storage)
     vi.spyOn(client, 'sendMessage').mockRejectedValue(new Error('could not be queued'))
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    await screen.findByText("Couldn't send. Your message is still here.")
+    await screen.findByText("Couldn't send. Your message is still here. Try again.")
     await restart(storage)
     expect(chips()).toEqual([CUT])
   })

@@ -15,6 +15,7 @@ import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { NotifyField } from '../threads/manage/ThreadFields.tsx'
 import { useThreadForm } from '../threads/manage/useThreadForm.ts'
 import { allSettingsPath } from '../threads/overview/paths.ts'
+import { PhonePermissions } from '../threads/ThreadPermissions.tsx'
 import { NOTIFY_SHORT } from '../threads/threadMeta.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { PickFolder } from './ProjectFolder.tsx'
@@ -117,6 +118,7 @@ export function ProjectSettings({ thread }: { thread: ThreadT }) {
         <span>Who answers</span>
         <span className="text-text-2">{answers}</span>
       </div>
+      <PhonePermissions thread={thread} />
       <OpenRow label="Folder" value={cwd ? <span data-mask>{folderName(cwd)}</span> : 'None yet'}>
         {cwd && (
           <p data-mask className="m-0 break-words text-sm">

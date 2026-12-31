@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import {
   type AgentModelT,
   NEEDS_YOU_UNTYPEABLE,
+  otherAgent,
+  projectOf,
   standsAlone,
   supervisorFresh,
   threadSessionMode,
@@ -16,7 +18,9 @@ import {
 import type { BridgeContext } from '../context.ts'
 import { fileStamp } from '../fsutil.ts'
 import { sdkMainState } from '../main-wake.ts'
+import { ownerHost } from '../platform.ts'
 import { effectiveRuntime } from '../sdk-thread/default-runtime.ts'
+import { readMainLive } from '../sdk-thread/main-ask-proof.ts'
 import { MAIN_INVENTORY_FILE, readMainInventory } from '../session/sdk-main-inventory.ts'
 import { mainRewindStatus } from '../session/sdk-main-rewind.ts'
 import { threadLane, threadOfLane } from '../session-lane.ts'
@@ -54,11 +58,41 @@ export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorRea
   const deaf = fresh ? deafStatus(ctx.paths.home, now) : undefined // threads Talos cannot type into (deaf.ts)
   const stuck = ownerMessageStuck(d.store, now)
   const parked = d.offers.waitingLists() // messages waiting for the owner's choice, by thread (thread-offers.ts)
+  const menus = fresh && ctx.permissionModeConsent && !cfg.settings_lock && (ctx.env.mainSdk || ownerHost() === 'mac')
+  const main = menus && ctx.env.mainSdk ? readMainLive(ctx.paths.home)?.mode : undefined
   for (const t of cfg.threads) {
     // a thread switched off since still lists what is parked for it, so that stays findable (and takeable)
-    if (threadSessionMode(cfg, t.id) !== 'dedicated' && !parked.has(t.id)) continue
+    const dedicated = threadSessionMode(cfg, t.id) === 'dedicated'
+    if (!dedicated && !parked.has(t.id)) continue
     const e = file?.threads[t.id]
     const item = workerStatusItem(t.id, effectiveRuntime(cfg, t, ctx.config.sdkDefault), e, now)
+    if (
+      menus &&
+      e?.sdk_permission &&
+      e.pane_pid > 1 &&
+      e.session_id &&
+      e.started_at &&
+      e.runtime === 'sdk' &&
+      item.runtime === 'sdk' &&
+      (e.state === 'live' || e.state === 'busy') &&
+      !otherAgent(t) &&
+      !t.archived &&
+      dedicated
+    ) {
+      // Match recAsks: Main can narrow Auto. Without a choice, a project on Auto works in its own folder.
+      const auto =
+        e.sdk_permission === 'auto'
+          ? main === 'auto' || main === 'bypassPermissions'
+          : e.sdk_permission === 'inherit' &&
+            main === 'auto' &&
+            projectOf(t)?.since !== undefined &&
+            e.launched?.project !== undefined
+      item.permissions = {
+        mode: e.sdk_permission === 'bypass' ? 'bypass' : auto ? 'auto' : 'ask',
+        session: e.session_id,
+        started: e.started_at,
+      }
+    }
     // a screen Talos does not type into, with no message of the owner's stuck behind it: nothing to say, on any screen or in a push
     if (item.needs_you?.kind === NEEDS_YOU_UNTYPEABLE && !stuck.has(t.id)) delete item.needs_you
     Object.assign(item, deaf?.get(t.id))

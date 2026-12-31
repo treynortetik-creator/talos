@@ -26,12 +26,13 @@ const TILE_CACHE = 'talos-greek-tiles'
 const TILE_PATH = /^\/icons\/greek\/[a-z]+-(?:terracotta|cream)-(?:28|56|96)\.png$/
 
 // Rebuilt from the body rather than copied: a shell stored after a redirect has an empty address and is flagged redirected,
-// which a copy keeps (and a navigation refuses) and which must never push the start offline.
+// which a copy keeps (and a navigation refuses) and which must never push the start offline. From text, never a Blob: WebKit
+// reads a Blob body after the answer, and one its worker has already cleaned up leaves a blank page (WebKitBlobResource 1).
 async function withPolicy(res: Response): Promise<Response> {
   if (!stampPolicy) return res
   const headers = new Headers(res.headers)
-  const shell = await res.clone().blob()
-  headers.set('Content-Security-Policy', appCsp(self.location.origin, await shell.text()))
+  const shell = await res.text()
+  headers.set('Content-Security-Policy', appCsp(self.location.origin, shell))
   return new Response(shell, { status: res.status, statusText: res.statusText, headers })
 }
 
@@ -41,7 +42,7 @@ addPlugins([
   {
     cachedResponseWillBeUsed: async ({ cachedResponse }) =>
       cachedResponse && (cachedResponse.headers.get('content-type') ?? '').includes('text/html')
-        ? withPolicy(cachedResponse)
+        ? withPolicy(cachedResponse).catch(() => null) // unreadable: workbox asks the network instead
         : cachedResponse,
   },
 ])
@@ -123,9 +124,11 @@ self.addEventListener('fetch', (event) => {
   // Other SPA routes: the precached shell, stamped (the precache route above answers the shell's own addresses).
   event.respondWith(
     (async () => {
-      const shell = (await matchPrecache('/index.html')) ?? (await matchPrecache('index.html'))
-      if (!shell) return fetch(req)
-      return withPolicy(shell)
+      try {
+        const shell = (await matchPrecache('/index.html')) ?? (await matchPrecache('index.html'))
+        if (shell) return await withPolicy(shell)
+      } catch {} // unreadable: ask the network instead
+      return fetch(req)
     })(),
   )
 })

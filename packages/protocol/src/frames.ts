@@ -133,7 +133,13 @@ import { CappedAgentsSnapshot } from './session-agents.ts'
 import { ShareContent } from './share.ts'
 import { SPEAK_MAX_MARKS, SPEAK_MAX_PARTS } from './speak.ts'
 import { WAITING_HASH_MAX } from './status-waiting.ts'
-import { MAX_THREAD_SESSION_STATES, MainRewind, ThreadSessionStateItem, WorkersStatus } from './thread-sessions.ts'
+import {
+  MAX_THREAD_SESSION_STATES,
+  MainRewind,
+  ThreadPermissions,
+  ThreadSessionStateItem,
+  WorkersStatus,
+} from './thread-sessions.ts'
 import { ThreadSleepFrame, ThreadUse } from './thread-use.ts'
 import { TurnPushFrame } from './turn-push.ts'
 import { WidgetRequestFrame, WidgetResultFrame, WidgetStateFrame, WidgetTicksFrame } from './widgets.ts'
@@ -844,6 +850,7 @@ export const SessionSpawnFrame = ownerFrame('session.spawn', {
  */
 export const REWIND_FEATURE = 'chat-rewind/1'
 export const MAIN_REWIND_FEATURE = 'main-rewind/1'
+export const THREAD_PERMISSIONS_FEATURE = 'thread-permissions/1'
 /**
  * `main_take` is the owner's tap on a thread's "N messages waiting · Have Main take it" line: it hands the messages parked for that thread to
  * Main (never automatic). It names the list the owner saw by `ids_hash`; the bridge refuses it when the list changed since. An older relay's
@@ -851,17 +858,31 @@ export const MAIN_REWIND_FEATURE = 'main-rewind/1'
  */
 export const MAIN_TAKE_FEATURE = 'main-take/1'
 /** `cancel_wake` removes one pending `wake_me` timer (`wake_id`) of that thread's session, or of main when `thread_id` is main's. */
-export const ThreadSessionAction = z.enum(['park', 'resume', 'restart', 'fresh', 'cancel_wake', 'rewind', 'main_take'])
+export const ThreadSessionAction = z.enum([
+  'park',
+  'resume',
+  'restart',
+  'fresh',
+  'cancel_wake',
+  'rewind',
+  'main_take',
+  'permissions',
+])
 export type ThreadSessionActionT = z.infer<typeof ThreadSessionAction>
 export const ThreadSessionControlFrame = ownerFrame('thread.session.control', {
   control_id: Ulid,
   thread_id: ThreadId,
   action: ThreadSessionAction,
+  permissions: ThreadPermissions.optional(),
   wake_id: z.string().max(64).optional(), // cancel_wake only; the bridge checks the id and that the wake is that lane's
   message_id: MsgId.optional(),
   main_rewind: MainRewind.extend({ after: z.number().int().positive() }).optional(),
   ids_hash: z.string().min(1).max(WAITING_HASH_MAX).optional(), // main_take only: the hash of the waiting list the owner saw
 })
+  .refine((f) => (f.action === 'permissions') === (f.permissions !== undefined), {
+    path: ['permissions'],
+    message: 'only permissions names a mode and a running chat',
+  })
   .refine(
     (f) =>
       !f.main_rewind ||

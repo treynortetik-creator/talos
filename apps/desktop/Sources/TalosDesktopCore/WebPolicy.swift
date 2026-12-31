@@ -174,7 +174,7 @@ public enum WebPolicy {
 
   /// The whole application name for the web view's user agent: the version mark, then `TalosFeatures/<list>`.
   public static func userAgentApplicationName(version: String, agentRunsHere: Bool) -> String {
-    "\(userAgentSuffix(version: version)) TalosFeatures/\((shellFeatures + (agentRunsHere ? [macSettings] : [])).joined(separator: ","))"
+    "\(userAgentSuffix(version: version)) TalosFeatures/\((shellFeatures + (agentRunsHere ? ["schedule-control", macSettings] : [])).joined(separator: ","))"
   }
 
   /// ` TalosDesktop/<version>`, appended to the web view's user agent. The page needs it to know it is in the Mac app.

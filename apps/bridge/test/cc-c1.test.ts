@@ -1,26 +1,18 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import {
   type CardT,
-  newUlid,
   PERMISSION_REPEAT_WARNING,
   type PermissionRequestT,
   permissionCardAllowsPrimary,
 } from '@talos-app/protocol'
-import { type FakeRelay, permissionFixture, t, waitFor } from '@talos-app/testkit'
+import { permissionFixture, t, waitFor } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { nullLogger } from '../src/log.ts'
-import { eventually, HARNESS_START_MS, pushCardResolvePastRelay, startHarness, stopRelay } from './helpers.ts'
+import { eventually, HARNESS_START_MS, pinged, pushCardResolvePastRelay, startHarness, stopRelay } from './helpers.ts'
 
 setDefaultTimeout(t(30_000)) // a test that starts a harness says HARNESS_START_MS plus its own waits itself
 /** A test on startHarness: its start, then the card and verdict waits. */
 const LIVE_MS = HARNESS_START_MS + t(45_000)
-
-/** Every frame the bridge wrote before this has reached the relay (its pong comes back on the same socket, in order), and every frame the relay sent before it has REACHED the bridge (its queues may still be working). */
-const pinged = async (x: { relay: FakeRelay }) => {
-  const nonce = `after-${newUlid().slice(-12)}`
-  x.relay.sendToBridge({ type: 'ping', nonce }, { durable: false })
-  await x.relay.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'from_bridge' })
-}
 
 /** The live bridge in this process with the relay on; `sent` is what would have gone to Claude Code. */
 async function live(opts: Parameters<typeof startHarness>[0] = {}) {

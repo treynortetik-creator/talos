@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import type { Said } from '../../lib/failure.ts'
 import { ago } from '../../lib/format.ts'
-import { computerLabel, useHost, useHostWords } from '../../lib/hostWords.ts'
+import { computerLabel, useHost } from '../../lib/hostWords.ts'
 import { createHttp, HttpError } from '../../lib/http.ts'
 import { useShownConnection } from '../../lib/linkShown.ts'
 import { getShell } from '../../lib/native/shell.ts'
@@ -76,7 +76,6 @@ function ConnectionBlock({ agentAway }: { agentAway: boolean }) {
   // not connected, what this device last heard about the Mac is not current: it does not say the Mac is offline
   const host = useHost()
   const word = computerLabel(host)
-  const words = useHostWords()
   const stoppedHere = useAgentStoppedHere()
   const mac =
     connection !== 'online'
@@ -181,7 +180,7 @@ export function HealthScreen() {
       setTest(testOutcome(res, noPath))
     } catch (e) {
       if (e instanceof HttpError && e.status === 409) setTest({ kind: 'failed', text: NOBODY })
-      else setTest({ kind: 'failed', text: "Couldn't send the test alert." })
+      else setTest({ kind: 'failed', text: "Couldn't send the test alert. Check notifications in Settings." })
     }
   }
 

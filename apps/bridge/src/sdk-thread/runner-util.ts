@@ -100,11 +100,20 @@ function turnStored(rec: Rec): Rec['turn'] {
   return { ...turn, waits: waits.kind ? 'question' : waits.toolName === 'Bash' ? 'ok_command' : 'ok_step' }
 }
 
+/** Auto and Ask me both run in the SDK's default mode. Keep the menu choice apart from its own report for job limits. */
+function menuMode(rec: Rec): WorkerEntryT['sdk_permission'] {
+  if (!rec.q?.setPermissionMode || !rec.permission || rec.permission.changing || rec.ending || rec.agent !== null)
+    return
+  if (rec.reportedMode === 'bypassPermissions') return 'bypass'
+  if (rec.reportedMode !== 'default') return
+  return rec.permission.chosen === 'default' ? 'ask' : (rec.permission.chosen ?? 'inherit')
+}
+
 /** What the store keeps of a session record. */
 export function storedOf(rec: Rec): StoredSdk {
   const background = rec.lostWork.length > 0 ? rec.lostWork : runningWork(rec)
   return {
-    entry: publishedEntry(rec),
+    entry: { ...publishedEntry(rec), sdk_permission: menuMode(rec) },
     ...(rec.agent === null ? {} : { agent: rec.agent }),
     ...(rec.warm ? { warm: true as const } : {}),
     ...(rec.mcpSkip ? { mcpSkip: rec.mcpSkip } : {}),

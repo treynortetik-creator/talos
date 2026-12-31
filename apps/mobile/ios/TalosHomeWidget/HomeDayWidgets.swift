@@ -2,12 +2,12 @@ import SwiftUI
 import TalosPushCore
 import WidgetKit
 
-// The widgets Talos (how the agent is, what needs you) and Today (the next schedules and one thing to tick). Both show the Mac Talos is on.
-// Drawn from the last copy this phone holds, so they stand without a connection.
+// The widget Talos: how the agent is, and what needs you. It shows the Mac Talos is on.
+// Drawn from the last copy this phone holds, so it stands without a connection.
 
 struct HomeDayEntry: TimelineEntry {
     enum Content {
-        case day(HomeDay, heardAt: Date, today: (list: String, tick: HomeList.Tick)?, keyId: String, macName: String?)
+        case day(HomeDay, heardAt: Date, keyId: String, macName: String?)
         /// Signed out, no Mac, or nothing heard yet.
         case closed
         /// What iOS draws on a locked phone (TalosHomeWidgetBundle): no word of anything.
@@ -19,7 +19,7 @@ struct HomeDayEntry: TimelineEntry {
 }
 
 struct HomeDayProvider: TimelineProvider {
-    /// As the list: iOS gives a widget about 40 to 70 drawings a day; opening or leaving Talos and a notification ask for one at once.
+    /// iOS gives a widget about 40 to 70 drawings a day; opening or leaving Talos and a notification ask for one at once.
     private static let every: TimeInterval = 30 * 60
 
     func placeholder(in _: Context) -> HomeDayEntry { HomeDayEntry(date: Date(), content: .locked) }
@@ -33,8 +33,8 @@ struct HomeDayProvider: TimelineProvider {
             let content = await Self.content()
             let now = Date()
             var dates = [now]
-            // the Mac counts as away, a schedule has run, the day ends: drawn at that time also when iOS does not let the widget ask again
-            if case .day(let day, let heardAt, _, _, _) = content { dates += day.edges(after: now, heardAt: heardAt) }
+            // the Mac counts as away, the day ends: drawn at that time also when iOS does not let the widget ask again
+            if case .day(let day, let heardAt, _, _) = content { dates += day.edges(after: now, heardAt: heardAt) }
             completion(Timeline(entries: dates.map { HomeDayEntry(date: $0, content: content) }, policy: .after(now.addingTimeInterval(Self.every))))
         }
     }
@@ -45,7 +45,7 @@ struct HomeDayProvider: TimelineProvider {
         guard let mac = HomeListSync.current() else { return .closed }
         let kept = await HomeListSync.shared.kept(mac)
         guard let day = kept.day, let heardAt = kept.heardAt else { return .closed }
-        return .day(day, heardAt: heardAt, today: kept.today, keyId: mac.keyId, macName: mac.name)
+        return .day(day, heardAt: heardAt, keyId: mac.keyId, macName: mac.name)
     }
 }
 
@@ -55,15 +55,6 @@ struct HomeAgentWidget: Widget {
             .configurationDisplayName("Talos")
             .description("How your agent is, and what needs you.")
             .supportedFamilies([.systemSmall])
-    }
-}
-
-struct HomeTodayWidget: Widget {
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: HomeListKeys.todayKind, provider: HomeDayProvider()) { HomeTodayView(entry: $0) }
-            .configurationDisplayName("Today")
-            .description("What your agent does next, and one thing to tick.")
-            .supportedFamilies([.systemMedium])
     }
 }
 
@@ -108,7 +99,7 @@ struct HomeAgentView: View {
         switch entry.content {
         case .locked: card(nil, style) { small("Unlock to see", style) }.unredacted()
         case .closed: card(nil, style) { small("Open Talos to see your agent.", style) }
-        case .day(let day, let heardAt, _, let keyId, let macName):
+        case .day(let day, let heardAt, let keyId, let macName):
             let face = day.face(at: entry.date, heardAt: heardAt)
             if redaction.contains(.privacy) {
                 card(nil, style) {
@@ -165,89 +156,24 @@ struct HomeAgentView: View {
     }
 }
 
-// MARK: - Today
+// MARK: - The look
 
-struct HomeTodayView: View {
-    let entry: HomeDayEntry
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.redactionReasons) private var redaction
+/// The app's own cream and ink (apps/web/src/theme/tokens.css). A tinted or clear Home Screen drops them, and nothing here needs colour to be read.
+struct HomeListStyle {
+    let dark: Bool
+    var ground: Color { dark ? Color(red: 0.110, green: 0.094, blue: 0.082) : Color(red: 0.984, green: 0.957, blue: 0.902) }
+    var ink: Color { dark ? Color(red: 0.953, green: 0.902, blue: 0.812) : Color(red: 0.082, green: 0.067, blue: 0.059) }
+    var quiet: Color { dark ? Color(red: 0.722, green: 0.651, blue: 0.557) : Color(red: 0.353, green: 0.290, blue: 0.235) }
+    /// Orange words mean one thing: it needs you.
+    var needs: Color { dark ? Color(red: 0.851, green: 0.412, blue: 0.169) : Color(red: 0.604, green: 0.247, blue: 0.071) }
+    static func title(_ size: CGFloat) -> Font { .custom("Cinzel", size: size, relativeTo: .headline).weight(.semibold) }
+    static func words(_ size: CGFloat) -> Font { .custom("Inter", size: size, relativeTo: .subheadline) }
+}
 
+/// Talos's head, the Lock Screen box's own picture.
+struct HomeMark: View {
     var body: some View {
-        let style = HomeListStyle(dark: scheme == .dark)
-        content(style)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .containerBackground(style.ground, for: .widget)
+        Image("TalosHead").renderingMode(.original).resizable().frame(width: 18, height: 18)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous)).accessibilityHidden(true)
     }
-
-    @ViewBuilder private func content(_ style: HomeListStyle) -> some View {
-        switch entry.content {
-        case .locked: locked(style)
-        case .day where redaction.contains(.privacy): locked(style)
-        case .closed:
-            VStack(alignment: .leading) {
-                Header(title: "Today", note: nil, style: style)
-                Spacer(minLength: 0)
-                Text(verbatim: "Open Talos to see your day.").font(HomeListStyle.words(14)).foregroundStyle(style.quiet)
-            }
-        case .day(let day, _, let today, let keyId, let macName): plan(day, today, keyId, macName, style)
-        }
-    }
-
-    private func plan(_ day: HomeDay, _ today: (list: String, tick: HomeList.Tick)?, _ keyId: String, _ macName: String?, _ style: HomeListStyle) -> some View {
-        let away = day.awaySince(at: entry.date)
-        let date = entry.date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
-        let runs = day.left(at: entry.date).prefix(2)
-        return VStack(alignment: .leading, spacing: 0) {
-            Header(title: "Today", note: away.map { "Mac offline since \(since($0, entry.date))" } ?? macName ?? date, style: style).padding(.bottom, 7)
-            if runs.isEmpty {
-                Text(verbatim: "Nothing more planned today").font(HomeListStyle.words(14)).foregroundStyle(style.quiet).frame(height: 24)
-            }
-            ForEach(Array(runs.enumerated()), id: \.offset) { _, run in
-                HStack(spacing: 10) {
-                    Text(verbatim: run.date.map(time) ?? "").font(.system(size: 12, design: .monospaced)).foregroundStyle(style.quiet)
-                        .frame(width: 62, alignment: .leading).minimumScaleFactor(0.8)
-                    // pale while the Mac is away: the plan stands, but nothing runs until it is back
-                    Text(verbatim: run.name).font(HomeListStyle.words(14)).foregroundStyle(away == nil ? style.ink : style.quiet)
-                }
-                .lineLimit(1)
-                .frame(height: 24)
-            }
-            Spacer(minLength: 0)
-            if let today {
-                Rectangle().fill(style.line).frame(height: 1).padding(.bottom, 5)
-                Toggle(
-                    isOn: false,
-                    intent: TickHomeListItem(
-                        keyId: keyId, list: today.list,
-                        tick: .init(element: today.tick.element, item: today.tick.item, text: today.tick.text, done: true))
-                ) { Text(verbatim: today.tick.text) }
-                .toggleStyle(TickStyle(style: style))
-            }
-        }
-        .widgetURL(FollowCore.homeLink(keyId: keyId, ref: nil))
-    }
-
-    private func locked(_ style: HomeListStyle) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Header(title: "Today", note: "Unlock to see", style: style).padding(.bottom, 7)
-            ForEach([146.0, 115.0], id: \.self) { width in
-                HStack(spacing: 28) {
-                    bar(44, style)
-                    bar(width, style)
-                }
-                .frame(height: 24)
-            }
-            Spacer(minLength: 0)
-            Rectangle().fill(style.line).frame(height: 1).padding(.bottom, 8)
-            HStack(spacing: 9) {
-                Circle().strokeBorder(style.quiet, lineWidth: 1.5).frame(width: 17, height: 17)
-                bar(160, style)
-            }
-        }
-        .unredacted()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Today. Unlock to see it.")
-    }
-
-    private func bar(_ width: Double, _ style: HomeListStyle) -> some View { Capsule().fill(style.hidden).frame(width: width, height: 8) }
 }

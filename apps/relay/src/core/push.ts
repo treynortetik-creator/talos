@@ -27,7 +27,6 @@ import {
   withPushWords,
 } from '@talos-app/protocol'
 import { checkedLookup } from '@talos-app/protocol/guarded-fetch'
-import webpush from 'web-push'
 import type { Clock, Logger, PushService, PushTransport, RichPushInput } from '../services.ts'
 import type { NtfySink } from './alerts-ntfy.ts'
 import { markCardPushed, needsYouRefused } from './card-reminder.ts'
@@ -99,6 +98,7 @@ export function createWebPushTransport(
       // A row stored before the endpoint was checked can never be sent to: drop it.
       if (!pushEndpointAllowed(sub.endpoint)) return { ok: false, gone: true }
       try {
+        const { default: webpush } = await import('web-push')
         await webpush.sendNotification(sub, JSON.stringify(payload), {
           vapidDetails: { subject: vapid.subject, publicKey: vapid.publicKey, privateKey: vapid.privateKey },
           // Picked from the payload so no caller can forget: a card push is urgent and keeps for a day (PUSH_TTL_S).
@@ -326,6 +326,9 @@ export class CorePush implements PushService {
         }
       }
     }
+    // Don't count the entire unread buffer for every reply on a server with no push subscriptions.
+    // Even an unreadable row must go through deliver(), which counts it as a failed send.
+    if (intent.template === 'reply' && !this.d.apns && !this.d.store.mayHaveSubs()) return this.noSubscription(intent)
     const badge = this.badge(cfg)
     const openOnly = opts.rich?.openOnly === true
     const payload = buildPushPayload({ app_badge: badge, ...intent }, cfg, openOnly)
@@ -590,10 +593,8 @@ export class CorePush implements PushService {
       }
       if (unreadable > 0) this.d.log.error({ template: intent.template, unreadable }, 'push devices unreadable')
     }
-    if (subs.length === 0 && devices.length === 0 && unreadable === 0 && unreadableSubs === 0) {
-      this.skip(intent, 'no_subscription')
-      return { sent: 0, ok: 0, native: { sent: 0, ok: 0 } }
-    }
+    if (subs.length === 0 && devices.length === 0 && unreadable === 0 && unreadableSubs === 0)
+      return this.noSubscription(intent)
     // Native and web run side by side: a slow or hung APNs must never hold a browser's push back (review M5). Both always
     // go: the Home Screen web app and the native app are separate devices to the relay (review H4: no dedupe).
     const native = Promise.all(
@@ -718,6 +719,11 @@ export class CorePush implements PushService {
   private record(ok: boolean) {
     if (ok) this.lastOk = this.d.clock.now()
     else this.lastError = this.d.clock.now()
+  }
+
+  private noSubscription(intent: PushIntent): PushCounts {
+    this.skip(intent, 'no_subscription')
+    return { sent: 0, ok: 0, native: { sent: 0, ok: 0 } }
   }
 
   private skip(intent: PushIntent, reason: string) {

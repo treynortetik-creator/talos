@@ -52,7 +52,7 @@ export function outboxDueRows(db: Database.Database, now: number, open: Open, lo
   return openRows(db, rows, open, now, log)
 }
 
-/** Frames still waiting to go (not bug reports, not quarantined): the resend loop ticks fast while there are any. */
+/** Queue depth for the apps, including delivered frames the Mac has not consumed. */
 export function outboxDepthOf(db: Database.Database, now: number): number {
   return (
     db

@@ -100,6 +100,10 @@ export class SessionControls {
     this.liveReply.setOpen(threads, whole)
   }
 
+  replyChanged(owner: string) {
+    this.liveReply.lookAt(owner)
+  }
+
   /** A reply is being sent to `thread` (tools/send.ts): the live text of an earlier start is never shown after it (#1720). */
   noteReplySent(thread: string): void {
     this.liveReply.noteReplySent(thread)

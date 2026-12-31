@@ -444,8 +444,9 @@ struct LiveApps: AppActivating {
   var frontmostBundleId: String? { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
 }
 
-/// Whether the internet answers: one quick request to GitHub (where Talos downloads from). Any HTTP reply, even an error page, means
-/// the network is up; only "no connection", a timeout or a failed lookup mean offline.
+/// Whether the internet answers: one quick request to GitHub (where Talos downloads from). Any HTTP reply of the
+/// site itself, even an error page, means the network is up. No connection, a timeout or a failed lookup mean offline, and so does a
+/// network's own login page (a hotel's): it answers with a certificate that is not the site's, or sends the request to another host.
 enum Reachability {
   static func githubAnswers() async -> Bool { await answers("https://github.com") }
 
@@ -463,8 +464,9 @@ enum Reachability {
     var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
     r.httpMethod = "HEAD"
     do {
-      _ = try await URLSession(configuration: .ephemeral).data(for: r)
-      return true
+      let (_, reply) = try await URLSession(configuration: .ephemeral).data(for: r)
+      guard let asked = url.host, let host = reply.url?.host else { return true }
+      return host == asked || host.hasSuffix("." + asked)
     } catch {
       return !isOffline(error)
     }
@@ -472,8 +474,13 @@ enum Reachability {
 
   static func isOffline(_ error: Error) -> Bool {
     let code = (error as? URLError)?.code
-    return [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .internationalRoamingOff, .dataNotAllowed]
-      .contains { $0 == code }
+    return [
+      .notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+      .internationalRoamingOff, .dataNotAllowed,
+      // a login page in between; the last one is a redirect to a page without https
+      .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateHasBadDate,
+      .serverCertificateNotYetValid, .appTransportSecurityRequiresSecureConnection,
+    ].contains { $0 == code }
   }
 }
 

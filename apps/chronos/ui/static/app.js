@@ -2,6 +2,7 @@
 (function () {
   "use strict";
   var TOKEN = (document.querySelector('meta[name="chronos-token"]') || {}).content || "";
+  try { localStorage.setItem("chronos-page", new URL(".", location.href).pathname); } catch (_) {}
   var app = document.getElementById("app");
   var timers = [];          // intervals owned by the current view
   var state = { jobs: [], status: null };
@@ -64,10 +65,10 @@
     setTimeout(function () { t.remove(); }, kind === "bad" ? 9000 : 4500);
   }
   function api(method, url, body) {
-    var opt = { method: method, headers: { "X-Chronos-Token": TOKEN } };
+    var opt = { method: method, referrerPolicy: "same-origin", headers: { "X-Chronos-Token": TOKEN } };
     if (method !== "GET") opt.headers["Content-Type"] = "application/json";
     if (body !== undefined) opt.body = JSON.stringify(body);
-    return fetch(url, opt).then(function (r) {
+    return fetch("." + url, opt).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (!r.ok) { var e = new Error(j.error || ("HTTP " + r.status)); e.status = r.status; e.data = j; throw e; }
         return j;
@@ -482,7 +483,7 @@
         });
       });
     }
-    function viewBtn(f) { return btn("View", "eye", "sm", function () { fetch("/api/history?job=" + j.id + "&file=" + encodeURIComponent(f)).then(function (r) { return r.text(); }).then(function (t) { textDlg(f, t); }); }); }
+    function viewBtn(f) { return btn("View", "eye", "sm", function () { fetch("./api/history?job=" + j.id + "&file=" + encodeURIComponent(f)).then(function (r) { return r.text(); }).then(function (t) { textDlg(f, t); }); }); }
     var runRows = hs.prompt.map(function (r) { return h("tr", null, h("td", { class: "mono", text: r.ts.replace("T", " ") }), h("td", { class: "hide-sm", text: fmtBytes(r.size) }), h("td", null, h("div", { class: "actions" }, viewBtn(r.file), restoreBtn("prompt", r.file)))); });
     var schRows = hs.jobs.map(function (r) { return h("tr", null, h("td", { class: "mono", text: r.ts.replace("T", " ") }), h("td", { text: r.summary }), h("td", null, h("div", { class: "actions" }, restoreBtn("schedule", r.file)))); });
     body.appendChild(h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h3", { text: "Prompt versions" })),
@@ -959,7 +960,7 @@
         h("tbody", null, rows.map(function (r) {
           return h("tr", null, h("td", { class: "mono sm", text: r.ts.replace("T", " ") }), h("td", { class: "mono sm hide-sm", text: fmtBytes(r.size) }),
             h("td", null, h("div", { class: "actions" },
-              btn("View", "eye", "sm", function () { fetch("/api/agent-files/" + f.id + "/history/" + encodeURIComponent(r.file), { headers: { "X-Chronos-Token": TOKEN } }).then(function (x) { return x.text(); }).then(function (t) { textDlg(f.name + " as of " + r.ts.replace("T", " "), t); }); }),
+              btn("View", "eye", "sm", function () { fetch("./api/agent-files/" + f.id + "/history/" + encodeURIComponent(r.file), { headers: { "X-Chronos-Token": TOKEN } }).then(function (x) { return x.text(); }).then(function (t) { textDlg(f.name + " as of " + r.ts.replace("T", " "), t); }); }),
               f.editable ? btn("Restore", "restore", "sm", function () {
                 confirmDlg("Restore this version?", "The file on disk is replaced with the version from " + r.ts.replace("T", " ") + ". The current version is saved to History first, so you can undo this." + (dirty() ? " Your unsaved edits in the box will be dropped." : ""), "Restore").then(function (ok) {
                   if (!ok) return;
@@ -1163,7 +1164,7 @@
     var pre = h("pre", { class: "pre", text: "Loading..." });
     app.appendChild(h("div", { class: "pagehead" }, h("div", null, h("a", { class: "back", href: "#/logs", onclick: function (e) { e.preventDefault(); history.back(); } }, ic("arrow-left"), "Back"), h("h1", { text: name }), h("p", { class: "lede", text: kind === "log" ? "Raw log, read only" : "Report, read only" }))));
     app.appendChild(h("div", { class: "panel" }, pre));
-    fetch("/api/file?kind=" + encodeURIComponent(kind) + "&name=" + encodeURIComponent(name)).then(function (r) { return r.text().then(function (t) { pre.textContent = r.ok ? t : "Could not read it: " + t; }); }).catch(function (e) { pre.textContent = String(e); });
+    fetch("./api/file?kind=" + encodeURIComponent(kind) + "&name=" + encodeURIComponent(name)).then(function (r) { return r.text().then(function (t) { pre.textContent = r.ok ? t : "Could not read it: " + t; }); }).catch(function (e) { pre.textContent = String(e); });
   }
 
   // ------------------------------------------------------------ router

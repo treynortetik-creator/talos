@@ -16,11 +16,10 @@ import {
 import { join, resolve } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { runCli } from '../src/cli-main.ts'
-import { loadEnv } from '../src/config.ts'
 import { fdPathSeams } from '../src/fd-path.ts'
 import { hookCommand } from '../src/guards/install.ts'
 import { installMcp, mcpEntry, mcpProtectedRoots } from '../src/mcp-config.ts'
-import { repairAgentFolder, stalePidFiles } from '../src/repair-agent-folder.ts'
+import { stalePidFiles } from '../src/repair-agent-folder.ts'
 import {
   backupChecked,
   backupFileChecked,
@@ -32,6 +31,7 @@ import {
 } from '../src/safe-settings.ts'
 import { redactCommand, removeStaleHooks, staleHooks } from '../src/stale-hooks.ts'
 import { tmp } from './apps/helpers.ts'
+import { repair, repairHome, withEnv } from './repair-fixture.ts'
 
 const REPO = resolve(import.meta.dir, '..', '..', '..')
 const OLD_CLONE = '/home/alex/gone/talos-app'
@@ -53,28 +53,8 @@ const goneTalos = hookCommand(
 const GOOD = 'python3 "$CLAUDE_PROJECT_DIR/hooks/session-start.py"'
 const OWNER_ECHO = 'echo "my own hook"'
 
-const withEnv = async <T>(vars: Record<string, string | undefined>, fn: () => Promise<T> | T): Promise<T> => {
-  const saved: Record<string, string | undefined> = {}
-  for (const [k, v] of Object.entries(vars)) {
-    saved[k] = process.env[k]
-    if (v === undefined) delete process.env[k]
-    else process.env[k] = v
-  }
-  try {
-    return await fn()
-  } finally {
-    for (const [k, v] of Object.entries(saved)) {
-      if (v === undefined) delete process.env[k]
-      else process.env[k] = v
-    }
-  }
-}
-
-type Folder = { dir: string; home: string; userHome: string }
-function folder(): Folder {
-  const dir = tmp('stale-agent-')
-  const home = tmp('stale-home-')
-  const userHome = tmp('stale-user-')
+function folder() {
+  const { dir, home, userHome } = repairHome()
   mkdirSync(join(dir, 'hooks'))
   mkdirSync(join(dir, '.claude'))
   writeFileSync(join(dir, 'hooks', 'session-start.py'), '# kit hook\n')
@@ -95,8 +75,6 @@ function folder(): Folder {
   )
   return { dir, home, userHome }
 }
-const envFor = (f: Folder) => loadEnv({ TALOS_APP_HOME: f.home, PATH: process.env.PATH, HOME: f.userHome })
-const deps = (f: Folder) => ({ userHome: f.userHome, kitHome: join(f.userHome, 'none') })
 
 it(
   'repair lists them in stale_hooks without --yes (exit 10, nothing written), and --yes removes only them, with a .bak each',
@@ -106,12 +84,12 @@ it(
       a: readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8'),
       b: readFileSync(join(f.dir, '.claude', 'settings.local.json'), 'utf8'),
     }
-    const dry = repairAgentFolder(envFor(f), f.dir, false, deps(f))
+    const dry = repair(f, false)
     expect(dry.code).toBe(10)
     expect(readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8')).toBe(before.a)
     expect(readFileSync(join(f.dir, '.claude', 'settings.local.json'), 'utf8')).toBe(before.b)
 
-    const done = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+    const done = repair(f, true)
     expect(done.code, done.result.why).toBe(0)
     const s = JSON.parse(readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8'))
     expect(s.permissions).toEqual({ allow: ['Bash(my-own-tool:*)'] })
@@ -141,7 +119,7 @@ it('a settings file that is a link is written through the link; the link stays, 
   writeFileSync(target, content)
   rmSync(join(f.dir, '.claude', 'settings.local.json'))
   symlinkSync(target, join(f.dir, '.claude', 'settings.local.json'))
-  const r = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+  const r = repair(f, true)
   expect(r.code, r.result.why).toBe(0)
   expect(lstatSync(join(f.dir, '.claude', 'settings.local.json')).isSymbolicLink()).toBe(true)
   const after = JSON.parse(readFileSync(target, 'utf8'))
@@ -152,7 +130,7 @@ it('a settings file that is a link is written through the link; the link stays, 
   expect(readFileSync(join(dot, bak), 'utf8')).toBe(content)
 })
 
-it('a .claude that links into the Talos home or the Claude config folder is never written: hooks listed removable:false, the kit merge refuses too, no .bak there', async () => {
+it('a .claude that links into the Talos home or the Claude config folder is never written: hooks listed removable:false, the kit merge refuses too, no .bak there', () => {
   for (const into of ['talos-home', 'claude-config']) {
     const f = folder()
     const target = into === 'talos-home' ? join(f.home, 'somewhere') : tmp('stale-claudecfg-')
@@ -161,11 +139,11 @@ it('a .claude that links into the Talos home or the Claude config folder is neve
     writeFileSync(join(target, 'settings.json'), text)
     rmSync(join(f.dir, '.claude'), { recursive: true })
     symlinkSync(target, join(f.dir, '.claude'))
-    await withEnv({ CLAUDE_CONFIG_DIR: into === 'claude-config' ? target : undefined }, () => {
+    withEnv('CLAUDE_CONFIG_DIR', into === 'claude-config' ? target : undefined, () => {
       const found = staleHooks(f.dir, f.home)
       expect(found, into).toHaveLength(1)
       expect(found[0]?.removable).toBe(false)
-      const r = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+      const r = repair(f, true)
       expect(r.code, r.result.why).toBe(0)
       expect(readFileSync(join(target, 'settings.json'), 'utf8')).toBe(text)
       expect(readdirSync(target).filter((n) => n.includes('.bak-'))).toEqual([])
@@ -201,7 +179,7 @@ describe('R1-2: only the exact commands Talos wrote are removed', () => {
       }),
     )
     rmSync(join(f.dir, '.claude', 'settings.local.json'))
-    const r = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+    const r = repair(f, true)
     expect(r.code, r.result.why).toBe(0)
     const text = readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8')
     for (const c of probes) expect(text, c).toContain(JSON.stringify(c).slice(1, -1))
@@ -222,7 +200,7 @@ describe('R2-2 and R2-3: a link that flips, and a backup that follows a link', (
     const mcpEntryNow = () => mcpEntry(join(REPO, 'apps', 'bridge'), '/home/alex/.config/talos/app')
 
     it('a .mcp.json another program saved between the read and the write is not overwritten (the read state is handed to the write)', () => {
-      const f = folder()
+      const f = repairHome()
       const file = join(f.dir, '.mcp.json')
       writeFileSync(file, '{"mcpServers":{}}\n')
       const theirs = '{"mcpServers":{"theirs":{"command":"y"}},"added":"by another program"}\n'
@@ -242,7 +220,7 @@ describe('R2-2 and R2-3: a link that flips, and a backup that follows a link', (
   })
 
   it('a backup is never made from a link that leads into the Talos home: the secret does not land in the agent folder', () => {
-    const f = folder()
+    const f = repairHome()
     const secret = join(f.home, 'secrets')
     writeFileSync(secret, 'sk' + '-live-0123456789secret\n')
     const mcp = join(f.dir, '.mcp.json')
@@ -254,7 +232,7 @@ describe('R2-2 and R2-3: a link that flips, and a backup that follows a link', (
     expect(() => backupFileChecked(mcp, mcpProtectedRoots(f.home))).toThrow('never writes')
     expect(readdirSync(f.dir).filter((n) => n.startsWith('.mcp.json.bak-'))).toEqual([])
     // and through the repair as a whole: refused, nothing copied
-    const r = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+    const r = repair(f, true)
     expect(r.code).toBe(1)
     for (const n of readdirSync(f.dir))
       if (n.includes('.bak-')) expect(readFileSync(join(f.dir, n), 'utf8')).not.toContain('sk-live')
@@ -341,7 +319,7 @@ it('a settings file that is a hard link to a protected file is not read, copied 
       .concat(readdirSync(join(f.dir, '.claude')))
       .filter((n) => n.includes('.bak-')),
   ).toEqual([])
-  repairAgentFolder(envFor(f), f.dir, true, deps(f))
+  repair(f, true)
   expect(readFileSync(prot, 'utf8')).toBe('{"hooks":{},"secret":"sk-live-hard"}\n')
 })
 
@@ -399,7 +377,7 @@ describe('R1-4: start refuses only while the app holds its lock', () => {
       closeSync(fd)
     }
   }
-  const setup = (f: Folder) => {
+  const setup = (f: ReturnType<typeof folder>) => {
     const d = join(f.userHome, 'Library', 'Application Support', 'Talos')
     mkdirSync(d, { recursive: true })
     writeFileSync(join(d, 'desktop.json'), JSON.stringify({ v: 1, agent_dir: f.dir }))

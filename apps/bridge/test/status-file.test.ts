@@ -5,7 +5,7 @@ import { loadExampleConfig, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { nullLogger } from '../src/log.ts'
-import { parseStatusFile, readStatusFile, STATUS_KEYS, STATUS_RELAY_KEYS } from '../src/status-file.ts'
+import { parseStatusFile, readStatusFile, STATUS_KEYS, STATUS_RELAY_KEYS, StatusWriter } from '../src/status-file.ts'
 import { HARNESS_START_MS, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
 
 // the harness start and the waits for the file add up past bun's 5 s default
@@ -26,8 +26,7 @@ describe('status.json written by a real live bridge', () => {
     async () => {
       h = await startHarness({ startBridge: false })
       h.bridge.start()
-      // start() writes before it returns, before the socket has even connected: "not connected yet" is itself a fact the
-      // menu bar needs. Reading it on the very next line is the "at once" check; no clock is involved.
+      // start() writes before it returns, before the socket has even connected: no clock is involved
       expect(readStatusFile(statusPath(h.home))?.relay.connected).toBe(false)
       await h.relay.expectFrame('ready', () => true, { direction: 'to_bridge' })
       await waitFor(() => readStatusFile(statusPath(h?.home ?? ''))?.relay.connected === true, 3000, 'connected')
@@ -35,15 +34,15 @@ describe('status.json written by a real live bridge', () => {
       // the contract the Swift reader and `status --json` depend on: exactly these keys, nothing else
       expect(Object.keys(s).sort()).toEqual([...STATUS_KEYS].sort())
       expect(Object.keys(s.relay as object).sort()).toEqual([...STATUS_RELAY_KEYS].sort())
-      expect(s.v).toBe(1)
+      expect([typeof s.instance, typeof s.queue_depth, typeof s.permission_relay]).toEqual([
+        'string',
+        'number',
+        'boolean',
+      ])
       expect(s.pid).toBe(process.pid)
       expect(s.mode).toBe('live')
-      expect(typeof s.instance).toBe('string')
-      expect(typeof s.queue_depth).toBe('number')
-      expect(typeof s.permission_relay).toBe('boolean')
       // the governor now, for the Linux supervisor's restart-on-update queue (the harness has no usage limits: ok or off)
       expect(['ok', 'off', 'unknown']).toContain(String(s.governor))
-      expect(Number.isNaN(Date.parse(String(s.updated_at)))).toBe(false)
       expect(Number.isNaN(Date.parse(String(s.started_at)))).toBe(false)
       expect((statSync(statusPath(h.home)).mode & 0o777).toString(8)).toBe('600')
       // content-free: nothing from the relay, the key or the config leaks into it
@@ -95,6 +94,21 @@ describe('status.json written by a real live bridge', () => {
     } finally {
       await bridge.stop()
     }
+  })
+
+  test('a quiet bridge writes every other beat and a change at once, so the file is never near the 45 s readers allow', () => {
+    const path = statusPath(tempHome())
+    let [now, beat] = [1e12, () => {}]
+    const clock = { now: () => now, clearTimeout: () => {}, setTimeout: (f: () => void) => (beat = f) }
+    const snapshot = () => ({ mode: 'live', relay: {}, queue_depth: now < 1e12 + 44_000 ? 0 : 1 }) as never
+    const w = new StatusWriter({ path, clock, log: nullLogger, instance: 'i', snapshot })
+    w.start()
+    const ages = [15, 15, 14, 1, 15, 15].map((s, i) => {
+      now += s * 1000
+      i === 2 ? w.poke() : beat()
+      return (now - Date.parse(raw(join(path, '..')).updated_at as string)) / 1000
+    })
+    expect(ages).toEqual([15, 0, 0, 1, 0, 15])
   })
 
   test(

@@ -59,7 +59,7 @@ struct RelayRuntime {
     var onSwitch: () -> Void = RelayRuntime.clearRelayBoundNativeState
     /// Deletes one pairing's notification keys, grant, share token and opened words on the lock screen, by key id (the relay was removed or
     /// replaced). Its Lock Screen box ends at once and its mark goes too, and
-    /// so do its lists on the Home Screen.
+    /// so do the words of its widget on the Home Screen.
     var clearKeys: (String) -> Void = {
         _ = NativeKeyStore.clearAll(keyId: $0)
         try? KeychainTokenStore.clear(keyId: $0)

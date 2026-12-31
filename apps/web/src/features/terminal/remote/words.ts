@@ -3,6 +3,7 @@
 import type { TermCloseWhy } from '@talos-app/protocol'
 
 export const TERM_WORDS = {
+  title: 'Terminal',
   cardTitle: "Watch your agent's terminal",
   // This piece has no indicator on the Mac, so it claims none (the Mac app's "remote viewer open" window is a later piece).
   cardLine: 'Read-only. Nothing you do here types into it.',

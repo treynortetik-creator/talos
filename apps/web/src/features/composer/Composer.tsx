@@ -12,7 +12,15 @@ import { useWarmThread } from '../thread-sessions/useWarmThread.ts'
 import { WaitingMessages } from '../threads/WaitingMessages.tsx'
 import { AsideDrafts } from './AsideDrafts.tsx'
 import { ChipList, useChipUpkeep } from './ComposerChips.tsx'
-import { ErrorLine, NoteLine, PastedFileBar, PickingBar, ReplyBar, TooLongBar } from './ComposerNotices.tsx'
+import {
+  ErrorLine,
+  HeldSendBar,
+  NoteLine,
+  PastedFileBar,
+  PickingBar,
+  ReplyBar,
+  TooLongBar,
+} from './ComposerNotices.tsx'
 import { QuoteList } from './ComposerQuotes.tsx'
 import { ComposerToolbar } from './ComposerToolbar.tsx'
 import {
@@ -36,6 +44,7 @@ import { useComposerKeyboard } from './useComposerKeyboard.ts'
 import { hasWords, type Note, PICK_WAIT, useComposerSend } from './useComposerSend.ts'
 import { useComposerStop } from './useComposerStop.ts'
 import { useComposerTextBox } from './useComposerTextBox.ts'
+import { useHeldSend } from './useHeldSend.ts'
 import { useNextMessage } from './useNextMessage.ts'
 import { type ComposerPaste, usePageInput } from './usePageInput.ts'
 import { useReplyQuote } from './useReplyQuote.ts'
@@ -91,7 +100,7 @@ export function Composer({
   const filesLoaded = useChipRefs({ storage, threadId, chips })
   useReplyQuote({ storage, threadId, target: replyTarget })
   const { syncFromDom, keepFocus, emptyBox } = useComposerTextBox({ taRef, text, setText })
-  const { send, carries, noteNotUploaded, uploading, tooLong, canSend } = useComposerSend({
+  const { send, carries, noteNotUploaded, uploading, tooLong, canSend, canHold } = useComposerSend({
     client,
     starter,
     storage,
@@ -162,6 +171,19 @@ export function Composer({
     carries,
     noteNotUploaded,
     stop,
+  })
+  const heldFor = useHeldSend({
+    threadId,
+    text,
+    chips,
+    picks,
+    quotes,
+    replyTarget,
+    taRef,
+    submit,
+    canSend,
+    setError,
+    noteNotUploaded,
   })
   // A paste with a well-known key in it waits above the box instead of going in; leaving the chat drops it
   const [heldKey, setHeldKey] = useState<{ threadId: string; text: string; n: number } | null>(null)
@@ -285,7 +307,10 @@ export function Composer({
           />
         )}
         {note && <NoteLine note={note} />}
-        {picking && <PickingBar what={picking} onStop={att.stopWaiting} />}
+        {heldFor && (
+          <HeldSendBar what={heldFor} onCancel={() => useComposerStore.getState().setHeldSend(threadId, undefined)} />
+        )}
+        {picking && !heldFor && <PickingBar what={picking} onStop={att.stopWaiting} />}
         {error && <ErrorLine error={error} />}
         {uploading && files.length > 1 && (
           <p role="status" className="m-0 mb-2 text-sm text-text-2">
@@ -340,6 +365,7 @@ export function Composer({
           onPutBack={(id) => void aside.putBack(id)}
           onDeleteSaved={(id) => void aside.remove(id)}
           canSend={canSend}
+          canHold={canHold && !heldFor}
           waiting={picking ? `Waiting for your ${picking}` : uploading ? 'Waiting for the upload' : undefined}
           tooLong={tooLong}
           stop={stop}

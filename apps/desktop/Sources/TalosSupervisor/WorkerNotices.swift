@@ -45,6 +45,7 @@ extension WorkerManager {
       // redrawn reads as none for a moment.
       if hadFlag || (gone && !r.recordsChecked) {
         r.recordsChecked = true
+        dirty = true  // a wait kept from the last launch ends here (`Runtime.persisted`)
         rt[id] = r
         closeNoticeRecord(id)
       } else {
@@ -156,12 +157,22 @@ extension WorkerManager {
   private func notePrompt(_ id: String, _ p: PromptDetector.Prompt) {
     guard var r = rt[id] else { return }
     r.recordsChecked = true
-    r.flaggedPrompt = p.hash
+    let kind = "prompt: \(p.hash)"
     let name = p.title ?? "prompt"
+    let menu = ClaudeMenu.read(p)
+    if r.needsYouPrompt != name || (r.flaggedPrompt != p.hash && (menu ?? r.needsYouMenu) != nil) {
+      // a question whose line is in the thread already (a relaunch) has waited since that line: the app goes by it to tell which line is live
+      let told = noticeSuppressed(id, kind: kind, at: now()) ? readNotices(id)[kind]?.at : nil
+      r.needsYouAt = ISOTime.string(told ?? now())
+      dirty = true
+    }
+    if r.needsYouMenu != menu {
+      r.needsYouMenu = menu
+      dirty = true
+    }
+    r.flaggedPrompt = p.hash
     if r.needsYouPrompt != name {
       r.needsYouPrompt = name
-      r.needsYouAt = ISOTime.string(now())
-      dirty = true
       if r.dialogSinceAwake == nil { r.dialogSinceAwake = awake() }
       r.dlg.reset()
       rt[id] = r
@@ -176,7 +187,7 @@ extension WorkerManager {
     // The session's own PermissionRequest hook put it on a card (issue 1890). Not marked as sent: the line still goes if the card ends and the
     // prompt stays. Only here, not in `lineWaitsForCard`: a hook's card says nothing about a trust, sign-in or usage-limit screen.
     if folderIsReal(id), HookCard.isOpen(path: dir(id) + "/" + HookCard.fileName, thread: id, prompt: p, now: now()) { return }
-    sendNotice(id, \.dlg, kind: "prompt: \(p.hash)", text: SupervisorNotice.workerPromptLine(prompt: p))
+    sendNotice(id, \.dlg, kind: kind, text: SupervisorNotice.workerPromptLine(prompt: p))
   }
 
   /// The thread's name for the update window (the same name the Needs-you popup shows); its id when config.json has none.

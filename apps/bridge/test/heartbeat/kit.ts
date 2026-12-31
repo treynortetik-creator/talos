@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { HEARTBEAT_CONFIG_SCHEMA, HeartbeatConfig, type HeartbeatConfigT } from '@talos-app/protocol'
 import { HeartbeatRunner, type RunInput, type RunnerDeps } from '../../src/heartbeat/runner.ts'
 import { storeFile } from '../../src/heartbeat/store.ts'
+import { shq } from '../../src/supervisor/thread-state-hook.ts'
 import type { Harness } from '../helpers.ts'
 
 export const MON_1000_UTC = '2026-10-05T10:00:00.000Z'
@@ -18,7 +19,7 @@ export function tmpDir(prefix = 'hb-'): string {
 export function script(dir: string, name: string, body: string): string {
   mkdirSync(dir, { recursive: true })
   const path = join(dir, `${name}.sh`)
-  writeFileSync(path, `#!/bin/sh\ncat > '${join(dir, `${name}.stdin`)}'\n${body}\n`)
+  writeFileSync(path, `#!/bin/sh\ncat > ${shq(join(dir, `${name}.stdin`))}\n${body}\n`)
   chmodSync(path, 0o755)
   return path
 }
@@ -26,7 +27,7 @@ export function script(dir: string, name: string, body: string): string {
 export const ok = (items: unknown[] = [], cursor: unknown = null) =>
   JSON.stringify({ schema: 'talos.heartbeat-source/1', status: 'ok', cursor, items })
 export const printing = (dir: string, name: string, answer: string) =>
-  script(dir, name, `cat <<'JSON_END'\n${answer}\nJSON_END`)
+  script(dir, name, `printf '%s\\n' ${shq(answer)}`)
 
 export const item = (key: string, over: Record<string, unknown> = {}) => ({
   key,

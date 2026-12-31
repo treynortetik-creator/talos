@@ -32,17 +32,17 @@ enum AddRelayError: Error, Equatable {
         case .link(.dupFp): return "This setup link is not valid. Show the code again on your Mac."
         case .noFp: return "This code can't be used in the app. Make a new code on your Mac and scan that one. If it happens again, update Talos on your Mac."
         case let .unreachable(host): return "Couldn't reach \(host). Check your internet connection and scan again. If that fails, check your Talos server."
-        case let .notARelay(host): return "\(host) did not answer like a Talos server. Nothing was saved."
+        case let .notARelay(host): return "\(host) did not answer like a Talos server. Scan a new code from your Mac."
         case let .macUnreachable(host, why):
             let reason: String
             switch why {
             case .macOffline: reason = "Your Mac is not connected to it."
-            case .unsupported: reason = "Your Mac's Talos is too old: update Talos on your Mac."
+            case .unsupported: return "Your Mac can't confirm this code yet. Update Talos on your Mac."
             case .macTimeout: reason = "Your Mac did not answer in time."
-            case .rateLimited: reason = "It is busy."
+            case .rateLimited: return "The Talos server is busy. Wait a minute before scanning again."
             case .network, .badAnswer: reason = "It did not answer the check."
             }
-            return "Couldn't confirm your Mac through \(host). \(reason) Nothing was saved and no code was sent. Check that your Mac is online, then scan again."
+            return "Couldn't confirm your Mac through \(host). \(reason) No code was sent. Open Talos on your Mac and scan again."
         case let .notYourMac(host):
             return "Talos couldn't verify your Mac through \(host). Nothing was saved and no code was sent. Show a new code on your Mac and tap Scan again."
         }

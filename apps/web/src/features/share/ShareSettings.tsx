@@ -146,7 +146,7 @@ export function ShareTokensPanel({
           ? 'You have 10 share links. Revoke one first.'
           : status === 403
             ? 'Open Talos on a device your Mac has confirmed to make a share link.'
-            : "Couldn't make that share link.",
+            : "Couldn't confirm the new share link. Check the list before trying again.",
       )
     } finally {
       setBusy(false)
@@ -159,7 +159,7 @@ export function ShareTokensPanel({
       await http.json('DELETE', `/api/share/tokens/${t.id}`)
       await load()
     } catch {
-      setError("Couldn't revoke that share link.")
+      setError("Couldn't confirm the change. Check the list before trying again.")
     }
   }
 
@@ -194,7 +194,7 @@ export function ShareTokensPanel({
           ? 'Open Talos on a device your Mac has confirmed to use the share sheet.'
           : on
             ? "Couldn't turn on the iPhone share sheet. Try again."
-            : 'The share sheet is off on this phone, but the link could not be revoked on the Talos server. Revoke it below.',
+            : "Talos couldn't confirm the share sheet is off. Revoke its link below.",
       )
     } finally {
       await load()

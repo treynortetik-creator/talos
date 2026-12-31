@@ -302,7 +302,7 @@ export function useAsideDrafts(o: {
         })
       } catch {
         if (composerResets() === resets && threadNow.current === threadId) {
-          setError("Couldn't finish putting this draft back, so a copy is still saved for later.")
+          setError('A copy is still saved for later. Check the message box before adding it again.')
         }
       }
       setTimeout(() => keepFocus(false), 0) // after the words are drawn, so the caret is at their end
@@ -330,7 +330,8 @@ export function useAsideDrafts(o: {
       await exclusive(threadId, () => change(storage, threadId, resets, (list) => [...list, draft]))
       announce(ANNOUNCE.draftSetAside)
     } catch {
-      if (threadNow.current === threadId) setError("Couldn't save the words you took back for later.")
+      if (threadNow.current === threadId)
+        setError('Talos couldn’t save those words for later. Check the message box before leaving.')
     }
   }
 

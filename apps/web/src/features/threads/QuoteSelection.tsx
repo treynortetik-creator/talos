@@ -7,6 +7,7 @@ import { isImeKey } from '../../ui/keys.ts'
 import { type ReplyTarget, useComposerStore } from '../composer/composerStore.ts'
 import type { TerminalQuote } from '../composer/terminalQuote.ts'
 import { BLOCK_TAGS, SKIP } from '../find/matches.ts'
+import { hintUsed } from '../hints/hints.ts'
 import { documentQuote } from './documentQuote.ts'
 import { focusBox, quoteOf } from './quote.ts'
 
@@ -197,6 +198,11 @@ export function QuoteSelection({ threadId, listRef, onDocument }: Props) {
       window.removeEventListener('resize', putAway)
     }
   }, [listRef, desktop])
+
+  // choosing words is the use: no hint for it from now on
+  useEffect(() => {
+    if (shown && 'author' in shown.target) hintUsed('quote')
+  }, [shown])
 
   if (!shown) return null
   const target = shown.target

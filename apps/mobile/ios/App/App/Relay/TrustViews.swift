@@ -213,7 +213,7 @@ enum RemoveConfirm {
 
     static func failed() -> UIAlertController {
         let alert = UIAlertController(
-            title: "Couldn't remove this Talos server", message: "Talos could not change this phone's list of Talos servers. Nothing was removed.", preferredStyle: .alert)
+            title: "Couldn't remove this Talos server", message: "Talos couldn't remove this server. Reopen Talos and try again.", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
         return alert
     }

@@ -283,7 +283,7 @@ final class SupervisorController: ObservableObject {
     }
     refreshThreadNotice()
     // over for good once the agent runs again: hidden only, it would come back the next time the agent is off
-    if notice == SupervisorNotice.sdkStartOwnerStopped, liveNotice.isEmpty { notice = "" }
+    if SupervisorNotice.isOwnerStopNotice(notice), liveNotice.isEmpty { notice = "" }
     if notice == HostChoice.reopenFirst, startBlock == nil { notice = "" }  // the row was changed back
     followTalosHome()
     applyDesktopHandoff()
@@ -534,7 +534,7 @@ final class SupervisorController: ObservableObject {
       refreshThreadNotice()
     case .recordsUnreadable(let threads, let others): notice = WorkersFileRead.entriesNotice(threads: threads, others: others)
     case .fileUnreadable: notice = WorkersFileRead.fileNoticeText
-    case .fileReadable: if notice == WorkersFileRead.fileNoticeText { notice = "" }
+    case .fileReadable: if WorkersFileRead.isFileNotice(notice) { notice = "" }
     default: break
     }
   }
@@ -632,7 +632,7 @@ final class SupervisorController: ObservableObject {
       return false
     }
     importNote = ""
-    if notice == SupervisorNotice.sdkStartOwnerStopped { notice = "" }  // a start that is refused for it says it again
+    if SupervisorNotice.isOwnerStopNotice(notice) { notice = "" }  // a start that is refused for it says it again
     return true
   }
 

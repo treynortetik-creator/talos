@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import TalosDesktopCore
+import TalosSupervisor
 import WebKit
 
 /// The Talos web app in a normal window (DESKTOP-SPEC 5.1). The view is never torn down: closing the window orders it out,
@@ -587,6 +588,26 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   }
 
   // MARK: page -> native
+
+  /// Only the isolated click handler calls this. The one-time link stays between Chronos and the default browser.
+  func openScheduleControl(_ message: WKScriptMessage) {
+    guard isCurrentView(message.webView), bridge?.accept(message.frameInfo, mainFrameURL: webView?.url) == true,
+      let path = webView?.url?.path, path == "/schedules" || path.hasPrefix("/schedules/"), pageHasMacSettings, !shellPaneBarred, windowIsKey,
+      let model = SupervisorController.current, model.configured else { return }
+    let config = model.configNow, home = model.workersHome
+    Task {
+      let opened = await Task.detached {
+        guard let cli = TalosAppCLI.resolve(config: config) else { return false }
+        return SuperviseAgentRunner.run(arguments: ["schedules", "open"], command: cli.command, env: cli.env, home: home, timeout: 25).ok
+      }.value
+      if !opened, let window {
+        let alert = NSAlert()
+        alert.messageText = "Couldn’t open the control page."
+        alert.informativeText = "If you installed Chronos yourself, open its page the way you always do."
+        _ = await alert.beginSheetModal(for: window)
+      }
+    }
+  }
 
   func nativeMessage(_ m: WebToNative) {
     testHook?(m)

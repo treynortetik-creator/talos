@@ -3,6 +3,7 @@ set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$KIT/scripts/_test-env.sh"
+talos_test_python
 T="$(mktemp -d)" || exit 2
 case "$T" in /*/*) ;; *) echo "suspicious temp dir '$T'" >&2; exit 2 ;; esac
 trap 'rm -rf "$T"' EXIT

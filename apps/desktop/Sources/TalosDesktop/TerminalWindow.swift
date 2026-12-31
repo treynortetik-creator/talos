@@ -388,7 +388,7 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
     switch SessionSwitcher.content(for: entry, workers: workersFile) {
     case .attach(let session):
       if viewer?.process.running == true, viewerSession == session { note?.isHidden = true; infoBox.isHidden = true; return }
-      guard let argv = switcherSource(model).attach(entry) else { return showInfo(entry.id, entry.title, "This Mac can't show that session here.", resume: nil) }
+      guard let argv = switcherSource(model).attach(entry) else { return showInfo(entry.id, entry.title, "Talos can’t show this agent here. Open its chat instead.", resume: nil) }
       guard Date().timeIntervalSince(lastViewerStart) > 1.0 else { return }
       lastViewerStart = Date()
       startViewer(argv: argv, session: session, in: holder, takeKeyboard: wantsKeyboard)

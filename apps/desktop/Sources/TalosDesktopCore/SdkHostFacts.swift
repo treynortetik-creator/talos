@@ -112,7 +112,7 @@ public enum SdkHostFacts {
 
   /// The seal flag: written (`ok <unix seconds>`) when the check passes, removed when it fails. A file that cannot be removed is a failure,
   /// because a stale flag would say ok for a seal that is not.
-  public static func setSeal(ok: Bool, talosHome: String, now: Date = Date(), write: (Data, String, mode_t) throws -> Void = { try AtomicFile.write($0, to: $1, mode: $2) }) throws {
+  public static func setSeal(ok: Bool, talosHome: String, now: Date = Date(), write: (Data, String, mode_t) throws -> Void = { try AtomicFile.keep($0, at: $1, mode: $2) }) throws {
     let path = sealPath(talosHome: talosHome)
     guard ok else {
       remove(path)
@@ -154,7 +154,7 @@ public enum SdkHostFacts {
   }
 
   /// One `why` file: the reason, or gone when there is none. A write that fails is a problem; the seal is not held for it.
-  static func setWhy(_ reason: String?, key: String, talosHome: String, write: (Data, String, mode_t) throws -> Void = { try AtomicFile.write($0, to: $1, mode: $2) }) throws {
+  static func setWhy(_ reason: String?, key: String, talosHome: String, write: (Data, String, mode_t) throws -> Void = { try AtomicFile.keep($0, at: $1, mode: $2) }) throws {
     let path = whyPath(talosHome: talosHome, key: key)
     guard let reason else {
       if !OsSandboxPaths.isLink(whyDir(talosHome: talosHome)) { remove(path) }
@@ -171,7 +171,7 @@ public enum SdkHostFacts {
     for n in names where (n == whySealKey || isHash(n)) && !keys.contains(n) { remove(dir + "/" + n) }
   }
 
-  /// All of it in one call, at every seal check (the seal's timestamp is fresh each time; a fact that is on disk as it should be is not written again). `folders`: each with its state, Main's among them. `hookProblem`:
+  /// All of it in one call, at every seal check (the caller renews the seal's timestamp once a minute; a fact that is on disk as it should be is not written again). `folders`: each with its state, Main's among them. `hookProblem`:
   /// why the app's own seal (the permission hook's signature) does not hold, nil when it does. A refusal of Main's folder, a hook problem or a failed
   /// write removes the flag; another folder's refusal only leaves that folder with no file (`notes`). The outcome says why the flag is not there
   /// (`why/_seal` holds the same line), and each refused folder has its own `why/<h>`.

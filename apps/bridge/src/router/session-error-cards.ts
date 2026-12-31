@@ -1,5 +1,5 @@
-// The card for a thread session that stopped on an API error or a refusal (session-error-watch.ts finds it). Two buttons: Clear session
-// (a fresh conversation; the old one is kept) and Retry (the owner's last message sent again). Modelled line for line on
+// For a thread that stopped, offer Retry only for a repeatable request. Start fresh keeps the old conversation.
+// A refusal offers Start fresh only, and an account problem gets a plain note. Modelled on
 // update-resend.ts: a `config` card made by the bridge (never by an agent), told apart by its payload, answered only by the owner's own
 // signed `card.resolve` in the app. Nothing on the card comes from the transcript's text: the words are session-error-words.ts, the
 // message lines are the owner's own held message (never text from the file), and the payload hash binds the thread, the session, the
@@ -132,7 +132,10 @@ export class SessionErrorCards {
     const { ctx } = this
     const ref = threadRef(ctx, e.thread)
     // a line that cannot be posted throws: the caller then does not count the owner as told
-    const plain = (text: string) => postSystemNotice(ctx, text, { thread: ref })
+    const plain = async (text: string) => {
+      await postSystemNotice(ctx, text, { thread: ref })
+      this.expireEarlier(e.thread)
+    }
     if (e.found.kind === 'auth') return void (await plain(W.AUTH_LINE()))
     const kind = e.found.kind
     const ok = await this.offer({
@@ -245,6 +248,8 @@ export class SessionErrorCards {
     const { ctx } = this
     const found = a.found
     if (found.kind === 'auth' || !ThreadId.safeParse(a.thread).success) return false
+    // Resending the same request or clearing history cannot fix these. Use the plain notice.
+    if (found.kind === 'other' && found.what && found.what !== 'unknown') return false
     const stop = isStop(found) ? found : undefined
     const now = ctx.clock.now()
     // Retry only for the message that started the turn that failed: the NEWEST thing handed to the thread, an owner message of the
@@ -257,16 +262,15 @@ export class SessionErrorCards {
     const floor = stop ? (a.startedAt ?? 0) : Math.max(a.startedAt ?? 0, now - 3600_000)
     const fits =
       last !== undefined && last.at <= (found.at ?? Number.POSITIVE_INFINITY) && last.at > (found.prevAt ?? floor)
-    // a cut is carried on with "go on", not sent again (that would redo the whole turn): no Retry for it
-    const msg = fits && stop?.kind !== 'cut' && offerable(held) && held.meta.thread_id === a.thread ? held : undefined
-    const msgId = msg ? orig : undefined
-    const retryFirst =
-      stop?.kind === 'stuck' || found.kind === 'servers' || found.kind === 'rate' || found.kind === 'other'
+    // A cut needs "go on". A refused request needs other words, one that's too big a shorter conversation or a smaller file.
+    const canRetry = found.kind !== 'cut' && found.kind !== 'too_big' && found.kind !== 'refusal'
+    const msgId = fits && canRetry && offerable(held) && held.meta.thread_id === a.thread ? orig : undefined
+    if (!stop && canRetry && !msgId) return false
     let primary: Act
     let other: Act
     const goOn = stop?.goOn
     if (goOn) [primary, other] = ['go_on', 'dismiss']
-    else if (msgId) [primary, other] = retryFirst ? ['retry', 'clear'] : ['clear', 'retry']
+    else if (msgId) [primary, other] = ['retry', 'clear']
     else [primary, other] = ['clear', 'dismiss']
     const label = (x: Act) =>
       ({ retry: W.BUTTONS.retry, clear: W.BUTTONS.clear, dismiss: W.DISMISS_BUTTON, go_on: W.GO_ON.button })[x]
@@ -340,22 +344,27 @@ export class SessionErrorCards {
       return false
     }
     ctx.expiry?.sync()
-    // an earlier card of this thread is about an older failure: it ends now, so a tap on it can never act on a thread that moved on
+    this.expireEarlier(a.thread, card.id)
+    return true
+  }
+
+  /** A new notice replaces the previous failure even when it has no buttons. */
+  private expireEarlier(thread: string, keep?: string): void {
+    const { ctx } = this
     for (const r of ctx.ledger.list('pending')) {
-      if (r.id === card.id || r.thread_id !== a.thread || !isSessionErrorCard(r.binding) || !ctx.ledger.expire(r.id))
+      if (r.id === keep || r.thread_id !== thread || !isSessionErrorCard(r.binding) || !ctx.ledger.expire(r.id))
         continue
       ctx.expiry?.cancel(r.id)
       ctx.transport
         .sendDurable(cardUpdateFrame(ctx.clock.now(), { card_id: r.id, state: 'expired', reason: 'superseded' }))
         .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
     }
-    return true
   }
 
   /** The owner answered (inbound has checked the tap and moved the ledger). Only a signed tap in the app does anything. */
   async onResolved(row: LedgerRow, action: 'primary' | 'kill' | 'revise', via: string): Promise<void> {
     const p = payloadOf(row)
-    if (!p || action === 'revise') return this.end(row, false, W.RESULT.failed('that card is not readable'))
+    if (!p || action === 'revise') return this.end(row, false, W.RESULT.failed('that card is not readable'), true)
     const act = action === 'primary' ? p.primary : p.other
     if (act === 'dismiss') return this.end(row, true, W.RESULT.dismissed)
     if (via !== 'card.resolve') return this.end(row, false, W.RESULT.notFromHere, true)
@@ -370,7 +379,7 @@ export class SessionErrorCards {
     if (act === 'clear') {
       const r = controlThreadSession(ctx, { thread_id: p.thread, action: 'fresh', by: 'owner' }, this.deps.workers())
       ctx.log.info('session error: clear tapped', { card: row.id, ok: r.ok })
-      return this.end(row, r.ok, r.ok ? W.RESULT.cleared : W.RESULT.failed(r.text.replace(/[.\s]+$/, '')))
+      return this.end(row, r.ok, r.ok ? W.RESULT.cleared : r.text)
     }
     return this.retry(row, p, entry.state === 'busy')
   }

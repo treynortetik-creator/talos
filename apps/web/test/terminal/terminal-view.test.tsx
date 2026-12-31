@@ -1,7 +1,7 @@
 // In the Mac app the Terminal screen is a native view, and the only thing that leaves the page is the `terminal_view` message to the
 // shell: no request to the relay, no socket frame. In a browser or on a phone it is the read-only view (test/terminal/remote-*.test.ts).
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { Link, MemoryRouter } from 'react-router'
+import { Link, MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RemoteTerminalScreen from '../../src/features/terminal/remote/RemoteTerminalScreen.tsx'
 import { handOver } from '../../src/features/terminal/remote/runOnMac.ts'
@@ -29,19 +29,11 @@ beforeEach(() => {
       disconnect() {}
     },
   )
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
-    () =>
-      ({
-        left: box.x,
-        top: box.y,
-        width: box.width,
-        height: box.height,
-        right: box.x + box.width,
-        bottom: box.y + box.height,
-        x: box.x,
-        y: box.y,
-      }) as DOMRect,
-  )
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+    ...box,
+    left: box.x,
+    top: box.y,
+  } as DOMRect)
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -74,7 +66,8 @@ describe('in a browser or on a phone (no Mac app)', () => {
     expect(opens()).toHaveLength(1)
   })
 
-  it('Switch to typing, then Open, types into the terminal that was being watched', async () => {
+  it('on a phone Switch to typing, then Open, types into the terminal being watched, and the arrow leads back to the chat', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
     const client = setup()
     client.store.setState((st) => ({
       threads: [{ ...st.threads[0], id: 'bee', name: 'Bee', session: 'dedicated', runtime: 'sdk' } as never],
@@ -82,8 +75,11 @@ describe('in a browser or on a phone (no Mac app)', () => {
     const opens = () => client.fakeTerm.sent.filter((f) => f.type === 'term.open')
     render(
       <ClientProvider client={client}>
-        <MemoryRouter initialEntries={['/terminal']}>
-          <RemoteTerminalScreen />
+        <MemoryRouter initialEntries={['/t/bee', '/terminal']}>
+          <Routes>
+            <Route path="/t/bee" element={<p>the chat</p>} />
+            <Route path="/terminal" element={<RemoteTerminalScreen />} />
+          </Routes>
         </MemoryRouter>
       </ClientProvider>,
     )
@@ -93,6 +89,8 @@ describe('in a browser or on a phone (no Mac app)', () => {
     fireEvent.click(await screen.findByTestId('terminal-open-type'))
     await waitFor(() => expect(opens()).toHaveLength(2))
     expect(opens()[1]).toMatchObject({ target: 'bee', tier: 'type' })
+    fireEvent.click(screen.getByLabelText('Back'))
+    expect(await screen.findByText('the chat')).toBeTruthy()
   })
 })
 

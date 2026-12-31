@@ -186,7 +186,7 @@ export function friendlyPatchError(e: unknown, what: 'settings' | 'threads' = 's
       return /folder/i.test(said) ? BAD_FOLDER : REFUSED
     }
     case 'config_field_forbidden':
-      return "That setting can't be changed from the app."
+      return 'That setting can’t be changed here. Undo that edit and save again.'
     case 'bad_frame': {
       const why = plainSaid(said)
       if (why) return `Your Mac didn't accept that: ${why}`

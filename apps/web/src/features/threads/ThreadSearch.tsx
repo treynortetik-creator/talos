@@ -10,7 +10,8 @@ import { IconClose, IconPencil, IconSearch } from '../../ui/icons.tsx'
 import { ESCAPE_BOX, searchBoxKeys } from '../../ui/keys.ts'
 import { Link } from '../../ui/link.tsx'
 import { type ListSearchRun, type ParkedListSearch, useParkListSearch } from '../search/listSearch.ts'
-import { MIN_CHARS, segments } from '../search/logic.ts'
+import { MIN_CHARS, pushRecent, segments } from '../search/logic.ts'
+import { RecentSearches } from '../search/RecentSearches.tsx'
 import { ThreadNames, useThreadsNamed } from '../search/ThreadNames.tsx'
 import { useSearchHits } from '../search/useSearchHits.ts'
 import { useWorkersStatus } from '../thread-sessions/store.ts'
@@ -178,7 +179,19 @@ export function ThreadSearchResults({
 }) {
   const { query } = search
   const { state, submit, hold } = useSearchHits(query)
-  useImperativeHandle(search.submit, () => submit, [submit])
+  useImperativeHandle(
+    search.submit,
+    () => () => {
+      pushRecent(query)
+      submit()
+    },
+    [query, submit],
+  )
+  const pick = () => {
+    pushRecent(query)
+    onHit?.()
+    onPick()
+  }
   const named = useThreadsNamed(query)
   const nav = useNavigate()
   const agent = useAgentName()
@@ -211,16 +224,8 @@ export function ThreadSearchResults({
       {...ESCAPE_BOX}
       onKeyDown={searchBoxKeys({ value: '', onClose: search.close, onClear: search.close })}
     >
-      <ThreadNames
-        key={query}
-        named={named}
-        word={query.trim()}
-        chrome
-        onOpen={() => {
-          onHit?.()
-          onPick()
-        }}
-      />
+      {!query.trim() && <RecentSearches chrome onPick={search.setQuery} />}
+      <ThreadNames key={query} named={named} word={query.trim()} chrome onOpen={pick} />
       {state.kind === 'idle' &&
         named.length === 0 &&
         note(`Type at least ${MIN_CHARS} letters. Esc puts the thread list back.`)}
@@ -249,8 +254,7 @@ export function ThreadSearchResults({
                   data-mask
                   data-testid="hit-row"
                   onClick={() => {
-                    onHit?.()
-                    onPick()
+                    pick()
                     nav(`/t/${h.thread_id}?m=${h.message_id}`)
                   }}
                   // a button lines its children up at the start, each as wide as its words: stretched, they wrap in the list
@@ -280,7 +284,10 @@ export function ThreadSearchResults({
           {/* one page of results only: the full search has the filters and the rest */}
           <Link
             to={`/search?q=${encodeURIComponent(query.trim())}`}
-            onClick={onPick}
+            onClick={() => {
+              pushRecent(query)
+              onPick()
+            }}
             className="flex min-h-11 items-center rounded-button px-3 text-sm text-on-chrome-2 underline hover:bg-chrome-hover hover:text-on-chrome"
           >
             See all results

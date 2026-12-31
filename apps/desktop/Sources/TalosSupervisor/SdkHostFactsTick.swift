@@ -93,6 +93,10 @@ extension Supervisor {
     let agent = Self.realPath(input.cwd) ?? input.cwd
     let (folders, unresolved) = sdkHostFolders(agent: agent)
     let claudeDir = WorkerMcp.claudeDir(home: options.home, env: input.env)
+    // Check every pass and withdraw immediately on failure. Only the timestamp can stand for a minute
+    // (readers expire it after two). AtomicFile.keep still repairs missing or altered bytes.
+    let now = Date(timeIntervalSince1970: options.wallClock() / 1000)
+    let stamp = sdkSealStamp.flatMap { (0.0..<60.0).contains(now.timeIntervalSince($0)) ? $0 : nil } ?? now
     let outcome = SdkHostFacts.refresh(
       talosHome: home, loginEnv: input.env, lockOn: OsSandbox.switchState(talosHome: home).isOn, folders: folders,
       prepare: { f in
@@ -102,8 +106,9 @@ extension Supervisor {
           talosHome: home, home: self.options.home, folder: f.path, claudeDir: claudeDir, env: input.env,
           loadsProject: WorkerSpec.folderKey(f.path) == WorkerSpec.folderKey(agent), dry: true,
           writableRoots: self.options.sandboxWritableRoots, tmpRoots: self.options.sandboxTmpRoots ?? GuardsRefresh.tmpRoots, audit: { _, _ in })
-      }, hookProblem: hookProblem, unresolved: unresolved, now: Date(timeIntervalSince1970: options.wallClock() / 1000),
+      }, hookProblem: hookProblem, unresolved: unresolved, now: stamp,
       seal: .init(exclusive: { [flag = sdkFactsWithdrawn] body in flag.locked(body) }, beforeSeal: { [hook = options.sdkFactsBeforeSeal] in hook?() }))
+    sdkSealStamp = outcome.withheld == nil ? stamp : nil
     for row in sdkFactsReported.lines(outcome) { audit(row.event, row.why.isEmpty ? [:] : ["why": row.why]) }
   }
 }

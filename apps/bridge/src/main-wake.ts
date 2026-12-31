@@ -118,7 +118,7 @@ export class WakeSeen {
 
 export const MAIN_LIVE_REFRESH_MS = 30_000
 export const MAIN_AGENTS_WRITE_MS = 2_000
-export const MAIN_AGENTS_REFRESH_MS = 5_000
+export const MAIN_AGENTS_REFRESH_MS = 10_000
 export const MAIN_AGENTS_LIVE_MS = 20_000
 /** Beside it (ours too): what Main's own messages say of its context window (sdk-thread/context-meter.ts). */
 export const MAIN_CONTEXT_FILE = 'run/main-sdk-context.json'

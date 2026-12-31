@@ -22,6 +22,7 @@ import { notifyAfterUnmute, rememberNotify } from './prevNotify.ts'
 import { readPoint } from './readSeq.ts'
 import { SleepItem, TwoLines } from './sleep.tsx'
 import { SIDE_CHAT, useCanStartSideChat, useSideChatPage } from './subThreads.ts'
+import { usePermissionMenu } from './ThreadPermissions.tsx'
 
 const PRESS_MS = 500
 const PRESS_SLOP_PX = 10
@@ -72,6 +73,15 @@ export function ThreadRowMenu({
   const row = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLElement | null>(null)
   const [open, setOpen] = useState(false)
+  const permissions = usePermissionMenu(
+    thread,
+    () => setOpen(false),
+    { open, showCard: () => nav(`/t/${thread.id}`) },
+    (e) => {
+      e.preventDefault()
+      row.current?.querySelector('a')?.focus({ preventScroll: true })
+    },
+  )
   // The thread as it was when the menu opened: its unread count and how far Mark read goes. A message that arrives while the
   // menu is open stays unread, and does not turn Mark unread into Mark read under the finger (#2337).
   const [opened, setOpened] = useState({ unread: 0, upTo: 0 })
@@ -324,6 +334,7 @@ export function ThreadRowMenu({
             {SIDE_CHAT}
           </button>
         )}
+        {permissions.item(ROW, false)}
         <SleepItem thread={thread} className={ROW} onDone={(ok) => (ok ? setOpen(false) : setNote(unreadFailed))} />
         <button
           type="button"
@@ -344,6 +355,7 @@ export function ThreadRowMenu({
           />
         )}
       </PopoverContent>
+      {permissions.dialog}
       {/* never hidden by a change behind it (the Mac away for a moment): the sheet holds a typed name, and holds its own Start */}
       {sideChat && (
         <ThreadEditor

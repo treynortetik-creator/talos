@@ -147,10 +147,6 @@ export type HostSteps = {
   dialogExpired: string
 }
 
-/** Marks a command shown for a Mac: a step for the person who runs the server, until the app can do it. */
-const ADVANCED_STEP = 'An Advanced step for whoever runs your server:'
-
-/** The same mark on a step only the owner can do: whoever runs the server is not at the owner's computer. */
 const OWNER_ADVANCED_STEP = 'An Advanced step:'
 const SEND_KEY_LINE =
   'run talos-app doctor --key-details and send the BRIDGE_PUBKEY= line it prints to whoever runs your server.'
@@ -158,7 +154,8 @@ const SEND_KEY_LINE =
 const MAC_STEPS: HostSteps = {
   keyFix: 'Tell the person who helps you with Talos.',
   keyDetail: `${OWNER_ADVANCED_STEP} on your Mac, ${SEND_KEY_LINE}`,
-  superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, this Mac’s key is probably in use elsewhere, so it needs a new one. ${ADVANCED_STEP} on this Mac, run talos-app rotate.`,
+  superseded:
+    'Talos on the older computer usually comes back on its own within a minute or two. If it does not, tell the person who helps you with Talos.',
   asleep: (days) =>
     `Wake the Mac, check its internet and open Talos on it: if your agent has stopped, choose Start Talos in the Talos menu bar. Your messages wait on the server for up to ${days}.`,
   modQuiet:
@@ -168,7 +165,7 @@ const MAC_STEPS: HostSteps = {
     'It stopped at a question only the Mac can answer. On your Mac, open Talos and choose Show my agent’s screen… in the Window menu at the top of the screen. In the window that opens, pick this thread under Thread agents, and answer it there. Then press Restart here to start it again',
   lookThere:
     "It stopped for a reason this version doesn't know. On your Mac, open Talos and choose Show my agent’s screen… in the Window menu at the top of the screen, to see what happened",
-  rotate: `If you did not start Talos on a second computer on purpose, this Mac needs a new key. ${ADVANCED_STEP} on this Mac, run talos-app rotate.`,
+  rotate: 'If you didn’t start Talos on another computer, tell the person who helps you with Talos.',
   dialogHere: "This prompt can't be shown here. Answer it at the Mac.",
   dialogExpired: 'Expired. Nobody answered in time; your agent is still waiting at the Mac.',
 }
@@ -204,7 +201,8 @@ export function hostSteps(host: Host | null): HostSteps {
     keyFix: 'Tell the person who helps you with Talos.',
     // a computer not known yet may be a Mac: no command, the app's own way, or one marked as an Advanced step
     keyDetail: `${OWNER_ADVANCED_STEP} on your computer, ${SEND_KEY_LINE}`,
-    superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, that computer’s key is probably in use elsewhere, so it needs a new one. ${ADVANCED_STEP} on that computer, run talos-app rotate.`,
+    superseded:
+      'Talos on the older computer usually comes back on its own within a minute or two. If it does not, tell the person who helps you with Talos.',
     asleep: (days) =>
       `Wake your computer, check its internet and that Talos is still running on it. Your messages wait on the server for up to ${days}.`,
     modQuiet:
@@ -214,7 +212,7 @@ export function hostSteps(host: Host | null): HostSteps {
       'It stopped at a question only your computer can show. Open Talos on your computer, show the agent’s screen and answer it there. Then press Restart here to start it again',
     lookThere:
       "It stopped for a reason this version doesn't know. Open Talos on your computer and show the agent’s screen to see what happened",
-    rotate: `If you did not start Talos on a second computer on purpose, that computer needs a new key. ${ADVANCED_STEP} on that computer, run talos-app rotate.`,
+    rotate: 'If you didn’t start Talos on another computer, tell the person who helps you with Talos.',
     dialogHere: "This prompt can't be shown here. Answer it at your computer.",
     dialogExpired: 'Expired. Nobody answered in time; your agent is still waiting at your computer.',
   }

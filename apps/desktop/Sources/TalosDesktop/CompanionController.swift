@@ -1150,7 +1150,7 @@ final class CompanionController: NSObject, ObservableObject {
         let clean = CompanionPhrase.replyText(t)
         self.sizeCard(text: truncated ? clean + "…" : clean, isReply: true)
       case .empty: self.sizeCard(text: "Nothing to show yet.", isReply: false)
-      case .timedOut, .unavailable: self.sizeCard(text: "Couldn't load the reply.", isReply: false)
+      case .timedOut, .unavailable: self.sizeCard(text: "Couldn't load the reply. Open the thread in Talos.", isReply: false)
       case .superseded: return
       }
       if let sp = self.spritePanel { self.place(card: p, below: sp) }

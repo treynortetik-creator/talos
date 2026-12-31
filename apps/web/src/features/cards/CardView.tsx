@@ -23,7 +23,7 @@ import {
   sessionRulesHash,
   TRY_AGAIN_TEXT,
 } from '@talos-app/protocol'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useInRouterContext, useLocation } from 'react-router'
 import { announce } from '../../lib/announce.ts'
@@ -34,12 +34,14 @@ import { HttpError } from '../../lib/http.ts'
 import { startTyping } from '../../lib/keyboardViewport.ts'
 import { macSpellCheck } from '../../lib/native/macSpellCheck.ts'
 import { claimNativeApprove } from '../../lib/nativePush.ts'
+import { isPlainReason } from '../../lib/plainReason.ts'
 import { usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { cn } from '../../ui/cn.ts'
 import { IconAlert } from '../../ui/icons.tsx'
 import { Button, Textarea } from '../../ui/index.ts'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
+import { ShowDetails } from '../../ui/ShowDetails.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import type { CardViewProps } from '../contracts.ts'
 import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
@@ -124,35 +126,37 @@ export function errorCopy(e: unknown, agent: string, host: Host | null): string 
   if (e instanceof TalosClientError) {
     switch (e.code) {
       case 'card_expired':
-        return 'This card expired. Nothing ran.'
+        return 'This card expired. Check the thread for a new one.'
       case 'card_not_pending':
-        return 'This card was already decided.'
+        return 'This card was already answered or closed. Check the thread for the result.'
       case 'card_hash_mismatch':
-        return "This card changed after it was drafted. Don't approve it."
+        return 'This card changed. Ask your agent for a new one.'
       case 'card_edit_forbidden':
-        return "This card doesn't allow that edit."
+        return "This card doesn't allow that edit. Ask your agent for a new card."
       case 'open_in_app':
         return OPEN_IN_APP_COPY
       // no relay or Mac of this release sends these two; an older one may still
       case 'stepup_required':
       case 'stepup_invalid':
         return OLDER_STEP_COPY
+      case 'rate_limited':
+        return 'Too many tries. Wait a minute.'
+      case 'device_not_pinned':
+        return placeWords('Confirm this device on your Mac before answering.', host)
+      case 'sig_invalid':
+        return placeWords("Talos couldn't verify the answer. Connect this device again from your Mac.", host)
       case 'mac_offline':
         return placeWords(`${agent}'s Mac is offline. Try again when it is back.`, host)
       default:
-        // The relay's own sentence says more than the code. A bare `internal` is the relay failing without saying how
-        // (a deploy mid-tap): the outcome is unknown, so it reads like silence. Other bare codes name themselves.
-        if (e.code === 'internal' && (!e.message || e.message === e.code)) return NO_ANSWER_COPY
-        return e.message && e.message !== e.code ? e.message : `Something went wrong (${e.code}).`
+        // the relay's own sentence says more than the code; a bare code or raw error text reads like silence
+        return isPlainReason(e.message) ? e.message : NO_ANSWER_COPY
     }
   }
   if (e instanceof HttpError) {
     const code = (e.body as { error?: unknown } | undefined)?.error
     if (code === 'stepup_invalid' || code === 'stepup_required') return OLDER_STEP_COPY
-    return `Something went wrong (${e.status}).`
   }
-  if (e instanceof TypeError) return "Couldn't reach the server. Check your connection and try again."
-  return 'Something went wrong.'
+  return NO_ANSWER_COPY
 }
 
 /** The longest edited body the protocol accepts (card-edits.ts). */
@@ -303,7 +307,19 @@ function CardView({
   const [expanded, setExpanded] = useState(false)
   const [busy, setBusy] = useState(false)
   useQuestionFiles(client, card)
-  const [failed, setError] = useState<string | null>(null)
+  const [failed, setError] = useState<ReactNode>(null)
+  const describeFailure = (e: unknown) => {
+    const code = e instanceof TalosClientError ? e.code : e instanceof HttpError ? e.status : null
+    const words = errorCopy(e, agent, host)
+    return code ? (
+      <>
+        {words}
+        <ShowDetails>{code}</ShowDetails>
+      </>
+    ) : (
+      words
+    )
+  }
   const unsentLine = useUnsentLine(unsent)
   const error = failed ?? unsentLine
   const pressedLabel = useRef(YOUR_ANSWER) // what the last press was, for that line
@@ -406,7 +422,7 @@ function CardView({
       onAnswering?.(false)
       // only when it never left this device: otherwise nobody here knows what became of it
       if (e instanceof NotSentError) onAnswerDraft(() => ({ unsent: pressedLabel.current }))
-      else setError(errorCopy(e, agent, host))
+      else setError(describeFailure(e))
     } finally {
       setBusy(false)
     }
@@ -430,7 +446,7 @@ function CardView({
       async () => {
         // the card may have run out while it sat on screen: an expired card is never sent
         if (isExpiredNow(card, Date.now() + (client.store.getState().clockOffset ?? 0))) {
-          setError('This card expired, so this tap was not sent.')
+          setError('This card expired. Check the thread for a new one.')
           return false
         }
         if (edits?.body !== undefined && edits.body.length > EDIT_BODY_MAX) {
@@ -501,7 +517,7 @@ function CardView({
     const unsent =
       o.kind === 'fallback' ||
       (o.kind === 'failed' && (o.error instanceof NotSentError || !(o.error instanceof TalosClientError)))
-    if (o.kind === 'failed' && !unsent) return setError(errorCopy(o.error, agent, host))
+    if (o.kind === 'failed' && !unsent) return setError(describeFailure(o.error))
     if (unsent) setError(pushApproveFallbackLine(allowShown))
     setFocusAsk((n) => n + 1)
   }
@@ -612,12 +628,18 @@ function CardView({
         text: retry ? TRY_AGAIN_TEXT : ranOut ? ASK_AGAIN_TEXT : ASK_AGAIN_CARD_TEXT,
       })
       if (r.state === 'held_unpinned')
-        setAsk({ kind: 'failed', text: `This device is not approved yet, so nothing was sent to ${agent}.` })
+        setAsk({
+          kind: 'failed',
+          text: `${agent} hasn’t received this request. Confirm this device on your Mac first.`,
+        })
       else setAsk(r.state === 'queued' ? { kind: 'queued' } : { kind: 'sent' })
     } catch (e) {
       setAsk({
         kind: 'failed',
-        text: e instanceof Error && e.message ? e.message : `Could not reach ${agent}. Try again.`,
+        text:
+          e instanceof Error && isPlainReason(e.message)
+            ? e.message
+            : `Could not reach ${agent}. Check the thread before trying again.`,
       })
     }
   }
@@ -938,9 +960,9 @@ function CardView({
       ) : null}
 
       {error ? (
-        <p role="alert" className="mt-2 break-words text-sm text-danger">
+        <div role="alert" className="mt-2 break-words text-sm text-danger">
           {error}
-        </p>
+        </div>
       ) : null}
       {pushWaiting ? (
         <p role="status" data-testid="push-approving" className="mt-2 text-sm text-text-2">

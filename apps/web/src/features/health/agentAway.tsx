@@ -48,7 +48,7 @@ export function useAgentStoppedHere(): boolean {
   return useStoppedOnThisMac() && online && !up
 }
 
-export const AGENT_STOPPED_CAUSE = 'Your agent is off. You stopped it.'
+export const AGENT_STOPPED_CAUSE = 'Your agent is off.'
 export const agentStoppedNext = () => `Start is at the top of ${macPlace('agent')}.`
 
 /** Leads to the Start this Mac draws: a web page never lifts the person's own Stop. */
@@ -72,7 +72,8 @@ const CALM: readonly string[] = [HELPER_RESTART_TEXT.owner_stopped, HELPER_RESTA
 /** What a restart asked from here has to say: one line, which takes the place of the notice's next step. */
 function useRestartLine(): { text: string; failed: boolean; broken: boolean } | null {
   const { pending, restarting, outcome } = useAgentRestart()
-  if (pending === 'restart' || restarting) return { text: 'It’s back in about a minute.', failed: false, broken: false }
+  if (pending === 'restart' || restarting)
+    return { text: 'Restarting. Give it about a minute.', failed: false, broken: false }
   if (!outcome || outcome.ok || outcome.action !== 'restart') return null
   if (isWaitText(outcome.text))
     return { text: 'It was restarted a moment ago. Give it two minutes.', failed: true, broken: false }

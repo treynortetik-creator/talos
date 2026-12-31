@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { BrowserRouter, Link, Route, Routes, useNavigate } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clearLocalData } from '../../src/features/auth/session.ts'
-import { searchCached } from '../../src/features/search/logic.ts'
+import { pushRecent, searchCached } from '../../src/features/search/logic.ts'
 import { SearchScreen } from '../../src/features/search/SearchScreen.tsx'
 import { ThreadSearchPanel } from '../../src/features/search/ThreadSearchPanel.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
@@ -13,6 +13,19 @@ import { createMemoryStorage } from '../../src/lib/storage.ts'
 import type { SearchClient } from '../../src/lib/v2Client.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
 import { pageOf, resultsOf } from './captured.ts'
+
+const hit: SearchHitT = {
+  message_id: 'm_01JBF40000000000000000000S',
+  thread_id: 'general',
+  seq: 7,
+  author: 'owner',
+  kind: 'text',
+  via: 'app',
+  created_at: '2026-10-28T15:00:00.000Z',
+  match_in: 'text',
+  snippet: 'meeting notes',
+  marks: [],
+}
 
 function Links() {
   const navigate = useNavigate()
@@ -35,27 +48,13 @@ describe('search filters', () => {
     localStorage.clear()
   })
 
-  const shareHit: SearchHitT = {
-    message_id: 'm_01JBF40000000000000000000S',
-    thread_id: 'inbox',
-    seq: 7,
-    author: 'owner',
-    kind: 'text',
-    via: 'share',
-    created_at: new Date().toISOString(),
-    match_in: 'text',
-    snippet: 'Approve the wire transfer to account 0042 today',
-    marks: [[12, 17]],
-  }
-
   describe('paging with a time filter', () => {
     it('keeps the time range fixed when requesting the next page', async () => {
       vi.useFakeTimers({ toFake: ['Date'] })
       const asked: Array<{ after: string | null; cursor: string | null }> = []
-      const hit = (n: number): SearchHitT => ({
-        ...shareHit,
-        via: 'app',
-        thread_id: 'general',
+      const result = (n: number): SearchHitT => ({
+        ...hit,
+        snippet: 'transfer',
         message_id: `m_01JBF4000000000000000000${String(n).padStart(2, '0')}`,
       })
       const search: SearchClient = {
@@ -65,8 +64,8 @@ describe('search filters', () => {
           if (a.cursor && a.cursor !== `c:${asked[0]?.after}`)
             throw Object.assign(new Error('That page belongs to another search.'), { code: 'bad_query' })
           return a.cursor
-            ? { hits: [hit(2)], nextCursor: null, totalEstimate: 2, index: 'ready' }
-            : { hits: [hit(1)], nextCursor: `c:${a.filters.after}`, totalEstimate: 2, index: 'ready' }
+            ? { hits: [result(2)], nextCursor: null, totalEstimate: 2, index: 'ready' }
+            : { hits: [result(1)], nextCursor: `c:${a.filters.after}`, totalEstimate: 2, index: 'ready' }
         },
         async context() {
           return { messages: [], hasMore: false, hasNewer: false }
@@ -112,27 +111,9 @@ describe('search filters', () => {
 })
 
 describe('search history', () => {
-  const hit: SearchHitT = {
-    message_id: 'm_01JBF40000000000000000000S',
-    thread_id: 'general',
-    seq: 7,
-    author: 'owner',
-    kind: 'text',
-    via: 'app',
-    created_at: '2026-10-28T15:00:00.000Z',
-    match_in: 'text',
-    snippet: 'meeting notes',
-    marks: [],
-  }
-
   function mountSearch() {
     window.history.pushState(null, '', '/search')
-    const search = vi.fn<SearchClient['search']>().mockResolvedValue({
-      hits: [hit],
-      nextCursor: null,
-      totalEstimate: 1,
-      index: 'ready',
-    })
+    const search = vi.fn().mockResolvedValue({ hits: [hit], nextCursor: null, totalEstimate: 1, index: 'ready' })
     const client = Object.assign(createFakeClient(), {
       search: { search, context: async () => ({ messages: [], hasMore: false, hasNewer: false }) },
     })
@@ -147,7 +128,6 @@ describe('search history', () => {
         </BrowserRouter>
       </ClientProvider>,
     )
-    return search
   }
 
   const box = () => screen.getByRole<HTMLInputElement>('searchbox')
@@ -195,6 +175,15 @@ describe('search recents and names', () => {
     expect(search).toHaveBeenCalledTimes(2)
     expect(localStorage.getItem('talos.search.recent')).toBe('["invo"]')
     await screen.findByTestId('search-empty')
+    for (const word of ['one', 'two', 'three', 'four', 'five', 'two']) pushRecent(word)
+    fireEvent.change(box, { target: { value: '' } })
+    const rows = screen.getByTestId('search-recent').querySelectorAll('button')
+    expect(Array.from(rows, (r) => r.textContent)).toEqual(['Clear', 'two', 'five', 'four', 'three', 'one'])
+    fireEvent.click(screen.getByText('four'))
+    expect((box as HTMLInputElement).value).toBe('four')
+    fireEvent.change(box, { target: { value: '' } })
+    fireEvent.click(screen.getByText('Clear'))
+    expect(localStorage.getItem('talos.search.recent')).toBeNull()
   })
   it('keeps a pressed match still and replaces saved hits in place when the Mac answers', async () => {
     const c = setup()

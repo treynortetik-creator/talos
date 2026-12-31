@@ -116,7 +116,9 @@ export function useComposerDraft(o: {
           // A wipe (a sign-out) that landed while the write was pending: the old owner's words are not given back.
           if (composerResets() !== reset) return
           // A failed write must not lose the words unseen: they wait in the store for this thread's box, with a note.
-          useComposerStore.getState().addSendFailure(threadId, departingText, "Couldn't save your draft.")
+          useComposerStore
+            .getState()
+            .addSendFailure(threadId, departingText, "Couldn't save your draft. Copy the text before leaving.")
         }
         return
       }

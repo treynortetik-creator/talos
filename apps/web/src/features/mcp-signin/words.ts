@@ -2,7 +2,7 @@
 export const MCP_SIGN_IN_UI = {
   openPage: (server: string) => `Sign in to ${server}`,
   fromMain: (agent: string, server: string) =>
-    `Sign in from ${agent}. Once ${agent} is signed in to ${server}, run /mcp reconnect ${server} here.`,
+    `Sign in to ${server} from ${agent}. Then reconnect this thread using the command in Details.`,
   openFromMain: (agent: string) => `Sign in from ${agent}`,
   atHost: (host: string) => `at ${host}`,
   openAgain: 'Open the sign-in page',
@@ -12,8 +12,8 @@ export const MCP_SIGN_IN_UI = {
   done: 'Done',
   working: 'Checking…',
   connected: (server: string) => `Signed in to ${server}.`,
-  notConnected: (server: string, status: string) => `${server} is not connected yet (${status || 'unknown'}).`,
-  offline: 'Your computer is not reachable, so the sign-in could not start.',
+  notConnected: (server: string, _status: string) => `${server} is not connected yet. Try signing in again.`,
+  offline: 'Your computer is not reachable. Open Talos there and try again.',
   old: 'Your computer needs the latest Talos update before it can sign in to a server.',
   failed: 'The sign-in did not go through. Try again.',
 } as const

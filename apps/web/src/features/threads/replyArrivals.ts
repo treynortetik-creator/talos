@@ -44,12 +44,13 @@ function follow(client: TalosClient) {
     if (!more) tellMissed()
   })
   client.onFrame('catchup.snapshot', ({ messages }) => {
-    const { unread, catchup } = client.store.getState()
+    const { unread, readUpto, catchup } = client.store.getState()
     const thread = here()
-    // it carries the newest rows, read or not: only what this device had not seen is news
+    // it carries the newest rows, read or not: only what this device had not seen, and no other device read, is news
     if (!thread || !ownValue(unread, thread)) return
+    const seen = Math.max(catchup?.since_seq ?? 0, ownValue(readUpto, thread) ?? 0)
     missed = messages
-      .filter((m) => m.thread_id === thread && isAnswer(m) && (m.seq ?? 0) > (catchup?.since_seq ?? 0))
+      .filter((m) => m.thread_id === thread && isAnswer(m) && (m.seq ?? 0) > seen)
       .reduce<MessageT | undefined>((a, m) => (a && (a.seq ?? 0) > (m.seq ?? 0) ? a : m), undefined)
     tellMissed()
   })

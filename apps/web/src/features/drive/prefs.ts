@@ -34,7 +34,7 @@ export function onPhoneVoiceFallbackStored(cb: () => void): () => void {
   return () => window.removeEventListener('storage', on)
 }
 export const loadDriveThread = (): string | null => read(THREAD)
-export const saveDriveThread = (id: string): void => write(THREAD, id)
+export const saveDriveThread = (id: string | null): void => write(THREAD, id)
 
 // ---- driving continuity (survives the PWA being killed) -------------------------------------------------------------
 const HEARD = 'talos.drive.heard'

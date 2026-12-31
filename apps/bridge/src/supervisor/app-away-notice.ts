@@ -1,7 +1,7 @@
 // Main waits for the Mac app and the app is not there (a login launch that macOS ended after Gatekeeper's prompt leaves only the helper).
-// The helper does not open the app: it cannot tell that case from an owner who closed Talos on purpose or has no login item (the login
-// item's state is the app's, not a file the helper can read). It tells the owner once per helper boot, in plain words, and only when
-// the app is not running and no deliberate quit of this boot stands. Every effect is injected.
+// The helper opens the app only after a crash it saw itself (app-crash.ts), never here: it cannot tell this case from an owner who closed
+// Talos on purpose or has no login item (the login item's state is the app's, not a file the helper can read). It tells the owner once per
+// helper boot, in plain words, and only when the app is not running and no deliberate quit of this boot stands. Every effect is injected.
 
 export const APP_AWAY_LINE = "Talos isn't open. Open Talos to start your agent."
 /** Seconds a wait for an absent app must last before the owner is told (an app that is just starting writes its own seal). */

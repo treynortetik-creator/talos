@@ -38,6 +38,7 @@ export function writeThreadWake(
       },
       (msg, f) => ctx.log.warn(msg, f),
     )
+    ctx.wakeSupervisor?.()
   } catch (e) {
     ctx.log.warn('wake file not written', { thread, error: (e as Error).message })
   }

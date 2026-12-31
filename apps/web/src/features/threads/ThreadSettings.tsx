@@ -31,6 +31,7 @@ import { NEW_THREAD_PATH } from './newThread.ts'
 import { overviewPath, useLegacySettingsLink } from './overview/paths.ts'
 import { SleepItem } from './sleep.tsx'
 import { SIDE_CHAT, useCanStartSideChat, useSideChatPage } from './subThreads.ts'
+import { usePermissionMenu } from './ThreadPermissions.tsx'
 
 /**
  * The create sheet has no Radix trigger, so on close focus would fall to the page. This hands it back to the button that
@@ -80,6 +81,7 @@ export function ThreadSettings({
   const [curtain, setCurtain] = useState(false)
   const traceId = useTraceId(thread.id)
   const btn = useRef<HTMLButtonElement>(null)
+  const permissions = usePermissionMenu(thread, () => setMenu(false), undefined, backTo(btn))
   const list = useRef<HTMLDivElement>(null)
   useLegacySettingsLink(thread.id)
   const item = 'flex min-h-11 w-full items-center gap-2.5 rounded-button px-3 text-left text-sm hover:bg-surface-2'
@@ -101,7 +103,7 @@ export function ThreadSettings({
         </PopoverTrigger>
         <PopoverContent
           align="end"
-          className="w-72 p-1"
+          className="max-h-[var(--radix-popover-content-available-height)] w-72 overflow-y-auto p-1"
           onOpenAutoFocus={(e) => {
             e.preventDefault()
             focusMenuItem(list.current, 'first')
@@ -126,6 +128,7 @@ export function ThreadSettings({
               <IconSettings width={18} height={18} aria-hidden="true" />
               {THREAD_MENU_TEXT.settings}
             </button>
+            {permissions.item(item)}
             {canStartSideChat && (
               <button
                 type="button"
@@ -268,6 +271,7 @@ export function ThreadSettings({
           </div>
         </PopoverContent>
       </Popover>
+      {permissions.dialog}
       {/* never hidden by a change behind it (the Mac away for a moment): the sheet holds a typed name, and holds its own Start */}
       {sideChat && (
         <ThreadEditor

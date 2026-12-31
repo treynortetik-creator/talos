@@ -1,8 +1,8 @@
 // /api/integrations/catalog, /api/connections*, /api/inbox (spec 3.8, 7.7). Every route needs a session; writes also CSRF.
 import { assertPublicFeedUrl, type IntegrationModule, moduleExtras, signStandard } from '@talos-app/integrations'
 import { ConnectionCreate, IntegrationId, type RouteRes, routes, type SetupSpecT, ThreadId } from '@talos-app/protocol'
-import { Hono } from 'hono'
-import { requireCsrf, requireSession } from '../auth/contract.ts'
+import { Hono, type MiddlewareHandler } from 'hono'
+import { getSession, requireCsrf, requireSession, sessionActive } from '../auth/contract.ts'
 import type { AppEnv } from '../services.ts'
 import { claimsSecret, issueClaim } from './claim.ts'
 import { AdvancedFilters, defaultToggles, effectiveToggles } from './filters.ts'
@@ -21,6 +21,7 @@ import {
   keptSince,
   lastDeliveryId,
   listConns,
+  pauseConnsOf,
   rotateSecret,
   saveCreds,
   secretsFor,
@@ -29,6 +30,7 @@ import {
 } from './store.ts'
 import {
   type ConnRow,
+  DEVICE_REMOVED,
   type HooksRuntime,
   MAX_CONNECTIONS,
   OLD_SECRET_GRACE_MS,
@@ -72,6 +74,8 @@ function connectionJson(rt: HooksRuntime, c: ConnRow) {
     name: c.name,
     thread: c.thread,
     status: c.status,
+    setup_device_id: c.setup_device_id,
+    ...(c.paused_reason === DEVICE_REMOVED ? { paused_by_device_removal: true } : {}),
     filters: effectiveToggles(mod, c.filters),
     advanced: c.advanced,
     created_at: rt.iso(c.created_at),
@@ -157,6 +161,16 @@ async function pollAndCount(r: HooksRuntime, conn: ConnRow, opts: { join?: boole
   return polled.ok ? { ok: true, count: keptSince(r, conn.id, mark) } : polled
 }
 
+/**
+ * Around the two routes that remove a device (routes.ts): pauses the connections it set up. Not on every revoked row: a new
+ * Mac or a moved local server ends the old window's device too, and nobody removed anything there.
+ */
+export const pauseWithDevice: MiddlewareHandler<AppEnv> = async (c, next) => {
+  await next()
+  const id = c.req.param('id')
+  if (id && c.res.ok) pauseConnsOf(runtimeFor(c.get('services')), id)
+}
+
 export function apiRoutes(): Hono<AppEnv> {
   const app = new Hono<AppEnv>()
   const rt = (c: { get(k: 'services'): AppEnv['Variables']['services'] }) => runtimeFor(c.get('services'))
@@ -214,6 +228,9 @@ export function apiRoutes(): Hono<AppEnv> {
       if (!(k in known)) return c.json({ error: `unknown filter: ${k.slice(0, 40)}` }, 400)
     const split = splitFields(mod.setup, input.fields ?? {}, true)
     if (!split.ok) return c.json({ error: split.error }, 400)
+    // Removal can end the session while the body is arriving.
+    const session = getSession(c)
+    if (!sessionActive(session)) return c.json({ error: 'unauthorized' }, 401)
     const made = insertConn(r, {
       integration: input.integration,
       name: input.name,
@@ -222,6 +239,7 @@ export function apiRoutes(): Hono<AppEnv> {
       advanced: adv.data,
       extra: split.extra,
       creds: split.secrets,
+      setup_device_id: session?.deviceId,
     })
     const done = await provisionOnce(
       r,
@@ -267,6 +285,7 @@ export function apiRoutes(): Hono<AppEnv> {
     const raw = await c.req.json().catch(() => null)
     const body = routes.connectionPatch.req.safeParse(raw)
     if (!body.success) return c.json({ error: 'bad_request' }, 400)
+    if (!sessionActive(getSession(c))) return c.json({ error: 'unauthorized' }, 401)
     const patch: Parameters<typeof updateConn>[2] = {}
     if (body.data.name) patch.name = body.data.name
     if (body.data.thread) {
@@ -311,7 +330,9 @@ export function apiRoutes(): Hono<AppEnv> {
     const conn = getConn(r, c.req.param('id'))
     if (!conn) return c.json({ error: 'not_found' }, 404)
     if (conn.integration === 'peer') return c.json(PEER_REFUSAL, 403)
-    const secret = rotateSecret(r, conn.id)
+    const session = getSession(c)
+    if (!sessionActive(session)) return c.json({ error: 'unauthorized' }, 401)
+    const secret = rotateSecret(r, conn.id, session?.deviceId ?? null)
     // The new secret of an Apps Script connection reaches a fresh script through its claim code, not this response.
     if (claimsSecret(r, conn.integration)) return c.json({ secret: '', claim_code: issueClaim(r, conn.id) })
     return c.json({ secret })
@@ -336,6 +357,8 @@ export function apiRoutes(): Hono<AppEnv> {
     const mod = r.module(conn.integration)
     const body = routes.connectionCredentials.req.safeParse(await c.req.json().catch(() => null))
     if (!body.success) return c.json({ error: 'bad_request' }, 400)
+    const session = getSession(c)
+    if (!sessionActive(session)) return c.json({ error: 'unauthorized' }, 401)
     const split = splitFields(mod.setup, body.data.fields)
     if (!split.ok) return c.json({ ok: false, detail: split.error })
     const creds = { ...credsFor(r, conn.id), ...split.secrets }
@@ -354,10 +377,12 @@ export function apiRoutes(): Hono<AppEnv> {
     // Linear and Calendly: use the pasted key once to register the webhook with the vendor, then drop it (spec 7.5).
     const done = await provisionOnce(r, conn, mod, split.secrets, extra)
     if (!done.ok) return c.json({ ok: false, detail: `Could not set up the webhook (${done.error}).` })
+    if (!sessionActive(session)) return c.json({ error: 'unauthorized' }, 401)
     for (const k of done.forgot) delete creds[k]
     const priorCreds = credsFor(r, conn.id)
     const priorState = stateOf(r, conn.id)
-    saveCreds(r, conn.id, creds)
+    const renewed = vf && split.secrets[vf] && split.secrets[vf] !== priorCreds[vf]
+    saveCreds(r, conn.id, creds, renewed ? session?.deviceId : null)
     // provisionOnce awaited: keep what is stored now (Slack's bot ids learned meanwhile, a Linear user id typed
     // meanwhile), then only what this save brought on top, never the settings it started from. A setting that a save
     // sent after this one already wrote stays: the owner's last word wins, whichever vendor answer lands last.

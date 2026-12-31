@@ -158,7 +158,7 @@ export function mainResultLine(
   if (reason === 'malformed_tool_use_exhausted')
     return 'The main agent stopped: it kept getting a step wrong. Send a message to carry on.'
   if (reason === 'structured_output_retry_exhausted')
-    return "The main agent couldn't put its answer in the form that was asked for."
+    return "The main agent couldn't use that format. Ask for a plain text reply."
   if (reason === 'tool_deferred_unavailable')
     return 'The main agent stopped: what it needed to finish a step is gone. Send a message to carry on.'
   if (reason === 'image_error') return MAIN_SDK_ERROR_LINE.image

@@ -213,6 +213,8 @@ public final class WorkerManager: @unchecked Sendable {
     var needsYouPrompt: String?
     /// When (wall clock, ISO) `needsYouPrompt` was raised: `needs_you.since` in workers.json.
     var needsYouAt: String?
+    /// With an unnamed prompt that is a menu of Claude Code's own: what it says (`needs_you.menu`).
+    var needsYouMenu: WorkersFile.NeedsYou.Menu?
     /// The usage-limit screen's reset (ISO), worked out when it appeared: `needs_you.resets_at`, written only under that kind.
     var needsYouResetsAt: String?
     /// The computer-use permission dialog's Escape: per appearance, per hour (WorkerComputerUse.swift). Kept across starts.
@@ -571,7 +573,8 @@ public final class WorkerManager: @unchecked Sendable {
         pid: getpid(), heartbeat_at: ISOTime.string(now()), workers_supported: true, main_pane_pid: mainPanePid(),
         main_dialog: mainDialog?(), subthreads_supported: true, subthreads_own_folder: true,
         subthreads_shared_folder: true, subthreads_folderless_parent: true, nyx_agents: true,
-        app_features: WebPolicy.shellFeatures + [WebPolicy.macSettings], projects: true, takes_switching_messages: true),
+        app_features: WebPolicy.shellFeatures + [WebPolicy.macSettings, ClaudeMenu.waitFeature], projects: true,
+        takes_switching_messages: true),
       threads: threads)
     file.supervisor.sdk_only = options.sdkOnly
     return file

@@ -555,7 +555,7 @@ export class MainSdkHost {
       this.assistantUuid = undefined
       this.inUse.start(cfg.args)
       this.trace = mainTraceStore({ home: bridgeHome, now: this.d.wallMs, audit: this.d.audit })
-      this.live = new LiveReply({ home: bridgeHome, audit: this.d.audit }) // also removes a file a dead child left
+      this.live = new LiveReply({ home: bridgeHome, audit: this.d.audit, changed: this.bridge.replyChanged })
       this.queueAge = new MainQueueAge(bridgeHome)
       this.watch = new MainStreamWatch()
       this.owed = this.queueAge.hasUnread()

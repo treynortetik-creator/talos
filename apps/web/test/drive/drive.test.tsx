@@ -1,5 +1,5 @@
 import { AgentConfig, type MessageT } from '@talos-app/protocol'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DriveController } from '../../src/features/drive/controller.ts'
 import { createVoiceQueue, LOAD_TIMEOUT_MS } from '../../src/features/drive/queue.ts'
 import { createFakeClient, type FakeClient } from '../../src/lib/fakeClient.ts'
@@ -27,7 +27,6 @@ class Audio extends EventTarget {
   }
 }
 
-// WP-V3: what /drive does with incoming replies: queue voice, fall back to the phone's voice after 20 s, count cards.
 describe('controller', () => {
   const NOW = Date.parse('2026-10-28T16:00:00.000Z')
   let n = 0
@@ -57,12 +56,6 @@ describe('controller', () => {
         speak: (t) => void spoken.push(t),
         cancel: () => {},
       },
-      persist: {
-        loadHeard: () => null,
-        saveHeard: () => {},
-        loadTouch: () => null,
-        saveTouch: () => {},
-      },
       setTimeout: (fn, ms) => {
         timers.push({ fn, at: clock + ms, h: ++h })
         return h
@@ -76,11 +69,12 @@ describe('controller', () => {
         return { ok: true }
       },
       fallbackEnabled: () => true,
-      loadThread: () => 'general',
+      loadThread: () => null,
       saveThread: () => {},
     })
     // This device is the one driving (its tap turns driving on), unless a test says otherwise.
     if (!opts.remote) drive.claim()
+    drive.watch()
     const advance = (ms: number) => {
       clock += ms
       for (const t of [...timers].filter((x) => x.at <= clock)) {
@@ -88,11 +82,11 @@ describe('controller', () => {
         t.fn()
       }
     }
-    const drivingOn = () =>
+    const drivingOn = (main = 'general') =>
       client.store.setState((s) => ({
-        ...s,
         config: AgentConfig.parse({
           ...s.config,
+          default_thread: main,
           voice_notes: { ...s.config?.voice_notes, driving_until: new Date(NOW + 3600_000).toISOString() },
         }),
       }))
@@ -111,17 +105,7 @@ describe('controller', () => {
         } as MessageT
         return { ...s, messages: { ...s.messages, [msg.thread_id]: [...(s.messages[msg.thread_id] ?? []), msg] } }
       })
-    return {
-      client,
-      drive,
-      queue,
-      spoken,
-      offCalls,
-      advance,
-      drivingOn,
-      push,
-      audio,
-    }
+    return { client, drive, queue, spoken, offCalls, advance, drivingOn, push, audio }
   }
   const voiceAtt = (mediaId: string) => ({
     media_id: mediaId,
@@ -135,44 +119,63 @@ describe('controller', () => {
   })
 
   describe('DriveController', () => {
-    beforeEach(() => {
-      n = 0
-    })
-
-    it('a voice follow-up from any thread is queued, and cancels the 20 s fallback for its text', async () => {
+    it('only the main chat plays by default, and its clip cancels its own phone voice', async () => {
       const t = setup()
-      t.drive.watch()
-      t.drivingOn()
+      t.drivingOn('inbox')
       await t.queue.unlock()
       const textId = id()
-      t.push({ id: textId, text: 'Done. Three sections.' })
-      t.advance(10_000)
-      t.push({
-        thread_id: 'inbox',
-        kind: 'voice_note',
-        attachments: [voiceAtt('md_01JBF3V7Q8K2M4N6P8R0S2T4AA')],
-        reply_to: textId,
-      })
+      t.push({ thread_id: 'inbox', id: textId, text: 'Done.' })
+      t.push({ text: 'Elsewhere.' })
+      t.push({ kind: 'file', attachments: [voiceAtt('other')], reply_to: textId })
+      expect(t.queue.store.getState().current).toBeNull()
+      expect(t.drive.store.getState().line).toBe('Done.')
+      t.push({ thread_id: 'inbox', kind: 'file', attachments: [voiceAtt('main')], reply_to: textId })
+      await Promise.resolve()
+      expect(t.audio.src).toBe('/media/main')
+      t.queue.skip()
       t.advance(30_000)
       expect(t.spoken).toEqual([])
-      expect(t.queue.store.getState().current?.url).toBe('/media/md_01JBF3V7Q8K2M4N6P8R0S2T4AA')
+    })
+
+    it('switching chats stops the old one and plays the new one; a missing chat is main until it is back', async () => {
+      const t = setup()
+      t.drivingOn('inbox')
+      await t.queue.unlock()
+      const before = id()
+      t.push({ id: before, text: 'Before the switch.' })
+      t.push({ thread_id: 'inbox', kind: 'file', attachments: [voiceAtt('old')] })
+      t.push({ thread_id: 'inbox', text: 'Still waiting.' })
+      expect(t.audio.paused).toBe(false)
+      t.drive.selectThread('general')
+      expect(t.audio.paused).toBe(true)
+      expect(t.queue.store.getState().current).toBeNull()
+      t.push({ kind: 'file', reply_to: before, attachments: [voiceAtt('late')] })
+      expect(t.audio.src).toBe('/media/late')
+      await Promise.resolve()
+      t.queue.skip()
+      t.push({ text: 'Here.' })
+      t.push({ thread_id: 'inbox', text: 'Which one?', choices: ['First', 'Last'] })
+      t.advance(30_000)
+      expect(t.spoken).toEqual(['Another chat needs you.', 'Here.'])
+      const { threads } = t.client.store.getState()
+      t.client.store.setState({ threads: threads.filter((x) => x.id !== 'general') })
+      expect(t.drive.store.getState().thread).toBe('inbox')
+      t.client.store.setState({ threads })
+      expect(t.drive.store.getState().thread).toBe('general')
     })
 
     it('a pending card is counted and spoken once, never approved', () => {
       const t = setup({ cards: true })
-      t.drive.watch()
-      t.drivingOn()
+      t.drivingOn('inbox')
       expect(t.client.store.getState().cards.some((c) => c.state === 'pending')).toBe(true)
       expect(t.drive.store.getState().cardsWaiting).toBe(1)
-      t.client.store.setState((s) => ({ ...s, lastSeq: s.lastSeq + 1 }))
-      t.client.store.setState((s) => ({ ...s, lastSeq: s.lastSeq + 1 }))
-      expect(t.spoken.filter((x) => /is waiting for an approval/.test(x))).toHaveLength(1)
+      t.client.store.setState((s) => ({ lastSeq: s.lastSeq + 1 }))
+      expect(t.spoken).toEqual(['Another chat needs you.'])
       expect(t.client.sent.filter((f) => f.type === 'card.resolve')).toEqual([])
     })
 
     it('another device is the one driving: replies are shown, never read or played here', async () => {
       const t = setup({ remote: true, cards: true })
-      t.drive.watch()
       t.drivingOn()
       await t.queue.unlock()
       const textId = id()
@@ -193,7 +196,6 @@ describe('controller', () => {
 
       it('when the link comes back, driving is turned off once, not in a loop', async () => {
         const t = setup()
-        t.drive.watch()
         t.drivingOn()
         offline(t)
         t.drive.release()

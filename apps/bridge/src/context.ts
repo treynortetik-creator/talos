@@ -515,6 +515,8 @@ export type BridgeContext = {
   threadOffers?: import('./router/thread-offers.ts').ThreadOffers
   /** Linked agents (peer/address-ask.ts): the ask that holds waiting messages when an agent's address changes. Live main bridge only. */
   peerAddressAsk?: import('./peer/address-ask.ts').PeerAddressAsk
+  /** A wake file is ready for the supervisor that hosts this bridge. */
+  wakeSupervisor?: () => void
   /** Pushes a channel notification into the Claude session. A no-op in headless mode. */
   emit: (n: Notification) => Promise<void>
 }

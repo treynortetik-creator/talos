@@ -1,6 +1,6 @@
 // Main's state in one line, for a reader with no terminal and no bridge (the Windows tray reads it as
-// root): `$TALOS_APP_HOME/run/main-state`, rewritten atomically whenever the supervisor publishes Main's
-// status. Derived from the same MainStatus the supervisor writes to its status file, so the two never disagree.
+// root): `$TALOS_APP_HOME/run/main-state`, updated atomically on changes and refreshed for the health check.
+// Derived from the same MainStatus the supervisor writes to its status file, so the two never disagree.
 //   main=running            the input box is up
 //   main=no_bridge         Main is up but the supervisor confirmed its bridge is not live (`bridge_not_live`): not pairable, and a
 //                           reader that does not know the word shows it as unknown (never as running)
@@ -18,7 +18,7 @@ import { writeFileAtomic } from '../fsutil.ts'
 import type { AccountProblemCode } from '../sdk-thread/checks.ts'
 
 export const MAIN_STATE_FILE = join('run', 'main-state')
-/** The account facts beside it, JSON: `{ plan_label, problem_code }` (a code, never a sentence: the health beat maps it), rewritten whenever SDK Main publishes. */
+/** The account facts beside it, JSON: `{ plan_label, problem_code }` (a code, never a sentence: the health beat maps it), refreshed hourly while publishing. */
 export const MAIN_ACCOUNT_FILE = join('run', 'main-account')
 
 export type MainWaitingKind =
@@ -116,11 +116,6 @@ const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u
 // biome-ignore lint/suspicious/noControlCharactersInRegex: an escape sequence starts with ESC
 const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g
 const BOX_DRAWING = /[\u2500-\u259f\u2800-\u28ff]+/g
-
-/** Writes the state file (0600: the tray reads it as root), atomically, so a reader never sees half a line. */
-export function writeMainState(talosHome: string, text: string): void {
-  writeFileAtomic(join(talosHome, MAIN_STATE_FILE), text, 0o600)
-}
 
 /**
  * What Claude Code showed the owner at a first start without them (its security notes), for the tray's Setup and the owner's

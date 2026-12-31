@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import type { ChronosDraftT } from '@talos-app/protocol'
 import { fakeProgram } from '../../../../packages/testkit/src/fake-program.ts'
 import { addDays, localDate } from '../../../../packages/testkit/src/sched-time.ts'
+import { realPython } from '../python.ts'
 import { testTempDir } from '../temp-dirs.ts'
 
 /**
@@ -23,19 +24,6 @@ export const TZ = 'America/New_York'
 
 /** 2026-10-05 is a Monday; 11:00Z = 07:00 EDT. */
 export const MON_0700_EDT = '2026-10-05T11:00:00Z'
-
-let pythonBin: string | undefined
-/**
- * The real interpreter behind `python3`, resolved once. On a box with pyenv, `python3` is a shim that runs a bash script
- * (dozens of lines of startup) before the real Python: 50+ ms on every one of the ~7 Chronos calls a bridge start makes.
- */
-function realPython(): string {
-  if (pythonBin) return pythonBin
-  const r = spawnSync('python3', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' })
-  const p = r.status === 0 ? r.stdout.trim() : ''
-  pythonBin = p && existsSync(p) ? p : 'python3'
-  return pythonBin
-}
 
 export function draft(over: Partial<ChronosDraftT> = {}): ChronosDraftT {
   return {

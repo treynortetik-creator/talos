@@ -26,7 +26,7 @@ export const DROP_WAIT_MS = 120_000
 /** A reconnected agent says how it is a moment later; one in a terminal window on a Mac never does, and counts as back after this. */
 const BACK_SETTLE_MS = 5_000
 export const BACK_TEXT = 'The agent is back.'
-export const NOT_THERE_TEXT = 'This build cannot send that.'
+export const NOT_THERE_TEXT = "This version of Talos can't restart your agent. Update Talos."
 
 /** Refusals that are true for two minutes only: the Mac's, and the relay's own before the Mac is asked. */
 const WAIT_TEXTS: readonly string[] = [HELPER_RESTART_TEXT.too_soon, HELPER_RESTART_BUSY_TEXT]
@@ -250,7 +250,7 @@ class AgentRestart {
           ? recoverOfflineText(words)
           : e instanceof TalosClientError && e.message
             ? e.message
-            : `Couldn’t reach ${words.computer}. Nothing was changed.`)
+            : `Couldn’t reach ${words.computer}. Check that Talos is running there.`)
       if (this.waiting?.id === control_id) this.finish({ ok: false, text })
     }
   }

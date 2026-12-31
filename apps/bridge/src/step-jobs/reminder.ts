@@ -10,22 +10,23 @@ const REMINDER = 'Talos: your turn ended with a plan still open'
 /** The line below: what an agent says to it is not for the owner. */
 export const isPlanReminder = (text: string): boolean => text.startsWith(REMINDER)
 
-type Open = { id: string; thread_id: string; name: string; steps: string; changed_at: number }
+type Open = { id: string; thread_id: string; name: string; steps: string; changed_at: number; waiting: number }
 type Config = Parameters<typeof threadSessionMode>[0]
 
-/** The open plans the owner has not stopped and that wait for no card of theirs. None when it can't be read. */
-function openPlans(home: string): Open[] {
+/** Keep a reminder across a hold, a pending card or a failed read. Only a closed plan can be forgotten. */
+function openPlans(home: string): Open[] | undefined {
   let db: Database | undefined
   try {
     db = new Database(join(home, 'history.sqlite'), { readonly: true })
     return db
       .query<Open, []>(
-        `SELECT id, thread_id, name, steps, changed_at FROM step_jobs j WHERE state='open' AND held=0 AND NOT EXISTS (
-           SELECT 1 FROM cards c WHERE c.thread_id=j.thread_id AND c.state='pending') ORDER BY started_at`,
+        `SELECT id, thread_id, name, steps, changed_at, held OR EXISTS (
+           SELECT 1 FROM cards c WHERE c.thread_id=j.thread_id AND c.state='pending') AS waiting
+         FROM step_jobs j WHERE state='open' ORDER BY started_at`,
       )
       .all()
   } catch {
-    return [] // no database or no plans yet
+    return undefined
   } finally {
     db?.close()
   }
@@ -60,11 +61,17 @@ export class PlanReminder {
     this.own = false
     if (own || !real) return false
     const all = openPlans(look.home)
+    if (!all) return false
+    if (this.told.size) {
+      const open = new Set(all.map((j) => j.id))
+      for (const id of this.told.keys()) if (!open.has(id)) this.told.delete(id)
+    }
     if (all.length === 0) return false
     const config = readJsonFile<Config>(join(look.home, 'config.json'))
     if (!Array.isArray(config?.threads)) return false
     try {
       const due = all.filter((j) => {
+        if (j.waiting) return false
         const t = config.threads.find((x) => x.id === j.thread_id)
         if (!t || t.archived === true) return false
         const dedicated = threadSessionMode(config, j.thread_id) === 'dedicated'

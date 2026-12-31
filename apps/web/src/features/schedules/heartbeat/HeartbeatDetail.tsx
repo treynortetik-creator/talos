@@ -221,7 +221,7 @@ export function HeartbeatDetailBody({
             })}
           </ul>
         )}
-        {!held && detail.next_runs[0] ? (
+        {!held && !s.paused && !snap?.health.paused_all && detail.next_runs[0] ? (
           <p className="m-0 text-sm text-text-2">Next: {t.whenBoth(detail.next_runs[0])}</p>
         ) : null}
       </Section>

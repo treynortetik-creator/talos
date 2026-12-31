@@ -36,6 +36,7 @@ sys.path.insert(0, os.path.join(ROOT, "lib"))
 import chronoslib as C  # noqa: E402
 import chronos_runlog as RL  # noqa: E402
 import chronos_triggers as TR  # noqa: E402
+import chronos_ui  # noqa: E402
 sys.path.insert(0, os.path.join(ROOT, "ui"))
 import agent_files as AF  # noqa: E402
 import control_room as CR  # noqa: E402
@@ -116,34 +117,41 @@ class Env(object):
         self.cfg_path = os.path.join(t, "config.json")
         self.notify_file = os.path.join(t, "notified.txt")
         self.fake_log = os.path.join(t, "fake-claude.log")
-        notify_sh = os.path.join(t, "notify.sh")
-        with open(notify_sh, "w") as fh:
-            fh.write('#!/bin/bash\necho "$1" >> "%s"\n' % self.notify_file)
-        os.chmod(notify_sh, 0o755)
+        # chronos-notify appends the message as one argument. Its shell can record it without another executable.
+        record = "printf '%s\\n' >> " + shlex.quote(self.notify_file)
+        if notify == "events":
+            self.fail_flag = os.path.join(t, "notify-fails")
+            record = ('[ ! -e ' + shlex.quote(self.fail_flag) + ' ] && printf \'%s|%s|%s\\n\' '
+                      '"${CHRONOS_JOB:-none}" "${CHRONOS_EVENT:-}" >> ' + shlex.quote(self.notify_file))
         cfg = {"workspace": os.path.join(t, "ws"), "state_dir": os.path.join(t, "home", "state"),
                "logs_dir": os.path.join(t, "home", "logs"), "home_dir": os.path.join(t, "home"),
                "jobs_file": os.path.join(t, "cfg", "jobs.json"), "jobs_dir": os.path.join(t, "cfg", "jobs"),
                "ui_port": 0, "claude_bin": FAKE, "claude_args": ["--dangerously-skip-permissions"],
-               "notify": shlex.quote(notify_sh) if notify else "", "timeout_min": 40, "grace_min": 10,
+               "notify": record if notify else "", "timeout_min": 40, "grace_min": 10,
                "claude_home": os.path.join(t, "claude-home"), "kill_switch_dir": os.path.join(t, "home", "switches"),
                "gh_bin": os.path.join(t, "no-such-gh")}          # tests never reach a real gh, gmail or claude
         cfg.update(cfg_over)
         for d in (cfg["workspace"], os.path.dirname(cfg["jobs_file"]), cfg["jobs_dir"], cfg["state_dir"], cfg["logs_dir"], cfg["claude_home"]):
             os.makedirs(d, exist_ok=True)
-        json.dump(cfg, open(self.cfg_path, "w"))
-        self.set_jobs(jobs)
+        with open(self.cfg_path, "w") as fh:
+            json.dump(cfg, fh)
+        self.set_jobs(jobs, cfg)
         os.environ["CHRONOS_CONFIG"] = self.cfg_path
         self.cfg = C.load_config()
 
-    def set_jobs(self, jobs):
-        c = json.load(open(self.cfg_path))
-        json.dump(jobs, open(c["jobs_file"], "w"))
+    def set_jobs(self, jobs, c=None):
+        if c is None:
+            with open(self.cfg_path) as fh:
+                c = json.load(fh)
+        with open(c["jobs_file"], "w") as fh:
+            json.dump(jobs, fh)
         for j in jobs:
             d = os.path.join(c["jobs_dir"], j["id"])
             os.makedirs(d, exist_ok=True)
             p = os.path.join(d, "prompt.md")
             if not os.path.exists(p):
-                open(p, "w").write("Say hello. TASK-BODY-%s\n" % j["id"])
+                with open(p, "w") as fh:
+                    fh.write("Say hello. TASK-BODY-%s\n" % j["id"])
 
     def env(self, **extra):
         e = dict(os.environ)
@@ -357,6 +365,26 @@ class UIPort(unittest.TestCase):
             self.assertIn(line, p.stderr.readline(), way)
 
 
+def ui_request(port, method, path, body=None, headers=None, timeout=10):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        h = {k: v for k, v in (headers or {}).items() if v is not None}
+        if body is not None:
+            h["Content-Type"] = "application/json"
+        c.request(method, path, json.dumps(body).encode() if body is not None else None, h)
+        r = c.getresponse()
+        return r.status, r, r.read()
+    finally:
+        c.close()
+
+
+def ui_browser(cfg, port):
+    link = chronos_ui.link(dict(cfg, ui_port=port)).removeprefix("http://127.0.0.1:%d" % port)
+    status, r, _ = ui_request(port, "GET", link)
+    assert status == 303
+    return link, r.getheader("Location").rstrip("/"), r.getheader("Set-Cookie")
+
+
 class UI(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -364,12 +392,15 @@ class UI(unittest.TestCase):
                      job("hooked2", clock=False, triggers=[{"type": "webhook"}])],
                     hook_hosts=["hooks.example.test"], agent_files_exclude=["private"],
                     agent_files_extra=[{"glob": "notes/*.md", "category": "Notes", "ceiling": 50}])
+        cls.addClassCleanup(cls.e.cleanup)
         build_workspace(cls.e.cfg["workspace"], cls.e.cfg["claude_home"])
         write(os.path.join(cls.e.cfg["workspace"], "notes", "STATE.md"), "# State\n")
         write(os.path.join(cls.e.cfg["workspace"], "private", "diary.md"), "private")
         cls.port = free_port()
         cls.proc = subprocess.Popen([sys.executable, SERVER], env=cls.e.env(CHRONOS_UI_PORT=str(cls.port)),
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cls.addClassCleanup(cls.proc.wait, timeout=5)
+        cls.addClassCleanup(cls.proc.terminate)
         end = time.time() + 10
         while time.time() < end:
             try:
@@ -378,68 +409,52 @@ class UI(unittest.TestCase):
             except OSError:
                 time.sleep(0.1)
         cls.token = open(cls.e.cfg["token_file"]).read().strip()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.proc.terminate()
-        cls.proc.wait(timeout=5)
-        cls.e.cleanup()
+        cls.link, cls.base, cls.cookie = ui_browser(cls.e.cfg, cls.port)
 
     def req(self, method, path, body=None, headers=None, host=None):
-        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        c.putrequest(method, path, skip_host=True)
-        c.putheader("Host", host or "127.0.0.1:%d" % self.port)
-        data = json.dumps(body).encode() if body is not None else None
-        for k, v in (headers or {}).items():
-            c.putheader(k, v)
-        if data is not None:
-            c.putheader("Content-Type", "application/json")
-            c.putheader("Content-Length", str(len(data)))
-        c.endheaders(data)
-        r = c.getresponse()
-        raw = r.read()
-        c.close()
-        return r.status, r, raw
+        h = {"Host": host}
+        if not path.startswith("/hook/") or method != "POST":
+            path = self.base + path
+            h["Cookie"] = self.cookie.split(";")[0]
+            if method != "GET":
+                h["Origin"] = "http://127.0.0.1:%d" % self.port
+        return ui_request(self.port, method, path, body, dict(h, **(headers or {})))
 
     def tok(self):
         return {"X-Chronos-Token": self.token}
 
-    def test_token_file_is_0600_and_page_carries_it(self):
-        mode = stat.S_IMODE(os.stat(self.e.cfg["token_file"]).st_mode)
-        self.assertEqual(mode, 0o600)
+    def test_only_the_linked_browser_gets_the_page_and_token(self):
+        self.assertEqual(stat.S_IMODE(os.stat(self.e.cfg["token_file"]).st_mode), 0o600)
+        for path in ("/", self.link, self.base + "/", self.base + "/api/jobs", "/api/jobs"):
+            st, r, raw = ui_request(self.port, "GET", path)
+            self.assertEqual(st, 401)
+            self.assertIsNone(r.getheader("Set-Cookie"))
+            self.assertIn(b"Open this page from Talos: Schedules, Control page.", raw)
+            self.assertNotIn(self.token.encode(), raw)
+        for flag in ("HttpOnly", "SameSite=Strict", "Path=" + self.base + "/", "Max-Age="):
+            self.assertIn(flag, self.cookie)
         st, _, raw = self.req("GET", "/")
         self.assertEqual(st, 200)
         self.assertIn(self.token.encode(), raw)
 
     def test_mutations_need_the_token(self):
-        st, _, _ = self.req("POST", "/api/jobs/alpha/pause", {"paused": True}, {"X-Chronos-Token": "wrong" * 10})
-        self.assertEqual(st, 401)
-        st, _, _ = self.req("DELETE", "/api/jobs/beta")
-        self.assertEqual(st, 401)
-        st, _, _ = self.req("POST", "/api/pause-all", {"paused": True})
-        self.assertEqual(st, 401)
+        for headers in ({"X-Chronos-Token": "wrong" * 10}, {}, dict(self.tok(), Cookie=None)):
+            self.assertEqual(self.req("POST", "/api/pause-all", {"paused": True}, headers)[0], 401)
+        self.assertEqual(self.req("DELETE", "/api/jobs/beta")[0], 401)
         self.assertFalse(os.path.exists(self.e.cfg["pause_all"]))
 
     def test_foreign_host_and_origin_rejected(self):
-        st, _, _ = self.req("GET", "/api/jobs", host="evil.example")
-        self.assertEqual(st, 403)
-        h = dict(self.tok())
-        h["Origin"] = "http://evil.example"
-        st, _, _ = self.req("POST", "/api/jobs/alpha/pause", {"paused": True}, h)
-        self.assertEqual(st, 403)
+        self.assertEqual(self.req("GET", "/api/jobs", host="evil.example")[0], 403)
+        for origin in (None, "http://evil.example", "http://localhost:%d" % self.port):
+            self.assertEqual(self.req("POST", "/api/jobs/alpha/pause", {"paused": True}, dict(self.tok(), Origin=origin))[0], 403)
 
     def test_no_path_traversal(self):
         for p in ("/api/file?kind=log&name=..%2f..%2fetc%2fpasswd",
                   "/api/file?kind=config&name=x.log", "/api/file?kind=log&name=%2Fetc%2Fpasswd"):
-            st, _, _ = self.req("GET", p)
-            self.assertIn(st, (400, 404), p)
-        for p in ("/static/%2e%2e/server.py", "/static/index.html"):
-            st, _, _ = self.req("GET", p)
-            self.assertEqual(st, 404, p)
-        st, _, _ = self.req("GET", "/api/history?job=alpha&file=../../config.json")
-        self.assertEqual(st, 400)
-        st, _, _ = self.req("GET", "/api/jobs/..%2f..%2fetc")
-        self.assertEqual(st, 404)
+            self.assertIn(self.req("GET", p)[0], (400, 404), p)
+        for p in ("/static/%2e%2e/server.py", "/static/index.html", "/api/jobs/..%2f..%2fetc"):
+            self.assertEqual(self.req("GET", p)[0], 404, p)
+        self.assertEqual(self.req("GET", "/api/history?job=alpha&file=../../config.json")[0], 400)
 
     def test_files_are_served_as_plain_text(self):
         evil = "<script>alert(1)</script>\n"

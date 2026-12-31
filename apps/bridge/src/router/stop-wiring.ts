@@ -113,7 +113,7 @@ export function wireStopWatch(
         actions: [{ kind: 'open_terminal', thread }],
         ...(silent ? { silent: true } : {}),
       })
-      // The card beside the line (Clear session, Retry or Dismiss) only where its buttons can work: not for a question (answered in the
+      // The card beside the line (Start fresh, Retry or Dismiss) only where its buttons can work: not for a question (answered in the
       // thread), and not for a stall on a busy session (which refuses both buttons; the line's Open terminal is the remedy). The line has
       // told the owner, so a card that cannot be made is only logged.
       const cardWorks = line.kind === 'stuck' && (!at.busy || line.exited === true || line.how === 'cut')

@@ -23,9 +23,9 @@ import { MainRuntime } from '../../src/supervisor/main-runtime.ts'
 import { MainSdkHost } from '../../src/supervisor/main-sdk.ts'
 import { systemIdentity } from '../../src/supervisor/proc.ts'
 import { lastFlagValue } from '../../src/supervisor/worker-policy.ts'
-import { WorkerStore } from '../../src/worker/store.ts'
 import { sdkSpawn } from '../sdk-thread/sdk-spawn.ts'
 import { macOf } from './config-dir-world.ts'
+import { seedHistory } from './empty-history.ts'
 import { cleanFakeMainHosts, FakeHost } from './fake-main-host.ts'
 
 afterEach(cleanFakeMainHosts)
@@ -67,9 +67,7 @@ function world(signedIn: boolean | Record<string, unknown> = true, sdkOptions: R
   }
   const sdk = fakeSdkQuery(sdkOpts)
   let now = 100
-  const history = openHistory(join(home, 'history.sqlite'))
-  new WorkerStore(history.db)
-  history.close()
+  seedHistory(home)
   const pane = new FakeHost()
   const deps: MainDeps = {
     host: pane,

@@ -511,13 +511,13 @@ describe('canUseTool on every query', () => {
     // a matched ask rule is the owner's own rule, and another reason is not the guard's: both ask
     void callWith(f, { command: 'rm -rf x' }, { ...why, toolUseID: 'toolu_b', matchedAskRule: 'Bash(rm:*)' })
     void callWith(f, { command: 'ls' }, { toolUseID: 'toolu_c', decisionReason: 'something else' })
-    const entry = r.runner.entryOf('trip')!
-    const target = { thread: 'trip', session: entry.session_id, started: entry.started_at }
+    const { session_id: session, started_at: started } = r.runner.entryOf('trip')!
     const ts = r.clock.now()
-    const request = { v: 1, action: 'set_permission_mode', ts, target }
-    const change = async (mode: string) => {
+    const request = { v: 1, action: 'set_permission_mode', ts, target: { thread: 'trip', session, started } }
+    const change = async (mode: 'ask' | 'auto' | 'bypass', applied = false) => {
       writeJsonAtomic(threadPermissionPath(home), { ...request, mode, control_id: newUlid() })
       await r.runner.checkPermission()
+      if (applied) expect(stored(r)?.entry.sdk_permission).toBe(mode)
     }
     const history = debtHistory(join(home, 'history.sqlite'))
     const jobs = new PeerLedger(history.db)
@@ -528,7 +528,7 @@ describe('canUseTool on every query', () => {
     const task = { job: 'j', thread: 'trip', dir: 'in', peer: 'p', msg_id: 'm', label: 'TASK', at: ts } as const
     jobs.holdTask(task, { content: 'job', meta: {} }, 'default', false)
     expect(jobs.takeTask('j', 'trip', ts, FleetMode.parse(c.options.permissionMode), 'bypassPermissions')).toBe(false)
-    await change('ask')
+    await change('ask', true)
     expect(c.permissionModes).toEqual(['default'])
     expect(jobs.takeTask('j', 'trip', ts, 'default', 'bypassPermissions')).toBe(true)
     await change('bypass')
@@ -541,8 +541,8 @@ describe('canUseTool on every query', () => {
     main('default')
     await change('auto') // nothing: Main itself asks
     main('bypassPermissions')
-    await change('auto')
-    await change('bypass')
+    await change('auto', true)
+    await change('bypass', true)
     // Claude Code refuses `auto` in a thread: its settings turn that mode off
     expect(c.permissionModes).toEqual(['default', 'default', 'bypassPermissions'])
     expect(r.sdk.children).toHaveLength(1)

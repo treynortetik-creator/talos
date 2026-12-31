@@ -15,7 +15,7 @@ export const TEXT_LARGE_BYTES = 1024 * 1024
 
 export const TEXT = {
   loading: (name: string) => `Loading ${name}…`,
-  failed: (name: string) => macWords(`Couldn't read ${name}. Your Mac may be offline, or the file is gone.`),
+  failed: (name: string) => macWords(`Couldn’t read ${name}. Check that the file is still on your Mac.`),
   retry: 'Retry',
   expandLabel: 'Expand',
   expand: (name: string) => `Expand ${name} to full screen`,

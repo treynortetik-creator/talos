@@ -1,6 +1,3 @@
-// The agent's reply on its way to the app while it is written (session/live-reply-feed.ts, #1720). The supervisor keeps a small file; the
-// bridge sends `reply.partial` from it, gated on the relay's reply-partial/1 and on Main being on the SDK, and sends nothing late once the
-// real message has gone. Part one uses a stand-in context; part two is the real bridge and the real reply tool on the fake relay.
 import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -44,7 +41,7 @@ function world() {
 
 test('empty text leaves the first word unthrottled and the last reply visible until a silent reply withdraws it', () => {
   const w = world()
-  const live = new LiveReply(w)
+  const live = new LiveReply({ ...w, changed: (from) => w.feed.lookAt(from) })
   const emit = (index: number, event: object) => live.onMessage({ type: 'stream_event', event: { index, ...event } })
   const delta = (index: number, partial_json: string) =>
     emit(index, { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json } })
@@ -52,24 +49,25 @@ test('empty text leaves the first word unthrottled and the last reply visible un
     const content_block = { type: 'tool_use', name: 'mcp__talos-app__reply', id: `toolu_${index}` }
     emit(index, { type: 'content_block_start', content_block })
     delta(index, '{"thread_id":"general","text":"')
-    w.feed.tick()
   }
   start(1)
   expect(existsSync(liveReplyPath(w.home))).toBe(false)
   expect(w.frames()).toEqual([])
   w.advance(30)
   delta(1, 'Hello')
-  w.feed.tick()
   expect(w.frames().map((f) => f.text)).toEqual(['Hello'])
   delta(1, '"}')
   emit(1, { type: 'content_block_stop' })
-  w.advance(250)
   start(2)
+  w.feed.tick()
   expect(w.frames().at(-1)).toMatchObject({ key: 'toolu_1', text: 'Hello' })
   delta(2, '","silent":true}')
   emit(2, { type: 'content_block_stop' })
-  w.feed.tick()
   expect(w.frames().at(-1)?.state).toBe('gone')
+  live.onMessage({ type: 'result' })
+  start(3)
+  delta(3, 'Again')
+  expect(w.frames().at(-1)?.text).toBe('Again')
 })
 
 test('only what was added goes out, and the whole text after 5 s and when a screen asks for it', () => {

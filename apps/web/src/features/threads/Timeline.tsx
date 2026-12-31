@@ -48,6 +48,7 @@ import { focusCard } from './NeedsYouChip.tsx'
 import { useNewestFirst } from './newestFirst.ts'
 import { outlineTurns } from './outlineTurns.ts'
 import { clearOwnerScroll, markOwnerScroll, ownerMayScroll, watchOwnerScroll } from './ownerScroll.ts'
+import { picturesIn } from './pictures.ts'
 import { QuoteSelection } from './QuoteSelection.tsx'
 import { useRewind } from './RewindDialog.tsx'
 import { dropLine, keepLine, lineWaits, noteLine } from './readerLine.ts'
@@ -132,6 +133,17 @@ export function Timeline({
   const openViewerRef = useRef(openViewer)
   openViewerRef.current = openViewer
   const openImage = useCallback((a: AttachmentRefT) => openViewerRef.current(a), [])
+  const waitingFiles = useTalos((s) => s.waitingFiles)
+  const pictures = useMemo(
+    () =>
+      viewer
+        ? picturesIn(
+            rows.flatMap((r) => r.message ?? []),
+            waitingFiles,
+          )
+        : [],
+    [viewer, rows, waitingFiles],
+  )
   const openItemRef = useRef(onOpenItem)
   openItemRef.current = onOpenItem
   const openItem = useCallback((i: InboxItemT) => openItemRef.current(i), [])
@@ -1078,6 +1090,7 @@ export function Timeline({
             // The browser's own scroll anchor is off: it moves the view a second time for what holdPlace.ts has put right already.
             className={`relative flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none] ${bare ? '' : 'pt-2 pb-4'} ${turns.length >= 2 ? 'md:pl-7' : ''}`}
             data-testid="timeline"
+            data-pictures=""
           >
             <div ref={content} onLoadCapture={browserMoves.loaded}>
               {hasMore && !olderNeedsMac && (
@@ -1172,7 +1185,14 @@ export function Timeline({
           <QuoteSelection key={`quote-${threadId}`} threadId={threadId} listRef={scrollRef} />
           <JumpCorner show={away && rows.length > 0} fresh={fresh} onJump={jump} />
         </div>
-        <ImageViewer att={viewer} onClose={closeViewer} />
+        <ImageViewer
+          att={viewer}
+          onClose={closeViewer}
+          pictures={pictures}
+          unread={{ before: hasMore }}
+          more={(d) => (d < 0 && hasMore ? loadOlder().then((page) => page === 'loaded') : undefined)}
+          list={scrollRef}
+        />
       </VoiceOrderContext.Provider>
     </ReadAlongProvider>
   )

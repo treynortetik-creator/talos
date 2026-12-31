@@ -398,7 +398,7 @@ describe('Account section: sign out and revoke', () => {
     await screen.findByText('Old laptop')
     await userEvent.click(screen.getByRole('button', { name: 'Remove This phone' }))
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove this device' }))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/Couldn't remove/)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/confirm removal/)
     expect(await privateCounts(storage)).toEqual({ cache: 2, drafts: 1, outbox: 1, blobs: 1, keys: 1 })
   })
 })

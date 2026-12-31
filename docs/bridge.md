@@ -217,7 +217,7 @@ seal), so it writes this file and keeps it fresh; the bridge only reads it, for 
 ### `status.json`
 
 The live bridge rewrites `status.json` whenever something in it changes (the relay connects or drops, the queue length
-changes, the permission relay is switched) and every 15 seconds. It holds no message text, no ids of content and no
+changes, the permission relay is switched) and about every 30 seconds. It holds no message text, no ids of content and no
 tokens:
 
 ```json
@@ -299,7 +299,7 @@ with no answer either way. Any other row, and the bridge's own notices, are give
 send, is dropped at once. Every drop is reported: the agent gets a system note in the thread the frame was for, naming the
 reply or the card, and for a reply or a card the owner gets a line in that thread too; a dropped reply is also taken out
 of the Mac's history.
-`bridge.log` rolls to `bridge.log.1` at 5 MB (one old generation is kept).
+`bridge.log` rolls to `bridge.log.1` at 5 MB (one old generation is kept), and `supervisor.log` in the same folder does the same.
 
 ## What the agent sees
 

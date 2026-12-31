@@ -14,6 +14,7 @@ import {
   MCP_SERVERS_FEATURE,
   newUlid,
   REWIND_FEATURE,
+  THREAD_PERMISSIONS_FEATURE,
   THREAD_SESSIONS_FEATURE,
   THREAD_WARM_FEATURE,
   USAGE_AS_OF_FEATURE,
@@ -139,6 +140,7 @@ export function register(services: RelayServices): void {
   registerRelayFeature(THREAD_SESSIONS_FEATURE)
   registerRelayFeature(REWIND_FEATURE)
   registerRelayFeature(MAIN_REWIND_FEATURE)
+  registerRelayFeature(THREAD_PERMISSIONS_FEATURE)
   // this relay's schema knows the `main_take` action of thread.session.control; an older one refuses the whole frame
   registerRelayFeature(MAIN_TAKE_FEATURE)
   // this relay's schema (and the app it serves) reads `rate_limits[].as_of`, so the bridge may send it

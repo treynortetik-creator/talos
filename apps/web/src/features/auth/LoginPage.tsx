@@ -89,10 +89,10 @@ export function LoginPage() {
       const body = e instanceof HttpError ? (e.body as { error?: string } | null) : null
       setError(
         e instanceof Error && e.name === 'NotAllowedError'
-          ? 'Sign-in was canceled.'
+          ? 'Sign-in was canceled. Try again when you’re ready.'
           : body?.error === 'device_proof_required' || body?.error === 'device_proof_invalid'
             ? hostSteps(host).loginProof
-            : `Couldn't sign in. If this is your first time on this device, press "${CONNECT_LINK}" below.`,
+            : `Couldn't sign in. Try again. If this is your first time on this device, press "${CONNECT_LINK}" below.`,
       )
     } finally {
       setBusy(false)

@@ -30,7 +30,7 @@ export function useComposerKeyboard(o: {
   setNote: Dispatch<SetStateAction<Note | null>>
   setError: Dispatch<SetStateAction<string | null>>
   /** True when a message was accepted (sent or queued); not when it was refused or had to wait. */
-  send: () => Promise<boolean | undefined>
+  send: (byItself?: boolean) => Promise<boolean | undefined>
   /** The box holds something only a message takes along (a file, a quote, a reply): a picked skill goes out through Send. */
   carries: boolean
   /** Says that a file which failed to upload was left behind; false when there is none. */
@@ -50,7 +50,7 @@ export function useComposerKeyboard(o: {
   threadNow.current = threadId
   // A pick that has not answered yet: a second Enter (or a click) on the same row must not run the command again.
   const picking = useRef(false)
-  const choose = async (item: PickerItem) => {
+  const choose = async (item: PickerItem, byItself?: boolean) => {
     if (picking.current) return
     const skill = !item.disabled && item.cmd.source !== 'builtin'
     // while a waiting message is edited, a picked skill is that message's new words, never a second message
@@ -62,7 +62,7 @@ export function useComposerKeyboard(o: {
       setText(words)
       picker.hold(item, words)
       setNote(null)
-      if (await send()) picker.release(item)
+      if (await send(byItself)) picker.release(item)
       return
     }
     picking.current = true
@@ -187,8 +187,8 @@ export function useComposerKeyboard(o: {
     fill(words)
   }
 
-  /** Enter or the Send button: a pick still waiting in the box runs as that pick, anything else goes as it reads. */
-  const submit = () => void (picker.held ? choose(picker.held) : send())
+  /** Enter, the Send button or a held message: a pick still waiting in the box runs as that pick, anything else goes as it reads. */
+  const submit = (byItself?: boolean) => void (picker.held ? choose(picker.held, byItself) : send(byItself))
 
   // Some phone keyboards give only a native beforeinput for Return. Never infer a key from changed text
   // (dictation, replacements and pastes), or edit a word the keyboard is still composing.

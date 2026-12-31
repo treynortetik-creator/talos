@@ -1,6 +1,6 @@
 // The card for a thread session that stopped on an API error or a refusal. Real hub and bridge, a real transcript file, no real claude.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
@@ -15,15 +15,8 @@ import { eventually, type Harness, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
 
-const FIX = join(import.meta.dir, 'fixtures', 'transcripts')
-const fixture = (name: string): string[] =>
-  readFileSync(join(FIX, `${name}.jsonl`), 'utf8')
-    .split('\n')
-    .filter((l) => l !== '')
-
 const MSG = 'm_owner_one'
 const OWNER_TEXT = 'Please read the article and tell me what it says'
-
 let h: Harness | undefined
 const made: string[] = []
 afterEach(async () => {
@@ -32,18 +25,8 @@ afterEach(async () => {
   for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
-/** Every record gets the time of now (the watch ignores errors older than itself). */
-const fresh = (lines: string[]) =>
-  lines.map((l) => {
-    const r = JSON.parse(l) as Record<string, unknown>
-    r.timestamp = new Date().toISOString()
-    return JSON.stringify(r)
-  })
-
 async function start() {
-  h = await startHarness({
-    config: withTrip,
-  })
+  h = await startHarness({ config: withTrip })
   const claude = claudeConfigDir(h.bridge.ctx.env.userHome, h.bridge.ctx.env.claudeConfigDir)
   // never write into a real Claude folder: the harness's home is a throwaway one
   expect(realpathSync(claude).startsWith(realpathSync(tmpdir()))).toBe(true)
@@ -93,10 +76,12 @@ const update = (x: Harness, cardId: string) =>
 const tick = (x: Harness) => x.bridge.optionCTick()
 
 /** A session with an error at the end of its transcript, the owner's message held, and the card made. */
-async function withCard() {
+async function withCard(tooBig = false) {
   const { x, claude } = await start()
   writeWorkers(x)
-  putTranscript(claude, fresh(fixture('refusal')))
+  const row = { type: 'assistant', uuid: '00000000-0000-4000-8000-000000000103', timestamp: new Date().toISOString() }
+  const error = tooBig ? { error: 'invalid_request', apiError: 'pdf_too_large' } : { error: 'server_error' }
+  putTranscript(claude, [JSON.stringify({ ...row, message: {}, isApiErrorMessage: true, ...error })])
   seedOwnerMessage(x)
   tick(x)
   await eventually(() => expect(cardsOf(x)).toHaveLength(1))
@@ -106,16 +91,18 @@ async function withCard() {
 describe('the taps', () => {
   test('Retry twice for one failed record: the second does nothing', async () => {
     const { x, card } = await withCard()
+    expect(card.primary_label).toBe(W.BUTTONS.retry)
     const row = x.bridge.ctx.ledger.get(card.id)
-    await x.bridge.ctx.sessionErrors?.onResolved(row as never, 'kill', 'card.resolve')
-    await x.bridge.ctx.sessionErrors?.onResolved(row as never, 'kill', 'card.resolve')
+    await x.bridge.ctx.sessionErrors?.onResolved(row as never, 'primary', 'card.resolve')
+    await x.bridge.ctx.sessionErrors?.onResolved(row as never, 'primary', 'card.resolve')
     expect(readInbound(x.bridge.ctx, 'trip').messages.map((m) => m.meta.message_id)).toEqual([
       `${MSG}~retry~${recordOf(card)}`,
     ])
   })
 
   test('an answer that did not come as the owner’s signed card.resolve does nothing', async () => {
-    const { x, card } = await withCard()
+    const { x, card } = await withCard(true)
+    expect(card.kill_label).toBe(W.DISMISS_BUTTON)
     const row = x.bridge.ctx.ledger.get(card.id)
     await x.bridge.ctx.sessionErrors?.onResolved(row as never, 'primary', 'notification.action')
     expect(update(x, card.id)).toMatchObject({ state: 'failed', result: { text: W.RESULT.notFromHere } })
@@ -142,7 +129,7 @@ const userRec = (at: number, uuid: string) =>
   })
 
 describe('a card whose moment has passed does nothing', () => {
-  test('a tap after a later good turn does nothing, for Retry and for Clear session', async () => {
+  test('a tap after a later good turn does nothing, for Retry and for Start fresh', async () => {
     for (const button of ['primary', 'kill'] as const) {
       const { x, claude, card } = await withCard()
       const path = transcriptPath(claude, '/home/alex/project', SESSION)
@@ -166,7 +153,7 @@ describe('Retry for a message the session has NOT read yet sends one copy, not t
 
   test('an error before read_inbound, then Retry: read_inbound returns exactly ONE message, the marked copy; the original is never returned', async () => {
     const { x, card } = await withCard() // the owner's message is routed and unread (no claim)
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
+    await x.app.resolveCard(card, 'primary', card.payload_hash)
     await eventually(() => expect(update(x, card.id)).toBeDefined())
     expect(update(x, card.id)).toMatchObject({ state: 'done', result: { text: W.RESULT.retried } })
     const got = reads(x)
@@ -199,7 +186,7 @@ describe('Retry survives a crash, a throw after queueing, and a main that alread
     router.route = async () => {
       throw new Error('crash in the gap')
     }
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
+    await x.app.resolveCard(card, 'primary', card.payload_hash)
     await eventually(() => expect(failedFrame(x, card.id)).toBeDefined())
     expect(x.bridge.router?.store.claimedBy(MSG)).toBeUndefined() // not retired: no copy, so nothing is lost
     expect(x.bridge.ctx.store.kvGet(`session_error_retrying:${recordOf(card)}`)).toBeUndefined()
@@ -218,7 +205,7 @@ describe('Retry survives a crash, a throw after queueing, and a main that alread
       store.claim(MSG, 'main', Date.now()) // the deadline fires during the awaits, right before the insert
       return real(r, s)
     }
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
+    await x.app.resolveCard(card, 'primary', card.payload_hash)
     await eventually(() => expect(failedFrame(x, card.id)).toBeDefined())
     expect(failedFrame(x, card.id)?.result).toMatchObject({ ran: false })
     expect(x.bridge.router?.store.route(copyIdOf(card))).toBeUndefined()

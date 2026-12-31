@@ -29,7 +29,6 @@ function draftFrom(args: Record<string, unknown>): WidgetDraft {
   if (!note && items.length === 0) throw new ToolError('Give items to tick, a note, or both.')
   return {
     title: needStr(args, 'title'),
-    ...(typeof args.today === 'boolean' ? { today: args.today } : {}),
     elements: [
       ...(note ? [{ type: 'text' as const, text: note }] : []),
       ...(items.length
@@ -72,11 +71,6 @@ export const widgetSave: ToolRecord = {
         },
       },
       note: { type: 'string', description: `One line above the items, ${WIDGET_LIMITS.textChars} characters at most.` },
-      today: {
-        type: 'boolean',
-        description:
-          'true: its first open item stands in the widget Today on their iPhone, in place of the one there now. Only for the one thing that matters today.',
-      },
       message: { type: 'string', description: 'What to say above a new list, plain text.' },
       widget_id: { type: 'string', description: 'A list from widget_list: changes it instead of making a new one.' },
     },

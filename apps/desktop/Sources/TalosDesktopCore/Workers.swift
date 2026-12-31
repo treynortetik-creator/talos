@@ -158,18 +158,30 @@ public struct WorkersFile: Codable, Equatable, Sendable {
     public var kind: String
     public var since: String
     public var resets_at: String?
+    /// A menu nobody named, in its own words (`ClaudeMenu`): display only. Empty when it could not be read for sure.
+    public var menu: Menu?
+    public struct Menu: Codable, Equatable, Sendable {
+      public var title: String?
+      public var choices: [String]?
+      public init(title: String? = nil, choices: [String]? = nil) {
+        self.title = title
+        self.choices = choices
+      }
+    }
     public static let kindUnits = 80
-    public init(kind: String, since: String, resets_at: String? = nil) {
+    public init(kind: String, since: String, resets_at: String? = nil, menu: Menu? = nil) {
       self.kind = TerminalSessions.clamp(kind, units: Self.kindUnits)
       self.since = since
       self.resets_at = resets_at
+      self.menu = menu
     }
-    enum CodingKeys: String, CodingKey { case kind, since, resets_at }
+    enum CodingKeys: String, CodingKey { case kind, since, resets_at, menu }
     public init(from d: Decoder) throws {
       let c = try d.container(keyedBy: CodingKeys.self)
       kind = try c.decode(String.self, forKey: .kind)
       since = try c.decode(String.self, forKey: .since)
       resets_at = ((try? c.decodeIfPresent(String.self, forKey: .resets_at)) ?? nil).flatMap { ISOTime.parse($0) == nil ? nil : $0 }
+      menu = (try? c.decodeIfPresent(Menu.self, forKey: .menu)) ?? nil
     }
     var isValid: Bool { !kind.isEmpty && ISOTime.parse(since) != nil }
   }

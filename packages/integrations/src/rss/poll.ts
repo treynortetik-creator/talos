@@ -1,6 +1,5 @@
 // RSS poller: conditional GET (ETag / Last-Modified), first poll marks everything seen (spec 7.5).
 import { isBlockedHost, isBlockedHostname, normalizeHost } from '@talos-app/protocol'
-import Parser from 'rss-parser'
 import { sha256Hex } from '../standard-webhooks.ts'
 import { type PollContext, PollNeedsOwner, type PollResult, type RawDelivery } from '../types.ts'
 import { itemKey, type RssItem } from './normalize.ts'
@@ -138,6 +137,7 @@ export async function pollRss(ctx: PollContext): Promise<PollResult> {
   if (res.status === 401 || res.status === 403) throw new PollNeedsOwner(`feed answered ${res.status}`)
   if (!res.ok) throw new Error(`feed answered ${res.status}`)
   const xml = await readCapped(res)
+  const { default: Parser } = await import('rss-parser')
   const feed = await new Parser().parseString(xml)
   const items: RssItem[] = (feed.items ?? []).map((i) => ({
     ...(i.guid ? { guid: i.guid } : typeof i.id === 'string' && i.id ? { guid: i.id } : {}),

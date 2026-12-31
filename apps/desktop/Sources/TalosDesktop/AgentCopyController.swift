@@ -188,6 +188,7 @@ final class AgentCopyController: ObservableObject {
     let login = LiveSystem().loginShellEnv()
     let own = ProcessInfo.processInfo.environment
     var env = ["HOME": home, "PATH": "/usr/bin:/bin"]
+    env["TALOS_COPY_VERSION"] = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
     for key in ["TALOS_APP_HOME", "CLAUDE_CONFIG_DIR", "CHRONOS_NOTIFY_ENV", "CHRONOS_GMAIL_ENV"] { env[key] = config.env[key] ?? login?[key] ?? own[key] }
     // never a python3 that a session could have put there: it would be handed the messages and settings. The same rules as the
     // hooks, so the threads' folders are needed: without them nothing is run
@@ -234,8 +235,8 @@ final class AgentCopyController: ObservableObject {
     }
     process.waitUntilExit()
     switch result {
-    case .done(let leftOut, let broken, let projects) where process.terminationStatus == 0:
-      let done = AgentCopy.Last(at: Date(), drive: Self.name(url), path: url.path, leftOut: leftOut, broken: broken, projects: projects)
+    case .done(let at, let leftOut, let broken, let projects) where process.terminationStatus == 0:
+      let done = AgentCopy.Last(at: at ?? Date(), drive: Self.name(url), path: url.path, leftOut: leftOut, broken: broken, projects: projects)
       last = done
       UserDefaults.standard.set(try? JSONEncoder().encode(done), forKey: Self.lastKey)
       state = .idle

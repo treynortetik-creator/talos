@@ -12,19 +12,22 @@ FILES="tests/test_chronos.py tests/test_api_core.py tests/test_api_writer.py tes
 SLOW="tests/test_headless_alerts.py tests/test_chronos.py tests/test_api_tick.py tests/test_p5_chronos.py tests/test_refresh_guard.py tests/test_review_c2.py tests/test_api_runs.py tests/test_gaps.py"
 jobs="${CHRONOS_TEST_JOBS:-1}"
 case "$jobs" in '' | *[!0-9]*) echo "tests/run.sh: CHRONOS_TEST_JOBS is a whole number, not '$jobs'" >&2; exit 2 ;; esac
+# Resolve a version manager once. Each file still gets a fresh interpreter.
+py=python3
+case "$(command -v python3)" in */shims/python3) py="$(python3 -I -c 'import sys; print(sys.executable)')" || exit 1 ;; esac
 rc=0
 if [ "$jobs" -le 1 ] || [ $# -gt 0 ]; then
   for f in $FILES; do
-    python3 "$f" "$@" || rc=1
+    "$py" "$f" "$@" || rc=1
   done
   exit $rc
 fi
 out="$(mktemp -d)" || exit 1
 trap 'rm -rf "$out"' EXIT
-order="$SLOW"
-for f in $FILES; do case " $SLOW " in *" $f "*) ;; *) order="$order $f" ;; esac; done
+read -r -a order <<< "$SLOW"
+for f in $FILES; do case " $SLOW " in *" $f "*) ;; *) order+=("$f") ;; esac; done
 # shellcheck disable=SC2016 # expanded by the inner shell
-printf '%s\n' $order | xargs -P "$jobs" -I{} sh -c 'n="$(basename "$1" .py)"; python3 "$1" > "$2/$n.log" 2>&1; echo $? > "$2/$n.rc"' sh {} "$out"
+printf '%s\n' "${order[@]}" | xargs -P "$jobs" -I{} sh -c 'n="$(basename "$1" .py)"; "$3" "$1" > "$2/$n.log" 2>&1; echo $? > "$2/$n.rc"' sh {} "$out" "$py"
 for f in $FILES; do
   n="$(basename "$f" .py)"
   echo "=== $f"

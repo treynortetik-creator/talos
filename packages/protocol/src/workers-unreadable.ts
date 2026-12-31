@@ -44,10 +44,10 @@ export const WORKERS_FILE_REFUSED_WHEN = [
 export const WORKERS_UNREADABLE_NOTICE = {
   entries: {
     id: 'workers_entries_unreadable',
-    text: 'Talos could not read the saved sessions of {threads}. They are kept in workers.json. To start their own sessions again, quit Talos, fix or delete those entries, and open Talos again.',
+    text: 'Talos could not read the saved sessions of {threads}. Ask the person who helps you with Talos to check those threads on your Mac.',
   },
   file: {
     id: 'workers_file_unreadable',
-    text: 'Talos could not read workers.json, so it will not save over it. Thread sessions are paused until the file is fixed or removed.',
+    text: 'Talos couldn’t read the saved conversations, so thread agents are paused. Ask the person who helps you with Talos to check the saved sessions on your Mac.',
   },
 } as const

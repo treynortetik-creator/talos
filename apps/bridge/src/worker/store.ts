@@ -198,13 +198,13 @@ export class WorkerStore {
           r.cold ? 1 : 0,
           r.held_files ? 1 : 0,
         )
-      if (res.changes === 1 && supersedes !== undefined) this.supersede(supersedes, r.thread_id, r.woke_at, 'resent')
-      return res.changes === 1
+      if (res.changes !== 1) return false
+      if (supersedes !== undefined) this.supersede(supersedes, r.thread_id, r.woke_at, 'resent')
+      // Keep the sighting with the route even if the worker dies before the next hub tick.
+      if (!r.cold) this.noteSeenLive(r.message_id, r.woke_at)
+      return true
     }
-    const added = supersedes === undefined ? add() : this.db.transaction(add)()
-    // routed while the session was warm (live or busy): that is a sighting, so a death before the next hub tick is still a death
-    if (added && !r.cold) this.noteSeenLive(r.message_id, r.woke_at)
-    return added
+    return r.cold && supersedes === undefined ? add() : this.db.transaction(add)()
   }
 
   /** Atomically claims a message. True only for the first claimer. */

@@ -93,12 +93,12 @@ public enum FirstRun {
     case .some(.ready): r.append(Row(id: "python", title: "Talos's own python", state: .ok))
     case .some(.working): r.append(Row(id: "python", title: "Talos's own python", state: .unknown("Being set up. Check again in a moment.")))
     case .some(.failed(let why)):
-      r.append(Row(id: "python", title: "Talos's own python", state: .fix("Talos could not set it up: \(why). Press Try again.")))
+      r.append(Row(id: "python", title: "Talos's own python", state: .fix(SetupFailure.python(log: why).line)))
     }
     if let v = i.claudeVersion, !v.isEmpty {
       r.append(Row(id: "claude", title: "claude \(v)", state: .ok))
     } else if i.claudeVersion != nil {
-      r.append(Row(id: "claude", title: "claude", state: .unknown("Found, but its version couldn't be read.")))
+      r.append(Row(id: "claude", title: "claude", state: .unknown("Talos found it but couldn’t read the version. Choose Check again.")))
     } else {
       r.append(Row(id: "claude", title: "claude", state: .fix("Not found. Install Claude Code, then reopen Talos.")))
     }
@@ -112,7 +112,7 @@ public enum FirstRun {
     r.append(
       i.bunPath != nil
         ? Row(id: "bun", title: i.bunVersion.map { "bun \($0)" } ?? "bun", state: .ok)
-        : Row(id: "bun", title: "bun", state: .fix("Not found. The Talos bridge runs on bun; install it from bun.sh.")))
+        : Row(id: "bun", title: "bun", state: .fix("Missing. Install it from bun.sh and choose Check again.")))
     if let found = i.talosAppFound {
       r.append(
         found
@@ -125,21 +125,21 @@ public enum FirstRun {
       // Main runs on the SDK: tmux keeps nothing alive, so a missing or old one is not a failure and has no fix button
       let said = i.tmuxVersionOutput.flatMap { $0.isEmpty ? nil : "\($0) is older than 3.2. " } ?? ""
       r.append(Row(id: "tmux", title: "tmux (optional)", state: .unknown("\(said)Optional. Your main agent runs without it.")))
-    } else if let out = i.tmuxVersionOutput, !out.isEmpty {
+    } else if i.tmuxVersionOutput?.isEmpty == false {
       r.append(
         Row(
           id: "tmux", title: "tmux 3.2 or newer",
-          state: .fix("\(out) is older than 3.2: the agent will stop when Talos quits. Update tmux (brew upgrade tmux).")))
+          state: .fix("To keep your agent running after Talos quits, update tmux to 3.2 or later.")))
     } else {
       r.append(
         Row(
           id: "tmux", title: "tmux 3.2 or newer",
-          state: .fix("Not found: the agent will stop when Talos quits. Install tmux (brew install tmux) to keep it running.")))
+          state: .fix("Missing. To keep your agent running after Talos quits, install tmux.")))
     }
     r.append(
       i.bridgeEnvPresent
-        ? Row(id: "bridge", title: "Bridge settings (bridge.env)", state: .ok)
-        : Row(id: "bridge", title: "Bridge settings (bridge.env)", state: .fix("Missing. Run talos-app init --relay-url <your relay>.")))
+        ? Row(id: "bridge", title: "Talos server settings", state: .ok)
+        : Row(id: "bridge", title: "Talos server settings", state: .fix("Missing. Enter your Talos server address in \(MacSettingsText.setupPath).")))
     r.append(trustRow(i))
     if protectedFolder(i.agentDir, home: i.home) != nil {
       r.append(

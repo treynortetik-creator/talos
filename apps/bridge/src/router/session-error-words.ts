@@ -11,8 +11,8 @@ export type RefusalReason = 'biology' | 'cybersecurity' | 'other'
 export type OtherWhat = 'billing' | 'model not found' | 'reply too long' | 'unknown'
 
 /** The two buttons. */
-export const BUTTONS = { retry: 'Retry', clear: 'Clear session' } as const
-/** The one button a card without a message to send again has next to Clear session. */
+export const BUTTONS = { retry: 'Retry', clear: 'Start fresh' } as const
+/** The one button a card without a message to send again has next to Start fresh. */
 export const DISMISS_BUTTON = 'Dismiss'
 
 /**
@@ -66,17 +66,23 @@ export const TITLE_WHAT: Record<Exclude<ErrorKind, 'auth'>, string> = {
 export const title = (name: string, kind: Exclude<ErrorKind, 'auth'>): string => `${name} stopped: ${TITLE_WHAT[kind]}`
 
 /** The card's one-line summary. */
-export const SUMMARY = 'The last turn ended on an error.'
+export const SUMMARY = 'The agent couldn’t finish your request.'
 
 /** The card body, by kind. */
 export const BODY = {
-  refusal: (why: RefusalReason) =>
-    `Claude's safety filter stopped the last message (reason: ${why}). Asking again will usually stop the same way. Clearing starts a fresh conversation; the old one is kept.`,
+  refusal: (_why: RefusalReason) =>
+    'Claude declined that request. Send a different message here. If that is declined too, start fresh; the old conversation is kept.',
   too_big:
-    'The conversation or a file in it is too big for Claude to take. Clearing starts a fresh conversation; the old one is kept.',
-  servers: "Claude's servers had a problem. Usually temporary.",
+    'This conversation or a file is too large. Start fresh with a shorter message or a smaller file. The old conversation is kept.',
+  servers: "Claude's servers had a problem. Try again in a minute.",
   rate: 'Claude wants a short pause. Try again in a minute.',
-  other: (what: OtherWhat) => `The last request failed (${what}). Retry once; if it fails again, clear the session.`,
+  other: (what: OtherWhat) =>
+    ({
+      billing: 'There’s a billing problem. Check your Claude account’s billing settings.',
+      'model not found': 'This model isn’t available. Choose another model for this thread.',
+      'reply too long': 'The reply was too long. Ask for a shorter answer.',
+      unknown: 'The request failed. Check what the agent finished before trying again.',
+    })[what],
 } as const
 
 /** Signed out: no card, one plain line (the supervisor's own sign-in path does the rest). */
@@ -95,13 +101,14 @@ export const RETRY_WARNING =
 export const RESULT = {
   cleared: 'Started a fresh conversation. The old one is kept. Your last message was not sent again.',
   retried: 'Sent your last message again.',
-  failed: (reason: string) => `Talos could not do that: ${reason}.`,
+  failed: (reason: string) =>
+    `Talos could not do that because ${reason}. Check the latest messages before trying again.`,
   dismissed: 'Left as it is.',
   notFromHere: 'Open the card in the app to answer it.',
   /** The thread's session changed since the card was made: the card is old. */
-  stale: 'This thread has a different session now, so nothing was done.',
+  stale: 'This conversation changed. Check the latest messages before trying again.',
   /** The thread went on after the failure this card is about. */
-  movedOn: 'This has moved on; nothing was done.',
+  movedOn: 'The agent has moved on. Check its latest reply.',
   gone: "Talos no longer holds that message, so it can't be sent again. Send it again yourself.",
   already: 'It was already sent again.',
   /** The original was already taken by the main session (its time to wait passed): nothing is sent again. */
@@ -110,7 +117,7 @@ export const RESULT = {
   notRunning: "the thread's session isn't running right now",
   /** The router gave the message to the main session after all. */
   sentToMain: 'Sent to the main session instead.',
-  busy: 'This thread is working on something, so nothing was done.',
+  busy: 'The agent is busy. Wait for it to finish before trying again.',
 } as const
 
 /** Line put before the message when it is sent again (main-resend.ts `redelivered`). */

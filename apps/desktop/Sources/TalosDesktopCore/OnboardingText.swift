@@ -86,8 +86,8 @@ public enum OnboardingText {
   public static func rulesForeignFile(_ f: String) -> String {
     "\(f) already exists and Talos did not write it. Edit that file yourself, or move it aside."
   }
-  public static func rulesCannotRemove(_ f: String) -> String { "Talos couldn't remove \(f)." }
-  public static func rulesCannotWrite(_ f: String) -> String { "Talos couldn't write \(f)." }
+  public static func rulesCannotRemove(_ f: String) -> String { "Talos couldn't remove \(f). Check that you can change files in this folder." }
+  public static func rulesCannotWrite(_ f: String) -> String { "Talos couldn't save \(f). Check that you can change files in this folder." }
   public static let permissionNote =
     "When a new agent needs your OK, it asks with a card on your phone. To turn that off: Settings \u{2192} Privacy & sharing \u{2192} Approvals \u{2192} \u{201C}Show questions as cards\u{201D}. An agent you already had is not changed."
 }

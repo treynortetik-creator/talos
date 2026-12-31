@@ -3,15 +3,13 @@ import hashlib
 import json
 import os
 import re
-import http.client
-import socket
 import subprocess  # noqa: F401  (the test files take it from here)
 import sys
 import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_chronos import Env, job, cli, signal_group, as_environment, load_program, C, CLI, TICK, HOOK, SERVER, ROOT  # noqa: E402,F401
+from test_chronos import Env, job, cli, signal_group, as_environment, load_program, C, CLI, TICK, HOOK, SERVER, ROOT, free_port, ui_request, ui_browser  # noqa: E402,F401
 
 RFC3339 = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
 NY = "America/New_York"
@@ -103,38 +101,27 @@ class UIServer(object):
     (status, json-or-text). The server reads its settings once, as its module is loaded, so each one loads a fresh module."""
 
     def __init__(self, e):
-        self.e = e
         e.started = True                                    # its Run now starts runs in the background
         self.was = dict(os.environ)
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            self.port = s.getsockname()[1]
+        self.port = free_port()
         os.environ.update(e.env(CHRONOS_UI_PORT=str(self.port)))
         ui = load_program("chronos_ui_server", SERVER)
         ui.TOKEN = self.token = ui.load_token()
         ui.Handler.log_message = lambda *_a: None
         self.httpd = ui.ThreadingHTTPServer(("127.0.0.1", self.port), ui.Handler)
-        self.httpd.daemon_threads = True
         threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+        _, self.base, self.cookie = ui_browser(e.cfg, self.port)
 
     def req(self, method, path, body=None, token=True, timeout=30):
-        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
-        c.putrequest(method, path, skip_host=True)
-        c.putheader("Host", "127.0.0.1:%d" % self.port)
+        headers = {"Cookie": self.cookie.split(";")[0], "Origin": "http://127.0.0.1:%d" % self.port}
         if token:
-            c.putheader("X-Chronos-Token", self.token)
-        data = json.dumps(body).encode() if body is not None else None
-        if data is not None:
-            c.putheader("Content-Type", "application/json")
-            c.putheader("Content-Length", str(len(data)))
-        c.endheaders(data)
-        r = c.getresponse()
-        raw = r.read().decode("utf-8", "replace")
-        c.close()
+            headers["X-Chronos-Token"] = self.token
+        status, _, data = ui_request(self.port, method, self.base + path, body, headers, timeout)
+        raw = data.decode("utf-8", "replace")
         try:
-            return r.status, json.loads(raw)
+            return status, json.loads(raw)
         except ValueError:
-            return r.status, raw
+            return status, raw
 
     def stop(self):
         self.httpd.shutdown()

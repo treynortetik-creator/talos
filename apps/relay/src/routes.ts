@@ -8,6 +8,7 @@ import { routes as coreRoutes } from './core/index.ts'
 import { scrubError } from './core/log.ts'
 import { nyxRoutes } from './core/nyx-signin.ts'
 import { isClientHangup, recorderOf } from './core/problems.ts'
+import { pauseWithDevice } from './hooks/api.ts'
 import { routes as hookRoutes } from './hooks/index.ts'
 import { assertRouteTable } from './route-table.ts'
 import type { AppEnv, RelayServices } from './services.ts'
@@ -43,6 +44,7 @@ export function buildApp(services: RelayServices): Hono<AppEnv> {
   )
   app.route('/', coreRoutes)
   app.route('/', nyxRoutes)
+  app.on('POST', ['/api/devices/:id/revoke', '/bridge/devices/:id/revoke'], pauseWithDevice)
   app.route('/', authRoutes)
   app.route('/', hookRoutes)
   app.route('/', v2Routes) // declared-guard placeholders until WP-V1 / WP-V4 land

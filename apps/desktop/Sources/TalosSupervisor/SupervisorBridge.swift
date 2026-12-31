@@ -2,7 +2,7 @@ import Foundation
 import TalosDesktopCore
 
 /// The success signal of a Main start is its bridge being live, not a channels notice (Claude Code 2.1.322 prints none on a resumed start,
-/// even with its MCP server connected; 2026-11-09). The live bridge writes `status.json` in the Talos home every 15 seconds; this start's
+/// even with its MCP server connected; 2026-11-09). The live bridge writes `status.json` in the Talos home about every 30 seconds; this start's
 /// bridge is one stamped after the spawn, in `live` mode, from a process that is still there.
 extension Supervisor {
   /// Claude is ready for typing: its input box is on a screen with no dialog shape on it (`DialogMatcher.liveDialog`) (so the warning is gone).

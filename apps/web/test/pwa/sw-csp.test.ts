@@ -49,15 +49,12 @@ function requestFromWorker(path: string, mode: RequestMode = 'navigate'): Promis
     answer ??= p
   }
   const event = Object.assign(new FakeFetchEvent(), { request, respondWith, waitUntil: () => {} })
-  for (const fn of listeners.get('fetch') ?? []) {
-    fn(event)
-    if (answer) break
-  }
+  for (const fn of listeners.get('fetch') ?? []) if (!answer) fn(event)
   return answer ?? Promise.reject(new Error('the worker did not answer the request'))
 }
 
-// the stubbed env and globals go back with the file: a later file in this worker reads the real NODE_ENV
 afterAll(() => {
+  vi.restoreAllMocks()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
 })
@@ -65,18 +62,17 @@ afterAll(() => {
 beforeAll(async () => {
   vi.stubEnv('NODE_ENV', 'production')
   vi.stubEnv('PROD', true)
+  vi.spyOn(Response.prototype, 'blob').mockRejectedValue(new Error('WebKit can lose a Blob body: a blank page'))
   vi.stubGlobal('FetchEvent', FakeFetchEvent)
   vi.stubGlobal('ExtendableEvent', FakeExtendableEvent)
   vi.stubGlobal('caches', {
     open: async () => fakeCache,
     match: fakeCache.match,
-    has: async () => true,
     keys: async () => [],
     delete: async () => true,
   })
-  vi.stubGlobal('fetch', async (input: Request | string) => {
+  vi.stubGlobal('fetch', async () => {
     if (offline) throw new TypeError('offline')
-    if (key(input).endsWith('.js')) return new Response('//js', { headers: { 'content-type': 'text/javascript' } })
     return new Response(shell, {
       headers: { 'content-type': 'text/html', 'content-security-policy': "default-src 'self'" },
     })
@@ -124,4 +120,8 @@ async function checkShell(path: string) {
   expect(res.headers.get('content-type')).toBe('text/html')
   expect(res.status).toBe(200)
 }
-it('replaces stale CSP on cached navigations', () => checkShell('/threads'))
+it('replaces stale CSP on cached navigations, and asks the network when the cached page cannot be read', async () => {
+  await checkShell('/threads')
+  vi.spyOn(Response.prototype, 'text').mockRejectedValueOnce(new Error('unreadable'))
+  expect(await (await requestFromWorker('/threads')).text()).toBe(shell)
+})

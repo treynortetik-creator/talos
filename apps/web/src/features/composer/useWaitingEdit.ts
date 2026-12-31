@@ -58,7 +58,7 @@ export function useWaitingEdit(o: {
   /** Saves these words, and the notes that went with them, as a draft of their own. */
   keepForLater: (words: string, notes: Chip[]) => Promise<void>
   /** True when a message was accepted (useComposerSend). */
-  send: () => Promise<boolean | undefined>
+  send: (byItself?: boolean) => Promise<boolean | undefined>
 }) {
   const { storage, threadId, loaded, taRef, setText } = o
   const client = useTalosClient()
@@ -182,12 +182,12 @@ export function useWaitingEdit(o: {
     end(taRef.current?.value ?? '', edit.stashed)
   }
   /** Resolves true when the words went: as a new message, or as the waiting message's new words. */
-  const submit = async (): Promise<boolean | undefined> => {
+  const submit = async (byItself?: boolean): Promise<boolean | undefined> => {
     // the box shows the stored draft but the stored edit is not read yet: it may be an edit's words, so wait
     if (loaded && known.current !== threadId) await reading.current
     if (loaded && ownValue(store().ended, threadId)) return // these words are already dealt with
     const edit = ownValue(store().edits, threadId)
-    if (!edit) return o.send()
+    if (!edit) return o.send(byItself)
     const words = taRef.current?.value ?? o.text
     if (busy.current || !words.trim()) return
     busy.current = true

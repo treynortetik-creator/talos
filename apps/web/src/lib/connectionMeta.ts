@@ -14,7 +14,7 @@ export type ConnectionMeta = {
   /** Owner messages in the outbox (sent or not) whose ack has not arrived. Clock icon in the timeline. */
   queuedIds: string[]
   /** Owner messages that did not go through. `retry`: tap to resend the same bytes; `final`: cannot be sent. */
-  failed: Record<string, 'retry' | 'final'>
+  failed: Record<string, 'retry' | 'final' | 'replace'>
   /** Navigator reports no network. */
   networkOffline: boolean
   /** When to suggest moving after unanswered /api/me checks on a working network. */

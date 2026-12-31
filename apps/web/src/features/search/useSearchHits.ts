@@ -3,6 +3,7 @@
 import { SEARCH_LIMITS, type SearchHitT } from '@talos-app/protocol'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { SearchFallbackError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { isPlainReason } from '../../lib/plainReason.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { type CachedPage, cachedPage, filtersFor, MIN_CHARS, rankedHits } from './logic.ts'
 import { useSearchRequest } from './useSearchRequest.ts'
@@ -86,7 +87,8 @@ export function useSearchHits(
     )
     const cancel = schedule(async () => {
       try {
-        if (!client.search) throw new TalosClientError('search_unavailable', 'Search is not available in this build.')
+        if (!client.search)
+          throw new TalosClientError('search_unavailable', 'This version of Talos can’t search. Update Talos.')
         const search = client.search
         const request = (cursor: string | null) => search.search({ q, filters, sort, cursor, limit })
         const first = await request(null)
@@ -149,7 +151,7 @@ export function useSearchHits(
           return setState(local(e instanceof SearchFallbackError ? e.reason : undefined))
         setState({
           kind: 'error',
-          message: e instanceof TalosClientError && e.message ? e.message : 'Search failed. Try again.',
+          message: e instanceof TalosClientError && isPlainReason(e.message) ? e.message : 'Search failed. Try again.',
         })
       }
     })

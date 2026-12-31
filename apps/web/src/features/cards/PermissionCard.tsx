@@ -97,7 +97,7 @@ type Props = {
   hash: string
   now: number
   busy: boolean
-  error: string | null
+  error: ReactNode
   onAllow: () => void
   /** Allow, and the same kind of call for the rest of this session (signed `session`). Offered only on a card with a clean `session_allow`. */
   onAllowSession?: (() => void) | undefined
@@ -280,9 +280,9 @@ export function PermissionCardLive(props: Props) {
         <p className="mt-2 text-sm text-text-2">{PLAN_ACCESS_TEXT}</p>
       ) : null}
       {error ? (
-        <p role="alert" className="mt-2 text-sm text-danger">
+        <div role="alert" className="mt-2 text-sm text-danger">
           {error}
-        </p>
+        </div>
       ) : null}
       <div className="mt-3 space-y-2">
         <ButtonRow>

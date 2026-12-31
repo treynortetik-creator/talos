@@ -19,7 +19,7 @@ private let noDialogArgs = ["--dangerously-skip-permissions"]
 
 private extension Rig {
   func count(_ event: String) -> Int { audit.components(separatedBy: " \(event)").count - 1 }
-  var gaveUpPosts: [String] { phonePosts.filter { $0.contains("could not start it again") } }
+  var gaveUpPosts: [String] { phonePosts.filter { $0.contains("couldn’t restart because") } }
   func tickUntil(_ timeout: Double = 30, _ cond: () -> Bool) -> Bool { wait(timeout) { sup.tickNow(); return cond() } }
   func tickAgain() {
     for _ in 0..<3 { sup.tickNow() }

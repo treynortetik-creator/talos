@@ -21,7 +21,11 @@ const pickErrorWords = (e: unknown): string => {
   if (msg === 'Reconnect to your Mac and try again.') return msg
   if (msg === STILL_READING)
     return "Couldn't attach: your phone is still getting your last photo or file. Try again in a moment."
-  return msg ? `Couldn't attach: ${msg}` : "Couldn't attach that"
+  if (msg === 'This device has no camera.') return 'No camera is available. Choose a saved photo.'
+  if (msg === 'Pick the remaining photos again.') return msg
+  if (typeof msg === 'string' && msg.endsWith(' is too large to attach'))
+    return 'That file is too large. Choose a smaller file.'
+  return "Couldn't read that item. Pick it again."
 }
 
 export function useNativePick(o: {
@@ -37,7 +41,7 @@ export function useNativePick(o: {
   const choose = async (which: 'photos' | 'camera' | 'files', limit = MAX_MESSAGE_ATTACHMENTS) => {
     const plugin = nativePicker()
     if (!plugin) return
-    const { addPick, endPick, hasPick, setNotice } = useComposerStore.getState()
+    const { addPick, endPick, hasPick, setNotice, setHeldSend } = useComposerStore.getState()
     const pick: PhonePick = { key: newChipKey(which), what: which === 'files' ? 'file' : 'photo' }
     addPick(threadId, pick)
     const files: File[] = []
@@ -71,13 +75,20 @@ export function useNativePick(o: {
         next = result.next
         if (which !== 'photos' || !next || files.length + failed >= limit) break
       }
-      if (failed) notice = failed === 1 ? "Couldn't add 1 photo." : `Couldn't add ${failed} photos.`
+      if (failed)
+        notice =
+          failed === 1
+            ? 'Couldn’t add 1 photo. Pick it again.'
+            : `Couldn’t add ${failed} photos. Pick those photos again.`
     } catch (e) {
       if (!hasPick(threadId, pick.key)) return
       notice = pickErrorWords(e)
     }
     if (files.length > 0) attach(files, which !== 'files')
-    if (notice) setNotice(threadId, notice)
+    if (notice) {
+      setNotice(threadId, notice)
+      setHeldSend(threadId, undefined) // a message waiting for its photos does not go without the missing one
+    }
     endPick(threadId, pick.key)
     if (threadNow.current === threadId) pickerDone() // never the focus or the menu of another thread's box
   }

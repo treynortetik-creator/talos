@@ -15,7 +15,7 @@ export const WAITING_MAX = 50
 export const WAITING_WORDING = {
   notReady: "Your Mac can't change waiting messages right now. Try again in a moment.",
   taken: "Your agent already has this message, so it can't be changed. Send a new message instead.",
-  gone: 'This message is no longer waiting.',
+  gone: 'This message is no longer waiting. Check the chat before sending it again.',
   empty: 'A message needs some words. To take it back, tap the cross.',
   notEditable: "This message can't be edited. Withdraw it and send a new one.",
   failed: "Your Mac couldn't change this message. Try again.",

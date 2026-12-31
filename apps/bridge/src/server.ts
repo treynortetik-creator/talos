@@ -38,6 +38,7 @@ import { createExplainerFromEnv } from './permission/explainer.ts'
 import { startDeclaration } from './permission/start-declaration.ts'
 import { trackWrites } from './stopping.ts'
 import { lockHolder } from './supervisor/lock.ts'
+import { bridgeNotices } from './supervisor/wake-notices.ts'
 import { createThreadNamer } from './thread-namer.ts'
 import { listedTools } from './tools/common.ts'
 import { toolTableProblems } from './tools/index.ts'
@@ -209,6 +210,7 @@ async function main() {
       await mcp.notification({ method: PERMISSION_VERDICT_METHOD, params: v } as never)
     })
   }
+  if (env.live && independentOfMain) bridgeNotices(mcp, bridge.ctx)
   if (env.mainSdk && process.argv.includes('--supervisor-host'))
     mcp.setNotificationHandler(z.object({ method: z.literal(MAIN_CHANGED_METHOD) }), () => bridge.mainChanged())
   mcp.setRequestHandler(ListToolsRequestSchema, async () => ({

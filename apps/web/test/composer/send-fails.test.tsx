@@ -111,7 +111,7 @@ describe('failed send keeps new typing', () => {
       expect(box.value).toBe('')
       await userEvent.type(box, 'newer words')
       fail(storageRefused())
-      await screen.findByText("Couldn't send. Your message is still here.")
+      await screen.findByText("Couldn't send. Your message is still here. Try again.")
       expect(box.value).toBe('first words\n\nnewer words')
     })
   })

@@ -106,7 +106,7 @@ describe('skill picked with file', () => {
     attach()
     await userEvent.type(box(), '/release-n')
     await userEvent.keyboard('{Enter}')
-    await screen.findByText(/Waiting for the upload to finish/)
+    await screen.findByText(/Sending when the file is ready/)
     expect(send).not.toHaveBeenCalled()
     expect(box().value).toBe('/release-notes')
   })

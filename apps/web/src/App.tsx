@@ -129,9 +129,7 @@ function OfflineStart({ onRetry }: { onRetry: () => void }) {
       <div className="flex w-full max-w-[420px] flex-col items-center gap-4 text-center">
         <Mascot state="worried" size={120} name="Talos" decorative />
         <h1 className="m-0 font-display text-2xl font-semibold">{hint ? SERVER_DOWN : "You're offline"}</h1>
-        {!hint && (
-          <p className="m-0 text-text-2">Talos can't reach your server yet. Your messages are safe on this device.</p>
-        )}
+        {!hint && <p className="m-0 text-text-2">Talos can't reach your server yet.</p>}
         <ConnectionDiagnosis connection="unreachable" step={hint ?? CHECK_SERVER} onRetry={onRetry} />
       </div>
     </main>
@@ -222,7 +220,7 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
       if (nativeRefreshedFor.current !== client) {
         nativeRefreshedFor.current = client
         void refreshNativeOnOpen({ client })
-        void startWidgetsOnOpen() // the lists on the Home Screen (iPhone app only; a no-op anywhere else)
+        void startWidgetsOnOpen() // the widget on the Home Screen (iPhone app only; a no-op anywhere else)
         void startFollowOnOpen({ client }) // the Lock Screen box (iPhone app only; a no-op anywhere else)
         // Also once per page load: an open browser proves its device key in place (it never signs in again to do it).
         if (me?.device_pinned) void proveDeviceInPlace(storage)

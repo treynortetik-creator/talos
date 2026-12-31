@@ -66,7 +66,7 @@ public enum MacSettingsText {
     return c.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == RelayConfig.placeholder || c == "auto" ? "" : configured
   }
   public static func relayUsing(_ url: String?) -> String {
-    url.map { "Using \($0)" } ?? "No address yet. Type one here, or run talos-app init --relay-url."
+    url.map { "Using \($0)" } ?? "No address yet. Type one here."
   }
 
   /// M27. Start at login: what the line under the switch says for each state the system can report.

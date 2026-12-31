@@ -10,6 +10,7 @@ import { frame } from './frame-base.ts'
 import { MsgId, ThreadId } from './ids.ts'
 import { INVISIBLE_OR_BIDI } from './permission.ts'
 import { redact } from './redact.ts'
+import type { ClaudeMenuT } from './worker-needs-you.ts'
 
 export const QUIET_LINES_FEATURE = 'quiet-lines/1'
 
@@ -159,4 +160,15 @@ export function sanitizePaneLines(rows: unknown): string[] {
     if (cut !== '') out.push(cut)
   })
   return out.slice(-PANE_LINES_MAX)
+}
+
+/** The menu as it may leave the computer: cleaned and cut like a quiet pane's lines. Choices that would show a gap are left out as a whole. */
+export function cleanClaudeMenu(m: ClaudeMenuT): ClaudeMenuT {
+  const clean = (t: string) => sanitizePaneLines([t])[0]
+  const title = m.title && clean(m.title)
+  const choices = (m.choices ?? []).map(clean).filter((c): c is string => c !== undefined && !c.includes(MASK))
+  return {
+    ...(title && title !== MASK ? { title } : {}),
+    ...(choices.length > 0 && choices.length === m.choices?.length ? { choices } : {}),
+  }
 }

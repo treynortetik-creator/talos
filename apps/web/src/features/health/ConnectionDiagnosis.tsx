@@ -68,7 +68,7 @@ export function ConnectionDiagnosis({
       )
       setCopy('Diagnostics copied.')
     } catch {
-      setCopy("Couldn't copy diagnostics.")
+      setCopy("Couldn't copy diagnostics. Take a screenshot instead.")
     }
   }
   return (

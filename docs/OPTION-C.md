@@ -304,6 +304,7 @@ The `thread_session` tool (`apps/bridge/src/tools/sessions.ts`) lets the main se
 
 - `status`, for one thread or every dedicated one: `state`, a one-line `summary`, `turn_started_at` (while a turn runs), `last_turn_at` (the end of the last finished turn), `last_active_at` (when the Mac wrote it), `parked_at`, `restarts`, and `stopped_why`.
   - `state` is `needs_you` while the entry's `needs_you` is set (a dialog or prompt on the pane); `session_state` then keeps the supervisor's own state, and `summary` reads "waiting on <kind> since <time>". Main can `restart` such a session at once.
+  - `needs_you.menu` is what a menu of Claude Code's own says when Talos has no name for it (title and choices, each only when read for sure). It is screen text: the bridge cleans it (`cleanClaudeMenu`), the app quotes it under the thread's line while the menu is open, no agent is given it, and no key is ever pressed for it.
   - It also says when the supervisor heartbeat is stale (the Mac app is not running), and lists an entry the hub cannot read as `unreadable`.
 - `wake` writes a `resume` wake; `restart` writes a `restart` wake (same conversation). Both go through the same check as the owner's button (`router/session-control.ts`): not dedicated, the Mac app not running, an unreadable saved session and the usage governor refuse alike (trust mode's pass-through and its warning included). The default thread is refused by name. A busy session restarts when its turn ends, or after 15 minutes if it does not (the owner's stop limit, `WORKER_TIMING.owner_stop_s`; the Mac's `stopLimit`), as the button's does.
 - Restart applies an instruction edit now: a session reads its thread's instruction files when it starts. After an update, the supervisor does that itself (`dedicated.restart_on_update`, on by default): each running session whose launch spec differs from the one it launched with
@@ -892,8 +893,9 @@ card is the "Open on the Mac" card of "Needs-you prompts".
 
 The bridge tells the owner, in that thread, when a dedicated thread session's turn ended on an API error or a refusal. It reads the
 session's transcript, never the screen, and never uses or shows the record's text (`router/session-error-watch.ts`, `session-error-cards.ts`; the words are in
-`session-error-words.ts`). A signed-out session gets one plain line. Anything else a card made by the bridge with
-Clear session and Retry, or Clear session and Dismiss when the bridge holds no message to send again.
+`session-error-words.ts`). A signed-out session gets one plain line. So does a billing problem, a model that is not
+available, a reply that got too long, and a failure whose message the bridge does not hold. Anything else is a card made by the bridge: Retry and Start fresh, or
+Start fresh and Dismiss after a refusal or a request that is too big, where sending the same again cannot help.
 
 - A refusal carries `error: "invalid_request"` too, so it is classified FIRST. Recovered retries, an Esc, a usage limit and a subagent's record are not noticed.
 - The taps count only from the owner's signed `card.resolve` in the app. A card for a thread that has gone on since the failure does nothing and says so.

@@ -4,7 +4,7 @@ import { Database } from 'bun:sqlite'
 import { unlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { AGENT_REQUEST_MIN_GAP_MS, AgentConfig, otherAgent, ThreadId, Ulid } from '@talos-app/protocol'
+import { AGENT_REQUEST_MIN_GAP_MS, AgentConfig, type FleetModeT, otherAgent, ThreadId, Ulid } from '@talos-app/protocol'
 import { readJsonFile } from '../fsutil.ts'
 import { configuredFleetMode, isNarrower, landingMode, parseFleetMode } from '../peer/fleet-mode.ts'
 import { readSmallFile } from '../small-file.ts'
@@ -42,6 +42,16 @@ export function autoRefusal(home: string): string | undefined {
     : 'A chat can use Auto only while your main chat runs in the background on Auto or Bypass all.'
 }
 
+/** A chat never asks less than Main: on this computer's setting, and on the mode Main runs in now. */
+export function bypassRefusal(home: string, policy: FleetModeT | undefined): string | undefined {
+  const main = mainModeNow(home)
+  return !policy ||
+    isNarrower(policy, 'bypassPermissions') ||
+    (main !== undefined && !landingMode(main, 'bypassPermissions').ok)
+    ? 'A chat can use Bypass all only while your main chat does.'
+    : undefined
+}
+
 /** Read the lock and the launch policy again after any asynchronous company check. */
 function refusal(home: string, rec: Rec, mode: LiveMode): string | undefined {
   const parsed = AgentConfig.safeParse(readJsonFile(join(home, 'config.json')))
@@ -62,9 +72,12 @@ function refusal(home: string, rec: Rec, mode: LiveMode): string | undefined {
     const off = autoRefusal(home)
     if (off) return off
   } else {
-    const main = mainModeNow(home)
-    const policy = configuredFleetMode(home, homedir(), () => config)
-    if (!launch.bypass || !policy || isNarrower(policy, mode) || (main && !landingMode(main, mode).ok)) return blocked
+    if (!launch.bypass) return blocked
+    const off = bypassRefusal(
+      home,
+      configuredFleetMode(home, homedir(), () => config),
+    )
+    if (off) return off
   }
   if ((launch.lead || thread.session_opts?.fleet_lead) && !jobsAllow(home, rec.id, mode))
     return 'A job from another computer needs the current permissions. Try again when it finishes.'

@@ -211,6 +211,7 @@ type Deps = {
   home: string
   /** The thread whose session this is; absent for Main. */
   owner?: string
+  changed?: (owner: string) => void
   now?: () => number
   /** Runs `fn` after `ms`; returns what stops it. The default is a timer that does not keep the process alive. */
   later?: (fn: () => void, ms: number) => () => void
@@ -320,12 +321,15 @@ export class LiveReply {
     this.calls.clear()
     this.askedAt = Number.POSITIVE_INFINITY
     this.current = undefined
+    this.lastWrite = Number.NEGATIVE_INFINITY // the next reply's first words never wait for the previous turn
     this.unwrite()
   }
 
   private unwrite(): void {
-    if (this.written) removeFile(this.path)
+    if (!this.written) return
+    removeFile(this.path)
     this.written = false
+    this.d.changed?.(this.d.owner ?? '')
   }
 
   private schedule(): void {
@@ -372,6 +376,7 @@ export class LiveReply {
         mkdirSync(join(this.d.home, 'threads'), { recursive: true, mode: 0o700 })
       writeJsonAtomic(this.path, file)
       this.written = true
+      this.d.changed?.(this.d.owner ?? '')
     } catch (e) {
       if (!this.complained) this.d.audit?.('live_reply_write_failed', { error: (e as Error).message })
       this.complained = true

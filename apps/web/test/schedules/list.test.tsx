@@ -9,9 +9,7 @@ import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { hbConfig, health, job, NOW_MS, snap } from './variants.ts'
 
-// The Schedules page kept readable with many jobs: one collapsed group per thread, the one next job with a live countdown,
-// a group for one-offs, filter chips, search past 15 jobs, and an Edit button that reuses the form's own save path.
-describe('organize', () => {
+describe('schedule rows', () => {
   async function mount() {
     const client = createFakeClient()
     const daily = job({
@@ -28,9 +26,7 @@ describe('organize', () => {
     render(
       <ClientProvider client={client}>
         <MemoryRouter initialEntries={['/schedules']}>
-          <Routes>
-            <Route path="/schedules" element={<SchedulesScreen />} />
-          </Routes>
+          <SchedulesScreen />
         </MemoryRouter>
       </ClientProvider>,
     )
@@ -45,14 +41,12 @@ describe('organize', () => {
     vi.useRealTimers()
   })
 
-  describe('rows', () => {
-    it('the switch pauses the job through the signed control, as before', async () => {
-      const { client, user } = await mount()
-      const spy = vi.spyOn(client.schedules, 'controlSchedule')
-      await user.click(screen.getByTestId('group-toggle-__main__'))
-      await user.click(screen.getByRole('switch', { name: 'Daily summary runs on schedule' }))
-      await waitFor(() => expect(spy).toHaveBeenCalledWith('pause', 'daily-summary'))
-    })
+  it('the switch pauses the job through the signed control', async () => {
+    const { client, user } = await mount()
+    const spy = vi.spyOn(client.schedules, 'controlSchedule')
+    await user.click(screen.getByTestId('group-toggle-__main__'))
+    await user.click(screen.getByRole('switch', { name: 'Daily summary runs on schedule' }))
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('pause', 'daily-summary'))
   })
 })
 
@@ -75,8 +69,7 @@ function openDetail(j: ReturnType<typeof job>) {
   return run
 }
 
-// Run now on a nightly job just after midnight (#2129), through the button: a run that was done is asked about before it is repeated, a failed one is tried again with one tap.
-describe('run now after midnight', () => {
+describe('scheduled times after midnight', () => {
   const was = process.env.TZ
   beforeEach(() => {
     process.env.TZ = 'America/New_York' // the zone the scheduler is in, so the times carry no zone name whatever zone this machine is in
@@ -87,6 +80,11 @@ describe('run now after midnight', () => {
     else process.env.TZ = was
     cleanup()
     vi.useRealTimers()
+  })
+
+  it('shows the scheduled time before resuming a paused job', () => {
+    openDetail(job({ id: 'daily', paused: true, next_run: '2026-10-06T09:15:00-04:00' }))
+    expect(screen.getByText(/If you resume.*9:15 AM/)).toBeTruthy()
   })
 
   it('asks before it repeats a run that was done', async () => {

@@ -42,6 +42,7 @@ export const hasWords = (s: string) => s.replace(INVISIBLE, '').trim().length > 
 
 /** How the note about a pick still on its way begins; it goes once the pick is over. */
 export const PICK_WAIT = 'Waiting for your'
+export const NOT_SENT = "Couldn't send. Your message is still here. Try again."
 const KEY_LEFT = 'The key you pasted was not kept. Paste it again.'
 /** Said for the owner when a note goes without a word: the agent gets a message, and a list has a line to show. */
 const NOTE_ALONE = 'Here is a note.'
@@ -119,6 +120,9 @@ export function useComposerSend(o: {
   const canSend =
     !full && (hasWords(text) || ready.length > 0 || quotes.length > 0) && !uploading && !picking && canStart
 
+  /** Send can be pressed now and goes once the file is there. */
+  const canHold = !full && (uploading || picking !== undefined) && canStart
+
   // What only a message can take along. A failed upload is not in it: it cannot go, and is said instead (noteNotUploaded).
   // Nor is a reply quote where skills are typed into the session: Send types them too, and the quote stays in the box.
   const carries =
@@ -143,30 +147,34 @@ export function useComposerSend(o: {
     return true
   }
 
-  /** Resolves true when a message was accepted (sent or queued); not when it was refused, had to wait, or ran as a command. */
-  const send = async () => {
+  /**
+   * Resolves true when a message was accepted (sent or queued); not when it was refused, had to wait, or ran as a command.
+   * `byItself`: a held message goes now (useHeldSend.ts), and the owner may be typing in another field.
+   */
+  const send = async (byItself = false) => {
     if (!canStart || full) return
     const startedIn = generation.current
-    const sentText = taRef.current?.value ?? text
-    if (picking) {
-      // The same for a photo the phone is still getting: without it the caption would go alone
-      const wait = `${PICK_WAIT} ${picking}.`
-      setNote({
-        kind: 'pending',
-        text: sentText.trim().length > MAX_MESSAGE_CHARS ? wait : `${wait} Tap Stop waiting to send without it.`,
-      })
-      return
+    const refocus = (blurOnPhone?: boolean) => {
+      const at = document.activeElement
+      if (!byItself || !at || at === document.body || at === taRef.current) keepFocus(blurOnPhone)
     }
-    if (uploading) {
-      // Enter or a tap on Send while a file is still uploading: say why nothing goes yet, never nothing at all
-      // (a text over the cap is waiting for its own .txt copy: removing that would not send it)
-      const tooLongText = sentText.trim().length > MAX_MESSAGE_CHARS
-      setNote({
-        kind: 'pending',
-        text: tooLongText
-          ? 'Waiting for the upload to finish.'
-          : 'Waiting for the upload to finish. Remove it to send without it.',
-      })
+    const sentText = taRef.current?.value ?? text
+    if (picking || uploading) {
+      // A text over the cap could not go anyway (it may be waiting for its own .txt copy): say only what it waits for
+      if (sentText.trim().length > MAX_MESSAGE_CHARS) {
+        setNote({
+          kind: 'pending',
+          text: picking ? `${PICK_WAIT} ${picking}.` : 'Waiting for the upload to finish.',
+        })
+        return
+      }
+      // Enter or a tap on Send while a file is still on its way: the words stay in the box, and go with the file once it is there
+      setNote(null)
+      setError(null)
+      unlockChatAudio() // while there is a tap to unlock it with
+      useComposerStore
+        .getState()
+        .setHeldSend(threadId, { text: sentText, chips, picked: picking !== undefined, quotes, replyTarget })
       return
     }
     if (!(hasWords(sentText) || ready.length > 0 || quotes.length > 0)) return
@@ -251,7 +259,7 @@ export function useComposerSend(o: {
     noteNotUploaded()
     unlockChatAudio()
     getPlatform().haptic('light')
-    keepFocus()
+    refocus()
     // Until the send is answered those files are in no chip list: an open of the thread must not put their words back.
     const fileKeys = ready.filter((c) => c.fromText !== undefined).map((c) => c.key)
     const release = holdWords(threadId, fileKeys)
@@ -314,7 +322,7 @@ export function useComposerSend(o: {
           ? NO_ROOM
           : e instanceof ThreadNotMade || (e instanceof TalosClientError && e.code === 'too_large')
             ? e.message
-            : "Couldn't send. Your message is still here."
+            : NOT_SENT
       const here = generation.current === startedIn && to === threadId
       if (to === threadId) giveBackFirst(threadId, first, here)
       else void endFirst(storage, threadId, first)
@@ -339,9 +347,9 @@ export function useComposerSend(o: {
     } finally {
       release()
     }
-    if (generation.current === startedIn) keepFocus(false) // after the send settles: focus back on a computer, but never a second keyboard drop on a phone
+    if (generation.current === startedIn) refocus(false) // after the send settles: focus back on a computer, but never a second keyboard drop on a phone
     return accepted
   }
 
-  return { send, carries, noteNotUploaded, uploading, tooLong, canSend }
+  return { send, carries, noteNotUploaded, uploading, tooLong, canSend, canHold }
 }

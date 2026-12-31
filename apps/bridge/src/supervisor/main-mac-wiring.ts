@@ -21,14 +21,19 @@ const APP_EXE = '/Contents/MacOS/Talos'
  * run under the same user; with none recorded, any Talos.app of this user counts.
  */
 export function ourAppOpen(psOut: string, uid: number, recordedApp: string | undefined): boolean {
+  return appProcess(psOut, uid, recordedApp) !== undefined
+}
+
+export function appProcess(psOut: string, uid: number, recordedApp?: string) {
   for (const line of psOut.split('\n')) {
-    const m = /^\s*\d+\s+(\d+)\s+(.*\S)\s*$/.exec(line)
-    if (!m || Number(m[1]) !== uid) continue
-    const comm = m[2] ?? ''
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*\S)\s*$/.exec(line)
+    if (!m || Number(m[2]) !== uid) continue
+    const comm = m[3] ?? ''
     if (!comm.endsWith(`/Talos.app${APP_EXE}`)) continue
-    if (recordedApp === undefined || comm === `${recordedApp}${APP_EXE}`) return true
+    const app = comm.slice(0, -APP_EXE.length)
+    if (recordedApp === undefined || app === recordedApp) return { pid: Number(m[1]), app }
   }
-  return false
+  return undefined
 }
 
 /** The app path this install's status.json records (absolute, ending .app), or undefined when none is readable. */

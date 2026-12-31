@@ -18,6 +18,9 @@ export const Connection = z.object({
   name: z.string().max(80),
   thread: ThreadId,
   status: ConnectionStatus,
+  /** The device that created the connection or last changed its signing secret. Missing: not known. */
+  setup_device_id: DeviceId.nullish(),
+  paused_by_device_removal: z.boolean().optional(),
   filters: z.record(z.string(), z.boolean()),
   created_at: IsoTs,
   last_event_at: IsoTs.nullable(),

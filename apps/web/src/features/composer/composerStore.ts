@@ -84,6 +84,16 @@ export type Prefill = { text: string; mode: 'replace' | 'append' | 'mention'; in
 /** What a message is quoting: its id (sent as `reply_to`) and a short excerpt to show. */
 export type ReplyTarget = { id: string; author: 'owner' | 'agent' | 'other'; excerpt: string }
 
+/** Send was pressed while a file was still on its way: what the box held then. It goes by itself once the file is there (useHeldSend.ts). */
+export type HeldSend = {
+  text: string
+  chips: Chip[]
+  /** The phone was still getting a file, which has no chip yet. */
+  picked: boolean
+  quotes: TerminalQuote[]
+  replyTarget: ReplyTarget | undefined
+}
+
 type ComposerNotice = string | { kind: 'ok'; text: string }
 
 type State = {
@@ -112,6 +122,9 @@ type State = {
   endPick(threadId: string, key: string): void
   /** The owner stopped waiting: what those calls answer later is not attached. */
   clearPicks(threadId: string): void
+  /** Per thread, while its box is open: leaving the thread ends it. */
+  heldSends: Record<string, HeldSend | undefined>
+  setHeldSend(threadId: string, held: HeldSend | undefined): void
   /** Sends that failed after the owner left their thread: the words in the order the sends failed, and the failure line. */
   sendFailure: Record<string, SendFailure | undefined>
   addSendFailure(threadId: string, text: string, message: string): void
@@ -200,6 +213,10 @@ export const useComposerStore = create<State>((set, get) => ({
   },
   clearPicks(threadId) {
     set((s) => ({ picks: { ...s.picks, [threadId]: [] } }))
+  },
+  heldSends: {},
+  setHeldSend(threadId, held) {
+    set((s) => ({ heldSends: { ...s.heldSends, [threadId]: held } }))
   },
   sendFailure: {},
   addSendFailure(threadId, text, message) {

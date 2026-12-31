@@ -299,7 +299,14 @@ export class StepJobs {
       return
     this.sending = true
     try {
-      for (const job of this.store.allOpen()) {
+      const jobs = this.store.allOpen()
+      // Other sessions can finish a job too. Only an open job can be picked up or wait again.
+      if (this.settled.size || this.logged.size) {
+        const open = new Set(jobs.map((j) => j.id))
+        for (const id of this.settled) if (!open.has(id)) this.settled.delete(id)
+        for (const key of this.logged) if (!open.has(key.slice(0, key.lastIndexOf(':')))) this.logged.delete(key)
+      }
+      for (const job of jobs) {
         const why = this.waiting(job)
         if (why) this.logWait(job.id, why)
         if (why || job.held || this.settled.has(job.id)) continue

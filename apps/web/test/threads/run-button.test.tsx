@@ -7,14 +7,11 @@ import { type MessageT, parseRun, RUN_PANE_FEATURE } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resetPanesForTests } from '../../src/features/panes/panesStore.ts'
-import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { RUN_AGAIN_SETTLE_MS } from '../../src/features/threads/RunButton.tsx'
 import { useRunResults } from '../../src/features/threads/runResults.ts'
-import { ClientProvider, type TalosClient } from '../../src/lib/client.ts'
-import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
-import { createMemoryStorage } from '../../src/lib/storage.ts'
-import { StorageProvider } from '../../src/lib/storageContext.tsx'
+import { createMetaStore } from '../../src/lib/connectionMeta.ts'
 import { setup } from '../cards/helpers.tsx'
+import { messageTree } from '../helpers/message.tsx'
 
 // A test can ask the renderer to draw something other than the source says.
 const draw = vi.hoisted(() => ({ swap: null as null | [string, string] }))
@@ -90,15 +87,7 @@ const msg = (text: string, over: Partial<MessageT> = {}): MessageT =>
 
 type Fake = ReturnType<typeof setup>
 function mount(m: MessageT, client: Fake = setup({ macOffline: true }), meta = createMetaStore()) {
-  const view = (
-    <StorageProvider storage={createMemoryStorage()}>
-      <ClientProvider client={client as unknown as TalosClient}>
-        <MetaProvider store={meta}>
-          <MessageView message={m} cards={[]} inbox={[]} onOpenImage={() => {}} onOpenItem={() => {}} />
-        </MetaProvider>
-      </ClientProvider>
-    </StorageProvider>
-  )
+  const view = messageTree(m, client, meta)
   const r = render(view)
   return { client, meta, ...r }
 }

@@ -58,7 +58,6 @@ function readFirst(ctx: BridgeContext, store: WorkerStore, thread: string, turn:
     if (shown.startsWith('m_')) ctx.transport.sendEphemeral(receiptFrame(now, shown, 'seen'))
     return msg
   })
-  publishOwnerWaiting(ctx, store)
   const [block] = inboundResult({ messages, already_handled_by_main: [] }).content
   return block?.type === 'text' ? block.text : ''
 }
@@ -89,4 +88,5 @@ export function onFirstRead(
   }
   h.write(c, { t: 'first_read_result', id: m.success ? m.data.id : '', text })
   c.sock.end()
+  if (text) publishOwnerWaiting(h.ctx, h.store)
 }

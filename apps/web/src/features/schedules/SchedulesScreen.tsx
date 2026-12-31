@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { EMPTY_PRESENCE, useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Said } from '../../lib/failure.ts'
+import { getShell } from '../../lib/native/shell.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconMore, IconPlus } from '../../ui/icons.tsx'
 import {
@@ -202,6 +203,17 @@ export function SchedulesScreen() {
         {/* The buttons sit beside the title while both fit; at a larger text size they drop to a row of their own. */}
         <header className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
           <h1 className="m-0 flex-1 font-display text-2xl font-semibold">Schedules</h1>
+          {snap && getShell()?.features?.includes('schedule-control') ? (
+            // The Mac's isolated click handler opens it. No link or cookie passes through the web app.
+            <Button
+              variant="ghost"
+              className="shrink-0 whitespace-nowrap"
+              data-talos-setting="schedule_control"
+              data-talos-protected=""
+            >
+              Control page
+            </Button>
+          ) : null}
           <div className="flex min-w-0 flex-[1_1_9rem] items-center justify-end gap-3">
             {!canPauseAll ? null : phone ? (
               <PauseAllMenu disabled={!macOnline} onPauseAll={() => setPauseAskOpen(true)} />

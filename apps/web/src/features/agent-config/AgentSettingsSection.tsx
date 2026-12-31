@@ -101,12 +101,18 @@ export function AgentSettingsSection({
           text: 'Your settings changed on another device just now. Your edits are kept and nothing was saved; review and save again.',
         })
       } else if (e instanceof TalosClientError && e.code === 'config_field_forbidden') {
-        setMessage({ tone: 'error', ...failure(e, "One of those settings can't be changed from the app.") })
+        setMessage({
+          tone: 'error',
+          ...failure(e, "One of those settings can't be changed here. Undo that edit and save again."),
+        })
       } else if (e instanceof TalosClientError && e.code === 'mac_offline') {
         // the relay took it but the Mac has not confirmed: its own words, never "offline" (the link may be what dropped)
         setMessage({ tone: 'error', ...patchFailure(e) })
       } else {
-        setMessage({ tone: 'error', ...failure(e, "Couldn't save. Nothing was changed.") })
+        setMessage({
+          tone: 'error',
+          ...failure(e, "Talos couldn't confirm the save. Check your settings before trying again."),
+        })
       }
     } finally {
       setBusy(false)

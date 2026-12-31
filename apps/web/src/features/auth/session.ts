@@ -184,7 +184,7 @@ export async function clearLocalData(storage: Storage, opts: { keepUnsent?: bool
   useLiveReply.getState().clear() // a reply that was being written
   // The notification keys and grant live in the iPhone Keychain, outside page storage: a signed-out phone must not keep them.
   void clearNativeGrant()
-  void clearNativeWidgets() // ...nor may its Home Screen keep the owner's lists
+  void clearNativeWidgets() // ...nor may its widget keep the owner's words
   void clearNativeFollow() // the Lock Screen box ends on this phone at once, and its mark is deleted
   // ...and the page's record of what the owner chose: applied text ends, and a real sign-out also clears the owner's decision, so the next person to pair this phone gets the
   // default (words on) at their Turn on tap. An expired session (`keepUnsent`) keeps the decision: the same owner is coming back. The server's copy of the grant is taken back on the

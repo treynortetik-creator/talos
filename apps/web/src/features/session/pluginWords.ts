@@ -11,7 +11,7 @@ export const PLUGIN_WEB_WORDS = {
   marketLabel: 'Marketplace',
   addButton: 'Ask me to add it',
   sending: 'Asking…',
-  noClient: 'This build cannot send that.',
+  noClient: 'This version of Talos can’t do that. Update Talos.',
   get macOffline() {
     return macWords('Your computer is offline. Try again when it is back.')
   },

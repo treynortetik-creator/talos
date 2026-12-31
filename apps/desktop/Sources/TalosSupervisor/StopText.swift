@@ -11,7 +11,7 @@ extension Supervisor.StopReason {
     case .resumeMissing: return "The last conversation can't be resumed."
     case .noNotice: return "The restart wasn't confirmed in time."
     case .crashedNoAutoRestart: return "The agent crashed and auto-restart is off."
-    case .cleanExitLoop: return "The agent keeps exiting cleanly, so Talos stopped restarting it."
+    case .cleanExitLoop: return "Your agent kept closing, so Talos stopped restarting it."
     case .tmuxUnanswered: return TmuxUnansweredText.unanswered
     case .tmuxResetFailed: return TmuxUnansweredText.resetFailed
     case .startFailed: return startCause ?? Self.startFailedOtherwise
@@ -30,12 +30,14 @@ extension Supervisor.StopReason {
     if d.hasPrefix(BundledPython.heldPrefix) { return SetupFailure.python(log: d).line }
     if d.hasPrefix("the agent folder ") { return "Your agent\u{2019}s folder is missing. Put it back or choose another." }
     if d.hasPrefix("Talos could not end the other agent") { return "Another agent is still running and Talos couldn\u{2019}t end it. Quit it yourself, then try again." }
-    if SupervisorNotice.sessionIdInvalid.hasPrefix(d.replacingOccurrences(of: "\u{2026}", with: "")), !d.isEmpty {
-      return "Your saved conversation can\u{2019}t be opened. Start a new conversation."
+    if !d.isEmpty, [SupervisorNotice.sessionIdInvalid, SupervisorNotice.earlierSessionIdInvalid].contains(where: {
+      $0.hasPrefix(d.replacingOccurrences(of: "\u{2026}", with: ""))
+    }) {
+      return SupervisorNotice.sessionIdInvalid
     }
     switch d {
     case SupervisorNotice.anotherInstanceDetail: return "Another copy of Talos is already running your agent. Quit it, then try again."
-    case SupervisorNotice.configUnreadableShort: return "Talos can\u{2019}t read its settings file, so nothing was started or saved."
+    case SupervisorNotice.configUnreadableShort: return "Talos can’t read its settings file. Ask the person who helps you with Talos to check the file."
     case MainRuntimeChoice.earlierAgentLine: return "An earlier agent is still running. Quit it or restart your Mac, then try again."
     case Supervisor.ownPaneRunningLine.count > 140 ? String(Supervisor.ownPaneRunningLine.prefix(140)) + "\u{2026}" : Supervisor.ownPaneRunningLine:
       return "Your agent is already running, but Talos couldn\u{2019}t connect to it. Quit Talos and open it again."
@@ -54,7 +56,13 @@ extension Supervisor.StopReason {
   }
 
   /// Starting again with the same conversation id fails the same way, so only a new conversation helps.
-  public var retryCannotWork: Bool { if case .resumeMissing = self { return true } else { return false } }
+  public var retryCannotWork: Bool {
+    switch self {
+    case .resumeMissing: return true
+    case .startFailed(let why): return why == SupervisorNotice.sessionIdInvalid || why == SupervisorNotice.earlierSessionIdInvalid
+    default: return false
+    }
+  }
 
   /// A stop the owner did not ask for: the menu offers Try again.
   public var isFailure: Bool { if case .user = self { return false } else { return true } }

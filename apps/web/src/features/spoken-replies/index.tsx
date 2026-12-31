@@ -69,7 +69,7 @@ function SpokenReplies({ readOnly }: { readOnly: boolean }) {
         Always: every reply comes with audio you can play. The text still comes if your Mac can't make it.
       </p>
       <p className="m-0 text-sm text-text-2">
-        Never: replies come as text. Driving mode still reads every reply to you until it ends.
+        Never: replies come as text. Driving mode still reads replies from your chosen chat.
       </p>
       <p className="m-0 text-sm text-text-2">Replies that come with a spoken version always include audio.</p>
       {error && <FailureNote said={error} className="m-0 text-sm text-danger" />}

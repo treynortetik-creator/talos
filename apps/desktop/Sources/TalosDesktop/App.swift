@@ -168,7 +168,7 @@ struct TalosApp: App {
           // a hello still pending is asked for again; then the launch rule decides (configured wins; the marker only matters for a half-done setup)
           let home = NSHomeDirectory()
           HelloDeliveryTimer.shared.start(model: model)
-          if OnboardingLaunch.shouldOpen(
+          if !RelaunchWatchdog.isAfterCrash(CommandLine.arguments), OnboardingLaunch.shouldOpen(
             configured: model.configured, pending: OnboardingMarker.isPending(home: home),
             shownThisRun: OnboardingShared.openedThisRun, dismissed: OnboardingDismissal.isSet(home: home))
           {
@@ -246,7 +246,7 @@ extension SupervisorController {
     return SupervisorNotice.isStale(
       shown, phase: kind, needsYou: status.needsYou != nil, logExists: logExists,
       // "You stopped your agent" is over wherever the agent runs, also while the app still has its own Stop on file
-      agentBack: shown == SupervisorNotice.sdkStartOwnerStopped ? agentPlace.isUp : mainOnSdk && sdkMainRunningNow,
+      agentBack: SupervisorNotice.isOwnerStopNotice(shown) ? agentPlace.isUp : mainOnSdk && sdkMainRunningNow,
       onSdk: status.mainRuntime == .sdk && status.phase == .idle,
       newProcessUp: shown == SupervisorNotice.sdkRestartNotBack
         && SupervisorNotice.newProcessUp(sdkLiveData, before: sdkPidBeforeRestart, nowMs: Date().timeIntervalSince1970 * 1000))

@@ -41,6 +41,7 @@ import { allListed, anyCut, dirAt, FILES_TEXT, type FilesBrowser, type Row } fro
 import { ZipView } from './ZipView.tsx'
 
 const isMarkdown = (path: string) => /\.(md|markdown|mdx)$/i.test(path)
+const isPicture = (r: Row) => r.kind === 'file' && /\.(png|jpe?g|gif|webp|heic)$/i.test(r.name)
 const delimiter = (path: string) => (/\.tsv$/i.test(path) ? '\t' : /\.csv$/i.test(path) ? ',' : null)
 /** Lines of a chunked text that are complete: a chunk ends at a code point, so a last line without its newline may be cut. */
 const fullLines = (t: string) => countLines(t) - (t !== '' && !t.endsWith('\n') ? 1 : 0)
@@ -147,7 +148,22 @@ function Tree({
       if (opened) b.reload(r.path)
       else b.toggle(r.path)
     } else if (e.key === 'ArrowLeft' && r.kind === 'dir' && opened && b.filter.trim() === '') b.toggle(r.path)
-    else if (e.key === 'Enter' || e.key === ' ') activate(r)
+    else if (
+      (e.key === 'ArrowRight' || e.key === 'ArrowLeft') &&
+      !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) &&
+      r.path === selected &&
+      isPicture(r)
+    ) {
+      // from the picture on view to the next one in the tree
+      const to =
+        e.key === 'ArrowRight'
+          ? rows.findIndex((o, j) => j > i && isPicture(o))
+          : rows.slice(0, i).findLastIndex(isPicture)
+      if (rows[to]) {
+        void b.view(rows[to].path)
+        focus(to)
+      }
+    } else if (e.key === 'Enter' || e.key === ' ') activate(r)
     else if ((e.key === 'm' || e.key === 'M') && r.kind === 'file' && !e.ctrlKey && !e.metaKey && !e.altKey) mention(r)
     else return
     e.preventDefault()

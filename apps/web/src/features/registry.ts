@@ -40,6 +40,11 @@ export const ImageAnnotationDialog = lazyPanel(
   async () => (await import('./composer/ImageAnnotationDialog.tsx')).ImageAnnotationDialog,
   PartCover,
 )
+/** A hint is an extra: nothing stands in for it, and one that could not load is not missed. */
+export const Hints = lazyPanel(
+  async () => (await import('./hints/Hint.tsx')).Hints,
+  () => null,
+)
 
 const named =
   <P extends object, M extends Record<string, unknown>>(load: () => Promise<M>, name: keyof M) =>

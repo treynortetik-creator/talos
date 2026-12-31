@@ -103,10 +103,10 @@ final class MediaViewerController: UIViewController, WKNavigationDelegate, WKUID
         statusStack.isHidden = false
     }
 
-    private func showFailed(_ message: String) {
+    private func showFailed(_ message: String, canRetry: Bool = true) {
         spinner.stopAnimating()
         statusLabel.text = message
-        retryButton.isHidden = false
+        retryButton.isHidden = !canRetry
         statusStack.isHidden = false
         web.isHidden = true
     }
@@ -147,7 +147,7 @@ final class MediaViewerController: UIViewController, WKNavigationDelegate, WKUID
         case .download: showLoading(); decisionHandler(.download)
         case .failed(let message):
             NSLog("Talos: a file was refused by the server, status %d", http?.statusCode ?? 0)  // the number is for a report, not for the screen
-            showFailed(message)
+            showFailed(message, canRetry: ![404, 410].contains(http?.statusCode ?? 0))
             decisionHandler(.cancel)
         }
     }

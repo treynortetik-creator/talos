@@ -84,7 +84,7 @@ export function onError(ctx: FrameContext, frame: FrameOf<'error'>): void {
         held,
         badSig
           ? 'A message failed its security check and was not sent.'
-          : `A message was refused (${frame.code}) and not sent.`,
+          : 'The server refused a message, so it was not sent.',
       )
       markFailed(held.clientMsgId, 'retry')
       if (badSig && !told)
@@ -125,5 +125,10 @@ export function onError(ctx: FrameContext, frame: FrameOf<'error'>): void {
   }
   if (frame.code === 'device_not_pinned') set(() => ({ devicePinned: false }))
   else if (frame.code === 'sig_invalid')
-    addSystemRow('A message failed its security check and was dropped.', frame.id, undefined, at)
+    addSystemRow(
+      'A message failed its security check. Check the thread before sending it again.',
+      frame.id,
+      undefined,
+      at,
+    )
 }

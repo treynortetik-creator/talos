@@ -10,7 +10,7 @@ import { existsSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { sessionMarkerInherited, startupTalosChannel } from './claude-env.ts'
 import type { Clock } from './clock.ts'
-import { readJsonFile, writeJsonAtomic } from './fsutil.ts'
+import { readJsonFile, snapshotWriter } from './fsutil.ts'
 import type { Logger } from './log.ts'
 import { realFileSync } from './real-file.ts'
 import { RELAY_TROUBLE_CAUSES, type RelayTrouble } from './relay-reachability.ts'
@@ -280,13 +280,16 @@ export class StatusWriter {
   private state: 'on' | 'superseded' | 'stopped' = 'on'
   private readonly startedAt: string
   private readonly pid: number
+  private readonly save: ReturnType<typeof snapshotWriter>
 
   constructor(private readonly o: StatusWriterOptions) {
     this.startedAt = new Date(o.clock.now()).toISOString()
     this.pid = o.pid ?? process.pid
+    // Looked at every 15 s; one quiet beat is left out, so the file is never older than about 31 s (readers expire it at 45 s).
+    this.save = snapshotWriter(o.heartbeatMs === undefined ? STATUS_HEARTBEAT_MS + 1_000 : 0)
   }
 
-  /** Writes now, then every 15 s. */
+  /** Write now and start the heartbeat. */
   start() {
     if (this.state !== 'on') return
     this.writeNow()
@@ -365,7 +368,7 @@ export class StatusWriter {
       const key = JSON.stringify(body)
       if (!force && key === this.last) return
       if (this.ownedByNewerBridge()) return
-      const file: BridgeStatusFile = {
+      const file = (at: number): BridgeStatusFile => ({
         v: 1,
         pid: this.pid,
         instance: this.o.instance,
@@ -387,9 +390,9 @@ export class StatusWriter {
         last_stop_at: body.last_stop_at ?? null,
         talos_channel: this.o.talosChannel ?? 'unknown',
         ...(this.o.appPath ? { app_path: this.o.appPath } : {}),
-        updated_at: new Date(this.o.clock.now()).toISOString(),
-      }
-      writeJsonAtomic(this.o.path, file, 0o600)
+        updated_at: new Date(at).toISOString(),
+      })
+      this.save(this.o.path, this.o.clock.now(), (at) => `${JSON.stringify(file(at), null, 2)}\n`)
       this.last = key
     } catch (e) {
       // a status file that cannot be written must never take the bridge down

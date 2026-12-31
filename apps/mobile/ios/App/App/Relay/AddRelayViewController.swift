@@ -135,7 +135,7 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
         if case let RelayStoreError.idTakenByAnother(label) = error {
             return "This server says it is \(label), which is already on this phone, but its address and key are different. Nothing was added. If you moved that Mac to a new address, remove it from Your Macs first, then scan again."
         }
-        return "Couldn't save the Talos server on this phone. Nothing was added."
+        return "Couldn't save the Talos server on this phone. Reopen Talos and scan again."
     }
 
     /// True from the save until the switch to the saved Mac: its code is still to be handed to the new page, so nothing may switch
@@ -152,7 +152,7 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
         return false
     }
 
-    private func showError(_ message: String, settings: Bool = false) {
+    private func showError(_ message: String, settings: Bool = false, canScan: Bool = true) {
         stopCamera()
         reset(title: "Couldn't connect to your Mac")
         let l = label(message, style: .body)
@@ -162,7 +162,7 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
             content.addArrangedSubview(button("Open Settings", primary: true) {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
             })
-        } else {
+        } else if canScan {
             content.addArrangedSubview(button("Scan again", primary: true) { [weak self] in self?.showScanner() })
         }
         content.addArrangedSubview(button("Cancel", primary: false) { [weak self] in self?.dismiss(animated: true) })
@@ -182,6 +182,8 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
                 do {
                     showConfirm(p, replaces: try runtime.replaced(by: p).filter { $0.keyId != unfinished })
                 } catch { showError(Self.saveError(error)) }
+            case let .failure(.macUnreachable(host, .unsupported)):
+                showError(AddRelayError.macUnreachable(host: host, why: .unsupported).message, canScan: false)
             case let .failure(e): showError(e.message)
             }
         }
@@ -191,7 +193,7 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
         // A second press finds the sheet already modal: one save, one switch.
         guard let p = pending, !isModalInPresentation else { return }
         do {
-            guard runtime.store() != nil else { return showError("Talos can't save this on your phone. Update the Talos app.") }
+            guard runtime.store() != nil else { return showError("Talos can't save this on your phone. Update the Talos app.", canScan: false) }
             try runtime.save(p)
             // No swipe closes it now, so a saved relay is always followed by the switch to it.
             isModalInPresentation = true
@@ -230,7 +232,7 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
     }
 
     private func showDenied() {
-        showError("Talos needs the camera to scan the setup code. Allow it in Settings, then come back.", settings: true)
+        showError("Talos needs camera access. Allow it in Settings, then reopen the scanner.", settings: true)
     }
 
     private func configureCamera() {
@@ -238,7 +240,7 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
         guard let device = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else {
             guard cameraBox.subviews.isEmpty else { return }
-            let note = label("No camera is available on this device.", style: .callout, color: .secondaryLabel)
+            let note = label("Talos couldn't start the camera. Close other camera apps and try again.", style: .callout, color: .secondaryLabel)
             note.textAlignment = .center
             note.translatesAutoresizingMaskIntoConstraints = false
             cameraBox.addSubview(note)

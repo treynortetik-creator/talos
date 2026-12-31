@@ -144,13 +144,22 @@ const TICK_MS = 30_000
 export function startTicking(rt: HooksRuntime): void {
   const { clock, log } = rt.services
   const slot = runtimes.get(rt.services) as HooksRuntime & { timer?: unknown; stopped?: boolean }
-  const loop = () => {
+  // Most of the tick is recovery and retention. A removed connection can still have work, so check all its
+  // queues too. Stop at the first row and pick up writes from an overlapping deploy.
+  const work = rt.services.db.prepare(`
+    select 1 from hooks_connections union all select 1 from hooks_events union all select 1 from hooks_inbound
+    union all select 1 from hooks_dedup union all select 1 from hooks_deliveries union all select 1 from hooks_claims
+    union all select 1 from hooks_poll_state union all select 1 from hooks_peer_frames union all select 1 from hooks_peer_links
+    limit 1`)
+  const loop = async () => {
     if (slot.stopped) return
-    tick(rt)
-      .catch((err) => log.error({ err: err instanceof Error ? err.name : 'error' }, 'hooks tick failed'))
-      .finally(() => {
-        if (!slot.stopped) slot.timer = clock.setTimeout(loop, TICK_MS)
-      })
+    try {
+      if (work.get()) await tick(rt)
+    } catch (err) {
+      log.error({ err: err instanceof Error ? err.name : 'error' }, 'hooks tick failed')
+    } finally {
+      if (!slot.stopped) slot.timer = clock.setTimeout(loop, TICK_MS)
+    }
   }
   slot.timer = clock.setTimeout(loop, 1000)
   findRuntime(rt.services)?.onStop(() => stopTicking(rt.services))

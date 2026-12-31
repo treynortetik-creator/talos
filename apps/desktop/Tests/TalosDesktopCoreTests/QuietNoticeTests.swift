@@ -34,4 +34,20 @@ struct QuietNoticeTests {
     let c = try #require(PaneSelect.read(rows: worded))
     #expect(QuietNotice.safeRow(c) == nil)
   }
+
+  @Test func aMenuOfClaudesOwnIsReadForAQuoteAndAPermissionOrAnAccountQuestionIsNot() throws {
+    let title = "Autocompact now defaults to 400k tokens"
+    func menu(_ rows: [String]) throws -> WorkersFile.NeedsYou.Menu? { ClaudeMenu.read(try #require(PromptDetector.detect(rows))) }
+    let swap = [("Auto will now compact near 400k tokens\u{2026}", title), ("2. Keep 1M", "2. Keep 1M\n     Compact later")]
+    let rows = try Self.screen("autocompact-offer", swap: swap).flatMap { $0.components(separatedBy: "\n") }
+    #expect(PaneSelect.read(rows: rows) == nil, "control: there is no card for it")
+    #expect(try menu(rows) == .init(title: title, choices: ["Apply", "Keep 1M"]))
+    let bare = rows.map { $0.replacingOccurrences(of: #"\d\. "#, with: "", options: .regularExpression) }
+    #expect(try menu(bare) == .init(title: title), "a row that may be no choice: none are named")
+    #expect(try menu(bare.filter { !$0.contains("later") }) == .init(title: title, choices: ["Apply", "Keep 1M"]))
+    for other in ["account-switch", "bash-permission-other"] { #expect(try menu(Self.screen(other)) == nil, "\(other)") }
+    // the app finds the line by these words (QUESTION_LINE in the protocol)
+    let line = SupervisorNotice.workerPromptLine(prompt: try #require(PromptDetector.detect(rows)))
+    #expect(line == "This thread is waiting for your answer to a question from Claude. Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
+  }
 }

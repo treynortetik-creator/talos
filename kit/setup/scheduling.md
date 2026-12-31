@@ -30,8 +30,8 @@ A job is a folder in `~/.config/chronos/jobs/<id>/` plus one entry in `~/.config
 Talos ships ten; what each does and when is in the README, ["Chronos: how scheduling fits"](../README.md#chronos-how-scheduling-fits).
 
 The install turns on the two weekly jobs, and `talos-memory-index` with the memory search. The others stay off, and the three Claude jobs are **restricted** (below). Enable one with `python3 scripts/talos-jobs.py enable talos-morning-brief`
-(add `--time 06:40 --days weekdays` to change the schedule), or tick Enabled in the Chronos web UI at
-<http://127.0.0.1:4747/>. Pause everything at once from the UI, or by touching `~/.chronos/PAUSED`.
+(add `--time 06:40 --days weekdays` to change the schedule), or tick Enabled in the Chronos web UI
+(in Talos on your Mac: **Schedules**, **Control page**). Pause everything at once from the UI, or by touching `~/.chronos/PAUSED`.
 
 ---
 

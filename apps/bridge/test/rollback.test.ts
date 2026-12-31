@@ -1,7 +1,6 @@
 // gate-reads: apps/bridge/src/*
-import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
@@ -22,15 +21,22 @@ const sh = (cwd: string, ...a: string[]) => {
   return r.stdout.toString().trim()
 }
 
-/** A checkout on `main` with a first commit; `commit(name)` adds one more and returns its full sha. */
-function world() {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'talos-rb-')))
+// Copy the initial commit, including .git. The index, refs and working files stay private to each case.
+let seed: string
+beforeAll(() => {
+  const dir = tempHome('talos-rb-seed-')
   sh(dir, 'init', '-q', '-b', 'main')
   mkdirSync(join(dir, 'apps', 'bridge', 'src'), { recursive: true })
   writeFileSync(join(dir, 'apps', 'bridge', 'package.json'), '{"name":"x","version":"0.0.0"}')
   writeFileSync(join(dir, 'apps', 'bridge', 'src', 'version.ts'), '// stand-in')
   sh(dir, 'add', '.')
   sh(dir, 'commit', '-q', '-m', 'one')
+  seed = dir
+})
+
+function world() {
+  const dir = realpathSync(tempHome('talos-rb-'))
+  cpSync(seed, dir, { recursive: true })
   const head = () => sh(dir, 'rev-parse', 'HEAD')
   const commit = (name: string) => {
     writeFileSync(join(dir, name), name)

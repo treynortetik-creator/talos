@@ -1,14 +1,15 @@
 // An SDK thread's tool ask through a REAL live bridge: the hub's proof, the card, the signed tap, the answer, and the real owner-card sink.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
-import { type CardT, sessionRulesHash } from '@talos-app/protocol'
+import { type CardT, CONFIG_PROPOSE_FEATURE, sessionRulesHash } from '@talos-app/protocol'
 import { type askCanUseTool, expectAllow, expectDeny, startCanUseTool, t } from '@talos-app/testkit'
 import { pgidOf } from '../src/hub/server.ts'
 import { processStartTime } from '../src/proc-identity.ts'
 import { createToolAsks, type ToolAsks } from '../src/sdk-thread/can-use-tool.ts'
 import { createOwnerCardSink } from '../src/sdk-thread/owner-card.ts'
+import { threadPermissionPath } from '../src/sdk-thread/permission-change.ts'
 import { sessionSettingsFolders } from '../src/worker/project-settings.ts'
 import { eventually, type Harness, pushCardResolvePastRelay, startHarness } from './helpers.ts'
 
@@ -285,6 +286,25 @@ describe('the hub: a perm line from the SDK runner', () => {
     expect(await rawCall(x.home, sdkLine()).result).toMatchObject({ decision: 'none', reason: 'project_settings' })
     expect(cards(x)).toHaveLength(0)
   })
+})
+
+test('Permissions in the menu: Bypass all waits for its card, Ask me goes at once, a restarted chat gets nothing', async () => {
+  const x = await start()
+  const args = ['--permission-mode', 'bypassPermissions']
+  writeFileSync(join(x.home, 'supervisor.json'), JSON.stringify({ args, agent_dir: x.home }))
+  const started = '2026-10-28T00:00:00.000Z'
+  editSdk(x.home, (s) => Object.assign(s, { started_at: started }))
+  x.bridge.ctx.permissionModeConsent?.setRelayFeatures([CONFIG_PROPOSE_FEATURE])
+  const tap = async (mode: 'ask' | 'bypass', at = started) => {
+    const permissions = { mode, session: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41', started: at }
+    const { control_id } = await x.app.sendThreadSessionControl('sdk1', 'permissions', { permissions })
+    return x.relay.expectFrame('session.control.result', (f) => f.control_id === control_id)
+  }
+  expect(await tap('bypass')).toMatchObject({ ok: true, text: 'Check the card in this chat.' })
+  expect((await tap('ask', '2026-10-27T00:00:00.000Z')).ok).toBe(false)
+  expect(existsSync(threadPermissionPath(x.home))).toBe(false)
+  expect((await tap('ask')).ok).toBe(true)
+  expect(JSON.parse(readFileSync(threadPermissionPath(x.home), 'utf8')).mode).toBe('ask')
 })
 
 describe("the ack: an allow counts only when the thread's ask took it", () => {

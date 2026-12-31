@@ -12,7 +12,7 @@ export function errName(e: unknown): string {
 const resendFailing = new WeakMap<object, string>()
 
 /**
- * One pass of the outbox resend loop, returning the outbox depth that picks the next delay. A pass that throws (a store
+ * One pass of the outbox resend loop, returning whether to keep trying every second. A pass that throws (a store
  * error, a send that fails) is reported as "frames waiting", so the caller re-arms whatever happens: the outbox is never
  * left without a resend until the next restart. The loop runs every second, so a failure is logged once per error class
  * until a pass succeeds, and that recovery is logged once.
@@ -20,18 +20,18 @@ const resendFailing = new WeakMap<object, string>()
 export function resendPass(
   log: Pick<Logger, 'error' | 'info'>,
   pass: () => void,
-  store: { outboxDepth(): number },
-): number {
+  store: { needsResend(): boolean },
+): boolean {
   try {
     pass()
-    const depth = store.outboxDepth()
+    const retry = store.needsResend()
     if (resendFailing.delete(log)) log.info({}, 'outbox resend recovered')
-    return depth
+    return retry
   } catch (e) {
     const err = errName(e)
     if (resendFailing.get(log) !== err) log.error({ err }, 'outbox resend pass failed')
     resendFailing.set(log, err)
-    return 1
+    return true
   }
 }
 

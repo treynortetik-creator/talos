@@ -169,15 +169,15 @@ export function suggestMcpAddedName(input: string): string {
 
 /** Plain words the Mac says, in one place. */
 export const MCP_ADDED_WORDING = {
-  notReady: 'Your Mac is not ready to add tools.',
+  notReady: 'Your Mac isn’t ready to add tools. Try again in a moment.',
   invalid: 'That tool is not complete. Check its name and its web address or command.',
   taken: 'A tool with that name is already added.',
   full: `You can add up to ${MCP_ADDED_MAX} tools.`,
-  gone: 'That tool is not in the list anymore.',
-  saveFailed: "Your Mac couldn't save the list of tools.",
-  unreadable: "Your Mac couldn't read the list of tools it had saved.",
-  importFailed: "Your Mac couldn't read your Claude setup.",
-  importGone: 'That tool is not in your Claude setup anymore.',
+  gone: 'That tool is no longer listed. Reopen the tool list.',
+  saveFailed: 'Your Mac couldn’t save the tool list. Check the list before trying again.',
+  unreadable: 'Your Mac couldn’t read the tool list. Reopen the list in a moment.',
+  importFailed: 'Your Mac couldn’t read your Claude setup. Try again in a moment.',
+  importGone: 'That tool is no longer available. Refresh the tool list.',
   importNoClient:
     'Nothing was added: your Claude setup has no sign-in client id for this tool, so a client secret cannot be used. Show your Claude tools again, then add it.',
   importValues: 'Type the values Claude had written for this tool, then add it.',

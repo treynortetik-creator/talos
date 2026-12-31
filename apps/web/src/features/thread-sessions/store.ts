@@ -10,6 +10,7 @@ import {
   SECRET_CARD_FEATURE,
   SECRET_NEW_FEATURE,
   THREAD_SESSIONS_FEATURE,
+  type ThreadPermissionsT,
   type ThreadSessionActionT,
   type ThreadT,
   threadSessionMode,
@@ -36,11 +37,11 @@ type State = {
 export type ThreadSessionsController = {
   readonly store: StoreApi<State>
   start(): () => void
-  /** The target is a timer ID for cancel_wake, a message ID for rewind, or the waiting list's hash for main_take. */
+  /** A timer ID for cancel_wake, a message ID for rewind, a list hash for main_take, or the running chat and permission choice. */
   control(
     threadId: string,
     action: ThreadSessionActionT,
-    targetId?: string,
+    targetId?: string | ThreadPermissionsT,
     main?: FrameOf<'thread.session.control'>['main_rewind'],
   ): Promise<ControlOutcome>
 }
@@ -87,7 +88,7 @@ export function createThreadSessionsController(client: TalosClient): ThreadSessi
     },
     async control(threadId, action, targetId, main) {
       const send = client.sendOwnerFrame
-      if (!send) return { ok: false, text: 'This build cannot send that.' }
+      if (!send) return { ok: false, text: 'This version of Talos can’t do that. Update Talos.' }
       const id = newUlid()
       const answered = new Promise<ControlOutcome>((res) => waiters.set(id, res))
       const t = setTimeout(() => settle(id, { ok: false, text: 'The Mac did not answer' }), RESULT_WAIT_MS)
@@ -97,18 +98,23 @@ export function createThreadSessionsController(client: TalosClient): ThreadSessi
           control_id: id,
           thread_id: threadId,
           action,
-          ...(targetId === undefined
-            ? {}
-            : action === 'rewind'
-              ? { message_id: targetId, ...(main ? { main_rewind: main } : {}) }
-              : action === 'main_take'
-                ? { ids_hash: targetId }
-                : { wake_id: targetId }),
+          ...(typeof targetId === 'object'
+            ? { permissions: targetId }
+            : targetId === undefined
+              ? {}
+              : action === 'rewind'
+                ? { message_id: targetId, ...(main ? { main_rewind: main } : {}) }
+                : action === 'main_take'
+                  ? { ids_hash: targetId }
+                  : { wake_id: targetId }),
         })
       } catch (e) {
         settle(id, {
           ok: false,
-          text: e instanceof TalosClientError && e.message ? e.message : "Couldn't reach the Mac.",
+          text:
+            e instanceof TalosClientError && e.message
+              ? e.message
+              : 'Your Mac didn’t answer. Check the thread before trying again.',
           ...(e instanceof TalosClientError
             ? { code: e.code }
             : { detail: e instanceof Error ? `${e.name}: ${e.message}`.slice(0, 300) : 'unknown error' }),
@@ -243,11 +249,11 @@ export const WORKER_STATE_TEXT: Record<WorkerStatusItemT['state'], string> = {
 /** `{agent}` is the agent's own name: `workerErrorText` puts it in. */
 export const WORKER_ERROR_TEXT: Record<string, string> = {
   resume_missing: "Its conversation can't be resumed. Start fresh to begin a new one",
-  crash_loop: 'It kept crashing, so it was stopped',
+  crash_loop: 'This agent kept stopping. To begin a new conversation, choose Start fresh',
   start_failed: "It didn't start",
-  folder_claimed: 'Another thread’s agent works in that folder',
+  folder_claimed: 'Another agent uses that folder. Choose another folder in the thread’s settings',
   mode_escalation_denied:
-    'It was not started: it would have more access than {agent}. Narrow its settings, then press Restart',
+    'This agent would have more access than {agent}. Limit its access in the thread’s settings before starting it',
 }
 
 /** A failed worker's reason for the host it is shown on: the Mac's words above, or that host's own (lib/hostWords.ts). */

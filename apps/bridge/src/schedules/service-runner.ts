@@ -33,7 +33,7 @@ import { MAX_SKIPS_PER_SLOT, type Offer } from './sidecar.ts'
 /** Offers the jobs a live session may take now, asking Chronos only when there can be one, and keeps its session heartbeat fresh. */
 export async function runnerTick(this: ScheduleService): Promise<void> {
   if (!this.gate()) return
-  this.sidecar.flush() // a write that failed or was refused earlier goes out now
+  this.sidecar.flush(this.now(), this.chronos()?.unsent) // a write that failed or was refused earlier goes out now
   // First: it needs only the sidecar and the last snapshot, so a scheduler that is down cannot hold the owner's alert back.
   if ((await this.checkRepairs()) > 0)
     await this.refresh().catch((e) =>

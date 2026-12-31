@@ -2,6 +2,7 @@
 // tells the truth"), shaped for `workers.status`. The same entry feeds Main's `thread_session status` tool, so the two agree.
 import { join } from 'node:path'
 import {
+  cleanClaudeMenu,
   type Host,
   MAIN_RESTART_CHECK_FILE,
   MAIN_RESTART_CHECK_MAX_BYTES,
@@ -86,6 +87,7 @@ export function statusNeedsYou(n: WorkerNeedsYouT, place: string = ownerPlace())
     since: n.since,
     ...(step ? { step } : {}),
     ...(n.resets_at ? { resets_at: n.resets_at } : {}),
+    ...(n.menu ? { menu: cleanClaudeMenu(n.menu) } : {}),
   }
 }
 

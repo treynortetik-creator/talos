@@ -3,6 +3,8 @@ set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$KIT/scripts/_test-env.sh"
+talos_test_python
+py="$(command -v python3)" # env does its own PATH lookup
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
 no(){ FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '       %s\n' "$2"; }
@@ -28,7 +30,7 @@ TS() {
   local mode="$1" id="$2" role="$3" in="$4"; local -a e=(CLAUDE_PROJECT_DIR="$A")
   [ "$role" = "-" ] || e+=(TALOS_SESSION_ROLE="$role")
   [ "$id" = "-" ] || e+=(TALOS_APP_WORKER_THREAD="$id")
-  OUT="$(printf '%s' "$in" | env "${e[@]}" python3 "$A/hooks/thread-state.py" "$mode" "$A" 2>"$SB/stderr")"; RC=$?
+  OUT="$(printf '%s' "$in" | env "${e[@]}" "$py" "$A/hooks/thread-state.py" "$mode" "$A" 2>"$SB/stderr")"; RC=$?
 }
 ctx() { printf '%s' "$OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"], end="")'; }
 STATE="$A/threads/trip.state.md"
@@ -94,7 +96,7 @@ rm -f "$A/threads"; mv "$A/threads.real" "$A/threads"; rm -rf "$A/threads"/*.sta
 printf '# Main state\nMAIN-STATE-MARKER\n' > "$A/memory/STATE.md"; printf 'MAIN-HANDOFF-MARKER\n' > "$A/memory/HANDOFF.md"
 printf 'MAIN-LOG-MARKER\n' > "$A/memory/$(date +%Y-%m-%d).md"
 SS() { local role="$1" in="$2"; local -a e=(CLAUDE_PROJECT_DIR="$A"); [ "$role" = - ] || e+=(TALOS_SESSION_ROLE="$role"); [ -z "${3:-}" ] || e+=(TALOS_APP_THREAD_STATE=1)
-  OUT="$(printf '%s' "$in" | ( cd "$A" && env "${e[@]}" python3 hooks/session-start.py 2>/dev/null ))"; }
+  OUT="$(printf '%s' "$in" | ( cd "$A" && env "${e[@]}" "$py" hooks/session-start.py 2>/dev/null ))"; }
 SS - '{"source":"startup"}'
 { <<<"$OUT" grep -q MAIN-STATE-MARKER && <<<"$OUT" grep -q MAIN-HANDOFF-MARKER && <<<"$OUT" grep -q MAIN-LOG-MARKER; } && ok "session-start as Main: STATE, handoff and daily log as before" || no "Main lost a block" "$OUT"
 SS worker '{"source":"startup"}' 1
@@ -136,19 +138,19 @@ grep -q '===' <<<"$body" && no "a run of five equals signs reached the session d
 # ---------------------------------------------------------------- a lead: its BOARD.md is the state file
 LEADDIR="$SB/lead"; mkdir -p "$LEADDIR"; printf '# Board\n- watch the ferry quota\n' > "$LEADDIR/BOARD.md"
 printf '# trip live state\n- agent folder text\n' > "$STATE"
-OUT="$(printf '%s' '{"source":"startup"}' | env CLAUDE_PROJECT_DIR="$A" TALOS_SESSION_ROLE=worker TALOS_APP_WORKER_THREAD=trip TALOS_APP_THREAD_BOARD="$LEADDIR/BOARD.md" python3 "$A/hooks/thread-state.py" inject "$A" 2>/dev/null)"; RC=$?
+OUT="$(printf '%s' '{"source":"startup"}' | env CLAUDE_PROJECT_DIR="$A" TALOS_SESSION_ROLE=worker TALOS_APP_WORKER_THREAD=trip TALOS_APP_THREAD_BOARD="$LEADDIR/BOARD.md" "$py" "$A/hooks/thread-state.py" inject "$A" 2>/dev/null)"; RC=$?
 c="$(ctx 2>/dev/null)"
 { [ "$RC" = 0 ] && grep -q 'watch the ferry quota' <<<"$c" && ! grep -q 'agent folder text' <<<"$c" && grep -q 'from BOARD.md;' <<<"$c"; } \
   && ok "inject for a lead: its BOARD.md, not threads/<id>.state.md" || no "lead board not injected" "$OUT"
 for bad in "relative/BOARD.md" "$LEADDIR/OTHER.md"; do
-  OUT="$(printf '%s' '{"source":"startup"}' | env CLAUDE_PROJECT_DIR="$A" TALOS_SESSION_ROLE=worker TALOS_APP_WORKER_THREAD=trip TALOS_APP_THREAD_BOARD="$bad" python3 "$A/hooks/thread-state.py" inject "$A" 2>/dev/null)"
+  OUT="$(printf '%s' '{"source":"startup"}' | env CLAUDE_PROJECT_DIR="$A" TALOS_SESSION_ROLE=worker TALOS_APP_WORKER_THREAD=trip TALOS_APP_THREAD_BOARD="$bad" "$py" "$A/hooks/thread-state.py" inject "$A" 2>/dev/null)"
   grep -q 'agent folder text' <<<"$OUT" && ok "a board path that is not an absolute BOARD.md is ignored ($bad)" || no "odd board path was used: $bad"
 done
 
 # another thread in a lead's folder: its own <folder>/.talos-threads/<id>.state.md, named the same way
 mkdir -p "$LEADDIR/.talos-threads"; printf '# trip live state\n- shared folder note\n' > "$LEADDIR/.talos-threads/trip.state.md"
 printf '# other\n- other thread note\n' > "$LEADDIR/.talos-threads/other.state.md"
-inj_board() { printf '%s' '{"source":"startup"}' | env CLAUDE_PROJECT_DIR="$A" TALOS_SESSION_ROLE=worker TALOS_APP_WORKER_THREAD=trip TALOS_APP_THREAD_BOARD="$1" python3 "$A/hooks/thread-state.py" inject "$A" 2>/dev/null; }
+inj_board() { printf '%s' '{"source":"startup"}' | env CLAUDE_PROJECT_DIR="$A" TALOS_SESSION_ROLE=worker TALOS_APP_WORKER_THREAD=trip TALOS_APP_THREAD_BOARD="$1" "$py" "$A/hooks/thread-state.py" inject "$A" 2>/dev/null; }
 OUT="$(inj_board "$LEADDIR/.talos-threads/trip.state.md")"; c="$(printf '%s' "$OUT" | python3 -c 'import sys,json; print(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"])' 2>/dev/null)"
 { grep -q 'shared folder note' <<<"$c" && ! grep -q 'agent folder text' <<<"$c" && grep -q 'from .talos-threads/trip.state.md;' <<<"$c"; } \
   && ok "inject for a thread in a lead's folder: <folder>/.talos-threads/<id>.state.md" || no "shared state file not injected" "$OUT"

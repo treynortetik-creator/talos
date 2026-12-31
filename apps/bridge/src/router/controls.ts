@@ -3,7 +3,14 @@
 // the desktop supervisor does the work. The result is recorded like a session.control result (same frame, same replay
 // rule), so a relay replay never runs it twice.
 import { setTimeout as wait } from 'node:timers/promises'
-import { type Frame, REWIND_WAKE_MS, STEP_JOB_ID_PREFIX, sharedRewinds, supervisorFresh } from '@talos-app/protocol'
+import {
+  checkControlFresh,
+  type Frame,
+  REWIND_WAKE_MS,
+  STEP_JOB_ID_PREFIX,
+  sharedRewinds,
+  supervisorFresh,
+} from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { RESET_REFUSAL, signedBeforeReset } from '../history-recover.ts'
 import { readRewindResult } from '../sdk-thread/store.ts'
@@ -26,7 +33,18 @@ export function onThreadSessionControl(
   workers: WorkersReader = new WorkersReader(ctx.paths.home),
 ): void | Promise<void> {
   if (ctx.session.hasResult(f.control_id)) ctx.session.resend(f.control_id)
-  else if (f.action === 'rewind') {
+  else if (f.action === 'permissions') {
+    const fresh = checkControlFresh(f.ts, ctx.clock.now())
+    if (signedBeforeReset(ctx.store, f.ts)) ctx.session.recordResult(f.control_id, RESET_REFUSAL)
+    else if (!fresh.ok) ctx.session.recordResult(f.control_id, { ok: false, text: fresh.message })
+    else if (f.permissions && ctx.permissionModeConsent)
+      return ctx.permissionModeConsent
+        .fromMenu(f.thread_id, f.permissions)
+        .catch(() => ({ ok: false, text: 'This chat couldn’t change its permissions. Try again.' }))
+        .then((result) => ctx.session.recordResult(f.control_id, result))
+        .finally(finish)
+    else ctx.session.recordResult(f.control_id, { ok: false, text: 'This chat can’t change its permissions.' })
+  } else if (f.action === 'rewind') {
     return rewindChat(ctx, f, workers, raw).finally(finish)
   } else if (f.action === 'main_take') {
     // recorded at once (the take is accepted when it is stamped); Main's hand-overs go on in the background

@@ -164,6 +164,7 @@ export class CardReminder {
     ])
       for (const key of store.stateKeys(prefix)) if (!pending.has(key.slice(prefix.length))) store.deleteState(key)
 
+    if (!pending.size) return
     for (const card of store.openCards(now)) {
       if (this.stopped) return
       const key = `${OWED_PREFIX}${card.id}`

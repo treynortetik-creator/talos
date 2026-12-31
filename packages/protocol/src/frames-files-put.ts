@@ -35,16 +35,16 @@ export const FILES_PUT_REFUSED_NAMES: readonly string[] = [
 
 /** What the Mac says, in one place. */
 export const FILES_PUT_WORDING = {
-  notReady: 'Your Mac is not ready to take files.',
+  notReady: 'Your Mac isn’t ready to accept files. Try again in a moment.',
   badName: "That name can't be used for a file here. Rename it and try again.",
   instructions: 'Instruction files are edited in thread settings, not uploaded.',
-  protectedName: "Talos doesn't put files under that name in this folder.",
-  folder: "That isn't a folder Talos can put files in.",
-  tooLarge: 'That file is too large to put in the folder (50 MB at most).',
-  budget: "You've put a lot into this Mac's folders today. Try again tomorrow.",
-  clash: 'There are already too many files with that name here.',
+  protectedName: 'That name is reserved. Choose a different file.',
+  folder: 'Talos can’t save files there. Choose another folder.',
+  tooLarge: 'That file is too large. Choose a file up to 50 MB.',
+  budget: 'This Mac has reached its daily file limit. Try again tomorrow.',
+  clash: 'Too many files have that name. Rename the file and try again.',
   download: "Your Mac couldn't fetch that file. Try again.",
-  failed: "Your Mac couldn't save that file.",
+  failed: 'Your Mac couldn’t save that file. Check that it has free space, then try again.',
 } as const
 
 const Upload = ownerFrame('files.put', {

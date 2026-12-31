@@ -9,6 +9,7 @@ import {
   pinsWithout,
   pinTitleOf,
   type SentFileT,
+  sentFileType,
 } from '@talos-app/protocol'
 import { useMemo, useRef, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
@@ -18,8 +19,10 @@ import { FailureNote } from '../../ui/FailureNote.tsx'
 import { IconBook } from '../../ui/icons.tsx'
 import { waitForNewRev } from '../drive/driving.ts'
 import { pagePageUrl } from '../pages/pagesData.ts'
+import { ImageViewer } from '../threads/ImageViewer.tsx'
 import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { mediaUrl } from '../threads/media.ts'
+import { useListViewer } from '../threads/useImageViewer.ts'
 import { Opener } from './Opener.tsx'
 import { useOpenSent } from './useOpenSent.ts'
 
@@ -188,6 +191,8 @@ export function PinnedSection({ hideEmpty }: { hideEmpty?: boolean }) {
   const [gone, setGone] = useState<LibraryPinT[]>([])
   const files = useMemo(() => p.pins.filter((x) => x.kind === 'file').map(pinFile), [p.pins])
   const o = useOpenSent(files)
+  const { viewer, openViewer, closeViewer } = useListViewer()
+  const list = useRef<HTMLElement>(null)
   const back = gone.filter((g) => !p.pins.some((x) => x.id === g.id))
   const rows: Array<{ pin: LibraryPinT; unpinned: boolean }> = [
     ...p.pins.map((pin) => ({ pin, unpinned: false })),
@@ -202,6 +207,7 @@ export function PinnedSection({ hideEmpty }: { hideEmpty?: boolean }) {
   if (hideEmpty && rows.length === 0) return null
   return (
     <section
+      ref={list}
       aria-label={PIN_TEXT.heading}
       data-testid="pinned-section"
       className="flex max-h-[40%] shrink-0 flex-col gap-1 overflow-y-auto px-3 pt-2"
@@ -228,7 +234,7 @@ export function PinnedSection({ hideEmpty }: { hideEmpty?: boolean }) {
                   {pin.title}
                 </a>
               ) : (
-                <Opener f={pinFile(pin)} o={o} className={OPEN}>
+                <Opener f={pinFile(pin)} o={o} onPicture={openViewer} className={OPEN}>
                   {pin.title}
                 </Opener>
               )}
@@ -246,6 +252,12 @@ export function PinnedSection({ hideEmpty }: { hideEmpty?: boolean }) {
         </ul>
       )}
       {p.error && <FailureNote said={p.error} className="m-0 text-xs text-danger" />}
+      <ImageViewer
+        att={viewer}
+        onClose={closeViewer}
+        pictures={files.map((f) => f.file).filter((f) => sentFileType(f) === 'images')}
+        list={list}
+      />
     </section>
   )
 }

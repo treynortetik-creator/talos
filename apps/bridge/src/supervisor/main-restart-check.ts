@@ -18,7 +18,7 @@ import {
   type MainRestartReasonT,
   type MainStatus,
 } from '@talos-app/protocol'
-import { writeFileAtomic } from '../fsutil.ts'
+import { snapshotWriter } from '../fsutil.ts'
 import { readSmallFile } from '../small-file.ts'
 import type { MainStateExtras } from './main-state.ts'
 
@@ -277,7 +277,10 @@ export function readLastBack(home: string): MainRestartLastT | null {
 
 /** The writer: the caller writes when `due` (what it writes is read only then). A failed write is audited once per run. */
 export class RestartCheckFile {
-  private writtenAt: number | null = null
+  // The Mac also writes this answer. Keep its fresh copy only if our complete answer matches,
+  // including the outcome and any question for the owner. Still check every five seconds.
+  private readonly save = snapshotWriter(MAIN_RESTART_CHECK_WRITE_MS, (data) => Date.parse(JSON.parse(data).at))
+  private checkedAt: number | null = null
   private dirty = true
   private failing = false
   constructor(
@@ -289,14 +292,14 @@ export class RestartCheckFile {
   markDirty(): void {
     this.dirty = true
   }
-  /** A write is due: never written, MAIN_RESTART_CHECK_WRITE_MS since the last (by the wall clock, either way), or dirty. */
+  /** A check is due: never checked, MAIN_RESTART_CHECK_WRITE_MS since the last (by the wall clock, either way), or dirty. */
   due(atMs: number): boolean {
-    return this.dirty || this.writtenAt === null || Math.abs(atMs - this.writtenAt) >= MAIN_RESTART_CHECK_WRITE_MS
+    return this.dirty || this.checkedAt === null || Math.abs(atMs - this.checkedAt) >= MAIN_RESTART_CHECK_WRITE_MS
   }
   write(o: Parameters<typeof checkFileText>[0]): void {
     try {
-      writeFileAtomic(join(this.d.home, MAIN_RESTART_CHECK_FILE), checkFileText(o), 0o600)
-      this.writtenAt = o.atMs
+      this.save(join(this.d.home, MAIN_RESTART_CHECK_FILE), o.atMs, (atMs) => checkFileText({ ...o, atMs }))
+      this.checkedAt = o.atMs
       this.dirty = false
       if (this.failing) this.d.audit('restart_check_written')
       this.failing = false

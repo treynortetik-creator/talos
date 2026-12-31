@@ -71,12 +71,6 @@ const ALLOWED: Allowed[] = [
   // developer commands the owner types in the Mac's Terminal app (talos-app enroll, install-guards, doctor), the Run in Terminal button, and the
   // Advanced menu: no Claude Code prompt is answered there
   {
-    file: 'apps/desktop/Sources/TalosDesktop/SignIn.swift',
-    line: 'Or run it yourself in Terminal:',
-    why: 'a developer command typed in the Mac Terminal app, not a Claude Code prompt',
-    row: 'cli',
-  },
-  {
     file: 'apps/desktop/Sources/TalosDesktopCore/AgentFolderSetup.swift',
     line: 'or run ./install.sh in Terminal.',
     why: 'a developer command typed in the Mac Terminal app, not a Claude Code prompt',

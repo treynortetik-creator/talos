@@ -176,7 +176,7 @@ export function noticeFor(e: MainEvent, agent: string | null, clock: string, vie
           notice: 'crash_loop',
           title: 'Talos stopped restarting',
           body: `${who} kept closing by itself (more than 10 times in an hour), so Talos stopped it. ${onTheComputer('To start it again,', 'talos-app supervise start')}`,
-          phone: `${who} keeps exiting cleanly, so Talos stopped it at ${clock}`,
+          phone: `${who} kept closing, so Talos stopped it at ${clock}. Check the agent on the computer it runs on.`,
         }
       case 'resume_missing':
         return {
@@ -191,13 +191,13 @@ export function noticeFor(e: MainEvent, agent: string | null, clock: string, vie
             notice: 'could_not_start',
             title: "Talos couldn't restart",
             body: `${who} stopped and could not be started again, so Talos gave up. ${onTheComputer('To see why,', 'talos-app supervise status')}`,
-            phone: `${who} stopped and could not be restarted, so Talos gave up at ${clock}`,
+            phone: `${who} stopped at ${clock}. Talos couldn’t restart it. Check the agent on the computer it runs on.`,
           }
         return {
           notice: 'could_not_start',
           title: "Talos couldn't start",
           body: `${who} could not start. ${onTheComputer('To see why,', 'talos-app supervise status')}`,
-          phone: `Talos couldn't start ${who} (${clock}). The reason is on the computer it runs on`,
+          phone: `Talos couldn’t start ${who} (${clock}). Check the reason on the computer it runs on.`,
         }
       case 'crashed_no_auto_restart':
         return {

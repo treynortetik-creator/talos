@@ -92,7 +92,7 @@ describe('photo shrink', () => {
 })
 
 // An upload with no progress for UPLOAD_STALL_MS gives up, so it never locks the message box: the chip offers Retry and Remove, and
-// the words can be sent. While an upload runs, Enter and Send say why nothing is sent yet.
+// the words can be sent. Send pressed while an upload runs goes by itself later, but never without the photo.
 describe('upload stall', () => {
   beforeEach(() => {
     useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {} })
@@ -140,13 +140,10 @@ describe('upload stall', () => {
       fireEvent.change(box(), { target: { value: 'look at this' } })
       attach()
       await advance(10)
-      expect(chipState()).toBe('uploading')
-      expect(send().getAttribute('aria-disabled')).toBe('true')
+      fireEvent.click(send())
       await advance(UPLOAD_STALL_MS + 100)
-      expect(chipState()).toBe('error')
-      expect(screen.getByTestId('chip-status').textContent).toMatch(/no answer/i)
+      expect([sent.mock.calls.length, box().value]).toEqual([0, 'look at this'])
       expect(screen.getByTestId('chip-retry')).toBeTruthy()
-      expect(screen.getByRole('button', { name: 'Remove photo.png' })).toBeTruthy()
       // the box is not locked: Send is on and sends the words (the failed photo stays, with its line)
       expect(send().getAttribute('aria-disabled')).toBeNull()
       fireEvent.keyDown(box(), { key: 'Enter' })
@@ -172,9 +169,11 @@ describe('upload stall', () => {
         act(() => progress?.(i / 10))
       }
       expect(chipState()).toBe('uploading')
+      fireEvent.click(send())
+      screen.getByRole('button', { name: 'Attach' }).focus() // the owner is somewhere else when it goes by itself
       act(() => done?.(ref))
       await advance(10)
-      expect(chipState()).toBe('ready')
+      expect([screen.queryByTestId('chip'), document.activeElement === box()]).toEqual([null, false])
     })
   })
 })

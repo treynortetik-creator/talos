@@ -20,7 +20,7 @@ import { getKnownLimits } from '../health/limits.ts'
 import { fetchStatus } from '../health/useHealthStatus.ts'
 import { type Chip, composerResets, firstFiles, newChipKey, noteChip, useComposerStore } from './composerStore.ts'
 import { otherTabOpen, tabId, tabReady } from './fileWords.ts'
-import { isTooBigNote } from './uploadError.ts'
+import { needsAnotherFile } from './uploadError.ts'
 
 const refsKey = (threadId: string) => `refs:${threadId}`
 const atKey = (threadId: string) => `refs-at:${threadId}`
@@ -50,7 +50,7 @@ async function loadRefs(storage: Storage, threadId: string, now: number): Promis
   })
 }
 
-/** A file with no reference to store. `note` is kept only where the restart is not the reason: a lost file, one too big. */
+/** A file with no reference to store. `note` is kept only where the restart is not the reason: a lost file or one that must be replaced. */
 type Lost = { page?: Chip['page']; local?: LocalFile; key: string; name: string; tab: string; note?: string }
 const isLost = (v: unknown): v is Lost =>
   typeof v === 'object' &&
@@ -85,7 +85,7 @@ const lostOf = (chips: Chip[]): Lost[] =>
             name: c.name,
             page: c.page,
             tab: tabId(),
-            ...(c.note && (c.lost || c.note === NO_ROOM || isTooBigNote(c.note)) ? { note: c.note } : {}),
+            ...(c.note && (c.lost || c.note === NO_ROOM || needsAnotherFile(c.note)) ? { note: c.note } : {}),
           },
         ],
   )

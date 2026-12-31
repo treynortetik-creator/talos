@@ -82,3 +82,25 @@ it.each(cases)('retry after photo six fails: %s', async (mode) => {
   expect(first.attachments).toEqual(attachments.map((a) => ({ ...a, name: 'stored.jpg' })))
   expect(await verifyOwnerFrame(first, key.publicJwk)).toBe(true)
 })
+
+it('a file the server never takes asks for another one, also after a reload, and is not sent again', async () => {
+  const storage = createMemoryStorage()
+  const phone = createSocketClient({ storage, isOnline: () => false })
+  await phone.ensureDevice()
+  const { ref, file } = await keepFile(storage, 'x.heic', new File(['x'], 'x.heic'), 0, new AbortController().signal)
+  const waitingFiles = { [ref.media_id]: file }
+  const sent = await phone.sendMessage({ threadId: 'general', text: 'look', attachments: [ref], waitingFiles })
+  phone.close()
+  let uploads = 0
+  const fetchImpl = async () => new Response(null, { status: ++uploads && 415 })
+  for (let start = 0; start < 2; start++) {
+    const WebSocketImpl = scriptedSockets().Impl
+    const wsUrl = 'ws://scripted.invalid/ws'
+    const client = createSocketClient({ storage, wsUrl, WebSocketImpl, isOnline: () => true, fetchImpl })
+    await client.start({ pinned: true })
+    await expect.poll(() => client.store.getState().connection).toBe('online')
+    await expect.poll(() => client.meta.getState().failed[sent.clientMsgId]).toBe('replace')
+    client.close()
+  }
+  expect(uploads).toBe(1)
+})

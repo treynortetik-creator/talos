@@ -132,6 +132,24 @@ struct PaneSelectThreadTests {
     #expect(r.offer == nil && keys.keys.isEmpty)
   }
 
+  @Test func aRelaunchKeepsTheWaitUntilItHasSeenThePaneWithoutThePrompt() throws {
+    let blink = NSTemporaryDirectory() + "talos-pane-kept-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: blink) }
+    let (r, keys, log, _) = try make("garbled", ["FAKE_PANE_BLINK": blink], ackWait: 0)
+    defer { r.teardown(); keys.remove() }
+    func since() -> String? { WorkersFile.decode((try? Data(contentsOf: URL(fileURLWithPath: r.talosHome + "/workers.json"))) ?? Data())?.threads["trip"]?.needs_you?.since }
+    r.mgr.startTicking()
+    try r.wake("trip")
+    #expect(r.wait(20) { !log.all.isEmpty && since() != nil }, "\(r.mgr.needsYou())")
+    let before = since()
+    try "gone".write(toFile: blink, atomically: true, encoding: .utf8)
+    r.makeManager()
+    r.firstTick()
+    #expect(before != nil && since() == before, "nobody has looked long enough yet")
+    r.mgr.startTicking()
+    #expect(r.wait(20) { since() == nil }, "seen without it: over")
+  }
+
   /// The prompt gone for a moment (less than the settle that ends an offer) and back with the same text may be another ask that reads alike (the
   /// agent asking again after a No at the pane): a new card, and the earlier tap presses nothing.
   @Test func aPromptThatWentAwayForAMomentAndCameBackIsANewCard() throws {

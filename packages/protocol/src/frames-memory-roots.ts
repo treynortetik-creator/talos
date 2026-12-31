@@ -24,9 +24,9 @@ export const MemoryFolderName = z
   .refine((n) => !n.includes('/') && !n.includes('\0') && n !== '.' && n !== '..', 'a folder name, not a path')
 
 export const MEMORY_ROOTS_WORDING = {
-  notSetUp: "Your Mac doesn't have an agent folder for Memory yet.",
+  notSetUp: 'Memory needs an agent folder. Choose one in Talos on your Mac.',
   unknown: "One of those folders isn't in your agent folder anymore. Pick again.",
-  saveFailed: "Your Mac couldn't save the folder choice.",
+  saveFailed: 'Your Mac couldn’t save the folder choice. Try again in a moment.',
   saved: 'Saved. Thread sessions can now look up notes in these folders.',
   nestedKept: 'Saved. None of these folders are picked now; a folder set up at your Mac stays on.',
   off: "No folders picked, so thread sessions can't look up notes. Pick a folder to turn it back on.",

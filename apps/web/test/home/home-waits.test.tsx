@@ -92,7 +92,7 @@ describe('stale pages and images in messages', () => {
         </AppErrorBoundary>,
       )
       expect(reload).toHaveBeenCalledTimes(1)
-      expect(screen.getByText('New version available')).toBeTruthy()
+      expect(screen.getByText('Part of Talos didn’t load')).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
       expect(reload).toHaveBeenCalledTimes(2) // the manual button still works
     })

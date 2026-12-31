@@ -16,16 +16,16 @@ const Sha256Hex = z.string().regex(/^[0-9a-f]{64}$/)
 
 /** What the Mac says, in one place. */
 export const AGENTS_MD_WORDING = {
-  notReady: 'Your Mac is not ready to show instructions.',
+  notReady: 'Your Mac isn’t ready to show instructions. Try again in a moment.',
   shared:
     "This thread runs in the shared agent folder, so its instructions are Main's too. Give it its own folder to give it its own instructions.",
-  noFolder: "This thread's folder isn't there anymore.",
-  refused: "Talos can't edit AGENTS.md in this thread's folder.",
+  noFolder: 'This thread’s folder is missing. Choose another folder in thread settings.',
+  refused: 'Talos can’t change these instructions here. Edit them on your Mac.',
   link: 'AGENTS.md in this folder is a link. Edit it at your Mac.',
-  tooLarge: 'AGENTS.md is too large to edit here (over 64 KB, or too much to send). Edit it at your Mac.',
-  notText: "AGENTS.md here isn't plain UTF-8 text. Edit it at your Mac.",
-  conflict: 'AGENTS.md changed since you opened it. Reload to see the new text, then make your change again.',
-  saveFailed: "Your Mac couldn't save AGENTS.md.",
+  tooLarge: 'These instructions are too long to edit here. Edit them on your Mac.',
+  notText: 'Talos can’t read this text format. Edit the instructions on your Mac.',
+  conflict: 'These instructions changed. Reload them before editing.',
+  saveFailed: 'Your Mac couldn’t save the instructions. Try again in a moment.',
   /** The quiet thread line at the next session start after a change made outside Settings. */
   changedOutside: 'AGENTS.md was changed outside Settings. View the diff in thread settings, under Instructions.',
 } as const

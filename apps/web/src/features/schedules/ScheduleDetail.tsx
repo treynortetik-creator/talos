@@ -207,7 +207,8 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
   const last = s.last_run
   const bad = st.word === 'Failed' || st.word === 'Interrupted' || st.word === 'Usage limit reached'
   const why = s.enabled && !held && bad && last && failedRun(last.status) ? last.summary : undefined
-  const nextShown = !held && !s.paused && detail.next_runs.length > 0
+  const pausedNext = s.paused && s.enabled && s.next_run && Date.parse(s.next_run) > t.now ? s.next_run : null
+  const nextShown = !held && !health?.paused_all && (s.paused ? pausedNext !== null : detail.next_runs.length > 0)
   // `when_text` is on the Mac's clock: with no "Next:" line under it to say so, this one does
   const clocks = nextShown || !health ? null : bothTimes(nextFire(s.when, t.now, t.tz), t.tz, t.hereTz)
   const window = s.catchup_min >= 60 ? `${Math.round((s.catchup_min / 60) * 10) / 10} h` : `${s.catchup_min} min`
@@ -372,6 +373,15 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
           ) : null}
           {held ? (
             <p className="m-0 text-sm text-text-2">Paused until you review the change.</p>
+          ) : health?.paused_all ? (
+            <p className="m-0 text-sm text-text-2">All schedules are paused.</p>
+          ) : pausedNext ? (
+            <p className="m-0 text-sm text-text-2">
+              Paused. If you resume, the next scheduled time is {t.whenBoth(pausedNext)}.
+              {s.when.type !== 'once' ? ' It may also run right away to catch up.' : null}
+            </p>
+          ) : s.paused && s.when.type === 'once' && s.editable ? (
+            <p className="m-0 text-sm text-text-2">Paused. Choose Edit to set a new time.</p>
           ) : s.paused ? (
             <p className="m-0 text-sm text-text-2">Paused. Resume to run it again.</p>
           ) : nextShown ? (
@@ -381,7 +391,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
               ))}
             </ul>
           ) : null}
-          {!held && !s.paused && runsInSession(s) ? (
+          {!held && !s.paused && !health?.paused_all && runsInSession(s) ? (
             <p className="m-0 text-sm text-text-2">Still runs if your agent is back within {window}.</p>
           ) : null}
         </Section>

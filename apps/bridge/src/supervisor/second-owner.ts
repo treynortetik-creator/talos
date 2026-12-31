@@ -1,6 +1,7 @@
 // What a supervise does on a Talos home it does not own, and where it writes its audit lines. Kept out of cli.ts (size cap).
 import { appendFileSync } from 'node:fs'
 import type { CliIO } from '../cli-main.ts'
+import { rotateLog } from '../log.ts'
 
 export type Audit = (event: string, fields?: Record<string, string>) => void
 
@@ -8,6 +9,7 @@ export type Audit = (event: string, fields?: Record<string, string>) => void
 export function auditTo(logPath: string): Audit {
   return (event, fields = {}) => {
     try {
+      rotateLog(logPath)
       appendFileSync(logPath, `${JSON.stringify({ t: new Date().toISOString(), event, ...fields })}\n`, { mode: 0o600 })
     } catch {
       // a full disk must not stop supervision

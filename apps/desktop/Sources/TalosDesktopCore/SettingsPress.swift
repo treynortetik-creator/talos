@@ -40,6 +40,11 @@ public struct SettingsPress: Sendable {
   public mutating func pressed(_ key: MacSettingKey) { pressed(target: .row(key.rawValue)) }
   /// The same for a button of the page that opens one of the app's own rows.
   public mutating func pressed(_ row: MacSettingsNativeRow) { pressed(target: .row(row.rawValue)) }
+  /// The isolated script's press is the entire request. The page itself supplies no command or address.
+  public mutating func takeScheduleControl(now: Double) -> Bool {
+    pressed(target: .row("schedule_control"))
+    return take(target: .row("schedule_control"), now: now)
+  }
   /// The reply identifies this request even for a text preview, which has no media id.
   public mutating func pressed(copy id: String) -> String? {
     let request = UUID().uuidString

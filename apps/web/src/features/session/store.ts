@@ -39,6 +39,7 @@ import {
   useTalos,
   useTalosClient,
 } from '../../lib/client.ts'
+import { isPlainReason } from '../../lib/plainReason.ts'
 import { getThreadSessionsController, hasSdkSession } from '../thread-sessions/store.ts'
 import {
   CONTROL_TIMEOUT_MS,
@@ -162,7 +163,12 @@ export function outcomeFromResult(f: { ok: boolean; code?: ErrorCodeT | undefine
     return { kind: 'error', text: STOPPED_AT_MAC_TEXT, giveBack: true, ...(code ? { code } : {}) }
   }
   // the bridge refused it (nothing ran): the owner's command text goes back in the box, as for a refusal on the phone
-  return { kind: 'error', text: f.text || 'That did not work.', giveBack: true, ...(code ? { code } : {}) }
+  return {
+    kind: 'error',
+    text: f.text || 'The agent couldn’t do that. Check its latest reply before trying again.',
+    giveBack: true,
+    ...(code ? { code } : {}),
+  }
 }
 
 export type ControllerOptions = { now?: () => number; timeoutMs?: number; tickMs?: number }
@@ -214,7 +220,11 @@ function checkWorkerStop(
   const lead = config ? leadThreadFor(config, threadId) : undefined
   const w = lead ? states[lead] : undefined
   if (!w?.capabilities.includes('stop'))
-    return { ok: false, code: 'capability_missing', message: 'This Claude Code cannot do that.' } as const
+    return {
+      ok: false,
+      code: 'capability_missing',
+      message: 'Your agent can’t do that with this version. Check for an update on your Mac.',
+    } as const
   if (!w.busy || !w.turn_id || turnId !== w.turn_id)
     return { ok: false, code: 'turn_mismatch', message: 'That turn already ended. Nothing was stopped.' } as const
   return { ok: true } as const
@@ -387,7 +397,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
               })
     if (!pre.ok) return local(pre.message, pre.code)
     const send_ = client.sendOwnerFrame
-    if (!send_) return local('This version of the app can’t control your agent.')
+    if (!send_) return local('This version can’t control your agent. Update Talos.')
     const controlId = newUlid()
     const answered = new Promise<Outcome>((res) => waiters.set(controlId, res))
     timers.set(
@@ -414,7 +424,10 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
         controlId,
         {
           kind: 'error',
-          text: e instanceof TalosClientError && e.message ? e.message : "Couldn't reach the Mac.",
+          text:
+            e instanceof TalosClientError && isPlainReason(e.message)
+              ? e.message
+              : 'Your Mac didn’t answer. Check the chat before trying again.',
           ...(e instanceof TalosClientError ? { code: e.code } : {}),
           // Failed before anything was sent: the typed command can go back in the box. A timeout may have arrived.
           ...(e instanceof NotSentError ? { local: true } : {}),
@@ -471,7 +484,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
         const res = await client.sendMessage({ threadId, text: plan.text })
         return { kind: 'ok', text: res.state === 'sent' ? 'Sent.' : 'Queued, will send when back online.' }
       } catch {
-        return local("Couldn't send.")
+        return local('Couldn’t send. Check your connection and try again.')
       }
     }
     if (plan.action === 'compact')

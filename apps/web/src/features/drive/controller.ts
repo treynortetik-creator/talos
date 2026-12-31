@@ -1,5 +1,5 @@
 // Driving mode's brain. Watches the client store while `driving_until` is in the future:
-//   - a voice reply that arrives LIVE goes into the FIFO (queue.ts); history is never spoken (judged by relay seq);
+//   - only live replies in the chosen chat (by default the main chat) are read aloud; history is never spoken;
 //   - each agent text reply has its OWN 20 s phone-voice backup; only its own clip STARTING cancels it, a clip that
 //     fails leaves it running, and a reply the phone already read drops a late clip;
 //   - one speaker at a time: the phone voice waits while a clip is starting or playing (that wait is bounded), and a
@@ -18,6 +18,7 @@ import {
 } from '@talos-app/protocol'
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type { ClientState, TalosClient } from '../../lib/client.ts'
+import { hasRow } from '../threads/useThreads.ts'
 import type { Heard } from './prefs.ts'
 import type { QueueItem, VoiceQueue } from './queue.ts'
 
@@ -28,6 +29,7 @@ export const RETRY_MS = 1_500
 export const IDLE_END_MS = 2 * 3600_000
 /** Messages with no relay seq (local ones) count as new if created this close to activation or later. */
 const LIVE_SLACK_MS = 5_000
+const OTHER_CHAT = 'Another chat needs you.'
 
 /** Turning driving off, link up: the waits before each of the 3 tries after a failed Exit (never a loop). */
 export const OFF_BACKOFF_MS = [5_000, 15_000, 45_000] as const
@@ -55,7 +57,7 @@ export type DriveDeps = {
   /** Turns driving off at the relay (setDriving(client, false)); optional: tests run without. */
   turnOff?: () => Promise<{ ok: boolean }>
   loadThread(): string | null
-  saveThread(id: string): void
+  saveThread(id: string | null): void
   /** Survives the PWA being killed. Optional: tests run without. */
   persist?: {
     loadHeard(): Heard | null
@@ -74,6 +76,7 @@ const firstLine = (s: string) => (s.split('\n').find((l) => l.trim()) ?? '').tri
 
 export class DriveController {
   readonly store: StoreApi<DriveState>
+  private choice: string | null
   private active = false
   private seen = new Set<string>()
   private texts = new Map<string, string>()
@@ -109,11 +112,12 @@ export class DriveController {
   private offGen = 0
 
   constructor(private readonly d: DriveDeps) {
+    this.choice = d.loadThread()
     this.store = createStore<DriveState>(() => ({
       active: false,
       status: 'ready',
       line: '',
-      thread: d.loadThread() ?? 'general',
+      thread: this.choice ?? 'general',
       cardsWaiting: 0,
       offNotice: null,
     }))
@@ -123,7 +127,7 @@ export class DriveController {
   watch(): void {
     if (this.watching) return
     this.watching = true
-    this.d.client.store.subscribe((s) => this.onState(s))
+    this.d.client.store.subscribe((s, prev) => this.onState(s, prev))
     this.d.queue.store.subscribe(() => this.refresh())
     this.onState(this.d.client.store.getState())
   }
@@ -161,10 +165,7 @@ export class DriveController {
     this.sayQueue = []
     if (this.sayTimer) this.d.clearTimeout(this.sayTimer)
     this.sayTimer = null
-    for (const p of this.pending.values()) this.d.clearTimeout(p.handle)
-    this.pending.clear()
-    this.d.speech.cancel()
-    this.d.queue.clear()
+    this.stopReplies()
     this.d.persist?.saveLocal?.(null)
     this.offWish = true
     const st = this.d.client.store.getState()
@@ -281,7 +282,8 @@ export class DriveController {
   }
 
   // ---- state ---------------------------------------------------------------------------------------------------------
-  private onState(s: ClientState) {
+  private onState(s: ClientState, prev?: ClientState) {
+    if (s.config !== prev?.config || s.threads !== prev?.threads) this.syncThread(s)
     const act = s.config ? drivingActive(s.config, Date.now()) : false
     if (act && !this.active) this.activate(s)
     else if (!act && this.active) this.deactivate()
@@ -340,10 +342,6 @@ export class DriveController {
     this.saveHeard(untilMs)
     if (this.local) this.saveLocal()
     else this.d.persist?.saveLocal?.(null)
-    // A thread that no longer exists falls back to the first fixed one.
-    const threads = this.fixedThreads(s)
-    const cur = this.store.getState().thread
-    if (threads.length && !threads.some((t) => t.id === cur)) this.set({ thread: threads[0]?.id ?? 'general' })
   }
 
   private armExpiry(until: string | null) {
@@ -405,6 +403,7 @@ export class DriveController {
   }
 
   private onNew(m: MessageT) {
+    // Count skipped replies too, so switching chats or relaunching cannot replay them.
     if (m.seq !== undefined && m.seq > this.heardSeq) {
       this.heardSeq = m.seq
       this.saveHeard()
@@ -412,6 +411,10 @@ export class DriveController {
     if (m.author !== 'agent') return
     // Another device is the one driving: this one shows the reply and stays silent.
     if (!this.local) return
+    if (m.thread_id !== this.store.getState().thread) {
+      if (m.choices?.length) this.sayOtherChat()
+      return
+    }
     const voice = m.attachments.find((a) => a.role === 'voice_reply')
     if (voice) {
       const rt = m.reply_to
@@ -486,6 +489,11 @@ export class DriveController {
     this.drainSay()
   }
 
+  /** Once is enough while the same line still waits for a quiet moment. */
+  private sayOtherChat() {
+    if (!this.sayQueue.includes(OTHER_CHAT)) this.say(OTHER_CHAT)
+  }
+
   private drainSay() {
     if (this.sayTimer || this.sayQueue.length === 0) return
     if (this.busy()) {
@@ -513,11 +521,37 @@ export class DriveController {
     const fresh = waiting.filter((c) => !this.announced.has(c.id))
     if (fresh.length === 0) return
     for (const c of fresh) this.announced.add(c.id)
-    this.say(`${s.config?.agent.name ?? 'Talos'} is waiting for an approval`)
+    const { thread } = this.store.getState()
+    if (fresh.some((c) => c.thread_id === thread))
+      this.say(`${s.config?.agent.name ?? 'Talos'} is waiting for an approval`)
+    if (fresh.some((c) => c.thread_id !== thread)) this.sayOtherChat()
   }
 
   // ---- threads -------------------------------------------------------------------------------------------------------
-  fixedThreads(s: ClientState = this.d.client.store.getState()) {
-    return (s.config?.threads ?? []).filter((t) => t.kind === 'fixed' && !t.archived).sort((a, b) => a.order - b.order)
+  selectThread(id: string): void {
+    const s = this.d.client.store.getState()
+    // Picking the main chat is no choice: it follows the main chat if that changes.
+    this.choice = id === s.config?.default_thread ? null : id
+    this.d.saveThread(this.choice)
+    this.syncThread(s)
+  }
+
+  /** The chosen chat, or the main chat with none chosen or while the chosen one is not in the list. The choice is kept: a
+   * catch-up can show an older list for a moment. */
+  private syncThread(s: ClientState) {
+    if (!s.config) return
+    const main = s.config.default_thread
+    const picked = s.threads.find((t) => t.id === this.choice && hasRow(t, main))
+    const thread = picked?.id ?? main
+    if (thread === this.store.getState().thread) return
+    if (this.local) this.stopReplies()
+    this.set({ thread, line: '' })
+  }
+
+  private stopReplies() {
+    for (const p of this.pending.values()) this.d.clearTimeout(p.handle)
+    this.pending.clear()
+    this.d.speech.cancel()
+    this.d.queue.clear()
   }
 }

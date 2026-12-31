@@ -25,7 +25,7 @@ import { answerIsOut, type UndoTarget, undoTarget } from './stopUndo.ts'
 
 export const STOPPED_MS = 8000
 export const ERROR_MS = 10_000
-export const RESEND_FAILED = "Couldn't send it again. Your message is still in the thread."
+export const RESEND_FAILED = 'Couldn’t send it again. Copy your message from the thread to try again.'
 
 type Offer = {
   threadId: string

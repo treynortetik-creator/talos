@@ -3,12 +3,13 @@
 // `epoch` is the one in Main's live file: a restart of Main is a new epoch.
 // A name and the server's configured host only: never a sign-in address.
 import { join } from 'node:path'
-import { readJsonFile, writeJsonAtomic } from '../fsutil.ts'
+import { readJsonFile, snapshotWriter, writeFileAtomic, writeJsonAtomic } from '../fsutil.ts'
 import { MCP_SIGNIN_NEEDS_FILE, MCP_SIGNIN_THREAD_NEEDS_FILE } from '../mcp-signin-files.ts'
 
 export type McpNeed = { name: string; host?: string }
 export type McpNeeds = { epoch: string; at: number; servers: McpNeed[] }
 
+const save = snapshotWriter()
 const MAX_SERVERS = 50
 const HOST_MAX = 120
 
@@ -37,7 +38,12 @@ export function needsOf(list: { name: string; status: string; config?: unknown }
 }
 
 export function writeMcpNeeds(home: string, needs: McpNeeds): void {
-  writeJsonAtomic(join(home, MCP_SIGNIN_NEEDS_FILE), needs, 0o600, { stem: true })
+  save(
+    join(home, MCP_SIGNIN_NEEDS_FILE),
+    needs.at,
+    (at) => `${JSON.stringify({ ...needs, at }, null, 2)}\n`,
+    (path, data) => writeFileAtomic(path, data, 0o600, { stem: true }),
+  )
 }
 
 /** The list, or undefined when absent or not shaped as written. */

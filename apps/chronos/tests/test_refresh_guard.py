@@ -169,7 +169,7 @@ echo "<string>$run/bin/chronos-tick.sh</string>" > "$CHRONOS_LAUNCHAGENTS_DIR/io
     def refresh(self):
         env = self.e.env(
             HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / ".config"), CHRONOS_LAUNCHAGENTS_DIR=str(self.agents),
-            CHRONOS_LAUNCHCTL="true", **self.env,
+            **{"CHRONOS_LAUNCHCTL": "true", **self.env},
         )
         r = subprocess.run(["/bin/bash", str(self.new / "refresh-live.sh")], env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -206,6 +206,28 @@ echo "<string>$run/bin/chronos-tick.sh</string>" > "$CHRONOS_LAUNCHAGENTS_DIR/io
             self.record(folder)
             self.assert_untouched(self.refresh())
             self.assertEqual(self.recorded(), str(folder))
+
+    def test_a_control_page_that_runs_in_this_checkout_is_started_again_once(self):
+        calls, launchctl = self.home / "calls", self.home / "launchctl"
+        launchctl.write_text(f'#!/bin/bash\necho "$*" >> "{calls}"\n[ "$1" != print ] || [ ! -e "{self.home}/unloaded" ]\n')
+        launchctl.chmod(0o755)
+        self.env["CHRONOS_LAUNCHCTL"] = str(launchctl)
+        self.record(self.new)
+        self.tick(self.new)
+        page = self.agents / "io.github.chronos.ui.plist"
+
+        def restarts():
+            calls.write_text("")
+            self.assert_untouched(self.refresh())
+            return [c for c in calls.read_text().splitlines() if not c.startswith("print ")]
+
+        page.write_text(f"<string>{self.new}/ui/server.py</string>\n")
+        self.assertEqual(restarts(), [f"kickstart -k gui/{os.getuid()}/io.github.chronos.ui"])
+        (self.home / "unloaded").touch()
+        self.assertEqual(restarts(), [])
+        (self.home / "unloaded").unlink()
+        page.write_text("<string>/somewhere/else/ui/server.py</string>\n")
+        self.assertEqual(restarts(), [])
 
     def test_a_job_running_during_the_update_leaves_a_note_and_the_next_quiet_run_finishes(self):
         for recorded in (self.new, self.old):

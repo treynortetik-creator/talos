@@ -154,7 +154,7 @@ public enum OnboardingCopy {
   public static let startAgain = "Start again"
   public static let copyDetails = "Copy details"
   public static let copiedDetails = "Copied"
-  public static let sendThis = "Send this to the person who helps you with Talos."
+  public static let sendThis = "Choose Copy details to share the reason with someone who can help."
   public static let startStopped = "Talos stopped before it was ready."
   /// #1393: the button for an install refused because an older kit's helper is in the way.
   public static let replaceHelper = "Fix it and start"
@@ -172,9 +172,9 @@ public enum OnboardingCopy {
   public static let startNoServer = "Talos started, but it can't reach your Talos server."
   public static let startNoStatus = "Talos started, but it can\u{2019}t tell yet whether it is connected."
   public static let startConnectionStopped = "Talos\u{2019}s connection to Claude stopped while it was starting."
-  /// A start that failed for any other reason; the button and "Send this to the person who helps you" are right below it.
+  /// A start that failed for any other reason; the button and `sendThis` are right below it.
   public static let startDidNotStart = "Talos couldn\u{2019}t start your agent. Press Start again. If it keeps happening, press Copy details."
-  public static let startKeptStopping = "Talos kept stopping while it was starting, so it was stopped."
+  public static let startKeptStopping = "Your agent stopped several times. Choose Copy details to get help."
   public static let startNotStarted = "Talos couldn't be started."
   public static let startClosed = "Setup was closed before Talos finished starting."
   /// The person closed the window meanwhile (`startClosed`): nothing went wrong.
@@ -186,7 +186,7 @@ public enum OnboardingCopy {
   public static let macBody = "Talos is signing this Mac's chat window in. " + macWordsHow
   public static let macWordsHow = "Check that the four words in the small Talos window are the same as the ones in the chat window, then press The words match."
   public static let macWorking = "Connecting this Mac\u{2026}"
-  public static let macFailed = "Talos couldn't connect this Mac this time. Nothing was connected."
+  public static let macFailed = "Talos couldn’t confirm this Mac’s connection. Try again."
   public static let macOfferBody = "Press once to sign in this Mac's chat window."
   public static let macConnect = "Connect this Mac"
   public static let macNeedsWords = "There's one more step this time."
@@ -234,7 +234,7 @@ public enum OnboardingCopy {
   public static let pairNotYet = "Your phone isn't connected yet. Check that this Mac and your phone are online, then try again with a new code."
   public static let pairNoCode = "No code yet. Try again makes a new one."
   public static let pairNoAgent = "Talos isn't running on this Mac yet, so your phone can't be connected. Start it, then try again."
-  public static let pairFailed = "Talos couldn't connect your phone this time. Nothing was connected."
+  public static let pairFailed = "Talos couldn’t confirm the phone connection. Try again with a new code."
 
   // Offline
   public static let offlineTitle = "You're offline"

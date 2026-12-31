@@ -54,7 +54,7 @@ import { assertFrameFits } from './transport.ts'
 
 const KEY = 'signin:'
 /** signin-app.json is rewritten when it is this old. The home folder is watched, so each write is also a poll: not too often. */
-const APP_BEAT_MS = 10_000
+const APP_BEAT_MS = 15_000
 const KEEP_MS = 2 * 24 * 3600_000
 const NOT_HANDED_OVER = "Couldn't hand the code to your computer. It was not used."
 /** A card that ran out this long before the login does ran out early (a tap that waited too long). */
@@ -197,7 +197,8 @@ export class SignInCards {
         this.appWroteAt = -1
       } else {
         const said = this.appSays()
-        if (this.appWroteAt > 0 && said === this.appSaid && now - this.appWroteAt < APP_BEAT_MS) return
+        const age = now - this.appWroteAt
+        if (this.appWroteAt > 0 && said === this.appSaid && age >= 0 && age < APP_BEAT_MS) return
         writeFileAtomic(
           this.path(SIGNIN_FILES.app),
           `${JSON.stringify({ v: 1, at: new Date(now).toISOString(), ...JSON.parse(said) })}\n`,

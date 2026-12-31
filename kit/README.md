@@ -265,7 +265,7 @@ Everything else the fence does and does not do: [`docs/OPTION-C.md`](../docs/OPT
 
 Chronos is a durable scheduler for Claude Code on macOS and Linux: launchd (on Linux a systemd timer) wakes it every five minutes, and any job
 that is due runs headless through `claude -p`, exactly once, even if the laptop was asleep at the fire time.
-A small local web UI (<http://127.0.0.1:4747/>) lets you see, edit, run and pause jobs.
+A small local web UI (in Talos on your Mac: **Schedules**, **Control page**) lets you see, edit, run and pause jobs.
 
 `./install.sh` runs Chronos's own installer from `apps/chronos` in this repository (nothing is cloned or fetched), with your agent folder as
 its workspace, unless a Chronos config already exists. Then it leaves your Chronos alone and warns if its workspace is a different folder,

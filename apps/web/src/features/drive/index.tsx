@@ -10,9 +10,11 @@ import { useStore } from 'zustand'
 import { announce } from '../../lib/announce.ts'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { getPlatform } from '../../lib/platform.ts'
+import { ThreadOption } from '../../ui/ThreadOption.tsx'
 import type { NoProps } from '../contracts.ts'
 import { audioPlayer } from '../threads/audioPlayer.ts'
 import { loadSpeed, nextSpeed, type Speed } from '../threads/speed.ts'
+import { useVisibleThreads } from '../threads/useThreads.ts'
 import { IDLE_END_MS } from './controller.ts'
 import { setDriving, useDrivingState } from './driving.ts'
 import { getDrive } from './instance.ts'
@@ -39,13 +41,31 @@ export function DriveScreen(_props: NoProps) {
   const { controller, queue } = getDrive(client)
   const { active } = useDrivingState()
   const agent = useTalos((s) => s.config?.agent.name ?? 'Talos')
-  const threads = useTalos((s) => s.config?.threads)
+  const threads = useVisibleThreads()
+  const main = useTalos((s) => s.config?.default_thread)
   const d = useStore(controller.store, (s) => s)
   const q = useStore(queue.store, (s) => s)
   const [speed, setSpeed] = useState<Speed>(loadSpeed)
   const [error, setError] = useState<string | null>(null)
 
-  const threadName = threads?.find((t) => t.id === d.thread)?.name ?? 'General'
+  const chatPicker = (
+    <label className="flex w-full max-w-sm flex-col gap-1 self-center text-center">
+      Read replies from
+      <select
+        data-mask
+        className={`${PILL} w-full min-w-0 truncate text-center [--control-scheme:dark]`}
+        value={d.thread}
+        onChange={(e) => controller.selectThread(e.target.value)}
+      >
+        {!threads.some((t) => t.id === main) && <option value={main ?? d.thread}>Main chat</option>}
+        {threads.map((t) => (
+          <ThreadOption key={t.id} value={t.id}>
+            {t.id === main ? `${t.name} (main)` : t.name}
+          </ThreadOption>
+        ))}
+      </select>
+    </label>
+  )
 
   // Foreground plumbing while the screen is up: audio session, wake lock, lock-screen controls, re-extend the 2 h.
   useEffect(() => {
@@ -183,6 +203,7 @@ export function DriveScreen(_props: NoProps) {
           <p className="m-0 max-w-sm">
             Replies come as text, then {agent} reads them to you. Keep Talos open on screen.
           </p>
+          {chatPicker}
           <button type="button" onClick={() => void start()} className={`${PILL_BASE} min-h-24 px-10 text-[1.75rem]`}>
             Start driving
           </button>
@@ -198,9 +219,7 @@ export function DriveScreen(_props: NoProps) {
       ) : (
         <>
           <div className="contents landscape:min-[560px]:flex landscape:min-[560px]:min-h-0 landscape:min-[560px]:flex-col landscape:min-[560px]:gap-2">
-            <div className={`${PILL} self-start`}>
-              ● Driving · <span data-mask>{threadName}</span>
-            </div>
+            {chatPicker}
             <p data-testid="drive-status" role="status" className="m-0 text-center">
               {statusText}
             </p>

@@ -42,7 +42,7 @@ final class ShareModel: ObservableObject {
 
     func load(from items: [NSExtensionItem]) {
         guard let active = SharedRelayOrigin.currentActive() else {
-            phase = .blocked("Open Talos once, then try sharing again.")
+            phase = .blocked("No Mac is open. Open your Mac in Talos before sharing.")
             return
         }
         let macs = SharedRelayOrigin.pairings()
@@ -62,7 +62,7 @@ final class ShareModel: ObservableObject {
             }
             if payload.text == nil, payload.url == nil, payload.files.isEmpty {
                 // Everything offered was over the size cap: say that, not that the kind of item is unsupported (audit D50).
-                phase = .blocked(overCap ? Self.tooLargeMessage : "Talos can't share this kind of item.")
+                phase = .blocked(overCap ? Self.tooLargeMessage : "Talos couldn't read this item. Try sharing a link to it.")
             } else {
                 phase = .ready
             }
@@ -97,24 +97,31 @@ final class ShareModel: ObservableObject {
 
     private var isFailed: Bool { if case .failed = phase { return true } else { return false } }
 
-    nonisolated static let tooLargeMessage = "That is too large to share (20 MB per file, 4 files)."
-    nonisolated static let filesOffMessage = "Photos and files are off for this share link. Turn them on in Talos Settings."
+    nonisolated static let tooLargeMessage = "Too much to share. Choose up to 4 files of 20 MB each."
+    nonisolated static let filesOffMessage = "This link only sends text. Choose “Allow photos and files” in Talos Settings."
 
     nonisolated static func phase(for result: ShareResult) -> Phase {
         switch result {
         case .sent: return .sent
         case .tokenInvalid: return .blocked("Turn the share sheet on again in Talos Settings.")
         case .rateLimited: return .failed("Too many shares. Try again in a few minutes.")
-        case .tooLarge: return .failed(Self.tooLargeMessage)
+        case .tooLarge: return .blocked(Self.tooLargeMessage)
         case .network: return .failed("Couldn't reach Talos. Check your connection and try again.")
         case .refused(let r):
             switch r {
             case .filesNotAllowed: return .blocked(filesOffMessage)
-            case .empty: return .failed("There is nothing to send.")
-            case .fieldTooLong: return .failed("That is too long to share.")
-            default: return .failed("Couldn't share that item.")
+            case .empty: return .failed("There is nothing to send. Add a note.")
+            case .fieldTooLong(.note): return .failed("The note is too long. Shorten it and send again.")
+            case .fieldTooLong: return .blocked("Too much text to share. Select a shorter passage.")
+            case .tooManyFiles, .fileTooLarge: return .blocked(tooLargeMessage)
+            case .emptyFile: return .blocked("A file is empty. Choose a file with content.")
+            case .fileUnreadable: return .blocked("Talos couldn't read a file. Choose another copy.")
+            case .badRelay, .insecureRelay: return .blocked("Talos can't use this server. Check the address in Your Macs.")
+            case .badBoundary, .localIO: return .failed("Talos couldn't prepare this item. Try again.")
             }
-        case .rejected: return .failed("Talos couldn't take that share.")
+        case .rejected(let status, _) where status >= 500:
+            return .failed("The Talos server had a problem. Try again in a minute.")
+        case .rejected: return .blocked("The server refused this share. Send it in a Talos chat instead.")
         }
     }
 
@@ -150,7 +157,7 @@ final class ShareModel: ObservableObject {
         if let u = payload.url { parts.append(URL(string: u)?.host ?? "a link") }
         if let t = payload.text { parts.append(String(t.prefix(140))) }
         if !files.isEmpty { parts.append(files.count == 1 ? "1 file" : "\(files.count) files") }
-        if skipped > 0 { parts.append("\(skipped) not included (4 files, 20 MB each)") }
+        if skipped > 0 { parts.append("\(skipped) left out. Share those separately (4 files, 20 MB each).") }
         summary = parts.joined(separator: "\n")
     }
 

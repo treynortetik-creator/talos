@@ -424,7 +424,7 @@ export const bridgeFrames = {
     // dedupe id included, so the bridge's resend of the same frame is a first attempt and not an ack for nothing.
     // The pushes and timers come after the commit.
     const after: Array<() => void> = []
-    const stamped = store.db.transaction((): StoredFrame => {
+    const write = store.db.transaction((): StoredFrame => {
       const s = store.appendEvent({ frame: stored, audience: 'app', threadId, countsUnread: countsUnread(raw) })
       store.remember(`bf:${frame.id}`, s.relay.seq)
       switch (frame.type) {
@@ -467,7 +467,8 @@ export const bridgeFrames = {
           break
       }
       return s
-    })()
+    })
+    const stamped = write.immediate()
 
     switch (frame.type) {
       case 'reply':

@@ -9,7 +9,8 @@
 # the Mac app uses this one), the scheduler runs from the installed copy (a Chronos launchd runs from a checkout is never moved onto a
 # copy), and the copy differs from this checkout (bin lib ui hooks examples, __pycache__ left out; so a skipped refresh is caught up by the
 # next update), or launchd's tick does not yet start through the file "Talos". A launchd entry is rewritten only when the whole of it is
-# what an installer wrote; any other stays as it is.
+# what an installer wrote; any other stays as it is. A scheduler that runs from this checkout itself has the new files already: only its
+# control page, which stays running, is started again.
 # The install keeps how it was installed (--no-ui when no UI agent is installed, --no-load when the tick is not loaded, the config's
 # workspace and ui_port); a config it cannot read means no refresh, said plainly.
 # New starts are held while the files are replaced (`chronos hold`: an owner's own PAUSED is never touched; our own hold is taken over
@@ -215,6 +216,21 @@ move_record() {
   fi
   log "the scheduler now follows $SRC (it was set up from $OTHER, which was left as it is)"
 }
+# The page's server runs this checkout's own files and is loaded: start it again, so that it runs what the update brought. Only the loaded
+# job is restarted; its entry is not touched, and a run it started goes on by itself.
+restart_page() {
+  local ui="${TICKFILE%tick.plist}ui.plist" job
+  job="gui/$(id -u)/io.github.chronos.ui"
+  grep -qF -e "<string>$SRC/ui/server.py</string>" -e "<string>$REC/ui/server.py</string>" "$ui" 2>/dev/null || return 0
+  if [ "$LCTL" = launchctl ]; then   # never this login's own page from a pretend home
+    [ -f "$SRC/launchd-guard.sh" ] && . "$SRC/launchd-guard.sh" || return 0
+    ! chronos_launchd_refused || return 0
+  fi
+  "$LCTL" print "$job" >/dev/null 2>&1 || return 0
+  . "$SRC/bin/chronos-deadline.sh"
+  if ch_step "$DL" restart-page "$LCTL" kickstart -k "$job" >/dev/null 2>&1; then log "the control page was started again with this version"
+  else detail "the control page could not be started again; it runs this version after the next login"; fi
+}
 OTHER=""; INPLACE=0; ONLYSTART=0   # ONLYSTART: it runs from this checkout, and only what launchd starts is to be put right
 if [ "$OLDMODE" = 0 ]; then
 # 1. installed, and Talos's own: this checkout's, or another Talos checkout's (OTHER)
@@ -238,7 +254,10 @@ if tick_names "$LIVE"; then
 elif [ -n "$OTHER" ] && { tick_names "$REC" || tick_names "$OTHER"; }; then INPLACE=1
 elif [ -n "$OTHER" ] && tick_names "$SRC"; then move_record "$SRC"; exit 0   # an earlier move stopped before the record
 elif [ -z "$OTHER" ] && { tick_names "$SRC" || tick_names "$REC"; } && starts_wrong; then INPLACE=1; ONLYSTART=1; NEWRUN="$SRC"
-else exit 0; fi
+else
+  [ -n "$OTHER" ] || ! { tick_names "$SRC" || tick_names "$REC"; } || restart_page
+  exit 0
+fi
 fi   # (OLDMODE = 0: steps 1 to 3 do not apply to the old clone)
 COPYARGS=(--copy); COPYTXT=" --copy"
 [ "$OLDMODE$INPLACE" = 00 ] || { COPYARGS=(); COPYTXT=""; }   # the old clone moves the way the kit installs it: the installer decides on a copy

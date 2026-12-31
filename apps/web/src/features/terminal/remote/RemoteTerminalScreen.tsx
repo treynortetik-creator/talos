@@ -13,12 +13,13 @@
 // The ways IN to this screen are the menu's Terminal entry and a message's "Open terminal" action (features/terminal/openTerminal.ts).
 // Both only bring the owner to the cards: neither picks a card, a target or a tier, and nothing they carry is read here.
 import { TERM_SHELL_FEATURE } from '@talos-app/protocol'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../../lib/client.ts'
 import { usePrivateDetailsHidden } from '../../../lib/privateDetails.ts'
 import { Button } from '../../../ui/button.tsx'
 import { cn } from '../../../ui/cn.ts'
+import { PHONE_QUERY, useMediaQuery } from '../../settings/useMedia.ts'
 import { useWorkersStatus } from '../../thread-sessions/store.ts'
 import { useAgentName } from '../../threads/useThreads.ts'
 import { terminalLabels } from '../sessions.ts'
@@ -29,7 +30,7 @@ import { QuoteInChat } from './QuoteInChat.tsx'
 import { type RunPhase, ShellRun, takeOver } from './runOnMac.ts'
 import { secondsLeft, TermSession, type TermView } from './session.ts'
 import { type Target, TermCards } from './TermCards.tsx'
-import { TermHeader } from './TermHeader.tsx'
+import { TermHeader, TermTop } from './TermHeader.tsx'
 import { terminalTargets } from './targets.ts'
 import { useWhyUnavailable } from './unavailable.ts'
 import { usePhoneScreen } from './usePhoneScreen.ts'
@@ -103,6 +104,14 @@ export default function RemoteTerminalScreen() {
   // the command a play button in a chat brought here, and how far it is
   const navigate = useNavigate()
   const { key: visit, state: carried } = useLocation()
+  const phone = useMediaQuery(PHONE_QUERY)
+  /** Out of the terminal, to the chat it was opened from. The keyboard goes down first. */
+  const leave = () => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    // opened by its address: there is nothing behind it
+    if (visit === 'default' || window.history.state?.idx === 0) navigate('/threads', { replace: true })
+    else navigate(-1)
+  }
   const token = (carried as { run?: unknown } | null)?.run
   const [run, setRun] = useState<string | null>(null)
   const [runPhase, setRunPhase] = useState<RunPhase>('waiting')
@@ -321,20 +330,30 @@ export default function RemoteTerminalScreen() {
   const { kb, free, raiseKeyboard } = usePhoneScreen({ phoneType, keyboard, boxRef, phoneInput, mounted })
 
   if (view.phase !== 'watching' && view.phase !== 'opening') {
+    // on a phone the way out stays at the top while the cards scroll under it
+    const page = (body: ReactNode) =>
+      phone ? (
+        <div className="flex h-full min-h-0 flex-col">
+          <TermTop onBack={leave} />
+          <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
+        </div>
+      ) : (
+        body
+      )
     if (run) {
       const words = view.phase === 'ended' ? runEndedWords(runPhase, session.why, view.words) : runUnavailable
-      return (
+      return page(
         <div className="mx-auto flex w-full max-w-md flex-col gap-4 p-6">
           <p role="status" data-testid="terminal-run-ended" className="text-md text-text">
             {words ?? TERM_WORDS.opening}
           </p>
-          <Button data-testid="terminal-run-back" onClick={() => navigate(-1)}>
+          <Button data-testid="terminal-run-back" onClick={leave}>
             {RUN_WORDS.back}
           </Button>
-        </div>
+        </div>,
       )
     }
-    return (
+    return page(
       <TermCards
         ref={typeButton}
         targets={labels}
@@ -346,7 +365,7 @@ export default function RemoteTerminalScreen() {
         onStart={onStart}
         again={view.phase === 'ended'}
         last={lastTarget.current}
-      />
+      />,
     )
   }
 
@@ -373,7 +392,7 @@ export default function RemoteTerminalScreen() {
       className={cn(
         'relative flex min-h-0 min-w-0 flex-col',
         // while the keyboard is up the screen is exactly the part of the page it leaves free
-        free ? 'fixed inset-x-0 z-40 bg-bg' : 'h-full',
+        free ? 'fixed inset-x-0 z-40 bg-bg pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]' : 'h-full',
       )}
       style={free ? { top: free.top, height: free.height } : undefined}
     >
@@ -382,10 +401,12 @@ export default function RemoteTerminalScreen() {
         accent={typeView ? (shell ? 'shell' : 'type') : null}
         title={shell ? TERM_WORDS.shellTitle : terminalTitle(labels.find((t) => t.id === view.target)?.name ?? agent)}
         status={status}
+        // a wide screen has its sidebar, except while the keyboard is up: this covers it then
+        onBack={phone || free ? leave : null}
         onWatchOnly={typeView && !shell ? onWatchOnly : null}
         onClose={() => {
           session.close()
-          if (run) navigate(-1)
+          if (run) leave()
         }}
       />
       {run && (runPhase === 'waiting' || runPhase === 'busy') && (

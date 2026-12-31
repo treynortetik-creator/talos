@@ -32,7 +32,8 @@ final class OnboardingModel: ObservableObject {
   var sdkFacts: () -> (onSdk: Bool, up: Bool) = { (false, false) }
 
   func fix(for id: String) -> PrereqPlan.Fix? {
-    PrereqPlan.fix(for: id, brew: found?.brew, existingPath: id == "tmux" ? found?.tmux?.path : nil, onSdk: mainOnSdk)
+    if id == "python", case .some(.failed(let why)) = BundledPython.live?.status(), SetupFailure.needsNewCopy(why) { return nil }
+    return PrereqPlan.fix(for: id, brew: found?.brew, existingPath: id == "tmux" ? found?.tmux?.path : nil, onSdk: mainOnSdk)
   }
 
   func runFix(_ fix: PrereqPlan.Fix) {

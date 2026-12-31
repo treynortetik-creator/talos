@@ -4,13 +4,12 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fakeSdkQuery } from '@talos-app/testkit'
-import { openHistory } from '../../src/history-store.ts'
 import { superviseHost } from '../../src/supervisor/host-platform.ts'
 import { readSupervisorConfig } from '../../src/supervisor/main-config.ts'
 import type { MainDeps } from '../../src/supervisor/main-deps.ts'
 import type { MacMainHost } from '../../src/supervisor/main-mac-host.ts'
 import { systemIdentity } from '../../src/supervisor/proc.ts'
-import { WorkerStore } from '../../src/worker/store.ts'
+import { seedHistory } from './empty-history.ts'
 import { cleanFakeMainHosts, FakeHost } from './fake-main-host.ts'
 
 const hostWas = superviseHost.platform
@@ -40,9 +39,7 @@ export function world(o: { login?: Record<string, string>; initFails?: string } 
   }
   const save = () => writeFileSync(join(home, 'supervisor.json'), JSON.stringify(cfg))
   save()
-  const history = openHistory(join(home, 'history.sqlite'))
-  new WorkerStore(history.db)
-  history.close()
+  seedHistory(home)
   const sdk = fakeSdkQuery(o.initFails ? { initFails: o.initFails } : {})
   const pane = new FakeHost()
   const audit: string[] = []

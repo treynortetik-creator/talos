@@ -36,7 +36,7 @@ function MermaidBlock({ pre, source }: Slot) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     if (source.length > 8192) {
-      setError('Diagram is too large to render.')
+      setError('This diagram is too large to show. Ask for a smaller one.')
       return
     }
     let active = true
@@ -50,7 +50,7 @@ function MermaidBlock({ pre, source }: Slot) {
         }
       })
       .catch(() => {
-        if (active) setError('Unable to render diagram.')
+        if (active) setError('Talos can’t show this diagram. Ask the agent to check it.')
       })
     return () => {
       active = false

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- 1.2.50-cli: the texts about schedules say that the control page opens from Talos; the self-tests look for Python once.
 - 1.2.49-cli: the hands-free skill turns on Talos's Driving mode for driving; the talos-using, recall and settings skills are shorter and match what Talos does; the reply reminder names `no_answer`.
 - 1.2.48-cli: the version is raised so an install that sealed 1.2.47-cli takes the kit changes made since.
 

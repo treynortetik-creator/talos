@@ -2,6 +2,7 @@
 import { MAX_MESSAGE_CHARS } from '../../lib/socketClient.ts'
 import { IconAlert, IconClose } from '../../ui/icons.tsx'
 import { ShowDetails } from '../../ui/ShowDetails.tsx'
+import { focusBox } from '../threads/quote.ts'
 import type { PhonePick, ReplyTarget } from './composerStore.ts'
 import type { Note } from './useComposerSend.ts'
 
@@ -39,6 +40,27 @@ export function PickingBar({ what, onStop }: { what: PhonePick['what']; onStop: 
       <span role="status">Getting your {what}…</span>
       <button type="button" onClick={onStop} className="min-h-11 rounded-pill border border-line px-3 text-text">
         Stop waiting
+      </button>
+    </div>
+  )
+}
+
+/** Send was pressed while a photo or file is still on its way. `what`: "photo is", "files are". */
+export function HeldSendBar({ what, onCancel }: { what: string; onCancel: () => void }) {
+  return (
+    <div data-testid="held-send" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-text-2">
+      <span role="status">Sending when the {what} ready</span>
+      <button
+        type="button"
+        // A click must not pull focus off the box.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          if (document.activeElement === e.currentTarget) focusBox() // pressed with the keyboard: this button goes
+          onCancel()
+        }}
+        className="min-h-11 rounded-pill border border-line px-3 text-text"
+      >
+        Cancel
       </button>
     </div>
   )

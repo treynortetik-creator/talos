@@ -79,6 +79,18 @@ IN_THE_CLOUD = 0x40000000  # SF_DATALESS: macOS has only the name here, and read
 MANY_GONE = 10  # listed files that disappeared mid-copy: fewer is a program tidying up, this many is not a whole copy
 
 
+def release():
+    """The signed app supplies its version. A copy made by hand uses this checkout's version."""
+    version = os.environ.get("TALOS_COPY_VERSION")
+    if not version and globals().get("__file__", "").endswith("pack-folders.py"):
+        try:
+            with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "../package.json"), encoding="utf-8") as f:
+                version = json.load(f).get("version")
+        except (OSError, ValueError):
+            pass
+    return version if isinstance(version, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) else None
+
+
 def fold(path):
     """A path as the Mac's file system compares it: upper and lower case, and the two ways to write an accent, are one."""
     return unicodedata.normalize("NFD", path).casefold()
@@ -93,7 +105,8 @@ class Gate:
     """The rules of Talos's and the scheduler's own folders. They always hold: which other list a folder is on (a thread's, a
     job workspace, the vault) changes nothing. Paths are real paths, compared folded."""
 
-    def __init__(self, own, content, never, jobs, registries, scheduler, approved):
+    def __init__(self, own, content, never, jobs, registry, registries, scheduler, approved):
+        self.registry = fold(registry)
         self.registries, self.scheduler, self.approved = ({fold(f) for f in fs} for fs in (registries, scheduler, approved))
         self.own = {fold(f): keep for f, keep in own.items()}  # folder -> what of it goes in (None: everything)
         # the person's own folder that lies inside one of them: whole but for keys
@@ -154,7 +167,7 @@ def scheduler_files(conf):
     registries = {full(f) for f in (conf.get("jobs_file"), "~/.config/chronos/jobs.json", home + "/jobs.json") if f}
     folders = [full(d) for d in ["~/.config/chronos", home, conf.get("jobs_dir")] + states if d]
     folders = {f for f in folders if not (fold(full("~")) + "/").startswith(fold(f) + "/")}  # never every file of the person's
-    return registries, folders, {full(d + "/approved") for d in states if d}
+    return full(conf.get("jobs_file") or "~/.config/chronos/jobs.json"), registries, folders, {full(d + "/approved") for d in states if d}
 
 
 def still_there(roots):
@@ -268,18 +281,19 @@ def job_record(job, by_name=False):
     return kept
 
 
-def from_bridge_env(homes, name, value):
-    """One line of bridge.env, which stays behind with the other .env files: how long messages are kept (without it a restored agent
-    would delete messages older than 90 days), or the server's address. Nothing that does not look like `value` is read out of it."""
-    for home in sorted(homes):
-        try:
-            with open(os.path.join(home, "bridge.env"), encoding="utf-8", errors="replace") as f:
-                said = re.findall(r"^\s*(?:export\s+)?%s\s*=\s*[\"']?(%s)[\"']?\s*$" % (name, value), f.read(), re.M)
-        except OSError:
-            continue
-        if said:
-            return said[-1]
-    return None
+def from_bridge_env(home, name, value):
+    """Only the last assignment counts, as in the bridge. Never fall back to an earlier server."""
+    try:
+        with open(os.path.join(home, "bridge.env"), encoding="utf-8", errors="replace") as f:
+            lines = re.findall(r"^[ \t]*(?:export[ \t]+)?%s[ \t]*=(.*)$" % name, f.read(), re.M)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        stop("the server settings could not be read", "denied" if isinstance(e, PermissionError) else "read")
+    last = lines[-1].strip() if lines else ""
+    if len(last) >= 2 and last[0] in "\"'" and last[0] == last[-1]:
+        last = last[1:-1]
+    return last if re.fullmatch(value, last) else None
 
 
 class Stop(Exception):
@@ -618,12 +632,12 @@ def folders(more=(), projects=()):
     person = {full(w) for w in person if isinstance(w, str) and w}
     # the files with keys that the scheduler's variables can move elsewhere (its notify and mail examples)
     never = {full(os.environ[k]) for k in ("CHRONOS_NOTIFY_ENV", "CHRONOS_GMAIL_ENV") if os.environ.get(k)}
+    active = moved[0] if moved else full("~/.config/talos/app")
+    server = (from_bridge_env(active, "TALOS_APP_RELAY_URL", r"https://(?!127\.|localhost\b)[A-Za-z0-9.-]+(?::\d{1,5})?/*") or "").rstrip("/")
     facts = {"agent": there[0], "app_home": moved[0] if moved else None,
-             "history_days": from_bridge_env(apps, "TALOS_APP_HISTORY_DAYS", r"\d{1,6}"),
-             "server": from_bridge_env(apps, "TALOS_APP_RELAY_URL", r"https://(?!127\.)[A-Za-z0-9.-]+(?::\d{1,5})?") or None,
-             # the server inside the app answers on this Mac only, and its data can't be read without its key: the new Mac gets its own
-             "own_server": any(os.path.isdir(os.path.join(a, "own-server")) for a in apps),
-             "relay_here": any(os.path.isdir(os.path.join(a, "relay-local")) for a in apps),
+             "history_days": from_bridge_env(active, "TALOS_APP_HISTORY_DAYS", r"\d{1,6}"),
+             "server": server or None,
+             "relay_here": (not server or server.endswith(".ts.net")) and os.path.isdir(os.path.join(active, "relay-local")),
              "gate": Gate(own, {full(a) for a in there}, never, jobs_folders(conf), *scheduler_files(conf)),
              # what must still stand where it stood when the copy is done
              "roots": {p: identity(p) for p in set(found) | {w for w in person if os.path.exists(w)}}}
@@ -636,10 +650,10 @@ def folders(more=(), projects=()):
             role[full(sched[key])] = what
     role.update({full(conf.get("home_dir") or "~/.chronos"): "chronos", full("~/.config/chronos"): "chronos-conf",
                  full("~/.config/talos"): "talos", full(APP_SETTINGS): "settings"})
-    role[moved[0] if moved else full("~/.config/talos/app")] = "app"
+    role[active] = "app"
     role[full(there[0])] = "agent"
     facts["label"] = {
-        "talos_copy": LABEL_VERSION, "made_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "home": full("~"),
+        "talos_copy": LABEL_VERSION, "release": release(), "made_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "home": full("~"),
         "folders": sorted(role.items()), "links": sorted((x, full(x)) for x in links),
         "worked_in": sorted({p for w in there + threads for p in (os.path.abspath(os.path.expanduser(w)), full(w))}),
         # threads' own folders that are not in the copy: the new Mac says that they have to be copied by hand. Never the whole disk
@@ -828,7 +842,7 @@ class Copy:
 
     def check(self, path):
         """Reads the finished file back from the drive: every entry is there, and holds the bytes that were put in."""
-        seen, count = {}, 0
+        seen, count, seal = {}, 0, hashlib.sha256()
         with open(path, "rb") as f:
             if hasattr(fcntl, "F_NOCACHE"):
                 fcntl.fcntl(f.fileno(), fcntl.F_NOCACHE, 1)  # from the drive, not from memory
@@ -841,7 +855,8 @@ class Copy:
                             tick(checking=True)
                             sum_.update(part)
                         seen[count] = sum_.digest()
-        return count == self.members and seen == self.sums
+                    seal.update(entry_sum(info, seen.get(count, b"")))
+        return count == self.members and seen == self.sums and seal.digest() == self.seal.digest()
 
     def file(self, path):
         """One file, opened once: what it is and what is copied are asked of that open file, whatever is done to its name meanwhile."""
@@ -879,7 +894,7 @@ class Copy:
         """A settings file of Talos's, or with `records` a file of the scheduler's that may hold job records, rewritten without
         what is secret in it. Nothing secret: its own bytes."""
         info = self.whole(path, f)
-        registry = fold(path) in self.gate.registries
+        registry = fold(path) == self.gate.registry
         try:
             raw = f.read()
             said = json.loads(raw)
@@ -892,9 +907,13 @@ class Copy:
                 kept = [job_record(j) for j in said] if isinstance(said, list) else job_record(said, by_name)
             data = raw if kept == said else json.dumps(kept, indent=2).encode()
         except ValueError:
+            if registry:
+                stop("the schedule list is damaged", "damaged", path)
             if not (records or data_file):
                 return self.problem(OSError("damaged"), path)  # Talos's settings: the copy is no use without them
             return self.stayed.append(path + " (damaged)")  # left out, since what it holds can't be told
+        if registry and (not isinstance(said, list) or not all(isinstance(j, dict) for j in said)):
+            stop("the schedule list is damaged", "damaged", path)
         if kept != said and under(fold(path), self.gate.approved):  # an approval is of exactly these words: asked again
             return self.stayed.append('the job "%s": approve it again' % os.path.splitext(os.path.basename(path))[0])
         info.size = len(data)
@@ -1094,7 +1113,10 @@ def way_back(drive, name, facts, missing, stayed):
     """The text file beside the copy: docs/SETUP.md, "Set up the new Mac", with this Mac's own names filled in."""
     home = os.path.expanduser("~")
     user = shown(os.path.basename(home))
-    install = "./install.sh --yes --repoint --reinstall-chronos --no-relay-wait --relay-url https://<your server address>"
+    remote = facts["label"]["server"]
+    install = "./install.sh --yes --repoint --reinstall-chronos --no-relay-wait"
+    if remote:
+        install += " --relay-url https://<your server address>"
     if facts["agent"] and full(facts["agent"]) != full("~/talos-agent"):
         install += " --agent-dir " + quoted(full(facts["agent"]))
     if facts["app_home"]:
@@ -1112,19 +1134,33 @@ def way_back(drive, name, facts, missing, stayed):
         steps.append("These folders are NOT in the copy. Put them back where they were before you open Talos:\n%s\n"
                      "You see: each folder is in its old place."
                      % "\n".join("    the folder named \"%s\"" % shown(m) for m in missing))
-    steps += [
+    steps.append(
         "In your copy of the code, run these two. The first asks for your Mac password. The second takes about 10 minutes "
-        "and can look stuck.\n\n    bash apps/desktop/scripts/make-signing-identity.sh\n    %s\n\n"
-        "You see: a line that starts with BRIDGE_PUBKEY= and the Talos app is installed. Don't open it yet." % install,
-        "The new Mac has a new key. On Railway, set BRIDGE_PUBKEY to the value after the =, set BRIDGE_PUBKEY_FORCE=1 and press "
-        "Deploy. This shuts the old Mac out. (If your Talos server is someone else's, ask them to let your new Mac in.)\n"
-        "You see: the deployment finishes without an error.",
-        "Start the agent (SETUP.md, step 6), then run: talos-app doctor\nYou see: no line says FAIL. If Talos asks "
-        "\"Allow Talos to update itself?\", check that it names your copy of the code and press Allow updates.",
-        "Run: talos-app devices\nRemove anything you had removed before (talos-app devices revoke <id>). In the Talos menu "
-        "bar item choose \"Connect this Mac\", then pair your phone and every browser again. If the iPhone says \"This is not your "
-        "Mac\", remove the server there and pair again.\nYou see: your devices, and no others.",
-        "On Railway, remove BRIDGE_PUBKEY_FORCE and press Deploy.\nYou see: the phone still reaches your agent.",
+        "and can look stuck.\n\n    bash apps/desktop/scripts/make-signing-identity.sh\n    %s" % install
+        + ("\n\nYou see: a line that starts with BRIDGE_PUBKEY= and the Talos app is installed. Don't open it yet." if remote else ""))
+    if facts["history_days"] is not None:
+        file = os.path.join(facts["app_home"] or os.path.join(home, ".config/talos/app"), "bridge.env")
+        steps.append("Before you start the agent, set how long messages are kept:"
+                     "\n\n    echo TALOS_APP_HISTORY_DAYS=%s >> %s\n\nYou see: nothing is printed."
+                     % (facts["history_days"], quoted(file)))
+    if remote:
+        steps += [
+            "The new Mac has a new key. On Railway, set BRIDGE_PUBKEY to the value after the =, set BRIDGE_PUBKEY_FORCE=1 and press "
+            "Deploy. This shuts the old Mac out. (If your Talos server is someone else's, ask them to let your new Mac in.)\n"
+            "You see: the deployment finishes without an error.",
+            "Start the agent (SETUP.md, step 6), then run: talos-app doctor\nYou see: no line says FAIL. If Talos asks "
+            "\"Allow Talos to update itself?\", check that it names your copy of the code and press Allow updates.",
+            "Run: talos-app devices\nRemove anything you had removed before (talos-app devices revoke <id>). In the Talos menu "
+            "bar item choose \"Connect this Mac\", then pair your phone and every browser again. If the iPhone says \"This is not your "
+            "Mac\", remove the server there and pair again.\nYou see: your devices, and no others.",
+            "On Railway, remove BRIDGE_PUBKEY_FORCE and press Deploy.\nYou see: the phone still reaches your agent.",
+        ]
+    elif facts["relay_here"]:
+        steps.append("Your Talos server ran on this Mac. It is not in the copy and is set up fresh: run talos-app relay-local "
+                     "install.\nYou see: it says the relay is running.")
+    else:
+        steps.append("Open Talos. Connect your phone again from the Talos menu.")
+    steps += [
         "Give each webhook a new secret (Schedules, the job's trigger) and put it where the sender has it.\nYou see: a test "
         "delivery arrives.",
         "Enter your saved keys and tool sign-ins again, link your other agents again, add the tools you had added, and sign in "
@@ -1133,31 +1169,19 @@ def way_back(drive, name, facts, missing, stayed):
         "as the voice command), and any value you had set under the app's start options.\nYou see: your last messages are there, your schedules are listed under Schedules, and your "
         "agent remembers what you talked about.",
     ]
-    def before_the_key(step):
-        steps.insert(next(i for i, t in enumerate(steps) if t.startswith("The new Mac has a new key")), step)
-
-    if facts["history_days"] is not None:
-        file = os.path.join(facts["app_home"] or os.path.join(home, ".config/talos/app"), "bridge.env")
-        before_the_key("Before you start the agent, set how long messages are kept, or those older than 90 days are deleted:"
-                       "\n\n    echo TALOS_APP_HISTORY_DAYS=%s >> %s\n\nYou see: nothing is printed."
-                       % (facts["history_days"], quoted(file)))
-    if facts["relay_here"]:
-        before_the_key("Your Talos server ran on this Mac. It is not in the copy and is set up fresh: run talos-app relay-local "
-                       "install, and skip the two Railway steps.\nYou see: it says the relay is running.")
-    if facts["own_server"] and not facts["server"]:
-        before_the_key("Your Talos server ran inside the Talos app on this Mac. It is not in the copy: Talos sets up a new one. Leave "
-                       "--relay-url and the address out of the command above, and skip the two Railway steps.\nYou see: the Talos window "
-                       "opens on the new Mac.")
-    return ("How to get your agent back\n\nThe short way: install Talos on the new Mac and open it. On the first screen press \"I have a copy of my "
-            "agent\", choose the file named below and follow the screens. You need your Claude sign-in, your passkey, and a phone or "
-            "browser that is still connected to your agent. The new Mac's account may have any name.\n\nThe long way, only if the short one does not work or no "
-            "phone or browser is connected any more, is the numbered list below.\n\nThe newest copy on this drive: %s\nThat file holds your messages and your "
+    need = ("You need your Claude sign-in, your passkey, and a phone or browser that is still connected to your agent." if remote else
+            "Sign in to Claude again. Talos starts a new server on this Mac. Connect your phone again from the Talos menu.")
+    return ("How to get your agent back\n\nInstall Talos on the new Mac and open it. On the first screen press \"I have a copy of my "
+            "agent\", choose the file named below and follow the screens. %s The new Mac's account may have any name. "
+            "If you still have the old Mac, shut it down once your agent is back.\n\n"
+            "The long way is for when the short one does not work. Shut down the old Mac before you start it: your schedules then run on the "
+            "new one right away.\n\nThe newest copy on this drive: %s\nThat file holds your messages and your "
             "settings, and your agent's folder whole, .env files in it too. A folder outside it (a thread's own, a project) is "
             "in it only if it was added; the steps below name any that are missing. Talos's own keys, saved keys and sign-ins are not in it: "
             "you pair, sign in and enter them again. A key written into a prompt, a script, a note or a message is in the copy, and "
-            "elsewhere one that does not look like a key may be: keep the drive as safe as the Mac.\n\nFor the long way you need the new Mac, this drive, your Railway sign-in and your Claude "
+            "elsewhere one that does not look like a key may be: keep the drive as safe as the Mac.\n\nFor the long way you need the new Mac, this drive, %syour Claude "
             "sign-in. Some steps are typed into Terminal; ask for help first if that is new to you. These steps come from the "
-            "guide, and not all of them have been tried.\n\n" % name
+            "guide, and not all of them have been tried.\n\n" % (need, name, "your Railway sign-in and " if remote else "and ")
             + "\n\n".join("%d. %s" % (i, t) for i, t in enumerate(steps, 1))
             + "\n\nLeft on the old Mac from Talos's and the scheduler's own folders:\n"
             + "".join("    %s\n" % n for n in stayed))
@@ -1247,7 +1271,8 @@ def pack(argv, projects=False):
         for f in missing:
             say("  " + f)
     say("\nDone: %s\nIt holds your messages and your agent's folder, .env files in it too. Keep it on an encrypted drive." % os.path.join(drive, name))
-    tell(done=name, projects=len(take), left_out=[shown(os.path.basename(f)) for f in missing + gone], broken=len(copy.changed) + len(copy.notes) + len(copy.gone), stayed=stayed)
+    tell(done=name, made_at=facts["label"]["made_at"], projects=len(take), left_out=[shown(os.path.basename(f)) for f in missing + gone],
+         broken=len(copy.changed) + len(copy.notes) + len(copy.gone), stayed=stayed)
 
 
 def main(argv):

@@ -36,7 +36,7 @@ export function useStartSetup() {
       setError(
         e instanceof TalosClientError && e.code === 'mac_offline'
           ? setupOfflineText(words)
-          : failure(e, "Couldn't start. Tap it again."),
+          : failure(e, "Setup didn't start. Try again."),
       )
     } finally {
       setBusy(false)

@@ -116,7 +116,7 @@ final class KeepAwake: ObservableObject {
     switch s {
     case .off, .holding: return nil
     case .waitingForPower: return "Plug in your Mac to keep it awake now."
-    case .failed: return "Your Mac couldn’t stay awake this time."
+    case .failed: return "Talos couldn’t keep this Mac awake. Turn the setting off and on again."
     }
   }
 }

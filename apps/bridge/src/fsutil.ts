@@ -57,7 +57,8 @@ export function ensureDir(path: string, mode = 0o700): void {
   mkdirSync(path, { recursive: true, mode })
   try {
     // never through a link: chmod follows it and would change the folder it points at
-    if (!lstatSync(path).isSymbolicLink()) chmodSync(path, mode)
+    const s = lstatSync(path)
+    if (!s.isSymbolicLink() && (s.mode & 0o7777) !== mode) chmodSync(path, mode)
   } catch {
     // not ours to chmod (e.g. a shared parent); the create above already used the mode
   }
@@ -195,6 +196,41 @@ export function writeJsonAtomic(
   o: { durable?: boolean; stem?: boolean } = {},
 ): void {
   writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`, mode, o)
+}
+
+/** Skip only an identical private file, including the last successful timestamp. Use the file
+ * stamp for mtime readers and for a file shared with another writer. The caller supplies the same content for either stamp. */
+export function snapshotWriter(refreshMs = Infinity, fileTime?: (data: string, mtimeMs: number) => number) {
+  let last = -Infinity
+  return (
+    path: string,
+    now: number,
+    text: (at: number) => string,
+    write: (path: string, data: string) => void = writeFileAtomic,
+  ) => {
+    const data = text(now)
+    const fresh = (at: number) => now >= at && now - at < refreshMs
+    if (fileTime || fresh(last)) {
+      try {
+        const s = lstatSync(path)
+        if (
+          s.isFile() &&
+          s.nlink === 1 &&
+          s.uid === process.getuid?.() &&
+          (s.mode & 0o7777) === 0o600 &&
+          s.size === Buffer.byteLength(data)
+        ) {
+          const old = smallText(path, s.size, true)
+          const at = fileTime && old ? fileTime(old, s.mtimeMs) : last
+          if (fresh(at) && old === text(at)) return
+        }
+      } catch {
+        // Missing, unreadable or malformed: try the original atomic write.
+      }
+    }
+    write(path, data)
+    last = now
+  }
 }
 
 export function removeFile(path: string): void {
