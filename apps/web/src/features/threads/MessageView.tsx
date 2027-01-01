@@ -780,6 +780,7 @@ export function UnderRow({ m, actionable }: { m: MessageT; actionable: boolean }
       {hasVoice && m.attachments?.[0]?.duration_ms ? (
         <span className="sr-only">{formatDuration(m.attachments?.[0]?.duration_ms ?? 0)}</span>
       ) : null}
+      {owner && m.via === 'voice' && <span>Spoken ·</span>}
       <time dateTime={m.created_at}>{clockTime(m.created_at)}</time>
       {owner && <Receipt m={m} />}
       {actionable ? <CopyButton m={m} /> : null}

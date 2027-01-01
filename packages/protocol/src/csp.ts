@@ -2,13 +2,22 @@
 // shell it answers from the precache. Pure, so both (and the web specs) build the identical string.
 
 import { utf8 } from './encoding.ts'
+import { isHandsfreePath } from './frames-handsfree.ts'
 import { sha256 } from './hash.ts'
 
 // Only Vite's map of local assets. Its inline bytes can differ from importmap.json after CSS-only chunks are removed.
 const IMPORT_MAP =
   /<script type="importmap">(\{"imports":\{(?:"\/assets\/[\w.-]+":"\/assets\/[\w.-]+",?)+\}\})<\/script>/
 
-export function appCsp(origin: string, shell?: string): string {
+/** Where the hands-free page opens its call. No other page may reach it. */
+const TALK_ORIGIN = 'https://api.openai.com'
+
+/** `path`: the page's address. Only the hands-free page may use the microphone. */
+export const appPermissions = (path: string): string =>
+  `microphone=(${isHandsfreePath(path) ? 'self' : ''}), camera=(), geolocation=(), payment=()`
+
+/** `path`: the page's address; only the hands-free page may also reach OpenAI. */
+export function appCsp(origin: string, shell?: string, path = '/'): string {
   const u = new URL(origin)
   const ws = `${u.protocol === 'https:' ? 'wss' : 'ws'}://${u.host}`
   const map = shell?.match(IMPORT_MAP)?.[1]
@@ -21,7 +30,7 @@ export function appCsp(origin: string, shell?: string): string {
     "img-src 'self' blob: data:",
     "media-src 'self' blob:",
     "font-src 'self'",
-    `connect-src 'self' ${ws}`,
+    `connect-src 'self' ${ws}${isHandsfreePath(path) ? ` ${TALK_ORIGIN}` : ''}`,
     "manifest-src 'self'",
     "worker-src 'self'",
     "frame-src 'self'",

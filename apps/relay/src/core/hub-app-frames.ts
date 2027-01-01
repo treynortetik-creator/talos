@@ -190,6 +190,8 @@ export const appFrames = {
       case 'files.sent':
       // Settings -> Voice on this Mac (frames-voice-local.ts): the ask, the download's start and the sample go to the Mac and back
       case 'voice.local':
+      // Hands-free (frames-handsfree.ts): a short-lived pass and news go back to this socket; no key and no words of the owner pass here
+      case 'handsfree':
       // which folders Memory's Notes show (frames-memory-roots.ts): the list and the save go to the Mac and back, never stored
       case 'memory.folders':
       case 'memory.roots_set':

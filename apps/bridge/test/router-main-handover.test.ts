@@ -7,6 +7,7 @@ import type { Notification } from '../src/notify.ts'
 import { ThreadRouter } from '../src/router/router.ts'
 import { BridgeStopping } from '../src/stopping.ts'
 import { readInbound, workerStoreOf } from '../src/tools/read-inbound.ts'
+import { withTrip } from './dedicated-trip.ts'
 import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 // the waits of one test (the harness, a restart's hand-over) add up past bun's 5 s default
@@ -20,23 +21,7 @@ afterEach(async () => {
 
 async function hub() {
   h = await startHarness({
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-      ...c,
-      threads: [
-        ...c.threads,
-        {
-          id: 'trip',
-          name: 'Trip',
-          kind: 'fixed',
-          order: 5,
-          notify: 'all',
-          archived: false,
-          created_at: '2026-10-28T00:00:00.000Z',
-          session: 'dedicated',
-        },
-      ],
-      dedicated: { enabled: true },
-    })) as never,
+    config: withTrip,
   })
   await waitFor(() => existsSync(join((h as Harness).home, 'run', 'hub.sock')))
   return h

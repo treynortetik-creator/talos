@@ -19,7 +19,16 @@ import { hasJar } from '../look/lookPref.ts'
 import { groupTitle, SECTION_TITLES, SETTINGS_GROUPS, type SectionId, type SettingsGroup } from './groups.ts'
 
 /** What a setting needs to be on this device: useSettingsHere.ts knows. */
-export type Need = 'phone' | 'computer' | 'iphone' | 'macApp' | 'browser' | 'voice' | 'settingsLock' | 'alwaysAllow'
+export type Need =
+  | 'phone'
+  | 'computer'
+  | 'iphone'
+  | 'macApp'
+  | 'browser'
+  | 'voice'
+  | 'handsfree'
+  | 'settingsLock'
+  | 'alwaysAllow'
 
 type Extra = {
   needs?: Need
@@ -98,6 +107,7 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
     'speech speak talk audio sound',
     ['spoken-replies', 'Spoken replies', 'read aloud speak voice audio sound listen'],
     ['voice-on-mac', 'Voice on your Mac', 'speech speaker sample download read aloud free private', { needs: 'voice' }],
+    ['handsfree', 'Hands-free (try-out)', 'talk voice microphone monthly limit', { needs: 'handsfree' }],
     ['driving-mode', 'Driving mode', 'car hands free read aloud'],
     ['driving-phone-voice', 'Use the phone’s voice as a fallback', 'driving car speech'],
   ],

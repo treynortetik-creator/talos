@@ -245,8 +245,10 @@ export interface TalosClient {
   /** zustand vanilla store; `useTalos` subscribes through it. */
   readonly store: StoreApi<ClientState>
 
+  handsfree?(args: import('@talos-app/protocol').HandsfreeRequest): Promise<FrameOf<'handsfree.result'>>
   /** Signs (device key, raw JSON) and sends a `message`; queues signed bytes in the outbox while offline. */
   sendMessage(args: {
+    handsfree?: string
     threadId: string
     text: string
     attachments?: AttachmentRefT[]

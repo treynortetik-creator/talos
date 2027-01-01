@@ -15,6 +15,7 @@ import { detectShell } from '../../lib/native/detect.ts'
 import { isNativeShell } from '../../lib/native.ts'
 import { onOwnServer } from '../../lib/ownServer.ts'
 import { useFeature } from '../../lib/v2Client.ts'
+import { handsfreeHere } from '../handsfree/phone.ts'
 import { useWorkersStatus } from '../thread-sessions/store.ts'
 import type { SectionId } from './groups.ts'
 import { macAnchor, type Need, SETTINGS_INDEX, type SettingEntry } from './settingsIndex.ts'
@@ -63,6 +64,7 @@ export function useSettingsHere(): {
       macApp,
       browser: !iphone && !macApp,
       voice,
+      handsfree: voice && handsfreeHere(),
       settingsLock: mac?.includes(SETTINGS_LOCK_FEATURE) ?? false,
       alwaysAllow: mac?.includes(ALWAYS_ALLOW_FEATURE) ?? false,
     }

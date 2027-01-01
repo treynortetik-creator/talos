@@ -18,6 +18,24 @@ final class WebViewDecisionTests: XCTestCase {
         }
     }
 
+    func testTheMicrophoneIsOnlyForTheHandsFreePageOfTheVerifiedRelay() {
+        func asks(_ address: String, only: Bool = true, main: Bool = true, frame: Origin? = nil, top: Origin? = nil, trust: RelayTrustState = .pass) -> Bool {
+            guardian.allowsMicrophone(
+                microphoneOnly: only, isMainFrame: main, frameOrigin: frame ?? relay, origin: top ?? relay, pageURL: URL(string: address), trust: trust)
+        }
+        let talk = "https://relay.example.test/hands-free?chat=a"
+        XCTAssertTrue(asks(talk))
+        XCTAssertFalse(asks(talk, only: false), "the camera, or both")
+        XCTAssertFalse(asks(talk, main: false))
+        let other = Origin(scheme: "https", host: "other.example.test", port: 0)
+        XCTAssertFalse(asks(talk, frame: other))
+        XCTAssertFalse(asks(talk, top: other))
+        XCTAssertFalse(asks(talk, trust: .unverified(lastVerified: nil, reason: .network)))
+        for path in ["/", "/hands-free/", "/Hands-free", "/hands%2Dfree", "/t/hands-free", "/media/hands-free"] {
+            XCTAssertFalse(asks("https://relay.example.test" + path), path)
+        }
+    }
+
     func testNewWindowsGoToSafariOrTheViewerAndNeverLaunchAnotherApp() {
         func act(_ s: String?, trusted: Bool = true) -> BridgeGuard.PopupAction {
             guardian.popupAction(url: s.flatMap { URL(string: $0) }, sourceIsTrusted: trusted)

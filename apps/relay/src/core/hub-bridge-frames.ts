@@ -218,6 +218,7 @@ export const bridgeFrames = {
       case 'nyx.read_result':
       case 'agent.signin_result':
       case 'voice.local_result':
+      case 'handsfree.result':
       case 'secret.keys_result':
       case 'secret.result':
         return this.ephemeral.onResponse(frame, raw)

@@ -8,6 +8,7 @@ import { OWNER_STOP_TEXT } from '../src/sdk-thread/owner-stop.ts'
 import { WorkersReader } from '../src/worker/files.ts'
 import { MAIN_RESTARTS_PER_HOUR } from '../src/worker/main-restarts.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
+import { spokenAgo } from './spoken-ago.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -137,6 +138,8 @@ describe('thread_session refusals (each writes no wake)', () => {
     const r = await call(hh, { action: 'fresh', thread_id: 'trip', why: 'the owner asked' })
     expect(r.error, r.text).toBe(false)
     expect(readWakeFile(hh, 'trip')).toMatchObject({ action: 'fresh', reason: 'control', by: 'main' })
+    spokenAgo(hh.bridge.ctx, 16, 'garden') // still no ask after the 15 minutes
+    await refused(hh, { action: 'park', thread_id: 'trip', why: 'x' }, '')
   })
 
   test('locked settings block a park request', async () => {

@@ -2,68 +2,31 @@
 // relay `nyx.callback` to one hook (and to nothing else: the code never reaches the general frame handler or a log).
 import { afterEach, describe, expect, test } from 'bun:test'
 import { generateBridgeKey } from '@talos-app/protocol'
-import { realClock } from '../src/clock.ts'
 import type { KeyMaterial } from '../src/keys.ts'
 import { createLogger } from '../src/log.ts'
-import { RelayClient } from '../src/relay-client.ts'
-import { FakeSocket } from './fake-socket.ts'
+import type { RelayClient } from '../src/relay-client.ts'
+import { closeClients, readyClient, until } from './relay-client-fake.ts'
 
 const STATE = 'S'.repeat(43)
 const CODE = 'code-secret-qq91'
 const ISS = 'https://nyx.example.com'
 
-const RealSocket = globalThis.WebSocket
-const clients: RelayClient[] = []
-afterEach(async () => {
-  ;(globalThis as { WebSocket: unknown }).WebSocket = RealSocket
-  FakeSocket.made = []
-  for (const c of clients.splice(0)) await c.stop()
-})
-const until = async (ok: () => boolean, what: string) => {
-  for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 5))
-  if (!ok()) throw new Error(`timed out: ${what}`)
-}
+afterEach(closeClients)
 
 async function connected(setup: (c: RelayClient) => void) {
-  ;(globalThis as { WebSocket: unknown }).WebSocket = FakeSocket
   const k = await generateBridgeKey()
   const key: KeyMaterial = { privateKey: k.privateKey, publicKeyB64: k.publicKeyB64, keyId: k.keyId }
   const general: Array<Record<string, unknown>> = []
   const lines: string[] = []
   const bad: Array<{ raw: unknown; message: string }> = []
-  const client = new RelayClient({
-    relayUrl: 'http://127.0.0.1:1',
-    loadKeys: async () => [key],
-    client: { name: 'test', version: '0' },
-    features: () => [],
-    agentConfigRev: () => 0,
-    clock: realClock,
+  const ready = await readyClient(key, setup, {
     log: createLogger(null, 'debug', (l: string) => lines.push(l)),
-    random: () => 0,
     events: {
-      onReady() {},
       onFrame: (raw) => general.push(raw as Record<string, unknown>),
       onBadFrame: (raw, message) => bad.push({ raw, message }),
-      onDisconnect() {},
-      onSuperseded() {},
     },
   })
-  setup(client)
-  clients.push(client)
-  client.start()
-  await until(() => FakeSocket.made.length > 0, 'socket')
-  const ws = FakeSocket.made[0] as FakeSocket
-  ws.deliver('challenge', { nonce: 'n'.repeat(43), server_time: 1_700_000_000, relay_host: '127.0.0.1:1', protocol: 1 })
-  await until(() => ws.sent.some((f) => f.type === 'hello'), 'hello')
-  ws.deliver('ready', {
-    session_id: 'sess_test',
-    policy: { max_frame_bytes: 65536, ping_ms: 60_000 },
-    server_seq: 0,
-    presence: { bridge_online: true, last_seen: null, queue_depth: 0 },
-    features: [],
-  })
-  await until(() => client.connected, 'ready')
-  return { client, ws, general, bad, lines }
+  return { ...ready, general, bad, lines }
 }
 
 describe('nyx sign-in on the Mac', () => {

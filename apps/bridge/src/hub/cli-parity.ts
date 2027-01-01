@@ -6,6 +6,7 @@
 
 import { revokeRefusal, sessionThreads } from '../agent-cli.ts'
 import { outsideVerdictForCli } from '../agent-quiet.ts'
+import { spokenBlocksAsk, spokenRefusal } from '../always-allow.ts'
 import { LAST_DEVICE } from '../cli-ops.ts'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
 import { SETTINGS_LOCKED } from '../trust.ts'
@@ -35,6 +36,9 @@ export function cliParityRefusal(
   const preparing = op === 'peer_create' && args.for_link === true
   const name = preparing ? 'peer link' : GATED[op]
   if (!name) return undefined
+  // as in agent-cli.ts: asking for a link code only ever warns, the others wait like every ask (always-allow.ts)
+  const spoken = name !== 'peer link' && spokenBlocksAsk(ctx)
+  if (spoken && !o.terminal) return { code: 'spoken_words', message: spokenRefusal(name) }
   const outside = outsideVerdictForCli(
     ctx.store,
     ctx.clock.now(),
@@ -45,11 +49,15 @@ export function cliParityRefusal(
     // as in agent-cli.ts: a terminal is the owner's own and skips the outside-text check (a tty can be faked, which is accepted there too); logged so it is visible
     ctx.log.info('agent cli', { session: 'hub', command: name, outcome: 'terminal' })
     // the flag is the caller's word: when it overrode a refusal or warning, the owner is told, so a faked one is never silent
-    if (!preparing && (outside.refusal || outside.warning)) {
+    if (!preparing && (spoken || outside.refusal || outside.warning)) {
       const who = typeof args.name === 'string' ? ` for "${args.name}"` : ''
+      const why =
+        outside.refusal || outside.warning
+          ? `while outside text${outside.overridden ? ` in thread ${outside.overridden}` : ''} had come in since you last spoke`
+          : 'within two hours of you speaking in Hands-free'
       void postSystemNotice(
         ctx,
-        `"${name}"${who} ran from a terminal while outside text${outside.overridden ? ` in thread ${outside.overridden}` : ''} had come in since you last spoke. If that was not you at your own terminal, check what it did.`,
+        `"${name}"${who} ran from a terminal ${why}. If that was not you at your own terminal, check what it did.`,
       ).catch((e) => ctx.log.warn('outside-text notice not posted', { error: (e as Error).message }))
     }
   } else {

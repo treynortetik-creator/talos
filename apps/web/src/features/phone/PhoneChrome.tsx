@@ -31,6 +31,7 @@ import { setBellOpen, useBellStore } from '../bell/store.ts'
 import { useBell } from '../bell/useBell.ts'
 import { useBrowserViewListed } from '../browser/listed.ts'
 import { noteChat } from '../bugreport/fromChat.ts'
+import { useHandsfreeMenu } from '../handsfree/settings.tsx'
 import { ThreadManageList } from '../registry.ts'
 import { useSchedulesDot } from '../schedules/sync.ts'
 import { useListSearchReturn } from '../search/listSearch.ts'
@@ -232,6 +233,7 @@ function MenuBody({
   const current = /^\/t\/([^/]+)/.exec(useLocation().pathname)?.[1]
   const bell = useBell()
   const waiting = bell.lines.length
+  const handsfree = useHandsfreeMenu(current)
   const driving = useFeature('driving/1')
   const schedulesDot = useSchedulesDot()
   const archived = useTalos((s) => s.threads.filter((t) => t.archived).length)
@@ -247,13 +249,14 @@ function MenuBody({
     ...(driving !== 'off'
       ? [{ to: '/drive', label: 'Driving screen', icon: <IconMic width={18} height={18} />, testid: 'menu-driving' }]
       : []),
+    ...handsfree,
     ...(termViewListed
       ? [{ to: '/terminal', label: 'Terminal', icon: <IconTerminal width={18} height={18} />, testid: 'menu-terminal' }]
       : []),
     ...(browserListed
       ? [{ to: '/browser', label: 'Browser', icon: <IconBrowser width={18} height={18} />, testid: 'menu-browser' }]
       : []),
-  ].map((item) => ({ ...item, onPick: onClose }))
+  ].map((item) => ({ ...item, onPick: 'onPick' in item ? item.onPick : onClose }))
   const count = (n: number, label: string) => (
     <span
       className={cn(

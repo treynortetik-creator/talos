@@ -95,6 +95,10 @@ export const NyxScreen = screenNamed<NoProps, typeof import('./memory/NyxScreen.
   () => import('./memory/NyxScreen.tsx'),
   'NyxScreen',
 )
+export const HandsfreeScreen = screenNamed<NoProps, typeof import('./handsfree/index.tsx')>(
+  () => import('./handsfree/index.tsx'),
+  'HandsfreeScreen',
+)
 export const DriveScreen = screenNamed<NoProps, typeof import('./drive/index.tsx')>(
   () => import('./drive/index.tsx'),
   'DriveScreen',

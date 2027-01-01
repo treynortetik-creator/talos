@@ -221,12 +221,12 @@ final class RelayTrustControllerTests: XCTestCase {
             setup(t)
             return t
         }
-        // pass: every site delivers except the camera, which is always denied (voice input archived), so a refusal below is the state's doing for every other site
+        // pass: every site delivers except the camera, which is always denied, so a refusal below is the state's doing for every other site
         let pass = try sites(make { $0.markPass() })
         XCTAssertEqual(pass.message("TalosRelay"), 1)
         XCTAssertEqual(pass.share(), 1)
         XCTAssertEqual(pass.prompt(), "ok")
-        XCTAssertEqual(pass.camera(), .deny, "camera and microphone are refused even on a verified relay (voice input archived)")
+        XCTAssertEqual(pass.camera(), .deny, "the camera is refused even on a verified relay")
         XCTAssertEqual(pass.motion(), .grant)
 
         let refused: [(String, RelayTrust)] = [
@@ -246,7 +246,7 @@ final class RelayTrustControllerTests: XCTestCase {
             XCTAssertEqual(s.message("TalosPush"), 0, "bridge handler, push plugin, \(name)")
             XCTAssertEqual(s.share(), 0, "share handler, \(name)")
             XCTAssertNil(s.prompt(), "prompt channel, \(name)")
-            XCTAssertEqual(s.camera(), .deny, "camera and microphone, \(name)")
+            XCTAssertEqual(s.camera(), .deny, "camera, \(name)")
             XCTAssertEqual(s.motion(), .deny, "motion, \(name)")
         }
     }
@@ -266,6 +266,160 @@ final class RelayTrustControllerTests: XCTestCase {
         XCTAssertTrue(TalosPluginGate.allows(c.bridge))
         trust.markFailed("bad_sig")
         XCTAssertFalse(TalosPluginGate.allows(c.bridge))
+    }
+
+    /// A page at `path`, put there without the network, so `webView.url` names it.
+    private func stand(_ c: TalosBridgeViewController, at path: String) {
+        c.webView?.loadHTMLString("<p></p>", baseURL: URL(string: "https://mine.example.com\(path)"))
+        waitFor("the page at \(path)") { c.webView?.url?.path == path && c.webView?.isLoading == false }
+    }
+
+    private func microphone(_ c: TalosBridgeViewController, type: WKMediaCaptureType = .microphone, main: Bool = true) -> WKPermissionDecision? {
+        guard let web = c.webView, let gate = web.uiDelegate as? NavigationGate, let url = web.url else { return nil }
+        var out: WKPermissionDecision?
+        let frame = FakeFrame.with(host: "mine.example.com", url: url, main: main)
+        gate.webView(web, requestMediaCapturePermissionFor: FakeOrigin.with(host: "mine.example.com"), initiatedByFrame: frame, type: type) { out = $0 }
+        return out
+    }
+
+    /// Only the answer is asked for: no capture is started, so the simulator never asks macOS for the Mac's microphone.
+    func testTheShellLetsOnlyTheHandsFreePageAskForTheMicrophone() throws {
+        try pair()
+        let c = try show()
+        settled(c)
+        stand(c, at: "/hands-free")
+        XCTAssertEqual(microphone(c), .prompt, "asked, never granted by the app itself")
+        XCTAssertEqual(microphone(c, type: .camera), .deny)
+        XCTAssertEqual(microphone(c, type: .cameraAndMicrophone), .deny)
+        XCTAssertEqual(microphone(c, main: false), .deny)
+        c.relayContext?.trust.markUnverified(.macOffline)
+        XCTAssertEqual(microphone(c), .deny)
+        c.relayContext?.trust.markPass()
+        stand(c, at: "/threads")
+        XCTAssertEqual(microphone(c), .deny)
+    }
+
+    func testAnOpenMicrophoneIsClosedWhenThePageTheTrustOrTheScreenIsLost() throws {
+        try pair()
+        let c = try show()
+        settled(c)
+        var closed = 0
+        var answers = true
+        c.closeMicrophone = { _, done in
+            closed += 1
+            if answers { done() }
+        }
+        var open = WKMediaCaptureState.none
+        c.microphoneState = { _ in open }
+        c.microphoneAnswerTime = 0.1
+        var replaced = 0
+        c.replaceHungPage = { replaced += 1 }
+        var held = 0, ended = 0
+        c.holdBackgroundTime = {
+            held += 1
+            return { ended += 1 }
+        }
+        func closes(_ what: String, _ act: () -> Void) {
+            let before = closed
+            act()
+            waitFor(what) { closed > before }
+        }
+        stand(c, at: "/hands-free")
+        closed = 0
+        c.refreshTrustUI()
+        XCTAssertEqual(closed, 0, "the page and the trust are as they were")
+        closes("the page moves on by itself") { c.webView?.evaluateJavaScript("history.pushState(null, '', '/threads')", completionHandler: nil) }
+        stand(c, at: "/hands-free")
+        closes("the Mac is no longer verified") {
+            c.relayContext?.trust.markUnverified(.macOffline)
+            c.refreshTrustUI()
+        }
+        c.relayContext?.trust.markPass()
+        let locked = { NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil) }
+        // A paused conversation holds no microphone and still has words to send.
+        stand(c, at: "/threads")
+        // Counted from here: the simulator can put the test host in the background by itself. A posted notification runs at once.
+        var before = held
+        locked()
+        XCTAssertEqual(held, before, "no time is asked for on another page")
+        stand(c, at: "/hands-free")
+        before = held
+        closes("the phone is locked", locked)
+        XCTAssertEqual(held, before + 1)
+        waitFor("the time is given back", timeout: 8) { ended == held }
+        open = .active
+        closes("the phone is locked over an open microphone", locked)
+        spin(0.4)
+        XCTAssertEqual(replaced, 0, "the page answered")
+        answers = false
+        closes("the phone is locked over a stuck page", locked)
+        waitFor("the stuck page is replaced") { replaced == 1 }
+        answers = true
+        // An older iOS keeps a permission question open: a late Allow opens the microphone on a page that may not have it.
+        stand(c, at: "/threads")
+        spin(0.2)
+        closes("the microphone opens late") {
+            c.webView?.willChangeValue(forKey: "microphoneCaptureState")
+            c.webView?.didChangeValue(forKey: "microphoneCaptureState")
+        }
+        closes("another Mac takes over") { c.retire() }
+    }
+
+    func testTheScreenStaysOnOnlyWhileTheMicrophoneIsActive() throws {
+        try pair()
+        let c = try show()
+        settled(c)
+        stand(c, at: "/hands-free")
+        var state = WKMediaCaptureState.none
+        c.microphoneState = { _ in state }
+        c.closeMicrophone = { _, done in done() }
+        var on = false, writes = 0
+        c.keepScreenOn = {
+            on = $0
+            writes += 1
+        }
+        func capture(_ new: WKMediaCaptureState) {
+            state = new
+            c.webView?.willChangeValue(forKey: "microphoneCaptureState")
+            c.webView?.didChangeValue(forKey: "microphoneCaptureState")
+        }
+        capture(.none)
+        XCTAssertEqual(writes, 0, "another holder of the screen is left alone")
+        capture(.active)
+        capture(.active)
+        XCTAssertEqual([on ? 1 : 0, writes], [1, 1])
+        for end in [WKMediaCaptureState.muted, .none] {
+            capture(.active)
+            capture(end)
+            XCTAssertFalse(on, "paused, stopped or left")
+        }
+        capture(.active)
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        XCTAssertFalse(on, "in the background")
+        capture(.active)
+        (c.webView?.navigationDelegate as? NavigationGate)?.webViewWebContentProcessDidTerminate(try XCTUnwrap(c.webView))
+        XCTAssertFalse(on, "the web process died")
+        capture(.active)
+        c.retire()
+        XCTAssertFalse(on, "the web view is replaced")
+    }
+
+    /// Without an answer the page would wait for ever, and could only guess why the microphone was refused.
+    func testAHandsFreeCallWhileTheMacIsUnconfirmedIsAnswered() throws {
+        try pair()
+        let c = try show()
+        settled(c)
+        stand(c, at: "/hands-free")
+        c.relayContext?.trust.markUnverified(.macOffline)
+        c.webView?.evaluateJavaScript(
+            "window.Capacitor = { fromNative: r => { document.title = r.error.message } };"
+                + "webkit.messageHandlers.bridge.postMessage({ pluginId: 'TalosAudio', methodName: 'setConversation', callbackId: '7', options: {} })",
+            completionHandler: nil)
+        waitFor("the answer") { c.webView?.title == "Reconnect to your Mac and try again." }
+    }
+
+    func testTheAudioPluginOffersWhatThePageLooksFor() {
+        XCTAssertTrue(TalosAudioPlugin().pluginMethods.contains { $0.name == "setConversation" })
     }
 
     func testAnExternalLinkLeavesTalosThroughTheSystemNeverAnInAppBrowser() {

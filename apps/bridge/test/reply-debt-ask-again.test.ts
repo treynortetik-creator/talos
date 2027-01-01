@@ -9,6 +9,7 @@ import type { Notification } from '../src/notify.ts'
 import { ThreadRouter } from '../src/router/router.ts'
 import { UpdateResendCards } from '../src/router/update-resend.ts'
 import { workerStoreOf } from '../src/tools/read-inbound.ts'
+import { withTrip } from './dedicated-trip.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
@@ -74,23 +75,7 @@ describe('the Ask again card once the agent has answered', () => {
   })
 
   /** `trip` has its own session; `general` is Main's, on the SDK. */
-  const config = ((c: { threads: unknown[] }) => ({
-    ...c,
-    threads: [
-      ...c.threads,
-      {
-        id: 'trip',
-        name: 'Trip',
-        kind: 'fixed',
-        order: 5,
-        notify: 'all',
-        archived: false,
-        created_at: '2026-10-28T00:00:00.000Z',
-        session: 'dedicated',
-      },
-    ],
-    dedicated: { enabled: true },
-  })) as never
+  const config = withTrip as never
 
   /** The owner's messages, read and left unanswered, and the card the hub's tick made for them. */
   async function carded(thread: 'trip', texts: string[]) {

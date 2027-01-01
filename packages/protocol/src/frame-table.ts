@@ -267,6 +267,9 @@ export const FRAME_TABLE = {
   'secret.keys_result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'voice.local': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'voice.local_result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
+  // Hands-free (frames-handsfree.ts): the pass and the news of a spoken conversation, to the asking socket only
+  handsfree: row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
+  'handsfree.result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'waiting.request': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'waiting.result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   // one list the agent made (widgets.ts): asked for or ticked, answered by the Mac, never stored here

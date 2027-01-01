@@ -11,6 +11,7 @@ import {
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { HARNESS_START_MS, type Harness, startHarness, waitFor } from './helpers.ts'
+import { spokenAgo } from './spoken-ago.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -99,24 +100,26 @@ describe('a settings change under a config grant', () => {
     HARNESS_START_MS + t(20_000),
   )
 
-  const TRUST: Array<[string, unknown]> = [
-    ['settings_lock', true],
-    ['threads.general.name', 'Renamed'],
-  ]
-  for (const [path, value] of TRUST)
-    test(
-      `${path} still gets a card with a config grant`,
-      async () => {
-        h = await start(grant('config'))
-        const before = JSON.stringify(h.bridge.ctx.config.config)
-        const r = await propose(h, path, value)
-        expect(text(r), text(r)).toMatch(/card c_\S+ pending/)
-        expect(JSON.stringify(h.bridge.ctx.config.config)).toBe(before)
-      },
-      HARNESS_START_MS + t(20_000),
-    )
+  test(
+    'at 16 minutes after spoken words a grant is used again, while an ask alone still gets a card',
+    async () => {
+      h = await start(grant('config'))
+      spokenAgo(h.bridge.ctx, 16)
+      expect(text(await propose(h, 'agent.name', 'Hal'))).not.toMatch(/pending/)
+      await h.stop()
+      const x = await start()
+      h = x
+      await x.app.sendMessage('general', 'call yourself Hal')
+      await waitFor(() => x.notes.length > 0, 5000, 'the owner message')
+      spokenAgo(x.bridge.ctx, 16)
+      expect(text(await propose(x, 'agent.name', 'Hal'))).toMatch(/card c_\S+ pending/)
+    },
+    2 * HARNESS_START_MS + t(20_000),
+  )
 
   for (const [path, value, config] of [
+    ['settings_lock', true, {}],
+    ['threads.general.name', 'Renamed', {}],
     ['memory_browser', true, { memory_browser: false }],
     ['dev.note_lookup', true, { dev: { thread_fence: true, note_lookup: false } }],
     ['media_keep_days', 30, { media_keep_days: 60 }],

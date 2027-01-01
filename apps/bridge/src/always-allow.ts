@@ -22,6 +22,7 @@ import {
 import type { LedgerRow } from './cards-ledger.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from './context.ts'
 import { configSyncFrame } from './frames-out.ts'
+import { OWNER_SPOKE_MS } from './trust.ts'
 
 /** One and many, for a count ("2 pushes"). */
 const COUNT_WORD: Record<AlwaysKind, readonly [string, string]> = {
@@ -73,8 +74,69 @@ const STOP = `To stop: ${settingsPath('alwaysAllowed')}, or tell me to stop.`
 export const sentWithoutCardText = (kind: AlwaysKind, title: string): string =>
   `Allowed without a card (you always allow ${kindPlural(kind)}): ${title.slice(0, 200)}. ${STOP}`
 
+const SPOKEN = (thread: string) => `spoken:${thread}`
+const HEARD = 'handsfree.word' // when the owner was last heard
+const OPEN = 'handsfree.open' // renewed while a hands-free conversation is open
+/** How long after the last spoken word an always-allowed action still needs a tap. */
+const ALWAYS_WAITS_MS = 15 * 60_000
+
+type Spoken = Pick<BridgeContext, 'store' | 'clock'>
+
+export function noteHeard(ctx: Spoken): void {
+  ctx.store.kvSet(HEARD, String(ctx.clock.now()))
+}
+export function noteConversation(ctx: Spoken, open: boolean): void {
+  if (open) ctx.store.kvSet(OPEN, String(ctx.clock.now()))
+  else ctx.store.kvDelete(OPEN)
+}
+/** One left open by a bridge that stopped: keep its time, so the next conversation cannot take it away. */
+export function keepLeftOpen(ctx: Spoken): void {
+  const left = Number(ctx.store.kvGet(OPEN))
+  if (left > Number(ctx.store.kvGet(HEARD) ?? 0)) ctx.store.kvSet(HEARD, String(left))
+}
+
+/** The owner's last words in this chat were spoken (inbound-messages.ts noteOwnerDevice). */
+export function noteSpoken(ctx: Spoken, thread: string, id: string): void {
+  ctx.store.kvSet(SPOKEN(thread), `${id} ${ctx.clock.now()}`)
+  noteHeard(ctx)
+}
+export const spokenId = (ctx: Pick<BridgeContext, 'store'>, thread: string): string | undefined =>
+  ctx.store.kvGet(SPOKEN(thread))?.split(' ')[0]
+
+/**
+ * For what counts as the owner ASKING (trust.ts): words spoken aloud are no ask, and this lasts as long as his words count as one, two
+ * hours. Words in any chat count, for every caller: one session answers other chats, and work moves between them.
+ */
+export function spokenBlocksAsk(ctx: Spoken): boolean {
+  return ctx.store
+    .kvKeys(SPOKEN(''))
+    .some((key) => ctx.clock.now() - Number(ctx.store.kvGet(key)?.split(' ')[1]) <= OWNER_SPOKE_MS)
+}
+
+/** What a `talos-app` command answers while `spokenBlocksAsk` holds. */
+export const spokenRefusal = (name: string): string =>
+  `talos-app ${name}: the owner spoke aloud, and spoken words do not ask for this. He can type it in a terminal.`
+
+/**
+ * For always-allowed actions: they wait for a tap while a hands-free conversation is open and for 15 minutes after the last spoken
+ * word, for every caller. A time ahead of the clock (it was set back) counts from now on: neither over early nor for ever.
+ */
+export function spokenBlocksAlways(ctx: Spoken): boolean {
+  const now = ctx.clock.now()
+  const recent = [OPEN, HEARD].map((key) => {
+    const at = Number(ctx.store.kvGet(key) ?? Number.NaN)
+    if (at > now) ctx.store.kvSet(key, String(now))
+    return now - at <= ALWAYS_WAITS_MS
+  })
+  return recent.includes(true)
+}
+
 /** Is this kind always allowed right now? Reads the config file as it is now, never a copy. */
-export function alwaysAllowedNow(ctx: Pick<BridgeContext, 'config'>, kind: string): kind is AlwaysKind {
+export function alwaysAllowedNow(
+  ctx: Pick<BridgeContext, 'config' | 'store' | 'clock'>,
+  kind: string,
+): kind is AlwaysKind {
+  if (spokenBlocksAlways(ctx)) return false
   if (!isAlwaysKind(kind)) return false
   ctx.config.refresh()
   return alwaysAllowed(ctx.config.config.always_allow, kind)

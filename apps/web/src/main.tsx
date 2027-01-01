@@ -1,3 +1,4 @@
+import { isHandsfreePath } from '@talos-app/protocol'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App.tsx'
@@ -103,7 +104,7 @@ onNativePushAction((path, opts) => {
 })
 
 // Driving mode: the controller follows the config from app start, so a relaunch mid-drive still speaks.
-getDrive(client)
+if (!isHandsfreePath(location.pathname)) getDrive(client)
 
 // The first screen's code comes in beside the sign-in check, not after it; the thread screens' once the app is idle.
 prefetchFirstScreen(location.pathname)

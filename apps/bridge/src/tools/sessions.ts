@@ -2,6 +2,7 @@
 // stands and wakes or restarts one that is asleep, parked or stuck. It goes through the same check and wake file as the
 // owner's button (router/session-control.ts). It keeps the conversation: `fresh` and `park` stay the owner's.
 import { clipUnits, supervisorFresh, threadSessionMode, WORKER_TIMING, type WorkerEntryT } from '@talos-app/protocol'
+import { spokenBlocksAsk } from '../always-allow.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { say } from '../owner-words.ts'
 import { controlThreadSession } from '../router/session-control.ts'
@@ -119,6 +120,8 @@ export const threadSession: ToolRecord = {
     let askedIn: string | undefined
     if (action === 'fresh' || action === 'park') {
       if (cfg.settings_lock === true) return fail(SETTINGS_LOCKED)
+      if (spokenBlocksAsk(ctx))
+        return fail('The owner spoke aloud, and spoken words do not ask for this. He can use the button in the thread.')
       askedIn = ownerAskedIn(ctx, asked)
         ? asked
         : ownerAskedIn(ctx, cfg.default_thread)

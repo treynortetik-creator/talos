@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { readInboundTool } from '../src/tools/read-inbound.ts'
+import { withTrip } from './dedicated-trip.ts'
 import { startHarness } from './helpers.ts'
 
 const OWNER = 'm_AAAAAAAAAAAAAAAAAAAAAAAAAA'
@@ -8,23 +9,7 @@ const HANDOFF = 'm_CCCCCCCCCCCCCCCCCCCCCCCCCC'
 
 test('the owner message it was handed is owed under its thread; an outsider and a hand-off are not', async () => {
   const h = await startHarness({
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-      ...c,
-      threads: [
-        ...c.threads,
-        {
-          id: 'trip',
-          name: 'Trip',
-          kind: 'fixed',
-          order: 5,
-          notify: 'all',
-          archived: false,
-          created_at: '2026-10-28T00:00:00.000Z',
-          session: 'dedicated',
-        },
-      ],
-      dedicated: { enabled: true },
-    })) as never,
+    config: withTrip,
   })
   const ctx = h.bridge.ctx
   ctx.worker = { thread: 'trip' }

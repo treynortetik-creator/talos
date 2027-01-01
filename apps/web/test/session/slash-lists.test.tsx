@@ -13,6 +13,7 @@ import { getSessionController } from '../../src/features/session/store.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
+import { trip as sharedTrip } from '../helpers/trip.ts'
 
 afterEach(cleanup)
 function showComposer(client: ReturnType<typeof setup>, threadId: string) {
@@ -114,17 +115,7 @@ describe('sdk main slash', () => {
 // thread shows it (skills and custom commands too), and picking or typing a skill is a signed type_command, never inbox text. A thread that got no
 // list (an older bridge or relay, or a session that is not SDK) keeps today's fixed list of built-ins and sends a skill as it did.
 describe('sdk thread slash', () => {
-  const trip: ThreadT = {
-    id: 'trip',
-    name: 'Trip',
-    kind: 'fixed',
-    order: 2,
-    notify: 'all',
-    archived: false,
-    created_at: '2026-10-28T00:00:00.000Z',
-    session: 'dedicated',
-    runtime: 'sdk',
-  }
+  const trip: ThreadT = { ...sharedTrip, runtime: 'sdk' }
   const THREAD_LIST = listOf(row('compact', 'builtin', 'control'), row('trip-skill', 'user', 'message'))
 
   /** A composer for thread "trip", which has its own session. */

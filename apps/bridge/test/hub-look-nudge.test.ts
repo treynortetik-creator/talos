@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { pgidOf } from '../src/hub/server.ts'
+import { withTrip } from './dedicated-trip.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(60_000))
@@ -18,23 +19,7 @@ afterEach(async () => {
 
 async function hub(): Promise<Harness> {
   h = await startHarness({
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-      ...c,
-      threads: [
-        ...c.threads,
-        {
-          id: 'trip',
-          name: 'Trip',
-          kind: 'fixed',
-          order: 5,
-          notify: 'all',
-          archived: false,
-          created_at: '2026-10-28T00:00:00.000Z',
-          session: 'dedicated',
-        },
-      ],
-      dedicated: { enabled: true },
-    })) as never,
+    config: withTrip,
   })
   await waitFor(() => existsSync(join(h?.home as string, 'run', 'hub.sock')))
   return h

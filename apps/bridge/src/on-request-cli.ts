@@ -3,6 +3,7 @@
 // bridge's own (trust.ts ownerAskedIn): his words in the thread, within two hours, with no outside text in that thread since.
 // history.sqlite is read here, never written.
 import { existsSync } from 'node:fs'
+import { spokenBlocksAsk, spokenRefusal } from './always-allow.ts'
 import { type BridgeEnv, paths } from './config.ts'
 import { ConfigFile } from './config-file.ts'
 import { type HistoryStore, openHistory } from './history-store.ts'
@@ -11,7 +12,7 @@ import { lastOwnerThread, ownerAskedIn, SETTINGS_LOCKED } from './trust.ts'
 
 /**
  * True when the owner asked something in the last two hours, in the thread he spoke in most recently, with no outside text there
- * since (ownerAskedIn). For a start of Main from the agent while the owner's own Stop stands (supervisor/cli.ts). Reads
+ * since (ownerAskedIn), and nothing was spoken in that time (always-allow.ts spokenBlocksAsk). For a start of Main from the agent while the owner's own Stop stands (supervisor/cli.ts). Reads
  * history.sqlite; false when it can't be read.
  */
 export function ownerAskedRecently(env: BridgeEnv, now: number = Date.now()): boolean {
@@ -23,7 +24,7 @@ export function ownerAskedRecently(env: BridgeEnv, now: number = Date.now()): bo
     store = openHistory(p.historyDb)
     const ctx = { store, clock: { now: () => now }, config: file } as unknown as Parameters<typeof ownerAskedIn>[0]
     const t = lastOwnerThread(ctx)
-    return t !== undefined && ownerAskedIn(ctx, t)
+    return !spokenBlocksAsk(ctx) && t !== undefined && ownerAskedIn(ctx, t)
   } catch {
     return false
   } finally {
@@ -92,6 +93,7 @@ export function onRequestRefusal(
   try {
     store = openHistory(p.historyDb)
     const ctx = { store, clock: { now: () => now }, config: file } as unknown as Parameters<typeof ownerAskedIn>[0]
+    if (spokenBlocksAsk(ctx)) return spokenRefusal(name)
     const thread = name === 'lead init' ? argv[2] : undefined
     const asked =
       thread !== undefined

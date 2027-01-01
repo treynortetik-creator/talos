@@ -68,9 +68,7 @@ describe("the owner's signed tap is the one way in from a card", () => {
     async () => {
       h = await start()
       const { card } = await emailCard(h)
-      const signed = await (
-        h.app as unknown as { sign(f: Record<string, unknown>): Promise<Record<string, unknown>> }
-      ).sign({
+      const signed = await h.app.sign({
         ...mkFrame('card.resolve'),
         card_id: (card as CardT).id,
         action: 'primary',
@@ -92,16 +90,7 @@ describe("the owner's signed tap is the one way in from a card", () => {
       expect(allowed(h)).toEqual([])
       // control: the same hand-built answer with always INSIDE the signature is the owner's tap, and it counts
       const again = (await emailCard(h, { title: 'Again' })).card as CardT
-      const good = await (
-        h.app as unknown as { sign(f: Record<string, unknown>): Promise<Record<string, unknown>> }
-      ).sign({
-        ...mkFrame('card.resolve'),
-        card_id: again.id,
-        action: 'primary',
-        payload_hash: again.payload_hash,
-        always: true,
-      })
-      h.app.send(good as never)
+      await h.app.resolveCard(again, 'primary', again.payload_hash, { always: true })
       await waitFor(() => allowed(h as Harness).includes('email'), 4000, 'the signed control counts')
     },
     HARNESS_START_MS + t(55_000), // two emailCard 12 s each, the receipt 12, the window 1.5, the control 12 (x3 waits)
@@ -127,11 +116,7 @@ describe('the agent cannot create one, nor can anything it read', () => {
       const id = /card (c_\S+) pending/.exec(text(r))?.[1] as string
       expect(id).toBeDefined()
       expect(allowed(h)).toEqual([])
-      const settingsCard = () =>
-        (h as Harness).relay.frames
-          .filter((f) => f.direction === 'from_bridge' && f.raw.type === 'card.create')
-          .map((f) => f.raw.card as CardT)
-          .find((c) => c.id === id)
+      const settingsCard = () => cardsOnWire(h as Harness).find((c) => c.id === id)
       await waitFor(() => settingsCard() !== undefined, 4000, 'the card')
       const card = settingsCard() as CardT
       // high risk: approved on this card in the app, never from a notification (where only the agent's reason shows)

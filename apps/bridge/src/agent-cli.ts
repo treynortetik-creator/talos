@@ -13,7 +13,9 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { type AgentConfigT, DeviceId, PeerName, readWorkersFile, threadSessionMode } from '@talos-app/protocol'
 import { LAST_OWNER_DEVICE_KEY, outsideVerdictForCli } from './agent-quiet.ts'
+import { spokenBlocksAsk, spokenRefusal } from './always-allow.ts'
 import { LAST_DEVICE } from './cli-ops.ts'
+import type { Clock } from './clock.ts'
 import { type BridgeEnv, paths } from './config.ts'
 import { ConfigFile } from './config-file.ts'
 import { DeviceStore } from './devices.ts'
@@ -109,6 +111,9 @@ function judge(
   let store: HistoryStore | undefined
   try {
     store = openHistory(p.historyDb)
+    // asking for a link code only ever warns; the others wait like every ask (always-allow.ts)
+    if (name !== 'peer link' && spokenBlocksAsk({ store, clock: { now: () => now } as Clock }))
+      return spokenRefusal(name)
     const outside = outsideVerdictForCli(store, now, sessionThreads(env.home, file.config), name)
     if (outside.refusal) return `talos-app ${name}: ${outside.refusal}`
     if (outside.warning) warn(name === 'peer link' ? outside.warning : `talos-app ${name}: ${outside.warning}`)

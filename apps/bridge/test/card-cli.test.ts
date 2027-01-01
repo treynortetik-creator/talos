@@ -2,21 +2,13 @@
 // runs each one in process, once, in order, with his authority (card-cli.ts). Real bridge over the fake relay, the real ledger, config and history.sqlite, the real CLI code. Fixed fake ids only.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, statSync } from 'node:fs'
-import {
-  type CardT,
-  cardNotice,
-  createPhoneKeys,
-  newUlid,
-  payloadHash,
-  shownHash,
-  signNativeAct,
-  signNativeGrant,
-} from '@talos-app/protocol'
+import { type CardT, payloadHash } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { runCardCli } from '../src/card-cli.ts'
 import type { CliIO } from '../src/cli-main.ts'
 import { SETTINGS_LOCKED } from '../src/trust.ts'
 import { eventually, type Harness, pushCardResolvePastRelay, startHarness } from './helpers.ts'
+import { notificationApprove } from './native-tap.ts'
 
 let h: Harness
 afterEach(async () => h?.stop())
@@ -147,32 +139,7 @@ describe("what the owner's signed PRIMARY runs", () => {
   test('2: a notification tap is refused, the card stays pending and nothing runs', async () => {
     h = await startHarness()
     const card = await makeCard()
-    const dev = h.app.device
-    const keys = await createPhoneKeys()
-    const grant = await signNativeGrant({
-      deviceId: dev.deviceId,
-      devicePrivateKey: dev.privateKey,
-      encPub: keys.encPub,
-      actPub: keys.actPub,
-      nowMs: Date.now(),
-    })
-    const id = newUlid()
-    const now = Date.now()
-    const frame = await signNativeAct({
-      deviceId: dev.deviceId,
-      id,
-      ts: new Date(now).toISOString(),
-      grant,
-      body: {
-        a: 'approve',
-        shown_v: '3',
-        card_id: card.id,
-        payload_hash: card.payload_hash,
-        shown: shownHash(cardNotice(card).text, 'General'),
-      },
-      actPrivateKey: keys.act.privateKey,
-    })
-    h.relay.sendToBridge({ ...frame, relay: { seq: 1, received_at: new Date(now).toISOString() } }, { durable: true })
+    const id = await notificationApprove(h, card)
     const err = await h.relay.expectFrame('error', (f) => f.ref === id, { direction: 'from_bridge' })
     expect(err.code).toBe('open_in_app')
     expect(state(card)).toBe('pending')

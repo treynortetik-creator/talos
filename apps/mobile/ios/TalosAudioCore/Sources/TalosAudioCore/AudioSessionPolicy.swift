@@ -101,6 +101,8 @@ public final class AudioSessionPolicy: @unchecked Sendable {
     private var needsApply = true
     /// A deactivate that iOS refused ("busy" while something was still playing). Retried by the next call.
     private var releasePending = false
+    /// Set while a conversation is open: the mode to come back to.
+    private var afterConversation: AudioMode?
     /// Called with a short, secret-free description when a deactivate fails. The app logs it.
     public var onWarning: (@Sendable (String) -> Void)?
     /// Called after each interruption's route step, outside the lock. The plugin forwards it to the page.
@@ -124,9 +126,29 @@ public final class AudioSessionPolicy: @unchecked Sendable {
 
     public func set(_ new: AudioMode) throws {
         try lock.withLock {
+            if afterConversation != nil {
+                afterConversation = new
+                return
+            }
             // Nothing changed and nothing is pending: leave the session alone.
             if !needsApply, _mode == new, !interrupted, !releasePending { return }
             try setLocked(new)
+        }
+    }
+
+    /// A spoken conversation is on screen (the Hands-free page). WebKit runs its microphone and sound in a session of its own
+    /// (play and record with echo cancelling), so this app's session is given up for as long, and no reply takes it: an active
+    /// session here would interrupt that one. Afterwards it is as it was, or as the page last asked in the meantime.
+    public func setConversation(_ open: Bool) throws {
+        try lock.withLock {
+            if open, afterConversation == nil {
+                let before = _mode
+                try setLocked(.idle)
+                afterConversation = before
+            } else if !open, let after = afterConversation {
+                afterConversation = nil
+                if after != .idle { try setLocked(after) }
+            }
         }
     }
 
@@ -138,7 +160,10 @@ public final class AudioSessionPolicy: @unchecked Sendable {
 
     /// The page went away (reload, navigation, web process death): give the route back whatever it asked for last.
     public func reset() {
-        lock.withLock { _ = try? setLocked(.idle) }
+        lock.withLock {
+            afterConversation = nil
+            _ = try? setLocked(.idle)
+        }
     }
 
     private func setLocked(_ new: AudioMode) throws {

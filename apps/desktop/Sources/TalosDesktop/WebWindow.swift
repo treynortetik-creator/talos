@@ -142,6 +142,14 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   private(set) var webView: WKWebView?
   private var bridge: NativeBridge?
   private var activity: NSObjectProtocol?
+  private let microphoneSleep = MicrophoneSleep()
+  private var captureWatch: NSKeyValueObservation?
+  /// Apart from `activity`, which only keeps a signed-in app out of App Nap. Idle display sleep alone is held off: the
+  /// lid, the lock and putting the display to sleep by hand work as before.
+  private let displayHold = DisplayHold {
+    let held = ProcessInfo.processInfo.beginActivity(options: .idleDisplaySleepDisabled, reason: "Talos is listening")
+    return { ProcessInfo.processInfo.endActivity(held) }
+  }
   private var queued: [NativeToWeb] = []
   private var config: WKWebViewConfiguration?
   /// The last load failed (relay down at launch, network not up yet, web process gone): the window sits hidden for days,
@@ -235,7 +243,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     offersAnotherServer = false
     relay = r
     devicePinned = nil
-    if r == nil { window?.orderOut(nil) }
+    if r == nil { displayHold.pageGone(); window?.orderOut(nil) }
     if let wv = webView, let r { wv.load(URLRequest(url: r.url)) }
     else if r != nil { prepare() }  // set after launch (Settings): the page must start loading now, not at the next Show Talos
     if let r { bridge?.relay = r }
@@ -380,6 +388,24 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
       Task { @MainActor in self?.pushNotifyPermission() }
     }
     observeAppVisibilityForModal()
+    watchSleep()
+  }
+
+  private func watchSleep() {
+    microphoneSleep.isOpen = { [weak self] in self?.webView.map { $0.microphoneCaptureState != .none } ?? false }
+    // Also with nothing open: the same call ends a permission question that is still on the screen.
+    microphoneSleep.close = { [weak self] done in
+      guard let wv = self?.webView else { return done() }
+      wv.setMicrophoneCaptureState(.none) { done() }
+    }
+    microphoneSleep.replace = { [weak self] in
+      self?.pageReady = false
+      self?.replaceWebView()
+    }
+    microphoneSleep.watch(
+      NSWorkspace.shared.notificationCenter,
+      sleeps: [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification],
+      wakes: [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification])
   }
 
   /// `contentMinSize` holds only while somebody drags: a window remembered smaller grows here, and stays whole on its screen.
@@ -407,6 +433,12 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     wv.uiDelegate = self
     wv.allowsBackForwardNavigationGestures = true
     wv.setValue(false, forKey: "drawsBackground")
+    captureWatch = wv.observe(\.microphoneCaptureState) { [weak self] view, _ in
+      MainActor.assumeIsolated {
+        self?.microphoneSleep.changed()
+        self?.displayHold.microphone(active: view.microphoneCaptureState == .active)
+      }
+    }
     followLook(of: wv)
     return wv
   }
@@ -417,6 +449,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   private func replaceWebView(at address: URL? = nil) {
     guard let relay, let w = window else { return }
     let fresh = makeWebView()
+    displayHold.pageGone()
     w.contentView = fresh
     if let old = webView { retireWebView(old) }
     webView = fresh
@@ -476,6 +509,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     terminal.close()  // a hidden window keeps no tmux viewer; `show()` brings it back
     shellPane.hide()  // the shells keep running; `show()` lays the pane back
+    displayHold.pageGone()
     sender.orderOut(nil)
     UserDefaults.standard.set(false, forKey: LaunchWindowGate.openKey)
     // willClose never posts for a window that only hides, so the Dock icon is told here (a hidden window does not count).
@@ -848,6 +882,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
   /// WebKit reloads a crashed page only while the view is visible; a hidden window would stay blank until someone opened it.
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    displayHold.pageGone()
     pageReady = false
     loadFailed = Self.noted("page process ended", first: !loadFailed)
     scheduleRetry(after: 1)
@@ -894,13 +929,18 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     return nil
   }
 
-  /// The page never gets the camera or the microphone (voice input archived 2026-11-19, docs/archived/voice.md; refused the same
-  /// way before 2026-11-03, DESKTOP-SPEC 5.1). The agent's own microphone is a separate matter (entitlement and Info.plist text).
+  /// Only the main Hands-free document can ask the owner for the microphone. Never grant it silently.
   func webView(
     _ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
     type: WKMediaCaptureType, decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void
   ) {
-    decisionHandler(.deny)
+    guard type == .microphone, frame.isMainFrame, isCurrentView(webView), let relay, let url = webView.url,
+      relay.contains(url), url.path(percentEncoded: true) == "/hands-free",
+      relay.matches(scheme: origin.protocol, host: origin.host, port: origin.port == 0 ? nil : origin.port),
+      bridge?.accept(frame, mainFrameURL: url) == true
+    else { return decisionHandler(.deny) }
+    microphoneSleep.asked()
+    decisionHandler(.prompt)
   }
 
   /// File attachments in the composer.

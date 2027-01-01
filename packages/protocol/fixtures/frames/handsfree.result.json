@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "type": "handsfree.result",
+  "id": "01JBF3V7Q8K2M4N6P8R0S2T4X4",
+  "ts": "2026-10-28T15:32:10.120Z",
+  "request_id": "01JBF3V7Q8K2M4N6P8R0S2T4X3",
+  "enabled": true,
+  "has_key": true,
+  "minutes": 42.5,
+  "usd": 1.35,
+  "cap_usd": 20,
+  "session_id": "hf_01JBF3V7Q8K2M4N6P8R0S2T4X5",
+  "pass": "ek_example",
+  "news": [
+    {
+      "n": 1,
+      "type": "offer",
+      "thread_id": "general"
+    }
+  ]
+}

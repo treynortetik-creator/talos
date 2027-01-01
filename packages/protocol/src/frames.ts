@@ -30,6 +30,7 @@ import { CARD_CODE_FEATURE, CardCodeFrame, CardCreateFrame, CardResolveFrame, Ca
 import { FilesFolderFrame, FilesFolderResultFrame } from './frames-files-folder.ts'
 import { DocumentHistory, FilesPutFrame, FilesPutResultFrame } from './frames-files-put.ts'
 import { FilesSentFrame, FilesSentListFrame } from './frames-files-sent.ts'
+import { HandsfreeFrame, HandsfreeResultFrame, HandsfreeSessionId } from './frames-handsfree.ts'
 import { MemoryGraphFrame, MemoryGraphResultFrame } from './frames-memory-graph.ts'
 import { MemoryFoldersFrame, MemoryFoldersResultFrame, MemoryRootsSetFrame } from './frames-memory-roots.ts'
 import { NyxCallbackFrame, NyxConnectFrame } from './frames-nyx.ts'
@@ -358,6 +359,8 @@ export const ErrorFrame = frame('error', {
 // ---- messaging --------------------------------------------------------------------------------------------------
 
 export const MessageFrame = ownerFrame('message', {
+  /** Spoken text uses the ordinary signed outbox. It can never carry a card answer. */
+  handsfree: HandsfreeSessionId.optional(),
   thread_id: ThreadId,
   client_msg_id: MsgId,
   text: z.string().max(32_000),
@@ -1308,6 +1311,7 @@ export const V2_READ_RESPONSE_FOR = {
   'files.folder': 'files.folder_result',
   'files.sent': 'files.sent_list',
   'voice.local': 'voice.local_result',
+  handsfree: 'handsfree.result',
   'memory.folders': 'memory.folders_result',
   'memory.roots_set': 'memory.folders_result',
   'nyx.read': 'nyx.read_result',
@@ -1331,7 +1335,19 @@ export const frameSchemas = {
   ack: AckFrame,
   'replay.request': ReplayRequestFrame,
   error: ErrorFrame,
-  message: MessageFrame,
+  // A signed transcript can carry words only. In particular it cannot double as a Run tap.
+  message: MessageFrame.refine(
+    (f) =>
+      !f.handsfree ||
+      (!!f.text.trim() &&
+        !f.intent &&
+        !f.run_block &&
+        !f.run_where &&
+        !f.reply_to &&
+        !f.refs &&
+        !f.share_content &&
+        !f.attachments.length),
+  ),
   'message.stored': MessageStoredFrame,
   transcript: TranscriptFrame,
   reply: ReplyFrame,
@@ -1462,6 +1478,8 @@ export const frameSchemas = {
   'files.sent_list': FilesSentListFrame,
   'voice.local': VoiceLocalFrame,
   'voice.local_result': VoiceLocalResultFrame,
+  handsfree: HandsfreeFrame,
+  'handsfree.result': HandsfreeResultFrame,
   'share.item': ShareItemFrame,
   'problem.item': ProblemItemFrame,
   'peer.message': PeerMessageFrame,

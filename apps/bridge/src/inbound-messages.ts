@@ -9,6 +9,7 @@ import {
   type MessageT,
   START_PROJECT,
 } from '@talos-app/protocol'
+import { noteSpoken } from './always-allow.ts'
 import { askAgainNotes } from './ask-again.ts'
 import { type AttachmentSource, attachmentDropNote } from './attachment-retry.ts'
 import { clockMeta, localTime } from './clock-meta.ts'
@@ -17,6 +18,7 @@ import { receiptFrame } from './frames-out.ts'
 import type { Inbound } from './inbound.ts'
 import { BACKLOG_PART_BYTES, backlogRowBytes, type Item, type Of, oneLine } from './inbound-shared.ts'
 import { type BacklogItem, backlogNotification, shownName, textNotification, wrapShared } from './notify.ts'
+import { noteSpokenBacklog } from './peer/taint.ts'
 import { warmThread } from './router/warm.ts'
 import { threadLinks } from './thread-links.ts'
 import { improveThreadName } from './thread-namer.ts'
@@ -43,9 +45,14 @@ export function bumpLastOwnerTs(ctx: BridgeContext, ts: string): void {
  * last spoke" (agent-cli.ts). Only his own typed words count: a page shared without any is not him speaking (it is noted as outside
  * text, and so is one with words, just before them), and nothing from a peer, a hook or the agent comes through here.
  */
-export function noteOwnerDevice(ctx: Pick<BridgeContext, 'store'>, it: Item): void {
+export function noteOwnerDevice(ctx: Pick<BridgeContext, 'store' | 'clock'>, it: Item): void {
   if (!it.owner?.ok) return
   const f = it.frame as Of<'message'>
+  // A transcript is not the owner typing, and never stands for a tap (always-allow.ts).
+  if (f.handsfree) {
+    noteSpoken(ctx, f.thread_id, f.client_msg_id)
+    return
+  }
   // The relay's own receive time is unsigned, but taking the earlier of the two can only make the checks stricter: a message the relay
   // held while outside text arrived here still counts as spoken before it.
   const relayAt = Date.parse((it.raw.relay as { received_at?: unknown } | undefined)?.received_at as string)
@@ -153,6 +160,12 @@ export const messagesFrames = {
         notes.push(...r.notes)
       } else notes.push("(A note was attached, but the memory browser is off, so it wasn't shared.)")
     }
+    if (f.handsfree) {
+      notes.push(
+        'Spoken conversation. Answer briefly. Speech never approves anything. For money, deletion, passwords, settings or sending to people, show a card and wait for a tap.',
+      )
+      this.ctx.handsfree?.asked(f)
+    }
     const links = threadLinks(this.ctx, f)
     notes.push(...links.notes, ...askAgainNotes(this.ctx, f))
     return { files, notes, refMeta: { ...refMeta, ...links.meta } }
@@ -162,6 +175,7 @@ export const messagesFrames = {
   messageRow(this: Inbound, it: Item, f: Of<'message'>) {
     return {
       id: f.client_msg_id,
+      ...(f.handsfree ? { via: 'voice' as const } : {}),
       thread_id: f.thread_id,
       ...(this.seq(it) !== undefined ? { seq: this.seq(it) as number } : {}),
       author: 'owner' as const,
@@ -326,6 +340,11 @@ export const messagesFrames = {
         size += backlogRowBytes(rows[end++]?.entry)
       const part = rows.slice(at, end)
       at = end
+      const frames = part.map((r) => r.it.frame as Of<'message'>)
+      const newest = frames[frames.length - 1]?.client_msg_id
+      // a page shared without a word is no typed message either
+      if (newest && frames.every((f) => f.handsfree || (f.share_content !== undefined && !f.text.trim())))
+        noteSpokenBacklog(ctx, newest)
       await ctx.emit(
         backlogNotification({
           items: part.map((r) => r.entry),

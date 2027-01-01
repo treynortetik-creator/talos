@@ -132,6 +132,8 @@ targets:
         UIViewControllerBasedStatusBarAppearance: true
         # Composer "Take photo" (<input capture>) opens the camera; iOS kills the app without this key.
         NSCameraUsageDescription: Talos uses the camera to scan the setup code your Mac shows, and when you take a photo to attach to a message.
+        # Hands-free: iOS kills the app when a page asks for the microphone without this key.
+        NSMicrophoneUsageDescription: Talos uses the microphone when you talk with a chat in Hands-free. Your voice goes to OpenAI.
         # Long-press "Save to Photos" on an image.
         TalosKeychainGroup: $(AppIdentifierPrefix)app.talos.shared
         # the app's own group (second in the entitlements files): the handle of the Secure Enclave key that approves cards

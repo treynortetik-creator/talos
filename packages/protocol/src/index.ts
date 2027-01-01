@@ -92,6 +92,7 @@ export {
   type SentFileT,
   sentFileType,
 } from './frames-files-sent.ts'
+export * from './frames-handsfree.ts'
 export * from './frames-memory-graph.ts'
 export * from './frames-memory-roots.ts'
 export * from './frames-nyx.ts'

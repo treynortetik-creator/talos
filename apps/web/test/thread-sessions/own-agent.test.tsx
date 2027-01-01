@@ -17,6 +17,7 @@ import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
+import { trip as sharedTrip } from '../helpers/trip.ts'
 
 /** The tab reads its thread from the store, as the app does, so a saved change shows. */
 function Live() {
@@ -235,16 +236,7 @@ describe('Thread sessions', () => {
 describe('mcp allow', () => {
   afterEach(cleanup)
 
-  const trip: ThreadT = {
-    id: 'trip',
-    name: 'Trip',
-    kind: 'fixed',
-    order: 2,
-    notify: 'all',
-    archived: false,
-    created_at: '2026-10-28T00:00:00.000Z',
-    session: 'dedicated',
-  }
+  const trip: ThreadT = sharedTrip
   const status: WorkersStatusT = {
     supported: true,
     supervisor_online: true,

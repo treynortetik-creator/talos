@@ -4,6 +4,7 @@ import { t } from '@talos-app/testkit'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { scriptedSockets } from '../helpers/scripted-socket.ts'
+import { stubPage } from '../helpers/stub-page.ts'
 
 vi.setConfig({ testTimeout: t(30_000) })
 
@@ -15,17 +16,7 @@ const clients: { close(): void }[] = []
 beforeEach(() => {
   signedIn = true
   vi.resetModules()
-  window.matchMedia = ((q: string) => ({
-    matches: false,
-    media: q,
-    addEventListener() {},
-    removeEventListener() {},
-    addListener() {},
-    removeListener() {},
-    onchange: null,
-    dispatchEvent: () => false,
-  })) as unknown as typeof window.matchMedia
-  Element.prototype.scrollIntoView = () => {}
+  stubPage()
 })
 afterEach(async () => {
   cleanup()

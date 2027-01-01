@@ -1,21 +1,14 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  type CardT,
-  CONFIG_PROPOSE_FEATURE,
-  cardNotice,
-  createPhoneKeys,
-  newUlid,
-  shownHash,
-  signNativeAct,
-  signNativeGrant,
-} from '@talos-app/protocol'
+import { type CardT, CONFIG_PROPOSE_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { isPermissionModeCard, PERMISSION_MODE_REQUEST_FILE } from '../src/permission-mode.ts'
 import { OWNER_HOST_TEST } from '../src/platform.ts'
 import { noteOutsideText, SETTINGS_LOCKED } from '../src/trust.ts'
 import { eventually, type Harness, startHarness, waitFor } from './helpers.ts'
+import { notificationApprove } from './native-tap.ts'
+import { spokenAgo } from './spoken-ago.ts'
 
 // the waits of one test (the harness start, the card, the answer) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
@@ -62,6 +55,19 @@ const updates = (id: string) =>
 const ended = (id: string, state: 'done' | 'failed') => updates(id).find((u) => u.state === state)
 
 describe('a stricter change needs no ask; a looser one needs the owner’s words', () => {
+  test(
+    'spoken words are no ask for a looser mode, at 16 minutes either',
+    async () => {
+      await start()
+      await ownerAsks()
+      spokenAgo((h as Harness).bridge.ctx, 16)
+      await call({ mode: 'auto' })
+      await eventually(() => expect(cards()).toHaveLength(1))
+      expect(existsSync(reqPath())).toBe(false)
+    },
+    t(85_000),
+  )
+
   test(
     'ask, with no owner words: the request file is written in the exact shape the Mac parses, mode 0600',
     async () => {
@@ -139,32 +145,7 @@ test(
     await eventually(() => expect(cards()).toHaveLength(1))
     const card = cards()[0] as CardT
     const x = h as Harness
-    const dev = x.app.device
-    const keys = await createPhoneKeys()
-    const grant = await signNativeGrant({
-      deviceId: dev.deviceId,
-      devicePrivateKey: dev.privateKey,
-      encPub: keys.encPub,
-      actPub: keys.actPub,
-      nowMs: Date.now(),
-    })
-    const id = newUlid()
-    const now = Date.now()
-    const frame = await signNativeAct({
-      deviceId: dev.deviceId,
-      id,
-      ts: new Date(now).toISOString(),
-      grant,
-      body: {
-        a: 'approve',
-        shown_v: '3',
-        card_id: card.id,
-        payload_hash: card.payload_hash,
-        shown: shownHash(cardNotice(card).text, 'General'),
-      },
-      actPrivateKey: keys.act.privateKey,
-    })
-    x.relay.sendToBridge({ ...frame, relay: { seq: 1, received_at: new Date(now).toISOString() } }, { durable: true })
+    const id = await notificationApprove(x, card)
     const err = await x.relay.expectFrame('error', (f) => f.ref === id, { direction: 'from_bridge' })
     expect(err.code).toBe('open_in_app')
     expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')

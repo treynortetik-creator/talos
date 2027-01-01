@@ -2,6 +2,7 @@
 import { FakeRelay, NodeWebSocket, t } from '@talos-app/testkit'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { stubPage } from '../helpers/stub-page.ts'
 
 vi.setConfig({ testTimeout: t(30_000) })
 
@@ -14,17 +15,7 @@ vi.mock('../../src/features/auth/reread.ts', async (original) => ({
 let relay: FakeRelay
 const clients: { close(): void }[] = []
 beforeEach(async () => {
-  window.matchMedia = ((q: string) => ({
-    matches: false,
-    media: q,
-    addEventListener() {},
-    removeEventListener() {},
-    addListener() {},
-    removeListener() {},
-    onchange: null,
-    dispatchEvent: () => false,
-  })) as unknown as typeof window.matchMedia
-  Element.prototype.scrollIntoView = () => {}
+  stubPage()
   window.history.pushState({}, '', '/')
   relay = await new FakeRelay().start()
   vi.stubGlobal(

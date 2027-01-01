@@ -342,6 +342,26 @@ export function readFixtures({ env, ulid, msgId, mdId, owner, SHA }: FixtureHelp
     need_mb: 1500,
     free_mb: 200000,
   }
+  // Hands-free: the page asks for a pass, the Mac answers with it and the month so far
+  signed.handsfree = {
+    ...env('handsfree', 930),
+    request_id: ulid(931),
+    action: 'start',
+    thread_id: 'general',
+    ...owner,
+  }
+  unsigned['handsfree.result'] = {
+    ...env('handsfree.result', 932),
+    request_id: ulid(931),
+    enabled: true,
+    has_key: true,
+    minutes: 42.5,
+    usd: 1.35,
+    cap_usd: 20,
+    session_id: `hf_${ulid(933)}`,
+    pass: 'ek_example',
+    news: [{ n: 1, type: 'offer', thread_id: 'general' }],
+  }
   // an SDK thread's trace (Behind the curtain): a signed read and its answer, never stored
   signed['thread.trace.request'] = {
     ...env('thread.trace.request', 258),

@@ -6,6 +6,7 @@ import type { Said } from '../../lib/failure.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import type { SettingsSectionProps } from '../contracts.ts'
 import { DrivingRow } from '../drive/DrivingRow.tsx'
+import { HandsfreeSettings } from '../handsfree/settings.tsx'
 import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { VoiceOnThisMac } from '../voice-local/VoiceOnThisMac.tsx'
 
@@ -26,6 +27,7 @@ export function VoiceSettingsSection({ readOnly }: SettingsSectionProps) {
       <SpokenReplies readOnly={readOnly} />
       <VoiceOnThisMac readOnly={readOnly} />
       <DrivingRow readOnly={readOnly} />
+      <HandsfreeSettings readOnly={readOnly} />
     </section>
   )
 }

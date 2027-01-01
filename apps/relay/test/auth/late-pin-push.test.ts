@@ -1,7 +1,4 @@
 // A late Mac y for a device the relay already revoked, whose pairing sign-out-everywhere cancelled, or that it does not know: no "New device pinned" push and no ok pin fanned out to the apps. Below it: sign-out-everywhere also cancels a pairing in progress (the code is dead, a waiting device is never pinned). Uses the real relay, real auth and HTTP, and the testkit FakeBridge as the Mac.
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import {
   type BridgeKeyPair,
   bindingMac,
@@ -10,55 +7,35 @@ import {
   deriveEnrollBind,
   enrollAuthHash,
   enrollCodeId,
-  generateBridgeKey,
   newEnrollCode,
   signBridgeHttp,
 } from '@talos-app/protocol'
 import { FakeBridge, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { authState } from '../../src/auth/state.ts'
 import { COOKIE_NAME } from '../../src/auth/util.ts'
 import { Hub } from '../../src/core/hub.ts'
-import { CorePush, NoopTransport } from '../../src/core/push.ts'
-import { loadEnv } from '../../src/env.ts'
-import { type RunningRelay, startRelay } from '../../src/index.ts'
-import { TEST_DATA_KEY } from '../helpers/fake-services.ts'
+import { CorePush } from '../../src/core/push.ts'
+import type { RunningRelay } from '../../src/index.ts'
+import { testRelay } from '../helpers/test-relay.ts'
 
 const ORIGIN = 'https://relay.example.com'
 
 let relay: RunningRelay
 let bridgeKey: BridgeKeyPair
-let dir: string
+let stop: () => Promise<void>
 let base: string
 let bridge: FakeBridge
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'talos-hunt-pinpush-'))
-  bridgeKey = await generateBridgeKey()
-  relay = await startRelay({
-    env: loadEnv({
-      NODE_ENV: 'development', // not 'test': this is the production auth module
-      DATA_DIR: dir,
-      PUBLIC_ORIGIN: ORIGIN,
-      RP_ID: 'relay.example.com',
-      DATA_KEY: TEST_DATA_KEY,
-      BRIDGE_PUBKEY: bridgeKey.publicKeyB64,
-      LOG_LEVEL: 'silent',
-    }),
-    host: '127.0.0.1',
-    port: 0,
-    transport: new NoopTransport(),
-  })
+  ;({ relay, bridgeKey, stop } = await testRelay('talos-hunt-pinpush-', true))
   base = `http://127.0.0.1:${relay.port}`
   bridge = await new FakeBridge({ relayWs: `ws://127.0.0.1:${relay.port}`, key: bridgeKey }).connect()
 })
 afterEach(async () => {
   vi.restoreAllMocks()
   await bridge.close()
-  await relay.stop()
-  resetAuthImplementation()
-  rmSync(dir, { recursive: true, force: true })
+  await stop()
 })
 
 const core = () => authState(relay.services).core

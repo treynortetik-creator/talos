@@ -93,11 +93,12 @@ export type McpSignInResult = { ok: boolean; text: string; url?: string; status?
 const note = (d: McpSignInDeps, event: string, name: string, extra: Record<string, string> = {}) =>
   d.audit?.(event, { server: name.slice(0, NAME_LOG_MAX), ...extra })
 
-let signedInAt = 0
+/** Process-wide on purpose: one bridge, one stamp. The test preload puts it back after each test. */
+export const LAST_SIGN_IN = { at: 0 }
 /** When a sign-in last went through in this process: a server that hung a thread's start is then tried again (mcp-stall.ts). */
-export const lastSignInAt = (): number => signedInAt
+export const lastSignInAt = (): number => LAST_SIGN_IN.at
 const signedIn = (d: McpSignInDeps): void => {
-  signedInAt = d.now?.() ?? Date.now()
+  LAST_SIGN_IN.at = d.now?.() ?? Date.now()
 }
 
 /** True for a status that asks for a sign-in. */

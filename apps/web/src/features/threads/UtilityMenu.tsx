@@ -1,5 +1,6 @@
 // The sidebar's foot: the row "Settings" goes to Settings, and the "..." at its right end opens the other places (Memory, Schedules,
 // Thread files, Terminal, Browser) and Report a bug. In the folded sidebar the "..." stands below the gear.
+import { useLocation } from 'react-router'
 import { getShell } from '../../lib/native/shell.ts'
 import { cn } from '../../ui/cn.ts'
 import {
@@ -16,6 +17,7 @@ import { useBrowserViewListed } from '../browser/listed.ts'
 import { BUG_LABEL, bugPlacement } from '../bugreport/BugButton.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import { THREAD_FILES_TITLE, useThreadFilesOn } from '../files/threadFilesLink.ts'
+import { useHandsfreeMenu } from '../handsfree/settings.tsx'
 import { PANES_QUERY } from '../panes/Panes.tsx'
 import { useSchedulesDot } from '../schedules/sync.ts'
 import { useMediaQuery } from '../settings/useMedia.ts'
@@ -30,9 +32,11 @@ export function UtilityMenu({ collapsed }: { collapsed: boolean }) {
   const termViewListed = useTermViewListed()
   const browserListed = useBrowserViewListed()
   const panesWide = useMediaQuery(PANES_QUERY)
+  const handsfree = useHandsfreeMenu(/^\/t\/([^/]+)/.exec(useLocation().pathname)?.[1])
   const items: MoreItem[] = [
     { to: '/memory', label: 'Memory', icon: <IconBook {...ICON} /> },
     { to: '/schedules', label: 'Schedules', icon: <IconHourglass {...ICON} />, dot: schedulesDot },
+    ...handsfree,
     ...(filesOn ? [{ to: '/files', label: THREAD_FILES_TITLE, icon: <IconFolder {...ICON} /> }] : []),
     // The agent's terminal: a native view in the Mac app; in a browser and on the phone the read-only view, once the Mac lists it.
     ...(getShell() || termViewListed ? [{ to: '/terminal', label: 'Terminal', icon: <IconTerminal {...ICON} /> }] : []),

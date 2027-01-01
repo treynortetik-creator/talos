@@ -94,6 +94,14 @@ afterEach(() => {
     )
 })
 
+// A finished MCP sign-in is stamped for the whole process, by the clock of whoever signed in (src/sdk-thread/mcp-signin.ts). One
+// test's real-time stamp made every later test's MCP skip on a fake clock look older than the sign-in, so no server was left out.
+import { LAST_SIGN_IN } from '../src/sdk-thread/mcp-signin.ts'
+
+afterEach(() => {
+  LAST_SIGN_IN.at = 0
+})
+
 // One leak check per test FILE (test/preload-leak-guard.ts): a file that leaves cwd, env, the clock, timers, umask or the time zone
 // changed fails at that file and names what leaked. Installed last, so everything above is part of what each file starts from.
 // The Agent SDK sets process.env.NoDefaultCurrentDirectoryInExePath = '1' when it is first imported (a module-level line in its

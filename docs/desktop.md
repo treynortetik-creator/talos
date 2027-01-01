@@ -86,7 +86,7 @@ apps/desktop/scripts/install.sh --from-release <https URL or path> --sha256 <sha
 - Run `bash apps/desktop/scripts/release-dryrun.sh` on Apple silicon to check both apps without notarization.
   The real release also needs Finder to draw the windows for the disk images. Run it from the signed-in desktop.
   The first time, macOS asks whether Terminal may control Finder. `scripts/release-cut.sh` asks this before the CI run and the public tag.
-- The hardened build takes `Resources/entitlements-release.plist`: Apple Events, microphone (kept for the agent's own use; the web page never gets the microphone or camera: the window's media-capture delegate always refuses, since voice input was archived, [archived/voice.md](archived/voice.md)), camera, Contacts and Photos, the
+- The hardened build takes `Resources/entitlements-release.plist`: Apple Events, microphone (kept for the agent's own use; no web page gets the camera, and only the Hands-free page the microphone, once the owner allows it: the window's media-capture delegate refuses everything else), camera, Contacts and Photos, the
   resources a local build already has. Without them the hardened runtime refuses them with no prompt.
 - `install.sh --from-release` installs nothing unless, in this order, the sha256 matches, the zip holds only `Talos.app`, the
   signature verifies (`--strict --deep`), Gatekeeper accepts it as notarized Developer ID, and the signer is a Developer ID

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.106
+
+- Turn on **Hands-free (try-out)** in Voice settings to talk with a chat out loud. It needs an OpenAI key and a browser, the Mac app or the newest iPhone app.
+
 ## 0.1.105
 
 - **After an update or a restart**, a chat that was in the middle of its work goes on by itself more often. It asks you only when it can't be sure that repeating its last step is safe, such as sending an email. If its answer had already reached you, it isn't sent again. This helps from the update after this one.
@@ -20,7 +24,6 @@
 **New Macs**
 
 - **Protect Talos's own settings:** on a new Mac, your agent is kept from changing Talos's switches and schedules by itself. You can still ask it to: for a schedule, Talos asks you first. Your own files and projects are not affected. To turn it off, open Settings, This Mac, Agent; it counts after your agent's next restart. A Mac that already has Talos stays as it is until you turn it on there.
-
 ## 0.1.104
 
 - **Replies start sooner**, even when a chat has been idle.

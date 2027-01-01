@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { type MessageT, QUIET_LINES_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import * as Q from '../src/router/quiet-words.ts'
+import { withTrip } from './dedicated-trip.ts'
 import { eventually, type Harness, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
@@ -19,23 +20,7 @@ afterEach(async () => {
 async function start(relayFeatures: string[] = []) {
   h = await startHarness({
     relay: { relayFeatures },
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-      ...c,
-      threads: [
-        ...c.threads,
-        {
-          id: 'trip',
-          name: 'Trip',
-          kind: 'fixed',
-          order: 5,
-          notify: 'all',
-          archived: false,
-          created_at: '2026-10-28T00:00:00.000Z',
-          session: 'dedicated',
-        },
-      ],
-      dedicated: { enabled: true },
-    })) as never,
+    config: withTrip,
   })
   return h
 }

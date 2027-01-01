@@ -1,49 +1,24 @@
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createDeviceKey, generateBridgeKey, ROUTE_LIST } from '@talos-app/protocol'
-import { type FakeClock, fakeClock, t } from '@talos-app/testkit'
+import { createDeviceKey, ROUTE_LIST } from '@talos-app/protocol'
+import { type FakeClock, t } from '@talos-app/testkit'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
-import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { authState } from '../../src/auth/state.ts'
 import { COOKIE_NAME } from '../../src/auth/util.ts'
-import { NoopTransport } from '../../src/core/push.ts'
 import { onWidgetState } from '../../src/core/widgets.ts'
-import { loadEnv } from '../../src/env.ts'
-import { type RunningRelay, startRelay } from '../../src/index.ts'
-import { TEST_DATA_KEY } from '../helpers/fake-services.ts'
+import type { RunningRelay } from '../../src/index.ts'
+import { testRelay } from '../helpers/test-relay.ts'
 
 vi.setConfig({ testTimeout: t(30_000) })
 let relay: RunningRelay
 let clock: FakeClock
-let dir: string
+let stop: () => Promise<void>
 let ws: WebSocket | null = null
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'talos-hunt-hello-'))
-  clock = fakeClock('2026-11-01T20:00:00.000Z')
-  const bridgeKey = await generateBridgeKey()
-  relay = await startRelay({
-    env: loadEnv({
-      NODE_ENV: 'development',
-      DATA_DIR: dir,
-      PUBLIC_ORIGIN: 'https://relay.example.com',
-      RP_ID: 'relay.example.com',
-      DATA_KEY: TEST_DATA_KEY,
-      BRIDGE_PUBKEY: bridgeKey.publicKeyB64,
-      LOG_LEVEL: 'silent',
-    }),
-    host: '127.0.0.1',
-    port: 0,
-    transport: new NoopTransport(),
-    clock,
-  })
+  ;({ relay, clock, stop } = await testRelay('talos-hunt-hello-'))
 })
 afterEach(async () => {
   ws?.terminate()
-  await relay.stop()
-  resetAuthImplementation()
-  rmSync(dir, { recursive: true, force: true })
+  await stop()
 })
 
 /** A phone with its own passkey, pinned by the Mac, and its session. */

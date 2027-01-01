@@ -1,6 +1,7 @@
 // Only Main's live bridge can ask to change Main or one of the owner's running SDK threads.
 // ../permission-mode.ts owns consent and the request files.
 
+import { spokenBlocksAsk } from '../always-allow.ts'
 import { touchThread } from '../context.ts'
 import {
   isPermissionMode,
@@ -74,7 +75,7 @@ export const permissionMode: ToolRecord = {
     // words. Auto and bypass are made on his own words in the named thread with nothing from outside since, in ANY thread, and no
     // lead's hand-off (the quiet test config_propose uses to open the thread fence: the agent picks the thread, so it cannot be judged
     // on that thread alone), else he is asked on a card.
-    if (mode !== 'ask' && (target || !ownerAskedQuietly(ctx, threadId))) {
+    if (mode !== 'ask' && (target || spokenBlocksAsk(ctx) || !ownerAskedQuietly(ctx, threadId))) {
       const r = await (ctx.permissionModeConsent?.ask(mode, threadId, target) ??
         Promise.resolve({
           ok: false,

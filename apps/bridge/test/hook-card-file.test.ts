@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import type { HookRequest } from '../src/permission/relay-types.ts'
+import { withTrip } from './dedicated-trip.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
@@ -18,24 +19,7 @@ afterEach(async () => {
 
 async function start(folder = true) {
   h = await startHarness({
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-      ...c,
-      permission_relay: true,
-      threads: [
-        ...c.threads,
-        {
-          id: 'trip',
-          name: 'Trip',
-          kind: 'fixed',
-          order: 5,
-          notify: 'all',
-          archived: false,
-          created_at: '2026-10-28T00:00:00.000Z',
-          session: 'dedicated',
-        },
-      ],
-      dedicated: { enabled: true },
-    })) as never,
+    config: ((c: never) => ({ ...withTrip(c), permission_relay: true })) as never,
   })
   h.bridge.ctx.permission.setHookTimings({ graceMs: 20 })
   if (folder) mkdirSync(join(h.home, 'workers', 'trip'), { recursive: true })

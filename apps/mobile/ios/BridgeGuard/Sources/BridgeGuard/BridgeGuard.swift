@@ -242,10 +242,28 @@ public struct BridgeGuard: Sendable {
 
     public enum Permission: Equatable, Sendable { case grant, deny }
 
-    /// Motion (camera and microphone are always denied by the web view delegates since the voice-input archive): only the top frame on the relay origin outside /media/ (the same test as a plugin call).
+    /// Motion (the camera is always denied; the microphone has its own rule, `allowsMicrophone`): only the top frame on the relay origin outside /media/ (the same test as a plugin call).
     /// An iframe of agent-written HTML, another origin or a missing origin is denied.
     public func devicePermission(isMainFrame: Bool, frameOrigin: Origin?, pageURL: URL?, trust: RelayTrustState) -> Permission {
         allowsPluginCall(isMainFrame: isMainFrame, frameOrigin: frameOrigin, pageURL: pageURL, trust: trust) ? .grant : .deny
+    }
+
+    /// The page that may use the microphone (the same address the relay gives it to in browsers, `HANDSFREE_PATH`).
+    public static let handsfreePath = "/hands-free"
+
+    /// Only the Hands-free page of the verified relay, in the top frame, asking for the microphone alone. Never the camera.
+    /// `origin` is the one WebKit names for the request, `frameOrigin` the asking frame's own.
+    public func allowsMicrophone(
+        microphoneOnly: Bool, isMainFrame: Bool, frameOrigin: Origin?, origin: Origin?, pageURL: URL?, trust: RelayTrustState
+    ) -> Bool {
+        microphoneOnly && origin == relay && keepsMicrophone(pageURL: pageURL, trust: trust)
+            && allowsPluginCall(isMainFrame: isMainFrame, frameOrigin: frameOrigin, pageURL: pageURL, trust: trust)
+    }
+
+    /// Whether a microphone that is open may stay open: the same page and the same trust as when it was asked for.
+    public func keepsMicrophone(pageURL: URL?, trust: RelayTrustState) -> Bool {
+        guard trust.allowsNativeFeatures, let pageURL, isRelayURL(pageURL) else { return false }
+        return URLComponents(url: pageURL, resolvingAgainstBaseURL: false)?.percentEncodedPath == Self.handsfreePath
     }
 
     /// Capacitor answers its cookie channel through `prompt()`. Only the plugin-call frame may reach it; every other frame

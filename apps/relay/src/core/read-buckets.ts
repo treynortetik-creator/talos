@@ -19,6 +19,7 @@ export const READ_BUCKETS: Partial<Record<string, string>> = {
   'files.sent': 'search', // a query over the Mac's history, like search
   'speak.request': 'speak',
   'voice.local': 'speak', // a status poll every couple of seconds while a download runs
+  handsfree: 'speak', // one waiting ask at a time, and one more for each piece of news
   'agent.signin': 'speak', // the same, while a sign-in waits
   'fs.list': 'folders',
   'files.list': 'files',

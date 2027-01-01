@@ -1,7 +1,6 @@
 // An SDK thread's tool ask through a REAL live bridge: the hub's proof, the card, the signed tap, the answer, and the real owner-card sink.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import { type CardT, CONFIG_PROPOSE_FEATURE, sessionRulesHash } from '@talos-app/protocol'
 import { type askCanUseTool, expectAllow, expectDeny, startCanUseTool, t } from '@talos-app/testkit'
@@ -12,6 +11,7 @@ import { createOwnerCardSink } from '../src/sdk-thread/owner-card.ts'
 import { threadPermissionPath } from '../src/sdk-thread/permission-change.ts'
 import { sessionSettingsFolders } from '../src/worker/project-settings.ts'
 import { eventually, type Harness, pushCardResolvePastRelay, startHarness } from './helpers.ts'
+import { type Answer, hubCaller } from './hub-call.ts'
 
 setDefaultTimeout(t(30_000))
 const NONCE = 'sdk-nonce-0123456789abcdef0123'
@@ -142,30 +142,7 @@ async function start(
   return h
 }
 
-type Answer = Record<string, unknown> & { t: string; id: string; decision: string }
-function rawCall(home: string, line: Record<string, unknown>) {
-  const sock = createConnection(join(home, 'run', 'hub.sock'))
-  socks.push(sock)
-  sock.setEncoding('utf8')
-  let buf = ''
-  let settle: (a: Answer | null) => void = () => {}
-  const result = new Promise<Answer | null>((r) => {
-    settle = r
-  })
-  sock.on('data', (d: string) => {
-    buf += d
-    const nl = buf.indexOf('\n')
-    if (nl >= 0) settle(JSON.parse(buf.slice(0, nl)) as Answer)
-  })
-  sock.on('close', () => settle(null))
-  sock.on('error', () => settle(null))
-  sock.on('connect', () => sock.write(`${JSON.stringify(line)}\n`))
-  return {
-    result,
-    close: () => sock.destroy(),
-    write: (l: Record<string, unknown>) => sock.write(`${JSON.stringify(l)}\n`),
-  }
-}
+const rawCall = hubCaller(socks)
 
 const sdkLine = (extra: Record<string, unknown> = {}) => ({
   t: 'perm',

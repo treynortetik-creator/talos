@@ -7,16 +7,17 @@ import { newId } from '@talos-app/protocol'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { loadEnv } from '../src/config.ts'
 import { HistoryStore } from '../src/history-store.ts'
-import { onRequestRefusal } from '../src/on-request-cli.ts'
+import { onRequestRefusal, ownerAskedRecently } from '../src/on-request-cli.ts'
 import { SETTINGS_LOCKED } from '../src/trust.ts'
 import { tempHome } from './helpers.ts'
+import { spokenAgo } from './spoken-ago.ts'
 
 const homes: string[] = []
 afterEach(() => {
   for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true })
 })
 
-function world(o: { lock?: boolean; said?: { thread: string; minutes: number; via?: string } } = {}) {
+function world(o: { lock?: boolean; said?: { thread: string; minutes: number; via?: string }; spoken?: string } = {}) {
   const home = tempHome('talos-onreq-')
   homes.push(home)
   writeFileSync(
@@ -37,6 +38,7 @@ function world(o: { lock?: boolean; said?: { thread: string; minutes: number; vi
       via: o.said.via ?? 'app',
       created_at: new Date(Date.now() + o.said.minutes * 60_000).toISOString(),
     } as never)
+  if (o.spoken) spokenAgo({ store }, 16, o.spoken) // still no ask after the 15 minutes
   store.close()
   return loadEnv({ TALOS_APP_HOME: home } as Record<string, string>)
 }
@@ -49,6 +51,9 @@ describe('the agent runs them only when the owner asked', () => {
     expect(
       onRequestRefusal(world({ said: { thread: 'general', minutes: -1, via: 'share' } }), ['theme', 'reset']),
     ).toMatch(/only when the owner asked/)
+    const aloud = world({ said: { thread: 'general', minutes: -1 }, spoken: 'trip' }) // spoken words and approvals
+    expect(onRequestRefusal(aloud, ['theme', 'reset'])).toMatch(/spoke aloud/)
+    expect(ownerAskedRecently(aloud)).toBe(false)
   })
 
   test('the lock holds in a terminal too (a terminal can be faked); unlocked, a terminal needs no ask', () => {

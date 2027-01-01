@@ -56,6 +56,7 @@ export const readsFrames = {
         // 50 MB and a Nyx call waits up to 10 s; the upload and voice services bound their own work, and an upload's cap of
         // two at once (src/files/put.ts) limits it.
         if (
+          it.frame.type === 'handsfree' ||
           it.frame.type === 'memory.graph' ||
           it.frame.type === 'files.put' ||
           it.frame.type === 'files.folder' || // one at a time (src/files/folder-drop.ts)
@@ -296,6 +297,10 @@ export const readsFrames = {
           out = readAnswerFrame(now(), 'speak.result', f.request_id, await sp.request(f))
           break
         }
+        case 'handsfree':
+          if (!ctx.handsfree) return fail('bad_frame', 'Hands-free needs a Mac.')
+          out = readAnswerFrame(now(), 'handsfree.result', f.request_id, await ctx.handsfree.request(f))
+          break
         case 'voice.local': {
           // Settings, Voice on this Mac (src/voice/service.ts): status, download, remove, sample and the owner's pick
           const vl = ctx.voiceLocal

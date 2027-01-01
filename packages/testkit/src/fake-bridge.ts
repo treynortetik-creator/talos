@@ -109,6 +109,7 @@ const EMPTY_READ: Record<FakeReadType, (f: Record<string, unknown>) => Record<st
     need_mb: 1500,
     free_mb: 100000,
   }),
+  handsfree: () => ({ enabled: false, has_key: false, minutes: 0, usd: 0, cap_usd: 20 }),
   'files.sent': () => ({ files: [], next_cursor: null, days: 90 }),
   'memory.folders': () => ({ folders: [], chosen: [], enabled: false }),
   'memory.roots_set': () => ({ folders: [], chosen: [], enabled: false, saved: true }),

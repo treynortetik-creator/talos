@@ -1,6 +1,7 @@
 // WP-I5: `/open/<ref>`, where a named thread's iPhone notification lands. The real App and its real routes.
 import { cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { stubPage } from '../helpers/stub-page.ts'
 
 async function open(url: string, answer: () => Response | Promise<Response>) {
   window.history.pushState({}, '', url)
@@ -15,17 +16,7 @@ describe('/open/<ref>', () => {
   beforeEach(() => {
     vi.resetModules()
     vi.stubEnv('VITE_FAKE', '1')
-    window.matchMedia = ((q: string) => ({
-      matches: false,
-      media: q,
-      addEventListener() {},
-      removeEventListener() {},
-      addListener() {},
-      removeListener() {},
-      onchange: null,
-      dispatchEvent: () => false,
-    })) as unknown as typeof window.matchMedia
-    Element.prototype.scrollIntoView = () => {}
+    stubPage()
   })
   afterEach(() => {
     cleanup()

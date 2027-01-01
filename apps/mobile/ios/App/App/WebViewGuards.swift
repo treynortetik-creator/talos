@@ -181,8 +181,8 @@ final class GuardedMessageHandler: NSObject, WKScriptMessageHandler {
             dropped += 1
             let who = origin.map { "\($0.scheme)://\($0.host)" } ?? "unknown origin"
             CAPLog.print("Talos bridge guard: dropped call #\(dropped) from \(who)")
-            if let call = message.body as? [String: Any], call["pluginId"] as? String == "TalosPicker",
-               let method = call["methodName"] as? String, ["pickPhotos", "takePhoto", "pickFiles"].contains(method),
+            if let call = message.body as? [String: Any], let plugin = call["pluginId"] as? String,
+               let method = call["methodName"] as? String, Self.answered[plugin]?.contains(method) == true,
                canAnswerRefusal(guardian, main: frame.isMainFrame, origin: origin, page: page, state: state) {
                 refuse(message, reason: "Reconnect to your Mac and try again.")
             }
@@ -190,6 +190,11 @@ final class GuardedMessageHandler: NSObject, WKScriptMessageHandler {
         }
         inner.userContentController(userContentController, didReceive: message)
     }
+
+    /// Calls a page waits for: refused while the Mac is unconfirmed, each gets an error.
+    private static let answered: [String: Set<String>] = [
+        "TalosPicker": ["pickPhotos", "takePhoto", "pickFiles"], "TalosAudio": ["setConversation"],
+    ]
 
     /// The Mac's check passed: what the page asked to hear goes through once, each past the same guard as a new call.
     func deliverHeld() {
@@ -422,7 +427,7 @@ final class NavigationGate: NSObject, WKNavigationDelegate, WKUIDelegate {
             initiatedByFrame: frame, completionHandler: completionHandler) ?? completionHandler(nil)
     }
 
-    // MARK: Camera and microphone always refused (voice input archived, docs/archived/voice.md); motion: trusted frame only
+    // MARK: The camera is always refused; the microphone is for the Hands-free page alone; motion: trusted frame only
     // (Capacitor's own handler grants everything, so the method must exist and must never reach it)
 
     func webView(
@@ -432,7 +437,13 @@ final class NavigationGate: NSObject, WKNavigationDelegate, WKUIDelegate {
         type: WKMediaCaptureType,
         decisionHandler: @escaping (WKPermissionDecision) -> Void
     ) {
-        decisionHandler(.deny)
+        let p = frameParts(frame, webView)
+        let allowed = guardian.allowsMicrophone(
+            microphoneOnly: type == .microphone, isMainFrame: p.0, frameOrigin: p.1,
+            origin: Origin(scheme: origin.protocol, host: origin.host, port: origin.port), pageURL: p.2, trust: trust.state)
+        // Never silently: WebKit asks the owner, as in the Mac app. It may keep a yes while the page stays loaded; a reload, or
+        // this app closing the microphone (on leaving the page or the app, or losing the Mac check), makes it ask again.
+        decisionHandler(allowed ? .prompt : .deny)
     }
 
     func webView(

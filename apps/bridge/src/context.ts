@@ -432,6 +432,7 @@ export type BridgeContext = {
   health?: HealthService
   /** Read aloud on request (the play button): set by a live bridge; absent = the read answers a fixed error. */
   speak?: SpeakServiceSeam
+  handsfree?: import('./handsfree/service.ts').Handsfree
   /** Settings, Voice on this Mac (src/voice/**): set by a live main bridge on a Mac; absent = `voice.local` answers a fixed error. */
   voiceLocal?: import('./v2-seams.ts').VoiceLocalSeam
   /** Settings, Other agents (src/other-agents/signin.ts): set by a live main bridge on a Mac; absent = `agent.signin` answers a fixed error. */

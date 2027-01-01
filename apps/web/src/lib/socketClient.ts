@@ -8,6 +8,7 @@
 // that wait for an answer (socket-requests), media upload (socket-upload), page lifecycle (socket-lifecycle) and the
 // client methods (socket-client-*).
 import {
+  HandsfreeResultFrame,
   type InboxItemT,
   MCP_SIGN_IN_ANSWER_MS,
   McpSignInCompletedFrame,
@@ -272,6 +273,10 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
     nyxRead,
     agentSignIn,
     voiceLocal,
+    handsfree: async (body) =>
+      HandsfreeResultFrame.parse(
+        await c.askRead({ type: 'handsfree', request_id: newUlid(), ...body }, 'handsfree.result', 28_000),
+      ),
     bugs,
     term: createSocketTerm(c),
     browser: createSocketBrowser(c),

@@ -174,7 +174,7 @@ export function createOutboxQueue(c: SocketCtx) {
           thread_id: e.threadId,
           author: 'owner',
           format: 'plain',
-          via: 'app',
+          via: f.handsfree ? 'voice' : 'app',
           created_at: typeof f.ts === 'string' ? f.ts : new Date(now()).toISOString(),
           kind: 'text',
           text: typeof f.text === 'string' ? f.text : '',

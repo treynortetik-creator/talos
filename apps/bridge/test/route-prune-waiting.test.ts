@@ -10,6 +10,7 @@ import { readInbound } from '../src/tools/read-inbound.ts'
 import { InboxError, inboxPath, placeFilesInInbox } from '../src/worker/inbox.ts'
 import type { WorkerStore } from '../src/worker/store.ts'
 import { eventually, type Harness, startHarness, waitFor } from './helpers.ts'
+import { withTrip } from './trip-config.ts'
 
 setDefaultTimeout(t(30_000))
 const DAY = 24 * 3600_000
@@ -31,24 +32,7 @@ async function hub() {
   const x = await startHarness({
     clock,
     bridge: { pollMs: 2_000_000_000 },
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-      ...c,
-      threads: [
-        ...c.threads,
-        {
-          id: 'trip',
-          name: 'Trip',
-          kind: 'fixed',
-          order: 5,
-          notify: 'all',
-          archived: false,
-          created_at: '2026-10-28T00:00:00.000Z',
-          session: 'dedicated',
-          session_opts: { cwd: '/home/alex/trip' },
-        },
-      ],
-      dedicated: { enabled: true },
-    })) as never,
+    config: withTrip,
   })
   h = x
   await waitFor(() => existsSync(join(x.home, 'run', 'hub.sock')))

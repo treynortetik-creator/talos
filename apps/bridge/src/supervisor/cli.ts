@@ -327,7 +327,7 @@ export async function cmdSupervise(env: BridgeEnv, args: string[], io: CliIO): P
     const ownerStopped = agentStart && stopMarkerKind(home) === 'owner'
     if (ownerStopped && !(await import('../on-request-cli.ts')).ownerAskedRecently(env)) {
       io.err(
-        'talos-app: the owner stopped Main; he can start it from the phone, or ask for it in a thread first (a terminal alone does not count: one can be faked).',
+        'talos-app: the owner stopped Main; he can start it from the phone, or type the request in a thread first, not within two hours of speaking aloud (a terminal alone does not count: one can be faked).',
       )
       return 1
     }

@@ -7,6 +7,7 @@ import { Bridge } from '../../src/bridge.ts'
 import { loadEnv } from '../../src/config.ts'
 import { pgidOf } from '../../src/hub/server.ts'
 import { nullLogger } from '../../src/log.ts'
+import { withTrip } from '../dedicated-trip.ts'
 import { eventually } from '../helpers.ts'
 import { draft, readSidecar, SCHED_START_MS, type SchedHarness, startSched, waitFor } from './harness.ts'
 
@@ -45,23 +46,7 @@ function writeWorkers(x: SchedHarness, state: 'live' | 'busy') {
 }
 const writeFile = (x: SchedHarness, name: string, v: unknown) => writeFileSync(join(x.home, name), JSON.stringify(v))
 
-const config = ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-  ...c,
-  threads: [
-    ...c.threads,
-    {
-      id: 'trip',
-      name: 'Trip',
-      kind: 'fixed',
-      order: 5,
-      notify: 'all',
-      archived: false,
-      created_at: '2026-10-28T00:00:00.000Z',
-      session: 'dedicated',
-    },
-  ],
-  dedicated: { enabled: true },
-})) as never
+const config = withTrip as never
 
 const text = (r: { content: Array<{ text?: string }> }) => r.content[0]?.text ?? ''
 const svc = () => h.bridge.ctx.schedules as NonNullable<typeof h.bridge.ctx.schedules>

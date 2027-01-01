@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 // Service worker: precache the built app, show pushes from PushPayload, open in-scope URLs on click, set the badge.
-import { appCsp } from '@talos-app/protocol'
+import { appCsp, appPermissions } from '@talos-app/protocol'
 import { addPlugins, addRoute, cleanupOutdatedCaches, matchPrecache } from 'workbox-precaching'
 import { getOrCreatePrecacheController } from 'workbox-precaching/utils/getOrCreatePrecacheController.js'
 import {
@@ -28,11 +28,12 @@ const TILE_PATH = /^\/icons\/greek\/[a-z]+-(?:terracotta|cream)-(?:28|56|96)\.pn
 // Rebuilt from the body rather than copied: a shell stored after a redirect has an empty address and is flagged redirected,
 // which a copy keeps (and a navigation refuses) and which must never push the start offline. From text, never a Blob: WebKit
 // reads a Blob body after the answer, and one its worker has already cleaned up leaves a blank page (WebKitBlobResource 1).
-async function withPolicy(res: Response): Promise<Response> {
+async function withPolicy(res: Response, path = '/'): Promise<Response> {
   if (!stampPolicy) return res
   const headers = new Headers(res.headers)
   const shell = await res.text()
-  headers.set('Content-Security-Policy', appCsp(self.location.origin, shell))
+  headers.set('Content-Security-Policy', appCsp(self.location.origin, shell, path))
+  headers.set('Permissions-Policy', appPermissions(path))
   return new Response(shell, { status: res.status, statusText: res.statusText, headers })
 }
 
@@ -126,7 +127,7 @@ self.addEventListener('fetch', (event) => {
     (async () => {
       try {
         const shell = (await matchPrecache('/index.html')) ?? (await matchPrecache('index.html'))
-        if (shell) return await withPolicy(shell)
+        if (shell) return await withPolicy(shell, url.pathname)
       } catch {} // unreadable: ask the network instead
       return fetch(req)
     })(),

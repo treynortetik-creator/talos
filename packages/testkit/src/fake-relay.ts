@@ -488,6 +488,7 @@ export class FakeRelay {
       case 'files.put_result':
       case 'files.folder_result':
       case 'voice.local_result':
+      case 'handsfree.result':
       case 'secret.result':
       case 'secret.keys_result':
       case 'files.sent_list':

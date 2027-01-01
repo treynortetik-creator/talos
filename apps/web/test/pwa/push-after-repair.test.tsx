@@ -6,6 +6,7 @@ import { cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { FakeWs, resetFakeSockets } from '../helpers/fake-ws.ts'
+import { stubPage } from '../helpers/stub-page.ts'
 
 vi.setConfig({ testTimeout: t(30_000) })
 
@@ -16,17 +17,7 @@ const clients: { close(): void }[] = []
 
 beforeEach(async () => {
   vi.resetModules()
-  window.matchMedia = ((q: string) => ({
-    matches: false,
-    media: q,
-    addEventListener() {},
-    removeEventListener() {},
-    addListener() {},
-    removeListener() {},
-    onchange: null,
-    dispatchEvent: () => false,
-  })) as unknown as typeof window.matchMedia
-  Element.prototype.scrollIntoView = () => {}
+  stubPage()
   resetFakeSockets()
   posts = []
   vi.stubGlobal(

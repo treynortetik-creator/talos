@@ -19,17 +19,7 @@ import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
-
-const trip: ThreadT = {
-  id: 'trip',
-  name: 'Trip',
-  kind: 'fixed',
-  order: 2,
-  notify: 'all',
-  archived: false,
-  created_at: '2026-10-28T00:00:00.000Z',
-  session: 'dedicated',
-}
+import { trip } from '../helpers/trip.ts'
 
 const status = (item: Partial<WorkerStatusItemT> = {}, over: Partial<WorkersStatusT> = {}): WorkersStatusT => ({
   supported: true,

@@ -63,6 +63,7 @@ export type ReadAnswer =
   | 'nyx.read_result'
   | 'agent.signin_result'
   | 'voice.local_result'
+  | 'handsfree.result'
   | 'mcp_added.result'
   | 'waiting.result'
   | 'widget.result'

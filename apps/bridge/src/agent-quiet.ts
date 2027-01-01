@@ -44,7 +44,7 @@ const OUTSIDE_PREFIX = 'outside_text_at:'
  * When the owner last spoke, on the bridge's own clock. What is used, exactly: the time the bridge RECEIVED his latest message
  * (kv `last_owner_device`.at, written by `noteOwnerDevice` for every signed message that is not a share), never the time the phone
  * put on it, so a phone clock that runs fast cannot hide outside text that arrived after his words. A bridge that has not yet
- * received a message since this was added has no such time: then the newest non-share owner row's own time is used, never later than
+ * received a message since this was added has no such time: then the newest typed, non-share owner row's own time is used, never later than
  * now (a row from a fast phone is clamped to now, which can still be too late for that one message). 0 when he never spoke.
  */
 function ownerWordsAt(store: HistoryStore, now: number): number {
@@ -55,7 +55,7 @@ function ownerWordsAt(store: HistoryStore, now: number): number {
     // unreadable: fall back to the rows
   }
   for (const m of store.ownerRowsSince(new Date(0).toISOString(), 500)) {
-    if (isShareOnly(m)) continue
+    if (isShareOnly(m) || m.via === 'voice') continue
     return Math.min(Date.parse(m.created_at), now) // newest first: the first one that counts
   }
   return 0
@@ -67,7 +67,7 @@ function ownerWordsInThread(store: HistoryStore, thread: string, now: number): n
   const got = Number(store.kvGet(`${OWNER_AT_PREFIX}${thread}`))
   if (store.kvGet(`${OWNER_AT_PREFIX}${thread}`) !== undefined && Number.isFinite(got)) return Math.min(got, now)
   for (const m of store.ownerRowsSince(new Date(0).toISOString(), 500)) {
-    if (m.thread_id !== thread || isShareOnly(m)) continue
+    if (m.thread_id !== thread || isShareOnly(m) || m.via === 'voice') continue
     return Math.min(Date.parse(m.created_at), now)
   }
   return 0

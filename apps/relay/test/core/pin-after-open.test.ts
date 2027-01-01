@@ -1,51 +1,25 @@
 // Hunt: a socket opened on a session BEFORE device/verify attached a device (the shell path reconnects right after
 // enroll/session) never leaves the pairing-only mode when the Mac says y: the hub keeps the session snapshot with deviceId null, so sessionPinned() stays false for that socket.
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createDeviceKey, generateBridgeKey } from '@talos-app/protocol'
-import { FakeApp, type FakeClock, fakeClock, t } from '@talos-app/testkit'
+import { createDeviceKey } from '@talos-app/protocol'
+import { FakeApp, t } from '@talos-app/testkit'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { authState } from '../../src/auth/state.ts'
 import { COOKIE_NAME } from '../../src/auth/util.ts'
 import type { AppConnCtx } from '../../src/core/hub-app-conn.ts'
-import { NoopTransport } from '../../src/core/push.ts'
 import { runtimeOf } from '../../src/core/runtime.ts'
-import { loadEnv } from '../../src/env.ts'
-import { type RunningRelay, startRelay } from '../../src/index.ts'
-import { TEST_DATA_KEY } from '../helpers/fake-services.ts'
+import type { RunningRelay } from '../../src/index.ts'
+import { testRelay } from '../helpers/test-relay.ts'
 
 vi.setConfig({ testTimeout: t(30_000) })
 let relay: RunningRelay
-let clock: FakeClock
-let dir: string
+let stop: () => Promise<void>
 let app: FakeApp | null = null
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'talos-hunt-pin-'))
-  clock = fakeClock('2026-11-01T20:00:00.000Z')
-  const bridgeKey = await generateBridgeKey()
-  relay = await startRelay({
-    env: loadEnv({
-      NODE_ENV: 'development',
-      DATA_DIR: dir,
-      PUBLIC_ORIGIN: 'https://relay.example.com',
-      RP_ID: 'relay.example.com',
-      DATA_KEY: TEST_DATA_KEY,
-      BRIDGE_PUBKEY: bridgeKey.publicKeyB64,
-      LOG_LEVEL: 'silent',
-    }),
-    host: '127.0.0.1',
-    port: 0,
-    transport: new NoopTransport(),
-    clock,
-  })
+  ;({ relay, stop } = await testRelay('talos-hunt-pin-'))
 })
 afterEach(async () => {
   await app?.close().catch(() => undefined)
-  await relay.stop()
-  resetAuthImplementation()
-  rmSync(dir, { recursive: true, force: true })
+  await stop()
 })
 
 const mkApp = (core: ReturnType<typeof authState>['core'], key: Awaited<ReturnType<typeof createDeviceKey>>) => {

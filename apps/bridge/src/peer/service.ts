@@ -195,14 +195,14 @@ export class PeerService {
     let replyTo = a.in_reply_to
     if (taint) {
       // Two peers' messages are both in main's context, so a send to either could carry the other's words to it: peers are other
-      // people's installs, and that is a privacy harm. Kept on purpose until the owner speaks (docs/LINKED-AGENTS.md).
+      // people's installs, and that is a privacy harm. Kept on purpose until the owner types (docs/LINKED-AGENTS.md).
       if (taint.peers.length > 1)
         return no(
-          "Two linked agents have written since you last spoke, so I can't tell whose message this answers. Reply here first (anything), then send again.",
+          "Two linked agents have written since you last typed here, so I can't tell whose message this answers. Type something here first (anything), then send again.",
         )
       if (taint.peers[0] !== peer)
         return no(
-          `Not sent: a message from ${taint.peers[0]} reached you since the owner last spoke to you, so nothing goes to ${peer} now. Answer ${taint.peers[0]} with peer_send, or ask the owner.`,
+          `Not sent: a message from ${taint.peers[0]} reached you since the owner last typed to you, so nothing goes to ${peer} now. Answer ${taint.peers[0]} with peer_send, or ask the owner to type it.`,
         )
       replyTo ??= taint.last_msg_id
     }
@@ -243,7 +243,7 @@ export class PeerService {
         const own = this.ledger.ownJobOf(rec)
         if (!own)
           return no(
-            `Not sent: a RESULT expects no reply, and this one closes no job this Talos has on record as its own peer_send TASK to ${peer}. ${taint ? 'If there is new work, ask the owner; once they answer here,' : 'If there is new work,'} send a TASK without in_reply_to.`,
+            `Not sent: a RESULT expects no reply, and this one closes no job this Talos has on record as its own peer_send TASK to ${peer}. ${taint ? 'If there is new work, ask the owner; once they type here,' : 'If there is new work,'} send a TASK without in_reply_to.`,
           )
         if (a.label !== 'TASK')
           return no(
@@ -254,10 +254,10 @@ export class PeerService {
         limit = PEER_CHAIN_MAX - 1 // a new TASK has to leave a step for its answer
       }
       chain = reached + 1
-      // the owner's word ends the taint, and only then does a message without in_reply_to start a new exchange
+      // what the owner types ends the taint, and only then does a message without in_reply_to start a new exchange
       if (chain > limit)
         return no(
-          `Not sent: this exchange has gone back and forth ${reached} times; ask the owner; once they answer here, send ${rec.label === 'RESULT' ? 'a TASK' : 'it'} without in_reply_to.`,
+          `Not sent: this exchange has gone back and forth ${reached} times; ask the owner; once they type here, send ${rec.label === 'RESULT' ? 'a TASK' : 'it'} without in_reply_to.`,
         )
       fromTask = true
     }

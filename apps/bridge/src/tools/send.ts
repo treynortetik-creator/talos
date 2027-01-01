@@ -19,6 +19,7 @@ import {
   VOICE_FOLLOW_UP_FAILED_TEXT,
   wantVoiceReply,
 } from '@talos-app/protocol'
+import { spokenId } from '../always-allow.ts'
 import { detachedCall } from '../call-note.ts'
 import type { BridgeContext } from '../context.ts'
 import { replyFrame } from '../frames-out.ts'
@@ -327,7 +328,8 @@ export const reply: ToolRecord = {
       // `voice_text` always makes audio when a TTS command is set up; the owner's setting (or driving mode) only adds voice to a
       // reply that carries none. When no audio can be made, say so in the result, so the agent can send an audio file instead of
       // thinking it spoke.
-      const wantVoice = Boolean(voiceText) || wantVoiceReply(cfg, now)
+      const handsfree = spokenId(ctx, threadId)
+      const wantVoice = (Boolean(voiceText) || wantVoiceReply(cfg, now)) && !(handsfree && settles.has(handsfree))
       const spoken = wantVoice ? (spokenText(text, voiceText) ?? DETAILS_IN_THREAD) : ''
       const files = filesFrom(args.files)
       noFilesHere(ctx, files)

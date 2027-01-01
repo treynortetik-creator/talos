@@ -67,6 +67,8 @@ export type FileAsk = {
   ifRange?: string
   ifNoneMatch?: string
   origin?: string
+  /** The page's address, when the shell answers for it (csp.ts). */
+  page?: string
 }
 
 function encodedBytes(abs: string, accept: string, headers: Record<string, string>) {
@@ -112,7 +114,7 @@ export function fileResponse(root: string, rel: string, ask: FileAsk = {}): Resp
       compressible && !ask.range && ask.acceptEncoding ? encodedBytes(abs, ask.acceptEncoding, headers) : null
     const bytes = encoded ?? fileBytes(abs, stat)
     if (ask.origin && abs === resolve(root, 'index.html'))
-      headers['Content-Security-Policy'] = appCsp(ask.origin, bytes.toString('utf8'))
+      headers['Content-Security-Policy'] = appCsp(ask.origin, bytes.toString('utf8'), ask.page)
     // Files without a hash in their name are asked for at every start. With a tag, one that has not changed is not sent again.
     // A relay restart can change the page's policy without changing its bytes. WebKit may keep the old policy on a 304.
     if (!hashed || compressible) {

@@ -27,8 +27,9 @@ everyone. The second half is for an IT person. This page describes a new install
 - **A terminal from afar.** From a phone or browser you paired, you can open a terminal on your Mac. It closes after an hour at
   most. When someone opens a full command window, your Mac shows it and your other devices are alerted. That window also closes after 10 minutes without typing.
   Looking at your agent's own terminal, or typing into it, gives no alert.
-- **The microphone.** The Talos page never gets your camera or microphone. Programs your agent runs are a separate matter:
-  macOS decides about those.
+- **The microphone.** Only the Hands-free screen (a try-out, off until you turn it on) can use your microphone, after you tap Start
+  and allow it. OpenAI then gets your voice, your chat names, recent messages of the open chat and your agent's answers.
+  No Talos page gets your camera. Programs your agent runs are a separate matter: macOS decides about those.
 
 ## What asks you first, and what doesn't
 

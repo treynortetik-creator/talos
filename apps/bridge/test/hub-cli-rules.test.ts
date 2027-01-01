@@ -1,7 +1,7 @@
 // R0754 review F1: a bare line on hub.sock gets the same rules inside the bridge that the CLI applies to an agent. The hub cannot
 // tell the owner's terminal from an agent, so the rules apply to both (decided by Pantheon).
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { newId } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
@@ -12,7 +12,9 @@ import { replyFrame } from '../src/frames-out.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { OwedRemovals } from '../src/owed-removals.ts'
 import { RelayHttpError } from '../src/relay-http.ts'
-import { type Harness, sleep, startHarness, systemNotices, waitFor } from './helpers.ts'
+import { addPinnedDevice, type Harness, sleep, startHarness, systemNotices, waitFor } from './helpers.ts'
+import { spokenAgo } from './spoken-ago.ts'
+import { accessAsks, twoDevices } from './two-devices.ts'
 
 setDefaultTimeout(t(12_000))
 let h: Harness | undefined
@@ -50,17 +52,6 @@ describe('the settings lock holds on the socket, owner terminal included', () =>
   })
 })
 
-function addDevice(home: string, id: string) {
-  const f = JSON.parse(readFileSync(paths(home).devicesJson, 'utf8')) as { devices: unknown[] }
-  f.devices.push({
-    id,
-    name: 'Second',
-    pubkey_jwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' },
-    pinned_at: new Date().toISOString(),
-  })
-  writeFileSync(paths(home).devicesJson, JSON.stringify(f), { mode: 0o600 })
-}
-
 describe('the last approved device is never revoked, lock or not', () => {
   test('on the socket, after the local mark', async () => {
     h = await startHarness()
@@ -79,7 +70,7 @@ describe('the last approved device is never revoked, lock or not', () => {
       const { ctx } = h.bridge
       const lost = Object.keys(h.pinned)[0] as string
       const kept = 'd_bbbbbbbbbbbbbbbbbbbb'
-      addDevice(h.home, kept)
+      addPinnedDevice(h.home, kept)
       ctx.store.kvSet('last_owner_device', JSON.stringify({ device_id: kept, at: Date.now() - 60_000 }))
       const owed = () => JSON.parse(ctx.store.kvGet('owed_removals') ?? '[]') as string[]
       const said = (words: string) => systemNotices(h as Harness).filter((n) => n.includes(words)).length
@@ -231,25 +222,18 @@ const latestDevice = (x: Harness, id: string, at = Date.now() - 60_000) =>
 
 describe('R4: the lock and the outside-text and latest-device rules hold on the socket as in the CLI', () => {
   test('outside text since the owner last spoke blocks manual credentials and revoke, but only warns for a link code', async () => {
-    h = await startHarness()
-    const first = Object.keys(h.pinned)[0] as string
-    addDevice(h.home, 'd_bbbbbbbbbbbbbbbbbbbb')
+    const two = await twoDevices()
+    const { first } = two
+    h = two.h
     latestDevice(h, 'd_bbbbbbbbbbbbbbbbbbbb', Date.now() - 3_600_000)
     h.bridge.ctx.store.kvSet('outside_text_at:general', String(Date.now() - 1000)) // outside text AFTER his latest words
-    h.bridge.ctx.devices.revoke(first, new Date().toISOString())
-    const asks: [string, Record<string, unknown>, string][] = [
-      ['peer_create', { name: 'alice' }, 'peer create'],
-      ['peer_rotate', { name: 'alice' }, 'peer rotate'],
-      ['devices_revoke', { id: first }, 'devices revoke'],
-    ]
-    for (const [op, args, name] of asks) {
+    for (const [op, args, name] of accessAsks(first)) {
       const e = await refusal(callBridge(sock(h.home), op, args))
       expect((e as BridgeRefusedError).code, op).toBe('outside_text')
       expect(e.message, op).toMatch(new RegExp(`^talos-app ${name}: outside text .*terminal`, 's'))
     }
     expect(peerCalls(h)).toEqual([])
     expect(revokeCalls(h)).toEqual([])
-    h.relay.peers.publicOrigin = 'https://a.example.com'
     const inbox = await callBridge(sock(h.home), 'peer_create', { name: 'work', for_link: true })
     expect(Object.keys(inbox as object)).toEqual(['conn_id'])
     expect(await callBridge(sock(h.home), 'peer_link_mint', { name: 'work' })).toHaveProperty('code')
@@ -265,6 +249,23 @@ describe('R4: the lock and the outside-text and latest-device rules hold on the 
       if (r instanceof Error) expect(r, op).not.toBeInstanceOf(BridgeRefusedError)
     }
   }) // above its two waits as the timing lint counts them (9 s)
+  test('for two hours after speech three requests are not taken from here; a terminal and a link code are', async () => {
+    const two = await twoDevices()
+    h = two.h
+    const said = (op: string, args: object, terminal = false) =>
+      callBridge(sock((h as Harness).home), op, args as never, { terminal }).then(String, (e: Error) => e.message)
+    for (const minutes of [1, 121]) {
+      spokenAgo(h.bridge.ctx, minutes)
+      for (const [op, args] of accessAsks(two.first)) {
+        expect((await said(op, args)).includes('spoke aloud'), op).toBe(minutes === 1)
+        expect(await said(op, args, true), op).not.toContain('spoke aloud')
+      }
+      const told = () => systemNotices(h as Harness).filter((n) => n.includes('ran from a terminal')).length
+      await waitFor(() => told() === 3) // one per request at 1 minute; none is added after two hours
+      expect(await said('peer_create', { name: `work${minutes}`, for_link: true })).not.toContain('spoke aloud')
+      expect(await said('peer_link_mint', { name: `work${minutes}` })).not.toContain('spoke aloud')
+    }
+  })
   test('(1429) the command sends the terminal flag only from a terminal: runCli peer create', async () => {
     h = await startHarness()
     latestDevice(h, Object.keys(h.pinned)[0] as string, Date.now() - 60 * 60_000)
@@ -290,10 +291,9 @@ describe('R4: the lock and the outside-text and latest-device rules hold on the 
   })
 
   test('the device his latest message came from is not revoked, and neither is any when the bridge cannot tell', async () => {
-    h = await startHarness()
-    const first = Object.keys(h.pinned)[0] as string
-    addDevice(h.home, 'd_bbbbbbbbbbbbbbbbbbbb')
-    h.bridge.ctx.devices.revoke(first, new Date().toISOString())
+    const two = await twoDevices()
+    const { first } = two
+    h = two.h
     // no record of where his latest message came from
     const unknown = await refusal(callBridge(sock(h.home), 'devices_revoke', { id: first }))
     expect(unknown.message).toBe(

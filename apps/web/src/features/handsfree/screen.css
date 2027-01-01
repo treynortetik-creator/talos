@@ -1,0 +1,319 @@
+.hf {
+  --pad: clamp(16px, 6vw, 32px);
+  --edge: max(var(--pad), (100vw - 690px) / 2);
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--talos-black);
+  color: var(--talos-cream);
+  font: 500 1.4rem / 1.3 var(--font-ui);
+  padding-top: env(safe-area-inset-top);
+}
+.hf button:where(:not(.hf-card *)) {
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.hf button:where(:not(.hf-card *)):disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.hf-chat {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: clamp(66px, 11dvh, 108px);
+  padding: 0 var(--edge);
+}
+.hf-chat span {
+  font: 600 clamp(1.65rem, 9.4vw, 2.6rem) / 1.3 var(--font-display);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hf-chat svg {
+  flex: none;
+  width: clamp(46px, 8dvh, 64px);
+  border: 2px solid;
+  border-radius: 50%;
+}
+.hf-chat select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.hf-chat:focus-within {
+  outline: 3px solid var(--talos-ichor);
+  outline-offset: -4px;
+}
+.hf-key {
+  height: 14px;
+  flex: none;
+  margin-bottom: 8px;
+  background: var(--talos-terracotta);
+  mask: var(--pattern-meander) repeat-x 0 0 / 14px 14px;
+}
+.hf-field {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  overflow: auto;
+  padding: clamp(14px, 2.5dvh, 28px) var(--edge);
+  background: var(--bg);
+  color: var(--text);
+}
+.hf[data-mic="true"] .hf-field {
+  background: var(--talos-terracotta);
+  color: var(--talos-black);
+}
+.hf[data-active="false"] .hf-field {
+  justify-content: safe center;
+  gap: 18px;
+}
+.hf[data-night="true"][data-mic="true"] .hf-field,
+.hf[data-mic="true"][data-phase="speaking"] .hf-field,
+.hf[data-mic="true"][data-phase="thinking"] .hf-field {
+  box-shadow: inset 0 0 0 clamp(8px, 3vw, 14px) var(--talos-terracotta);
+  background: var(--tint);
+  color: var(--text);
+}
+.hf[data-mic="true"][data-phase="thinking"] .hf-field {
+  background: var(--bg);
+}
+.hf[data-mic="true"][data-phase="speaking"] .hf-field {
+  background: var(--figure-surface-2, var(--surface-2));
+  color: var(--talos-cream);
+}
+.hf[data-night="true"][data-phase="speaking"] .hf-field {
+  background: var(--surface-2);
+}
+.hf-mic {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: clamp(46px, 7.4dvh, 64px);
+  border-radius: 14px;
+  background: var(--talos-black);
+  color: var(--talos-ichor);
+  font-size: clamp(1.25rem, 6.4vw, 1.7rem);
+  font-weight: 700;
+}
+.hf-mic svg {
+  height: 1.1em;
+}
+.hf[data-night="true"] .hf-mic,
+.hf[data-phase="speaking"] .hf-mic {
+  background: var(--talos-terracotta);
+  color: var(--talos-black);
+}
+.hf-glyph {
+  flex: 1;
+  min-height: 36px;
+  display: grid;
+  place-items: center;
+  container-type: size;
+}
+.hf-glyph svg {
+  width: min(60cqw, 26vh);
+  max-height: 80cqh;
+}
+.hf[data-phase="speaking"] .hf-glyph svg {
+  width: min(100cqw, 54vh);
+}
+.hf[data-phase="signal"] .hf-glyph {
+  color: var(--warn);
+}
+.hf[data-night="true"][data-phase="listening"] .hf-glyph {
+  color: var(--talos-terracotta);
+}
+.hf-field > h2 {
+  margin: 4px 0 12px -3px;
+  font: 700 min(19vw, 10dvh, 6.5rem) / 1 var(--font-ui);
+  letter-spacing: -0.035em;
+}
+.hf[data-phase="limit"] .hf-field > h2 {
+  font-size: min(13vw, 5rem);
+}
+.hf-said {
+  min-height: min(13dvh, 112px);
+  font-size: clamp(1.25rem, 7vw, 2rem);
+}
+.hf-said small {
+  display: block;
+  font-size: clamp(1.1rem, 5.6vw, 1.5rem);
+}
+.hf-said p {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.23;
+  text-wrap: balance;
+  margin: 0;
+}
+.hf .hf-cut {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.hf .hf-bottom {
+  min-height: clamp(86px, 17dvh, 158px);
+  flex: none;
+  display: flex;
+  gap: 0.36em;
+  justify-content: center;
+  align-items: center;
+  font-size: min(13.4vw, 7dvh, 4rem);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.hf-bottom span {
+  width: 0.74em;
+  height: 0.74em;
+  background: currentColor;
+  border-radius: 0.08em;
+}
+
+.hf-field > h1 {
+  font: 600 min(13.4vw, 4rem) / 1.15 var(--font-display);
+  margin: 0;
+}
+.hf-lead {
+  font-size: clamp(1.5rem, 8vw, 2.2rem);
+  margin: 0;
+  text-wrap: balance;
+}
+.hf .hf-exit {
+  min-height: clamp(52px, 10dvh, 80px);
+  border: 2px solid;
+  border-radius: 999px;
+  font-size: 1.8rem;
+  font-weight: 600;
+  margin-top: 2dvh;
+}
+.hf[data-active="false"] .hf-bottom {
+  min-height: min(27dvh, 230px);
+  background: var(--text);
+  color: var(--bg);
+  font-size: min(10.2vw, 7dvh, 3.5rem);
+  gap: 0.18em;
+}
+.hf[data-active="false"] .hf-bottom:has(span) {
+  font-size: min(13.6vw, 8dvh, 4rem);
+}
+.hf[data-active="false"] .hf-bottom span {
+  background: none;
+  width: 0;
+  height: 0;
+  border: 0.36em solid transparent;
+  border-right: 0;
+  border-left: 0.55em solid currentColor;
+  border-radius: 0;
+}
+/* A card keeps the look it has in the chat. */
+/* focused only so a screen reader lands on the card: the box itself does nothing */
+.hf-card:focus {
+  outline: none;
+}
+
+.hf-card {
+  margin: auto 0;
+  width: 100%;
+  max-width: 560px;
+  align-self: center;
+  padding: 12px 0;
+  font: 400 1rem / 1.5 var(--font-ui);
+  color: var(--text);
+}
+.hf-question {
+  font-weight: 700;
+  font-size: min(12.3vw, 6dvh, 3.7rem);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  margin: auto 0;
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+.hf-choice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.hf-choice button {
+  height: min(17dvh, 150px);
+  border-radius: 24px;
+  border: 3px solid;
+  font-size: min(14vw, 7dvh, 3.5rem);
+}
+.hf-choice button:first-child {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--text);
+}
+@media (min-width: 740px) {
+  .hf-field > h2,
+  .hf-said,
+  .hf-lead,
+  .hf-field > h1,
+  .hf-question {
+    text-align: center;
+  }
+  .hf .hf-exit {
+    width: 60%;
+    align-self: center;
+  }
+}
+@media (max-height: 540px) {
+  .hf-chat {
+    min-height: 52px;
+  }
+  .hf-key {
+    margin: 0;
+    height: 8px;
+  }
+  .hf[data-active] .hf-field {
+    padding-block: 12px;
+    gap: 4px;
+  }
+  .hf-glyph {
+    display: none;
+  }
+  .hf .hf-bottom,
+  .hf[data-active="false"] .hf-bottom {
+    min-height: 18dvh;
+  }
+  .hf .hf-exit {
+    margin: 0;
+    min-height: 44px;
+    font-size: 1.35rem;
+  }
+  .hf-field > h1 {
+    font-size: 8dvh;
+  }
+  .hf-lead,
+  .hf-said {
+    font-size: 1.3rem;
+  }
+  .hf-said p {
+    -webkit-line-clamp: 1;
+  }
+  .hf-mic {
+    min-height: 38px;
+    font-size: 1.2rem;
+  }
+}

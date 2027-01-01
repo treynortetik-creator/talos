@@ -11,7 +11,7 @@ import WebKit
 ///  2. Anything that is not a relay page leaves this web view: other hosts open OUTSIDE Talos through the system (a Drive or Docs
 ///     link in its app, the rest in Safari with the owner's own sign-ins; the owner, 2026-11-20), relay /media/
 ///     pages (agent-written HTML, "Open in new tab", downloads) go to a bridge-less in-app viewer that shares the
-///     session cookie. Capacitor's prompt() cookie channel and the camera/mic grant are limited to the trusted frame.
+///     session cookie. Capacitor's prompt() cookie channel is limited to the trusted frame, and the microphone to its Hands-free page.
 /// The relay origin is the active `RelayProfile` (RelayRuntime), saved only by the native scan. A DEBUG build with no profile may
 /// use the build-time `server.url` instead; a release build with none shows the native first-run screen and loads no page. It is
 /// never read from page content.
@@ -83,6 +83,30 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     /// waiting in it: scanning again costs the owner no message. Any other page forgets it, for good.
     private(set) var onlyEverEnrolling: String?
     private var enrollWatch: NSKeyValueObservation?
+    private var microphoneWatch: NSKeyValueObservation?
+    private var captureWatch: NSKeyValueObservation?
+    /// Closes whatever capture the page holds. Tests replace it.
+    var closeMicrophone: (WKWebView, @escaping () -> Void) -> Void = { $0.setMicrophoneCaptureState(.none, completionHandler: $1) }
+    var microphoneState: (WKWebView) -> WKMediaCaptureState = { $0.microphoneCaptureState }
+    /// The app keeps the screen on itself while the microphone is active: a page's wake lock can be refused. This property is
+    /// the app's alone; WebKit holds its own reason for a page's lock (Driving mode), and neither switches the other off.
+    var keepScreenOn: (Bool) -> Void = { UIApplication.shared.isIdleTimerDisabled = $0 }
+    private var holdsScreen = false
+    /// How long the page has to say that its microphone is closed.
+    var microphoneAnswerTime: TimeInterval = 3
+    /// For a page too stuck to close it: the web view goes, and its microphone with it.
+    lazy var replaceHungPage: () -> Void = { [weak self] in self?.rebuildWebView() }
+    /// Asks iOS for time in the background; the result gives it back.
+    var holdBackgroundTime: () -> () -> Void = {
+        var task = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            guard task != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
+        task = UIApplication.shared.beginBackgroundTask(expirationHandler: end)
+        return end
+    }
     private var pathMonitor: NWPathMonitor?
     /// What the path monitor last said: the Mac check waits on it after a resume or a handoff.
     private let pathGate = NetworkPathGate()
@@ -120,7 +144,16 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     deinit { stopWatching() }
 
     /// Observers, the network monitor and the launch timer. Also run when this controller is replaced, so a stale one cannot act.
+    /// Written only when this controller's own answer changes.
+    private func holdScreen(_ on: Bool) {
+        guard on != holdsScreen else { return }
+        holdsScreen = on
+        keepScreenOn(on)
+    }
+
     private func stopWatching() {
+        captureWatch = nil
+        holdScreen(false)
         if let keyboardHideObserver { NotificationCenter.default.removeObserver(keyboardHideObserver) }
         if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
         keyboardHideObserver = nil
@@ -172,6 +205,37 @@ final class TalosBridgeViewController: CAPBridgeViewController {
                 if attestCoordinator == nil { loadRelay(startingAt: page) } else { pendingFirstPage = page }
             }
         }
+    }
+
+    /// The microphone stays open only on the page, and with the trust, that could open it.
+    private func checkMicrophone() {
+        guard let webView, let context = relayContext,
+              !context.guardian.keepsMicrophone(pageURL: webView.url, trust: context.trust.state) else { return }
+        shutMicrophone(webView)
+    }
+
+    /// Closing only messages the page's main thread. A page that does not answer keeps the microphone, so it is replaced.
+    private func shutMicrophone(_ webView: WKWebView) {
+        let open = microphoneState(webView) != .none
+        var answered = false
+        closeMicrophone(webView) { answered = true }
+        guard open else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + microphoneAnswerTime) { [weak self, weak webView] in
+            guard let self, !answered, let webView, webView === self.webView else { return }
+            self.replaceHungPage()
+        }
+    }
+
+    /// Locked or in the background: never an open microphone there (the app's `audio` background mode would let WebKit keep
+    /// it). The page ends its conversation itself; a few seconds more let it send the words that were finished, also those of a
+    /// paused one, which holds no microphone.
+    private func leftTheScreen() {
+        holdScreen(false)
+        guard let webView else { return }
+        if webView.url?.path == BridgeGuard.handsfreePath || microphoneState(webView) != .none {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: holdBackgroundTime())
+        }
+        shutMicrophone(webView)
     }
 
     func pageMoved(to url: URL?) {
@@ -322,6 +386,7 @@ final class TalosBridgeViewController: CAPBridgeViewController {
             openOutside: { [weak self] url in self?.openOutside(url) },
             showMedia: { [weak self] url in self?.showMedia(url, guardian: guardian) },
             pageDidReset: { [weak self] in
+                self?.holdScreen(false)
                 TalosAudioPlugin.resetSession()
                 TalosPushCenter.shared.pageLeft()
                 self?.guardedMessageHandler?.forgetHeld()
@@ -342,6 +407,18 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         webView.uiDelegate = gate
         self.guardian = guardian
         relayURL = context.active.origin
+        // WebKit asks once and remembers it for the document, so the rule is applied again when the address changes under it.
+        microphoneWatch = webView.observe(\.url) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.checkMicrophone() }
+        }
+        // iOS 17 keeps a permission question open through a close: a late Allow must be seen and closed again.
+        captureWatch = webView.observe(\.microphoneCaptureState) { [weak self] view, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.checkMicrophone()
+                self.holdScreen(self.microphoneState(view) == .active)
+            }
+        }
         revival = WebViewRevival(
             hasPage: { [weak webView] in webView?.url != nil },
             isBusy: { [weak self] in
@@ -500,6 +577,7 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         if blocked, !trustBlockedBefore { clearPage() }
         if !blocked, trustBlockedBefore { loadRelay() }
         trustBlockedBefore = blocked
+        checkMicrophone()
         trustBanner?.retry.isEnabled = true
         scheduleHardBlockRefresh(trust)
     }
@@ -746,6 +824,7 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         repinPrompt.cancel()
         stopWatching()
         guard let webView else { return }
+        closeMicrophone(webView) {}
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -773,7 +852,10 @@ final class TalosBridgeViewController: CAPBridgeViewController {
                 MainActor.assumeIsolated {
                     self?.revival?.cancel()
                     self?.attestCoordinator?.pauseRetries()
-                    if name == UIApplication.didEnterBackgroundNotification { self?.pauseLaunchWatchdog() }
+                    if name == UIApplication.didEnterBackgroundNotification {
+                        self?.pauseLaunchWatchdog()
+                        self?.leftTheScreen()
+                    }
                 }
             }
         }

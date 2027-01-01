@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { newId, runText } from '@talos-app/protocol'
 import { FakeApp, t } from '@talos-app/testkit'
 import { paneFailLine, paneTransport } from '../src/pane-run.ts'
+import { withTrip } from './dedicated-trip.ts'
 import { type Harness, sleep, startHarness, systemNotices, waitFor } from './helpers.ts'
 
 // one test's waits (the harness start, the request, the line for the owner, the queue barrier) add up past bun's 5 s default
@@ -116,23 +117,7 @@ describe('a pane Run', () => {
     'a thread with its own session takes a pane Run (no agent is involved) but still refuses a plain one',
     async () => {
       h = await startHarness({
-        config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-          ...c,
-          threads: [
-            ...c.threads,
-            {
-              id: 'trip',
-              name: 'Trip',
-              kind: 'fixed',
-              order: 5,
-              notify: 'all',
-              archived: false,
-              created_at: '2026-10-28T00:00:00.000Z',
-              session: 'dedicated',
-            },
-          ],
-          dedicated: { enabled: true },
-        })) as never,
+        config: withTrip,
       })
       const seen = macApp(ALL)
       hh().app.send(await paneFrame(hh().app, SCRIPT, {}, 'trip'))

@@ -9,6 +9,7 @@ import { loadEnv } from '../src/config.ts'
 import type { HubClient } from '../src/hub/client.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
+import { withTrip } from './dedicated-trip.ts'
 import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 const NONCE = 'test-nonce-0123456789abcdef'
@@ -29,23 +30,7 @@ afterEach(async () => {
 
 const run = async () => {
   h = await startHarness({
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-      ...c,
-      threads: [
-        ...c.threads,
-        {
-          id: 'trip',
-          name: 'Trip',
-          kind: 'fixed',
-          order: 5,
-          notify: 'all',
-          archived: false,
-          created_at: '2026-10-28T00:00:00.000Z',
-          session: 'dedicated',
-        },
-      ],
-      dedicated: { enabled: true },
-    })) as never,
+    config: withTrip,
   })
   const hh = h
   await waitFor(() => existsSync(join(hh.home, 'run', 'hub.sock')))

@@ -5,6 +5,7 @@ import { mkFrame, t } from '@talos-app/testkit'
 import { textNotification } from '../src/notify.ts'
 import { readInbound, readInboundTool, workerStoreOf } from '../src/tools/read-inbound.ts'
 import { withNewWords } from '../src/waiting-messages.ts'
+import { withTrip } from './dedicated-trip.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
@@ -14,24 +15,6 @@ afterEach(async () => {
   await h?.stop()
   h = undefined
 })
-
-const withTrip = ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-  ...c,
-  threads: [
-    ...c.threads,
-    {
-      id: 'trip',
-      name: 'Trip',
-      kind: 'fixed',
-      order: 5,
-      notify: 'all',
-      archived: false,
-      created_at: '2026-10-28T00:00:00.000Z',
-      session: 'dedicated',
-    },
-  ],
-  dedicated: { enabled: true },
-})) as never
 
 /** `trip` has its own session; `general` is Main's, on the SDK. */
 async function start() {

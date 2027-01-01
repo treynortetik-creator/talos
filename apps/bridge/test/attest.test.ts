@@ -17,14 +17,12 @@ import {
 import { AttestResponder, appendRotation, chainFrom, readRotations } from '../src/attest.ts'
 import { Bridge } from '../src/bridge.ts'
 import { runCli } from '../src/cli.ts'
-import { realClock } from '../src/clock.ts'
 import { paths } from '../src/config.ts'
 import { diskSync } from '../src/fsutil.ts'
 import type { KeyMaterial } from '../src/keys.ts'
 import { createLogger } from '../src/log.ts'
-import { RelayClient } from '../src/relay-client.ts'
-import { FakeSocket } from './fake-socket.ts'
 import { type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
+import { closeClients, readyClient, until } from './relay-client-fake.ts'
 
 const ORIGIN = 'https://relay.example.com:8443'
 const RELAY_ID = 'r_abcdefghijklmnopqrst'
@@ -164,48 +162,12 @@ describe('the chain in the answer', () => {
 
 // ---- the answer goes out on the socket the request came in on ----------------------------------------------------------
 
-const RealSocket = globalThis.WebSocket
-const clients: RelayClient[] = []
-afterEach(async () => {
-  ;(globalThis as { WebSocket: unknown }).WebSocket = RealSocket
-  FakeSocket.made = []
-  for (const c of clients.splice(0)) await c.stop()
-})
-const until = async (ok: () => boolean, what: string) => {
-  for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 5))
-  if (!ok()) throw new Error(`timed out: ${what}`)
-}
+afterEach(closeClients)
 
 async function connected(onAttest: (f: { id: string; nonce: string }) => Promise<Record<string, unknown> | null>) {
-  ;(globalThis as { WebSocket: unknown }).WebSocket = FakeSocket
-  const k = await mkKey()
-  const client = new RelayClient({
-    relayUrl: 'http://127.0.0.1:1',
-    loadKeys: async () => [k],
-    client: { name: 'test', version: '0' },
-    features: () => [],
-    agentConfigRev: () => 0,
-    clock: realClock,
-    log: createLogger(null, 'error', () => {}),
-    random: () => 0,
-    events: { onReady() {}, onFrame() {}, onBadFrame() {}, onDisconnect() {}, onSuperseded() {} },
+  return readyClient(await mkKey(), (c) => {
+    c.onAttest = onAttest
   })
-  client.onAttest = onAttest
-  clients.push(client)
-  client.start()
-  await until(() => FakeSocket.made.length > 0, 'socket')
-  const ws = FakeSocket.made[0] as FakeSocket
-  ws.deliver('challenge', { nonce: 'n'.repeat(43), server_time: 1_700_000_000, relay_host: '127.0.0.1:1', protocol: 1 })
-  await until(() => ws.sent.some((f) => f.type === 'hello'), 'hello')
-  ws.deliver('ready', {
-    session_id: 'sess_test',
-    policy: { max_frame_bytes: 65536, ping_ms: 60_000 },
-    server_seq: 0,
-    presence: { bridge_online: true, last_seen: null, queue_depth: 0 },
-    features: [],
-  })
-  await until(() => client.connected, 'ready')
-  return { client, ws }
 }
 
 describe('on the wire', () => {

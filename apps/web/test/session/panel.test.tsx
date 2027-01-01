@@ -18,6 +18,7 @@ import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
+import { trip as sharedTrip } from '../helpers/trip.ts'
 
 // The one place for a chat's model, the first row of the Session panel: it names what is in use, a tap opens the list, a pick goes to the session that answers this chat (Main's command, or the chat's own agent settings), and where nothing could be changed the row only says it.
 describe('model row', () => {
@@ -40,17 +41,7 @@ describe('model row', () => {
     at: new Date().toISOString(),
     ...over,
   })
-  const trip: ThreadT = {
-    id: 'trip',
-    name: 'Trip',
-    kind: 'fixed',
-    order: 2,
-    notify: 'all',
-    archived: false,
-    created_at: '2026-10-28T00:00:00.000Z',
-    session: 'dedicated',
-    runtime: 'sdk',
-  }
+  const trip: ThreadT = { ...sharedTrip, runtime: 'sdk' }
 
   async function draw(client: FakeClient, threadId = 'general') {
     render(

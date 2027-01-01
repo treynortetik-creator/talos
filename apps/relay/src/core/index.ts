@@ -12,6 +12,7 @@ import {
   type AppCspT,
   ASK_FILES_FEATURE,
   appCsp,
+  appPermissions,
   buildAppCsp,
   checkActCert,
   checkGrant,
@@ -23,6 +24,7 @@ import {
   FOLLOW_FEATURE,
   type Frame,
   fileTypeAllowed,
+  HANDSFREE_FEATURE,
   injectFrameLinkScript,
   LOCKED_PAGE_CSP,
   MAX_FRAME_BYTES,
@@ -129,6 +131,7 @@ export function register(services: RelayServices): void {
   registerShare(services) // share/1 is a relay feature (works with the Mac offline)
   registerRelayFeature(FILES_EDIT_FEATURE)
   registerRelayFeature(READINESS_FEATURE)
+  registerRelayFeature(HANDSFREE_FEATURE)
   registerRelayFeature(FOLLOW_FEATURE) // takes the Mac's `follow.state` for the Lock Screen box (core/follow.ts)
   registerRelayFeature(MCP_SIGN_IN_FEATURE)
   registerRelayFeature(WIDGETS_FEATURE) // the Mac's `widget.state` and the app's `widget.request`
@@ -151,7 +154,7 @@ routes.use('*', async (c, next) => {
   set('Strict-Transport-Security', 'max-age=63072000')
   set('X-Content-Type-Options', 'nosniff')
   set('Referrer-Policy', 'no-referrer')
-  set('Permissions-Policy', 'microphone=(), camera=(), geolocation=(), payment=()')
+  set('Permissions-Policy', appPermissions('/'))
   set('Cross-Origin-Opener-Policy', 'same-origin')
   set('Cross-Origin-Resource-Policy', 'same-origin')
   if ((h.get('content-type') ?? '').includes('text/html')) set('Content-Security-Policy', appCsp(requestOrigin(c)))
@@ -1025,8 +1028,10 @@ routes.get('*', async (c, next) => {
   const direct = path === '/' ? null : fileResponse(root, decodeURIComponentSafe(path), ask)
   if (direct && path !== '/index.html') return direct
   if (!direct && extname(path)) return c.json({ error: 'not_found' }, 404)
-  const index = direct ?? fileResponse(root, '/index.html', { origin: ask.origin, ifNoneMatch: ask.ifNoneMatch })
+  const index =
+    direct ?? fileResponse(root, '/index.html', { origin: ask.origin, ifNoneMatch: ask.ifNoneMatch, page: path })
   if (!index) return next()
+  index.headers.set('Permissions-Policy', appPermissions(path))
   return compressIndex(c, async () => {
     c.res = index
   })

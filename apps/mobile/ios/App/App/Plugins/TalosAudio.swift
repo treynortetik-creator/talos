@@ -101,6 +101,7 @@ public class TalosAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "TalosAudio"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "setMode", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setConversation", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setNowPlaying", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "updateNowPlaying", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearNowPlaying", returnType: CAPPluginReturnPromise),
@@ -218,6 +219,21 @@ public class TalosAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         TalosAudioPlugin.queue.async {
             do {
                 try TalosAudioPlugin.policy.set(mode)
+                call.resolve()
+            } catch {
+                call.reject("audio session: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// The page's Hands-free conversation opens or ends. The page also reads that this method exists: an app without it
+    /// refuses the microphone, so the page hides the feature there.
+    @objc func setConversation(_ call: CAPPluginCall) {
+        guard TalosPluginGate.allows(bridge) else { return call.reject("not allowed from this page") }
+        guard let open = call.getBool("open") else { return call.reject("open must be true or false") }
+        TalosAudioPlugin.queue.async {
+            do {
+                try TalosAudioPlugin.policy.setConversation(open)
                 call.resolve()
             } catch {
                 call.reject("audio session: \(error.localizedDescription)")

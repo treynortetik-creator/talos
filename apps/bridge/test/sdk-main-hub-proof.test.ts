@@ -1,7 +1,6 @@
 // Main's SDK ask through a REAL live bridge (#236): proven by the supervisor's own process, Main's nonce and the settings check; all else refused.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
-import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
@@ -9,6 +8,7 @@ import { processStartTime } from '../src/proc-identity.ts'
 import { MAIN_ASK_KEY } from '../src/sdk-thread/main-ask-proof.ts'
 import { sessionSettingsFolders } from '../src/worker/project-settings.ts'
 import { eventually, type Harness, startHarness } from './helpers.ts'
+import { hubCaller } from './hub-call.ts'
 
 setDefaultTimeout(t(30_000))
 const NONCE = 'main-nonce-0123456789abcdef0123'
@@ -74,26 +74,7 @@ async function start(
   return h
 }
 
-type Answer = Record<string, unknown> & { t: string; id: string; decision: string }
-function rawCall(home: string, line: Record<string, unknown>) {
-  const sock = createConnection(join(home, 'run', 'hub.sock'))
-  socks.push(sock)
-  sock.setEncoding('utf8')
-  let buf = ''
-  let settle: (a: Answer | null) => void = () => {}
-  const result = new Promise<Answer | null>((r) => {
-    settle = r
-  })
-  sock.on('data', (d: string) => {
-    buf += d
-    const nl = buf.indexOf('\n')
-    if (nl >= 0) settle(JSON.parse(buf.slice(0, nl)) as Answer)
-  })
-  sock.on('close', () => settle(null))
-  sock.on('error', () => settle(null))
-  sock.on('connect', () => sock.write(`${JSON.stringify(line)}\n`))
-  return { result }
-}
+const rawCall = hubCaller(socks)
 
 const mainLine = (extra: Record<string, unknown> = {}) => ({
   t: 'perm',

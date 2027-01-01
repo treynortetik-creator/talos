@@ -13,6 +13,7 @@ import { nullLogger } from '../src/log.ts'
 import { ThreadRouter } from '../src/router/router.ts'
 import { readInterrupted } from '../src/router/update-resend.ts'
 import { BRIDGE_COMMIT } from '../src/version.ts'
+import { withTrip } from './dedicated-trip.ts'
 import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 const NONCE = 'test-nonce-0123456789abcdef'
@@ -44,23 +45,7 @@ function writeWorkers(home: string, entry: Entry | null, heartbeat = new Date().
 /** A hub with a live worker for `trip` that has claimed `n` messages. */
 async function claimed(n = 1): Promise<{ hub: Harness; me: number; startedAt: string }> {
   const hub = await startHarness({
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-      ...c,
-      threads: [
-        ...c.threads,
-        {
-          id: 'trip',
-          name: 'Trip',
-          kind: 'fixed',
-          order: 5,
-          notify: 'all',
-          archived: false,
-          created_at: '2026-10-28T00:00:00.000Z',
-          session: 'dedicated',
-        },
-      ],
-      dedicated: { enabled: true },
-    })) as never,
+    config: withTrip,
   })
   h = hub
   await waitFor(() => existsSync(join(hub.home, 'run', 'hub.sock')))

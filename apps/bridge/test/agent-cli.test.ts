@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { newId } from '@talos-app/protocol'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { agentCliRefusal } from '../src/agent-cli.ts'
+import { outsideRefusal } from '../src/agent-quiet.ts'
 import { loadEnv } from '../src/config.ts'
 import { ConfigFile } from '../src/config-file.ts'
 import { denyRules } from '../src/guards/rules.ts'
@@ -15,6 +16,7 @@ import { terminalOnly } from '../src/talos.ts'
 import { SETTINGS_LOCKED } from '../src/trust.ts'
 import { HandoffLedger } from '../src/worker/handoff.ts'
 import { tempHome } from './helpers.ts'
+import { spokenAgo } from './spoken-ago.ts'
 
 const D1 = 'd_aaaaaaaaaaaaaaaaaaaa'
 const D2 = 'd_bbbbbbbbbbbbbbbbbbbb'
@@ -222,6 +224,33 @@ describe('(A) one rule for every agent session: nothing outside reached any thre
     const w = world({ owner: [{ thread: 'general', minutes: -10 }], badHandoffs: true })
     expect(gate(w, ['peer', 'create', 'work'])).toMatch(/hand-off|history/)
     expect(gate(world({ owner: [{ thread: 'general', minutes: -10 }] }), ['peer', 'create', 'work'])).toBeUndefined()
+  })
+  test('with no typed message on record, the newest typed row is what counts', () => {
+    const rows = [
+      { thread: 'general', minutes: -10 },
+      { thread: 'general', minutes: -1, via: 'voice' },
+    ] // prettier-ignore
+    const w = world({ owner: rows, outside: { general: -5 } })
+    const store = new HistoryStore(join(w.home, 'history.sqlite'))
+    for (const scope of [undefined, 'general']) expect(outsideRefusal(store, Date.now(), scope)).toMatch(REFUSES)
+    store.close()
+  })
+  test('for two hours after speech only a link code may be asked for', () => {
+    const more = ['peer add', 'peer rotate', 'relay update', 'relay auto', 'relay disconnect', 'sandbox off']
+    for (const minutes of [1, 121]) {
+      const w = world({
+        owner: [{ thread: 'general', minutes: -10 }],
+        devices: devs,
+        lastDevice: { id: D1, minutes: -10 },
+      }) // prettier-ignore
+      const store = new HistoryStore(join(w.home, 'history.sqlite'))
+      spokenAgo({ store }, minutes)
+      store.close()
+      for (const a of [...SENSITIVE, ...more.map((m) => m.split(' '))])
+        expect(/spoke aloud/.test(gate(w, a) ?? ''), a.join(' ')).toBe(minutes === 1)
+      expect(gate(w, ['peer', 'link'])).toBeUndefined()
+      if (minutes === 121) runs(w, MAIN)
+    }
   })
   test('a phone clock 10 minutes fast: his words count from when the bridge received them, so outside text after them refuses', () => {
     // his message was received 5 minutes ago (the bridge's own clock, kv last_owner_device) but carries a phone time 5 minutes ahead;

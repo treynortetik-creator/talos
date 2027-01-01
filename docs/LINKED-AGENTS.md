@@ -152,7 +152,7 @@ All of them are enforced by the Mac from its OWN records of what it received and
   exchange. The one message that may name a RESULT is a new `TASK` from the job's lead, the Talos whose own `peer_send` TASK that RESULT closes. It is refused past step 5, so that there is a step left for its own answer. A reply to a
   message from one peer cannot be sent on to another peer.
 - Each reply is one step further along the chain than the message it answers; more than 6 steps is refused ("ask the owner"). Once the
-  owner has spoken to main, a message without `in_reply_to` starts a new exchange at 0.
+  owner has typed to main, a message without `in_reply_to` starts a new exchange at 0.
 - At most the `peers[].daily_cap` messages a UTC day to a peer; the other relay also caps what it takes (429 `daily_cap`).
 - Text is at most 8192 bytes; control and bidi characters are refused.
 - A message that arrives gets the chain this Mac computes (never lower than the sender's claim), and "from a peer" is set here.
@@ -166,10 +166,10 @@ go through a fetch that follows no redirects and refuses private addresses.
 A message from a linked agent can ask main to pass something on to a third install. To stop that, once a peer message has
 reached main the bridge remembers which peers have spoken (kept across restarts) and `peer_send` then goes only to that one peer:
 - A send to any other peer is refused, and with messages from two peers waiting, a send to either is refused with "Two linked agents
-  have written since you last spoke, so I can't tell whose message this answers. Reply here first (anything), then send again." This is kept on purpose: a send to either could carry the other's words to it. Main answers, or asks the owner.
+  have written since you last typed here, so I can't tell whose message this answers. Type something here first (anything), then send again." This is kept on purpose: a send to either could carry the other's words to it. Main answers, or asks the owner.
 - A send to the speaking peer without `in_reply_to` counts as the reply to its latest message: one step further along the chain,
   the RESULT rule (only a new TASK from the job's lead) and the cap of 6 apply. An explicit `in_reply_to` keeps the plain rules.
-- The taint ends when the owner speaks to main: a typed message, a file. A card decision, a Run tap (an
+- The taint ends when the owner types to main: a message, a file. A card decision, a Run tap (an
   approval) and a share with no typed words do not end it; a share with the owner's own comment does.
 
 The limit: the bridge cannot see where a turn of the agent ends, so it cannot tell "still working on that message" from "moved on".

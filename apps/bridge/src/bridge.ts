@@ -33,6 +33,7 @@ import { FolderService, folderDeps } from './folders/service.ts'
 import * as frames from './frames-out.ts'
 import { openWatch, quietWatch, quietWatchFile, WatchQueue } from './fs-watch.ts'
 import { ensureDir, mtimeMs } from './fsutil.ts'
+import { Handsfree } from './handsfree/service.ts'
 import { bridgeFeatures } from './handshake.ts'
 import { HealthMonitor } from './health/monitor.ts'
 import { historyRelay } from './history-move.ts'
@@ -417,6 +418,7 @@ export class Bridge {
     if (live && !worker) this.ctx.mcpAdded = mcpAddedFor(this.ctx, opts.mcpAdded) // "Add a tool" (src/mcp-added/)
     // the play button on agent messages: reads a stored message aloud with the owner's own TTS command
     if (live) installVoice(this.ctx, Boolean(worker), opts)
+    if (this.ctx.voiceLocal) this.ctx.handsfree = new Handsfree(this.ctx)
     // Settings, Other agents: only the owner's signed device reaches it (never in a thread session's process)
     if (live && !worker && process.platform === 'darwin')
       this.ctx.agentSignIn = new AgentSignIn({
@@ -1100,6 +1102,7 @@ export class Bridge {
     await this.hub?.close().catch(() => {})
     ;(this.ctx.search as Partial<SearchServiceHandle> | undefined)?.stop?.()
     this.ctx.agentSignIn?.close()
+    this.ctx.handsfree?.stop('shutdown')
     this.ctx.speak?.stop?.() // a voice command kept warm between read-aloud pieces
     // A hand-over already made when stop began finishes its books (seen, consumed) before the store closes, or the relay would
     // replay a message the agent has. Waiting work is refused now; a handler stuck on something else is not waited for past the cap.

@@ -1,4 +1,5 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { HANDSFREE_PATH, isHandsfreePath } from '@talos-app/protocol'
+import { type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router'
 import type { StoreApi } from 'zustand/vanilla'
 import { proveDeviceInPlace } from './features/auth/proveDeviceInPlace.ts'
@@ -24,6 +25,7 @@ import { resubscribeOnOpen } from './features/pwa/push.ts'
 import { registerServiceWorker } from './features/pwa/register.ts'
 import {
   DriveScreen,
+  HandsfreeScreen,
   MemoryScreen,
   NyxScreen,
   SearchScreen,
@@ -376,6 +378,17 @@ function SessionBoot() {
   return null
 }
 
+// Permissions-Policy and CSP belong to the document. Even an in-app push or sign-out must cross this boundary by navigation.
+function PageRoutes({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation()
+  const allowed = useRef(isHandsfreePath(pathname))
+  const reload = allowed.current !== isHandsfreePath(pathname)
+  useEffect(() => {
+    if (reload) location.reload()
+  }, [reload])
+  return reload ? null : <Routes>{children}</Routes>
+}
+
 export function App({ client, storage }: { client: TalosClient; storage: Storage }) {
   const metaStore: StoreApi<ConnectionMeta> = isSocket(client) ? client.meta : fallbackMeta
   return (
@@ -389,7 +402,17 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
             <BrowserRouter>
               <RouteTracker />
               <AudioOnLeave />
-              <Routes>
+              <PageRoutes>
+                <Route
+                  path={HANDSFREE_PATH}
+                  element={
+                    <Gate>
+                      <Suspense fallback={<BootScreen />}>
+                        <HandsfreeScreen />
+                      </Suspense>
+                    </Gate>
+                  }
+                />
                 <Route path="/join" element={<JoinInvitePage />} />
                 <Route path="/new-mac" element={<NewMacPage />} />
                 <Route path="/enroll" element={FAKE ? <Navigate to="/" replace /> : <EnrollPage />} />
@@ -450,7 +473,7 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
                   <Route path="share" element={<ShareScreen />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Route>
-              </Routes>
+              </PageRoutes>
             </BrowserRouter>
           </AppErrorBoundary>
         </MetaProvider>

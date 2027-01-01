@@ -26,6 +26,7 @@ import { nullLogger } from '../src/log.ts'
 import { openSeam } from '../src/safe-open.ts'
 import { forgetThreads } from '../src/thread-forget.ts'
 import { AnswerLostError } from '../src/transport.ts'
+import { withTrip } from './dedicated-trip.ts'
 import { fixture, type Harness, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(120_000))
@@ -73,23 +74,7 @@ async function start(o: { env?: Record<string, string> } = {}) {
   mkdirSync(join(inboxRoot, 'other'), { recursive: true })
   x = await startHarness({
     env: { TALOS_INBOX_ROOT: inboxRoot, ...(o.env ?? {}) },
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-      ...c,
-      dedicated: { enabled: true },
-      threads: [
-        ...c.threads,
-        {
-          id: 'trip',
-          name: 'Trip',
-          kind: 'fixed',
-          order: 5,
-          notify: 'all',
-          archived: false,
-          created_at: '2026-10-28T00:00:00.000Z',
-          session: 'dedicated',
-        },
-      ],
-    })) as never,
+    config: withTrip as never,
   })
   const h = x
   writeWorkers(h, pgidOf(process.pid) as number)

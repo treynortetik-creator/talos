@@ -19,7 +19,7 @@ export function ownerMessageFromFrame(
     kind: 'text',
     format: 'plain',
     attachments: frame.attachments,
-    via: 'app',
+    via: frame.handsfree ? 'voice' : 'app',
     receipt: 'sent',
     created_at: stamp.created_at,
     text: frame.text,

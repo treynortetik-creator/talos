@@ -38,7 +38,7 @@ import {
   validateCard,
   verifyConfigPayload,
 } from '@talos-app/protocol'
-import { alwaysAllowedNow, kindPlural } from '../always-allow.ts'
+import { alwaysAllowedNow, kindPlural, spokenBlocksAsk } from '../always-allow.ts'
 import { desktopSwitches } from '../app-managed.ts'
 import { cardProblemForAgent, cardProblemLine } from '../card-problem-text.ts'
 import type { LedgerRow } from '../cards-ledger.ts'
@@ -241,7 +241,10 @@ export class ConfigProposals {
     // A theme too: applying it is the preview, and its undo line names "reset the theme".
     const askedAt = ownerAskedAt(ctx, threadId)
     const asked = askedAt !== undefined
-    const locked = ctx.config.config.settings_lock === true
+    // two measures for spoken words (always-allow.ts): `locked` is for what he asked, the standing grant below has its own
+    const lockOn = ctx.config.config.settings_lock === true
+    const spoken = spokenBlocksAsk(ctx)
+    const locked = lockOn || spoken
     // ADDING an always-allow is always a one-tap card, asked or not, lock or not (Pantheon 2026-11-14): it is a standing grant to
     // send or pay as him, and the two-hour window must never lead to one. Removing one stays direct.
     const addsAlways = alwaysAllowAdded(resolved.changes)
@@ -258,7 +261,7 @@ export class ConfigProposals {
     // A standing "Always allow settings changes" from the owner's tap: an ordinary-setting change goes through without a card
     // (never a trust key, a never-pass change, or a row that the value or the config makes high: configChangesOfferAlways with the current config), and never while the lock is on. He is told at once, as for any direct change.
     const granted =
-      !locked && alwaysAllowedNow(ctx, 'config') && configChangesOfferAlways(resolved.changes, ctx.config.config)
+      !lockOn && alwaysAllowedNow(ctx, 'config') && configChangesOfferAlways(resolved.changes, ctx.config.config)
     const direct = !addsPlugin && !mainNeedsCard && (granted || ((!setup || quiet) && (!hasOther || otherOk)))
     const now = ctx.clock.now()
     this.proposalAt = this.proposalAt.filter((t) => now - t < 3600_000)
@@ -293,7 +296,7 @@ export class ConfigProposals {
         : mainNeedsCard && !locked
           ? 'A plugin added here can approve tool calls, or could not be checked, so it went to the owner as a card. '
           : (asked || setup) && locked
-            ? `${SETTINGS_LOCKED} It went to the owner as a card instead. `
+            ? `${spoken ? 'The owner spoke aloud, so this needs a tap.' : SETTINGS_LOCKED} It went to the owner as a card instead. `
             : setup && !quiet && addsAlways.length === 0
               ? 'Something from outside reached the agent since the owner last spoke, so it went to him as a card instead. '
               : setup && hasOther && !otherOk

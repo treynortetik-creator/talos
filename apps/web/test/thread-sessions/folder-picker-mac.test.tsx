@@ -19,6 +19,7 @@ import { getShell, installShell } from '../../src/lib/native/shell.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
+import { trip } from '../helpers/trip.ts'
 
 const HOME = '/Users/alex'
 const posted: Array<Record<string, unknown>> = []
@@ -38,16 +39,6 @@ afterEach(() => {
   posted.length = 0
 })
 
-const trip: ThreadT = {
-  id: 'trip',
-  name: 'Trip',
-  kind: 'fixed',
-  order: 2,
-  notify: 'all',
-  archived: false,
-  created_at: '2026-10-28T00:00:00.000Z',
-  session: 'dedicated',
-}
 function Live() {
   const thread = useTalos((s) => s.threads.find((t) => t.id === 'trip')) as ThreadT
   return <OwnSession thread={thread} />

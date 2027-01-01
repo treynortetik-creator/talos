@@ -80,6 +80,7 @@ export function createClientSend(
       return () => void s.delete(listener as never)
     },
     async sendMessage({
+      handsfree,
       threadId,
       text,
       attachments = [],
@@ -118,10 +119,11 @@ export function createClientSend(
         ...(refs ? { refs } : {}),
         ...(replyTo ? { reply_to: replyTo } : {}),
         ...(shareContent ? { share_content: shareContent } : {}),
-        via: 'app',
+        via: handsfree ? 'voice' : 'app',
         created_at: new Date(now()).toISOString(),
       })
       const fields: Record<string, unknown> = { text, attachments: owned }
+      if (handsfree) fields.handsfree = handsfree
       if (refs) fields.refs = refs
       if (shareContent) fields.share_content = shareContent
       if (replyTo) fields.reply_to = replyTo
