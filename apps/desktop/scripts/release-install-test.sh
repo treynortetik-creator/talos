@@ -110,7 +110,9 @@ Z="$T/rel \"it's\" here"; mkdir -p "$Z"
 mkzip() {  # mkzip <app> <zip>
   rm -f "$2"; ditto -c -k --keepParent "$1" "$2"
 }
-ADHOC="$T/fx/adhoc/Talos.app"; mkdir -p "$(dirname "$ADHOC")"; ditto "$BASE_APP" "$ADHOC"; codesign --force -s - "$ADHOC" 2>/dev/null
+ADHOC="$T/fx/adhoc/Talos.app"; mkdir -p "$(dirname "$ADHOC")"; ditto "$BASE_APP" "$ADHOC"
+printf 'APPL????' > "$ADHOC/Contents/PkgInfo"   # the one file a signature leaves out: a change in it is seen by the comparison of contents alone
+codesign --force -s - "$ADHOC" 2>/dev/null
 UNSIGNED="$T/fx/unsigned/Talos.app"; mkdir -p "$(dirname "$UNSIGNED")"; ditto "$BASE_APP" "$UNSIGNED"; codesign --remove-signature "$UNSIGNED"
 mkzip "$ADHOC" "$Z/adhoc.zip"; mkzip "$UNSIGNED" "$Z/unsigned.zip"
 mkdir -p "$T/fx/two"; ditto "$ADHOC" "$T/fx/two/Talos.app"; echo extra > "$T/fx/two/README.txt"
@@ -213,9 +215,14 @@ QADHOC="$T/fx/qadhoc/Talos.app"; mkdir -p "$(dirname "$QADHOC")"; ditto "$ADHOC"
 quarantined "$QZ/Talos.zip" && quarantined "$QADHOC" || bad "the fixtures do not carry the download flag"
 
 # The updater reads a release's source pin from the plist this hands out: the checked app's own, and none from a zip that fails.
-INFO="$T/info.plist"
-pass_run "${QREL[@]}" --dest "$T/dq-info" --check-only --print-info "$INFO" >/dev/null 2>&1; rc=$?
-[ "$rc" = 0 ] && cmp -s "$INFO" "$QADHOC/Contents/Info.plist" && [ ! -e "$T/dq-info/Talos.app" ] \
+INFO="$T/info.plist" STAGE="$T/dq-none/.Talos.app.stage"
+stage_app() {  # stage_app <dest>: the checked app waits beside Talos, as the updater has it; prints its seal
+  mkdir -p -m 700 "$1/.Talos.app.stage"
+  pass_run --from-release "$Z/adhoc.zip" --sha256 "$GOOD_SHA" --team "$TEAM_X" --dest "$1" --check-only --stage-app --print-info "$INFO" | sed -n 's/^app-seal //p'
+}
+seal="$(stage_app "$T/dq-none")"; rc=$?
+inode="$(stat -f %i "$STAGE/incoming")"
+[ "$rc" = 0 ] && [ ${#seal} = 64 ] && cmp -s "$INFO" "$QADHOC/Contents/Info.plist" && [ ! -e "$T/dq-none/Talos.app" ] \
   && ok "--check-only --print-info: the checked app's Info.plist, and nothing installed" || bad "print-info: exit $rc"
 rm -f "$INFO"; pass_run --from-release "$QZ/Talos.zip" --sha256 "$(printf '0%.0s' $(seq 64))" --team "$TEAM_X" --dest "$T/dq-info" --check-only --print-info "$INFO" >/dev/null 2>&1; rc=$?
 [ "$rc" != 0 ] && [ ! -e "$INFO" ] && ok "--print-info writes nothing for a zip that is not the one named" || bad "print-info of a wrong zip: exit $rc"
@@ -239,8 +246,9 @@ fi
 
 # A zip without the flag (the updater's own download): the copy in place is checked once, not again for a flag that is not there.
 D="$T/dq-none"
-OUT="$(CS_LOG="$T/cs.log" pass_run --from-release "$Z/adhoc.zip" --sha256 "$GOOD_SHA" --team "$TEAM_X" --dest "$D" --no-open --no-quit --no-relay-wait 2>&1)"; rc=$?
-[ "$rc" = 0 ] && ! quarantined "$D/Talos.app" && [ "$(grep -c -- "^--verify --strict .*/dq-none/Talos.app\$" "$T/cs.log")" = 1 ] \
+OUT="$(CS_LOG="$T/cs.log" pass_run --from-release "$Z/adhoc.zip" --sha256 "$GOOD_SHA" --app-seal "$seal" --team "$TEAM_X" --dest "$D" --no-open --no-quit --no-relay-wait 2>&1)"; rc=$?
+[ "$rc" = 0 ] && [ "$(stat -f %i "$D/Talos.app")" = "$inode" ] && grep -q -- "--verify --strict --deep $STAGE/incoming" "$T/cs.log" \
+  && ! quarantined "$D/Talos.app" && [ "$(grep -c -- "^--verify --strict .*/dq-none/Talos.app\$" "$T/cs.log")" = 1 ] \
   && ok "a release without the download flag: its signature is checked once in place" || bad "no flag: exit $rc, checks: $(cat "$T/cs.log"): $OUT"
 rm -f "$CHECKOUT_FILE"
 
@@ -248,9 +256,22 @@ rm -f "$CHECKOUT_FILE"
 rounds() { grep -c -- "^--verify --strict --deep .*$1\$" "$T/cs.log"; }
 for given in "$GOOD_SHA" "$(printf '%064d' 1)"; do
   D="$T/dq-checked"; rm -rf "$D"; rm -f "$T/cs.log"; want=1; [ "$given" != "$GOOD_SHA" ] || want=0
-  OUT="$(CS_LOG="$T/cs.log" pass_run --from-release "$Z/adhoc.zip" --sha256 "$GOOD_SHA" --checked-sha256 "$given" --team "$TEAM_X" --dest "$D" --no-open --no-quit --no-relay-wait 2>&1)"; rc=$?
-  [ "$rc" = 0 ] && [ "$(rounds /x/Talos.app)" = "$want" ] && [ "$(rounds /.Talos.app.new)" = 1 ] \
-    && ok "--checked-sha256 (first round made: $want): the copy that is moved in passes every check" || bad "--checked-sha256: exit $rc, $(cat "$T/cs.log"): $OUT"
+  # Even a change outside the code signature must take the full path: a mode, then one byte with the file's old time put back.
+  ready="$D/.Talos.app.stage/incoming"
+  if [ "$given" = "$GOOD_SHA" ]; then
+    mkdir -p -m 700 "$D/.Talos.app.stage"
+    mv "$T/dq-none/Talos.app" "$ready"
+    mode=700; [ "$(stat -f %Lp "$ready")" != 700 ] || mode=755
+    chmod "$mode" "$ready"
+  else
+    seal="$(stage_app "$D")"; pkg="$ready/Contents/PkgInfo"
+    touch -r "$pkg" "$T/when"; printf X | dd of="$pkg" conv=notrunc 2>/dev/null; touch -r "$T/when" "$pkg"
+    [ ${#seal} = 64 ] && [ "$(cat "$pkg")" = 'XPPL????' ] && codesign --verify --strict --deep "$ready" 2>/dev/null || bad "the fixture is not a staged app with one changed byte and a good signature"
+  fi
+  OUT="$(CS_LOG="$T/cs.log" pass_run --from-release "$Z/adhoc.zip" --sha256 "$GOOD_SHA" --checked-sha256 "$given" --app-seal "$seal" --team "$TEAM_X" --dest "$D" --no-open --no-quit --no-relay-wait 2>&1)"; rc=$?
+  [ "$rc" = 0 ] && [ "$(rounds /x/Talos.app)" = "$want" ] && [ "$(rounds /.Talos.app.new)" = 1 ] && [ ! -e "$ready" ] \
+    && case "$OUT" in *"could not reuse the staged app"*) true ;; *) false ;; esac && cmp -s "$D/Talos.app/Contents/PkgInfo" "$ADHOC/Contents/PkgInfo" \
+    && ok "--checked-sha256 (first round made: $want), the waiting copy was changed: unpacked again from the zip, and what is moved in passes every check" || bad "--checked-sha256: exit $rc, $(cat "$T/cs.log"): $OUT"
 done
 rm -f "$CHECKOUT_FILE" "$OLD_CHECKOUT_FILE"
 refused "--checked-sha256 with a zip that is another one: the sha256 still decides" pass_run "sha256 is not the one given" \

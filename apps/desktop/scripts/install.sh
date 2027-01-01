@@ -29,6 +29,8 @@
 #             and stop there, exit 0 when it checks out; nothing is installed, quit, opened or recorded. The app's own updater runs
 #             this before it waits for a quiet moment, so a release that would be refused is never waited for.
 #             With --print-info FILE, the checked app's own Info.plist is copied to FILE.
+#     --stage-app  with --check-only: keep the checked bundle beside Talos for the updater. --app-seal HEX on its later
+#             --no-relay-wait install asks to reuse exactly that bundle. The locked release checks still run in full.
 #     --checked-sha256 HEX  with --from-release: --check-only passed for the zip with this sha256 before (the app's updater knows it from its own
 #             run). When it is the --sha256 of this run, the signature, Gatekeeper and requirement checks are not made on the unpacked copy as well,
 #             only on the staged copy, whole, inside the lock, before Talos is asked to quit. The sha256 of the private copy and the zip's
@@ -75,6 +77,7 @@ CODESIGN=/usr/bin/codesign SPCTL=/usr/sbin/spctl SHASUM=/usr/bin/shasum DITTO=/u
 XATTR=/usr/bin/xattr PLUTIL=/usr/bin/plutil
 # Set only once release_checks has passed on the staged copy, inside the lock: the one thing that lets the download flag go.
 RELEASE_VERIFIED=0
+STAGE_APP=0 APP_SEAL="" REUSED=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --app) [ $# -ge 2 ] || { echo "install: --app needs a path" >&2; exit 64; }; APP="$2"; APP_GIVEN=1; shift 2 ;;
@@ -90,6 +93,8 @@ while [ $# -gt 0 ]; do
     --team) [ $# -ge 2 ] || { echo "install: --team needs a team id" >&2; exit 64; }; TEAM="$2"; shift 2 ;;
     --new-identity) NEW_IDENTITY=1; shift ;;
     --check-only) CHECK_ONLY=1; shift ;;
+    --stage-app) STAGE_APP=1; shift ;;
+    --app-seal) [ $# -ge 2 ] || exit 64; APP_SEAL="$2"; shift 2 ;;
     --print-info) [ $# -ge 2 ] || { echo "install: --print-info needs a file" >&2; exit 64; }; PRINT_INFO="$2"; shift 2 ;;
     *) echo "install: unknown argument $1" >&2; exit 64 ;;
   esac
@@ -99,6 +104,8 @@ if [ "$MODE" = rollback ] && [ "$APP_GIVEN" = 1 ]; then
 fi
 [ -z "$PRINT_INFO" ] || [ "$CHECK_ONLY" = 1 ] || { echo "install: --print-info goes with --check-only" >&2; exit 64; }
 [ "$CHECK_ONLY" = 0 ] || [ -n "$RELEASE" ] || { echo "install: --check-only checks a release and needs --from-release" >&2; exit 64; }
+[ "$STAGE_APP" = 0 ] || [ "$CHECK_ONLY" = 1 ] || exit 64
+if [ "$CHECK_ONLY" = 1 ] || [ "$RELAY_WAIT" = 1 ] || [ -z "$RELEASE" ] || ! [[ "$APP_SEAL" =~ ^[0-9a-f]{64}$ ]]; then APP_SEAL=""; fi
 [ -z "$CHECKED" ] || { [ -n "$RELEASE" ] && [ "$CHECK_ONLY" = 0 ]; } || { echo "install: --checked-sha256 goes with --from-release, and never with --check-only" >&2; exit 64; }
 if [ -n "$RELEASE" ]; then
   [ "$MODE" = install ] || { echo "install: --rollback takes no --from-release" >&2; exit 64; }
@@ -196,17 +203,22 @@ unpack_refuse() {
 release_requirement() {
   printf '=anchor apple generic and identifier "%s" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "%s"' "$WANT_ID" "$TEAM"
 }
+# Log individual durations on the updater's install, including the ordinary path after a missed seal.
+MEASURE="${APP_SEAL:-$CHECKED}"
+timed() { local TIMEFORMAT="${MEASURE:+install: $1 %3R s}"; shift; time "$@"; }
 # The checks on an unpacked app: run on the private copy after the download, and again on the staged copy inside the lock, after
 # the relay wait, so the bytes that are moved into place are the bytes that were checked.
 release_checks() {
-  local app="$1" assess
-  "$CODESIGN" --verify --strict --deep "$app" 2>/dev/null \
+  local app="$1" assess TIMEFORMAT="${MEASURE:+install: signature %3R s}"
+  time "$CODESIGN" --verify --strict --deep "$app" 2>/dev/null \
     || release_refuse "the app's signature does not check out (unsigned, or changed after signing)"
   # Gatekeeper's own answer, as on a Mac that downloaded it: notarized Developer ID, stapled or looked up online.
-  assess="$("$SPCTL" --assess --type execute --verbose=2 "$app" 2>&1)" \
+  TIMEFORMAT="${MEASURE:+install: Gatekeeper %3R s}"
+  time assess="$("$SPCTL" --assess --type execute --verbose=2 "$app" 2>&1)" \
     || release_refuse "Gatekeeper refuses the app; it is not notarized by Apple ($(printf '%s' "$assess" | head -1))"
   case "$assess" in *"source=Notarized Developer ID"*) ;; *) release_refuse "Gatekeeper did not accept the app as notarized Developer ID" ;; esac
-  "$CODESIGN" --verify --strict -R "$(release_requirement)" "$app" 2>/dev/null \
+  TIMEFORMAT="${MEASURE:+install: team %3R s}"
+  time "$CODESIGN" --verify --strict -R "$(release_requirement)" "$app" 2>/dev/null \
     || release_refuse "the app is not signed with a Developer ID of team $TEAM through Apple's certificates"
   case "$(designated "$app")" in
     *"anchor apple generic"*) ;;
@@ -214,7 +226,7 @@ release_checks() {
   esac
 }
 fetch_release() {
-  local zip x entries assess
+  local zip x entries TIMEFORMAT="${MEASURE:+install: unpack %3R s}"
   REL_TMP="$(mktemp -d "${TMPDIR:-/tmp}/talos-release.XXXXXX")" || unpack_refuse "could not make a temp folder"
   chmod 0700 "$REL_TMP"
   zip="$REL_TMP/release.zip"
@@ -228,14 +240,14 @@ fetch_release() {
       ;;
     *)
       [ -f "$RELEASE" ] || release_refuse "$RELEASE is not a file"
-      cp "$RELEASE" "$zip" || unpack_refuse "could not copy $RELEASE"
+      timed copy_zip cp "$RELEASE" "$zip" || unpack_refuse "could not copy $RELEASE"
       ;;
   esac
-  [ "$("$SHASUM" -a 256 "$zip" | awk '{print $1}')" = "$PIN" ] \
+  [ "$(timed zip "$SHASUM" -a 256 "$zip" | awk '{print $1}')" = "$PIN" ] \
     || release_refuse "the download's sha256 is not the one given with --sha256 (a different or damaged file)"
   x="$REL_TMP/x"
   mkdir "$x"
-  "$DITTO" -x -k "$zip" "$x" 2>/dev/null || unpack_refuse "the release is not a zip ditto can open"
+  time "$DITTO" -x -k "$zip" "$x" 2>/dev/null || unpack_refuse "the release is not a zip ditto can open"
   entries="$(ls -A "$x")"
   [ "$entries" = "Talos.app" ] && [ -d "$x/Talos.app" ] && [ ! -L "$x/Talos.app" ] \
     || release_refuse "the zip does not hold Talos.app alone"
@@ -249,17 +261,63 @@ fetch_release() {
   echo "install: the prebuilt Talos checks out: sha256 as given, notarized, signed by team $TEAM"
 }
 
+# The updater creates this private folder and records its inode before the check. The seal comes back through stdout, never
+# from a receipt in the folder. Include file contents too: size and modification time alone can be put back after an edit.
+# mtree escapes names and link targets, and walks without following links. A rename changes the root's ctime, not its inode.
+STAGE="$DEST/.Talos.app.stage"
+READY="$STAGE/incoming"
+private_stage() {
+  [ -d "$STAGE" ] && [ ! -L "$STAGE" ] && [ -O "$STAGE" ] && [ "$(/usr/bin/stat -f %Lp "$STAGE")" = 700 ]
+}
+app_seal() {
+  {
+    printf '%s %s\n' "$PIN" "$TEAM"
+    LC_ALL=C /usr/sbin/mtree -c -n -k type,uid,gid,mode,nlink,flags,size,time,inode,link,sha256digest -p "$1"
+  } | "$SHASUM" -a 256 | /usr/bin/awk '{print $1}'
+}
+stage_checked_app() {
+  local seal volume
+  private_stage && [ ! -e "$READY" ] && [ ! -L "$READY" ] && is_talos_dir "$APP" || return 1
+  # Same volume only: move the private, already unpacked copy, without another copy or a second bundle ending in .app.
+  volume="$(/usr/bin/stat -f %d "$APP")" && [ "$volume" = "$(/usr/bin/stat -f %d "$STAGE")" ] || return 1
+  seal="$(app_seal "$APP")" && [[ "$seal" =~ ^[0-9a-f]{64}$ ]] && /bin/mv "$APP" "$READY" || return 1
+  echo "app-seal $seal"
+}
+matches_seal() {
+  local seal
+  is_talos_dir "$1" && seal="$(app_seal "$1")" && [ "$seal" = "$APP_SEAL" ]
+}
+# Under the install lock, before asking Talos to quit. A seal is never authority to skip Gatekeeper, the signing team or
+# the designated requirement. Run those checks alongside the byte comparison and the check of the original download.
+reuse_app() {
+  local checks zip failed=0
+  private_stage && is_talos_dir "$READY" && [ -f "$RELEASE" ] && [ ! -L "$RELEASE" ] || return 1
+  ( release_checks "$READY" ) &
+  checks=$!
+  ( sum="$(timed zip "$SHASUM" -a 256 < "$RELEASE")" && [ "${sum%% *}" = "$PIN" ] ) &
+  zip=$!
+  timed staged_app matches_seal "$READY" || failed=1
+  wait "$zip" || failed=1
+  wait "$checks" || failed=1
+  [ "$failed" = 0 ]
+}
+
 trap '[ -z "$REL_TMP" ] || rm -rf "$REL_TMP"' EXIT
-[ -z "$RELEASE" ] || fetch_release
+[ -z "$RELEASE" ] || [ -n "$APP_SEAL" ] || fetch_release
 # The checked app's own Info.plist, from the very copy that passed: the updater of a copy without git reads the release's source hash there.
 [ -z "$PRINT_INFO" ] || cp "$APP/Contents/Info.plist" "$PRINT_INFO" || unpack_refuse "could not write $PRINT_INFO"
-if [ "$CHECK_ONLY" = 1 ]; then echo "install: --check-only: the release checks out; nothing was installed"; exit 0; fi
+if [ "$CHECK_ONLY" = 1 ]; then
+  if [ "$STAGE_APP" = 1 ]; then stage_checked_app || echo "install: the app will be unpacked again at install"; fi
+  echo "install: --check-only: the release checks out; nothing was installed"
+  exit 0
+fi
 
-if [ "$MODE" = install ]; then
+verify_build() {
   [ -d "$APP" ] || { echo "install: $APP not found (run scripts/build-app.sh first)" >&2; exit 1; }
   [ "$(plist_id "$APP")" = "$WANT_ID" ] || { echo "install: $APP is not Talos (bundle id $(plist_id "$APP"), expected $WANT_ID)" >&2; exit 1; }
   "$CODESIGN" --verify --strict "$APP" 2>/dev/null || { echo "install: $APP does not pass codesign --verify" >&2; exit 1; }
-fi
+}
+if [ "$MODE" = install ] && [ -z "$APP_SEAL" ]; then verify_build; fi
 # Something is already called Talos.app: replace it only if it is Talos.
 if [ -e "$TARGET" ] || [ -L "$TARGET" ]; then
   if [ -L "$TARGET" ] || [ "$(plist_id "$TARGET")" != "$WANT_ID" ]; then
@@ -285,7 +343,7 @@ identity_check() {
   fi
   REGRANT=1
 }
-identity_check
+if [ -z "$APP_SEAL" ]; then identity_check; fi
 if [ "$MODE" = rollback ] && [ ! -d "$DEST" ]; then
   echo "install: no previous version is kept in $DEST (the folder does not exist); nothing was changed" >&2; exit 3
 fi
@@ -478,12 +536,27 @@ take_lock
 # back it is the only one there is: stop here, so nothing below can delete it.
 put_back || exit 1
 if [ -d "$TARGET" ]; then keep_old_as_previous; fi
-identity_check
+if [ -n "$APP_SEAL" ]; then
+  if reuse_app; then
+    APP="$READY" REUSED=1
+    echo "install: the staged app matches the checked release"
+  else
+    echo "install: could not reuse the staged app, checking the download again"
+    # its room is needed for the unpacking; never through a link in the folder's place
+    if private_stage; then rm -rf "$READY" || true; fi
+    fetch_release
+    verify_build
+  fi
+fi
+timed identity identity_check
 
-if [ "$MODE" = install ]; then
+if [ "$REUSED" = 1 ]; then
+  RELEASE_VERIFIED=1
+  INCOMING="$READY"
+elif [ "$MODE" = install ]; then
   rm -rf "$NEW"
   STAGED=1
-  "$DITTO" "$APP" "$NEW"
+  timed copy_app "$DITTO" "$APP" "$NEW"
   "$CODESIGN" --verify --strict "$NEW" || { echo "install: the copy failed verification" >&2; exit 1; }
   # a prebuilt app: every check again, on the copy that is about to be moved into place (after the relay wait)
   [ -z "$RELEASE" ] || release_checks "$NEW"
@@ -506,7 +579,7 @@ else
   INCOMING="$PREV"
 fi
 
-if [ "$QUIT" = 1 ] && is_running; then
+quit_running() {
   # `is running` never launches the app; the quit goes to Talos by bundle id and nothing else. This covers a first install
   # while a dev build is running too (otherwise `open` would start a second copy).
   echo "install: asking the running Talos to quit (a tmux agent keeps running; one in an owned pty stops)"
@@ -517,7 +590,8 @@ if [ "$QUIT" = 1 ] && is_running; then
     if [ "$MODE" = rollback ]; then exit 6; fi
     exit 3
   fi
-fi
+}
+if [ "$QUIT" = 1 ] && is_running; then timed quit quit_running; fi
 
 # Swap, with the way back kept: the old copy is set aside until the incoming one is in place and verifies; a failure, or a
 # signal, puts it back (on_exit). Only then does the old copy become the kept previous version.
@@ -530,7 +604,7 @@ if ! mv "$INCOMING" "$TARGET"; then
   exit 5
 fi
 STAGED=0
-if ! "$CODESIGN" --verify --strict "$TARGET" 2>/dev/null; then
+if ! "$CODESIGN" --verify --strict "$TARGET" 2>/dev/null || { [ "$REUSED" = 1 ] && ! timed installed_app matches_seal "$TARGET"; }; then
   echo "install: the copy in place does not verify; restoring the old one" >&2
   if [ "$MODE" = rollback ]; then mv "$TARGET" "$PREV"; else rm -rf "$TARGET"; fi
   [ -d "$OLD" ] && mv "$OLD" "$TARGET"

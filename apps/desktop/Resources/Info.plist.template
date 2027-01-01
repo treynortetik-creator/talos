@@ -20,6 +20,7 @@
   <key>NSDocumentsFolderUsageDescription</key><string>Your Talos agent runs inside this app and needs this to read and write files in your Documents folder.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>Your Talos agent runs inside this app and needs this to read and write files in your Downloads folder.</string>
   <key>NSNetworkVolumesUsageDescription</key><string>Your Talos agent runs inside this app and needs this to read and write files on network volumes.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Your agent needs this only to reach devices in your home, such as a printer.</string>
   <key>NSRemovableVolumesUsageDescription</key><string>Your Talos agent runs inside this app and needs this to read and write files on removable volumes.</string>
   <key>NSFileProviderDomainUsageDescription</key><string>Your Talos agent runs inside this app and needs this to read and write files in cloud storage folders.</string>
   <key>NSAppleEventsUsageDescription</key><string>Your Talos agent runs inside this app and needs this to control other apps you ask it to work with.</string>

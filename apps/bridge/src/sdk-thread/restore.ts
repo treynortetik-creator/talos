@@ -9,7 +9,7 @@ import { owesStart } from './held-start.ts'
 import { lostWork, wakesForWork, wakeWaitMs } from './lost-work.ts'
 import type { SdkThreadPort, StoredSdk } from './port.ts'
 import { type Rec, restoreRec } from './rec.ts'
-import { askInstead, cutTurn, goesOn } from './rerun.ts'
+import { askInstead, cutLook, cutTurn, goesOn } from './rerun.ts'
 import { isoOf, type NotifyResult } from './runner-util.ts'
 import * as retry from './start-retry.ts'
 import { type SdkState, stateFromFile } from './states.ts'
@@ -56,14 +56,8 @@ export async function restoreThread(h: RestoreHost, id: string, s: StoredSdk): P
   if (rec.retryable || (updated && !rec.startCancelled))
     retry.scheduleStartRetry(p, h.retryBegin, rec, 'ended_starting')
   // run again once if text only; one that had begun to work goes on once, or the owner is asked (rerun.ts)
-  if (was === 'running')
-    cutTurn(
-      rec,
-      p.audit,
-      (line) => h.say(rec.id, line),
-      p.clock.now(),
-      (call) => p.first?.holds?.(rec.entry.cwd, rec.entry.session_id, call) ?? false,
-    )
+  const over =
+    was === 'running' && cutTurn(rec, p.audit, (line) => h.say(rec.id, line), p.clock.now(), cutLook(rec, p)) === 'over'
   if (stuck) {
     askInstead(rec)
     const still = 'a session this thread had before is still running'
@@ -76,7 +70,8 @@ export async function restoreThread(h: RestoreHost, id: string, s: StoredSdk): P
   if (childGone) {
     // nothing was cut off in a session that waited: it has no reason, and one without a reason is woken for a message too (rewake.ts)
     const midTurn =
-      was === 'running' || (was !== 'idle' && (!!rec.entry.turn_started_at || goesOn(rec) || rec.rerunNext))
+      (was === 'running' && !over) ||
+      (was !== 'idle' && !over && (!!rec.entry.turn_started_at || goesOn(rec) || rec.rerunNext))
     rec.entry = {
       ...rec.entry,
       stopped_why: midTurn ? 'interrupted' : null,
@@ -102,7 +97,9 @@ export async function restoreThread(h: RestoreHost, id: string, s: StoredSdk): P
     }, wait)
     return
   }
-  if (p.runtime(id) !== 'sdk' || !(wakes || goesOn(rec) || (owesStart(rec) && !h.paid(rec)))) return
+  if (p.runtime(id) !== 'sdk') return
+  const owes = owesStart(rec) && !h.paid(rec)
+  if (!wakes && !goesOn(rec) && !owes) return
   const thread = h.thread(id)
   if (thread) await h.begin(rec, thread)
   else p.audit('sdk_restore_no_thread', { thread: id })

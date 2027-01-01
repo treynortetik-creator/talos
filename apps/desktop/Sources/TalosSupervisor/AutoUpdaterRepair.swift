@@ -83,6 +83,7 @@ extension AutoUpdater {
 
   /// Every file of a settled update goes. Called only after `checkedBack` passed (or when nothing needed putting back).
   func clearUpdateFiles(_ p: AutoUpdate.Pending) {
+    discardStagedApp()
     for f in [pendingPath, resultPath, preparePath, scriptPath, archiveScriptPath, dir + "/packages-due", dir + "/" + p.version, healthPath(p.version)] {
       try? FileManager.default.removeItem(atPath: f)
     }

@@ -169,6 +169,9 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
   /// Where the updater looks for `latest.json` and the files beside it. nil or empty = `AutoUpdate.defaultFeed`. Trust never comes from
   /// this address: only from the signature against the key pinned in the app, then Developer ID and notarization.
   public var updateFeedUrl: String?
+  /// "Protect Talos's own settings": the smaller check the bridge puts in place before Main starts (guards/own-check.ts). A new setup
+  /// starts with true (`Supervisor.createConfig`); nil on a Mac from before it, which keeps what it has until a press in Settings.
+  public var ownCheck: Bool?
   // `sdk_default` is deliberately not a field here: the file is its one truth (`SdkDefault`), because a copy read at launch would be
   // written back by every later save and undo a hand edit, a hand-off from the phone, or a flip by another part of Talos.
 
@@ -195,6 +198,7 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
     case launchTrust = "launch_trust"
     case autoUpdate = "auto_update"
     case updateFeedUrl = "update_feed_url"
+    case ownCheck = "own_check"
   }
 
   public init(
@@ -259,6 +263,7 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
     // absent (a file from before the setting) or unreadable: OFF, never the new-install default
     autoUpdate = ((try? c.decodeIfPresent(Bool.self, forKey: .autoUpdate)) ?? nil) ?? false
     updateFeedUrl = (try? c.decodeIfPresent(String.self, forKey: .updateFeedUrl)) ?? nil
+    ownCheck = (try? c.decodeIfPresent(Bool.self, forKey: .ownCheck)) ?? nil
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -291,6 +296,7 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
     try c.encodeIfPresent(launchTrust, forKey: .launchTrust)
     try c.encode(autoUpdate, forKey: .autoUpdate)
     try c.encodeIfPresent(updateFeedUrl, forKey: .updateFeedUrl)
+    try c.encodeIfPresent(ownCheck, forKey: .ownCheck)
   }
 
   public static let defaults = DesktopConfig(

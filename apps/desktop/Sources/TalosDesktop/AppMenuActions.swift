@@ -129,11 +129,14 @@ final class TalosAppDelegate: NSObject, NSApplicationDelegate {
       MainActor.assumeIsolated {
         let start = SupervisorController.startupConfig(store: DefaultsStore())
         let web = WebController.shared
+        let crashed = RelaunchWatchdog.isAfterCrash(CommandLine.arguments)
+        let wasOpen = UserDefaults.standard.bool(forKey: LaunchWindowGate.openKey)
+        UserDefaults.standard.set(false, forKey: LaunchWindowGate.openKey)
         let open = self?.launchGate.shouldOpen(
-          enabled: start.config.openWindowAtLaunch, setUp: start.hasFile,
-          rescueRelaunch: RelaunchWatchdog.isRelaunch(CommandLine.arguments) || RelaunchWatchdog.isAfterCrash(CommandLine.arguments),
+          enabled: crashed ? wasOpen : start.config.openWindowAtLaunch, setUp: start.hasFile,
+          rescueRelaunch: RelaunchWatchdog.isRelaunch(CommandLine.arguments),
           setupHolds: SetupHold.holds(.unasked))
-        if open == true { web.show() }
+        if open == true { web.show(behind: crashed) }
       }
     }
   }

@@ -1,11 +1,12 @@
-// What counts as the owner being there: a key, a paste, the pointer moving (really moving: a page that scrolls under a still mouse makes
-// the browser send a move with the same place), a press or click, a touch, a turn of the wheel. NOT scroll events (streaming and
-// auto-scroll make those), not mutations, not reading. The listeners are in the capture phase on the window, so no
-// page handler can hide an event from them, and they are on only while the scene may play.
+// What counts as the owner being there: a key, a paste, words that come into a text box without either (dictation), the pointer moving
+// (really moving: a page that scrolls under a still mouse makes the browser send a move with the same place), a press or click, a touch,
+// a turn of the wheel. NOT scroll events (streaming and auto-scroll make those), not mutations, not reading. The listeners are in the
+// capture phase on the window, so no page handler can hide an event from them, and they are on only while the scene may play.
 
 export const OWNER_EVENTS = [
   'keydown',
   'paste',
+  'input',
   'pointerdown',
   'pointermove',
   'mousedown',

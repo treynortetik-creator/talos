@@ -153,6 +153,8 @@ export function ComposerToolbar(p: {
         onBlur={p.syncFromDom}
         onCompositionEnd={p.syncFromDom}
         onKeyUp={p.syncFromDom}
+        // before the key does anything: words written with no event are read, or a redraw it causes puts the old text back
+        onKeyDownCapture={p.syncFromDom}
         onKeyDown={(e) => {
           if (!p.suggestion?.onKey(e)) p.onKeyDown(e)
         }}

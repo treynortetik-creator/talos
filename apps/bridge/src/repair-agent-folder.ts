@@ -35,8 +35,8 @@ import { BUN_FLOOR, bunAtLeast } from './bun-floor.ts'
 import { claudeConfigDir } from './claude-dir.ts'
 import type { CliIO } from './cli-main.ts'
 import type { BridgeEnv } from './config.ts'
-import { CHECKOUT, currentBun, guardsSettings, runInstallGuards } from './guards/install.ts'
-import { runGuardsRefresh } from './guards/refresh.ts'
+import { CHECKOUT, currentBun, guardsSettings, isOwnCheck, runInstallGuards } from './guards/install.ts'
+import { NOT_UPDATED_LINE, syncGuards } from './guards/own-check.ts'
 import {
   bridgeServer,
   bunPath,
@@ -89,7 +89,7 @@ export type RepairDeps = {
   kitHome?: string
   noLayout?: boolean
   /** The guards re-pin (a test stands in for it to see a refusal). */
-  guardsRefresh?: typeof runGuardsRefresh
+  guardsRefresh?: typeof syncGuards
   /** The guards install (a test stands in for it). */
   installGuards?: typeof runInstallGuards
   claudeConfigDir?: string
@@ -366,10 +366,11 @@ function mergeHooks(dir: string, apply: boolean, talosHome?: string): { needed: 
 
 /**
  * What the guards in the Talos home are: `none`, `this` (pinned to this clone), `other-live` (another clone's, whose files are all there: it
- * still works), `stale` (a clone or bun of the hook is gone: it stops every command) or `unknown` (not a guard hook this reads).
+ * still works), `stale` (a clone or bun of the hook is gone: it stops every command), `own` (the smaller
+ * check, guards/own-check.ts) or `unknown` (not a guard hook this reads).
  */
 function inspectGuards(home: string): {
-  state: 'none' | 'this' | 'other-live' | 'stale' | 'unknown'
+  state: 'none' | 'own' | 'this' | 'other-live' | 'stale' | 'unknown'
   checkout?: string
 } {
   const file = guardsSettings(home)
@@ -378,6 +379,7 @@ function inspectGuards(home: string): {
     const j = JSON.parse(readFileSync(file, 'utf8')) as {
       hooks?: Record<string, { hooks?: { command?: unknown }[] }[]>
     }
+    if (isOwnCheck(j)) return { state: 'own' } // the smaller check: the refresh below brings it up to date, never install-guards
     for (const g of j.hooks?.PreToolUse ?? [])
       for (const h of g.hooks ?? []) {
         const info = typeof h.command === 'string' ? guardHookInfo(h.command) : undefined
@@ -597,10 +599,10 @@ export function repairAgentFolder(
   // the guards in the Talos home (when installed) are re-pinned to this bun and this clone. A refusal is never swallowed: the old guard hook may
   // still deny every command, so the repair is not ok. "Not installed" is fine (there is no guard hook to be stale).
   const lines: string[] = []
-  const rc = (deps.guardsRefresh ?? runGuardsRefresh)({ home: env.home, checkout: CHECKOUT, bun: currentBun() }, [], {
-    out: (l) => lines.push(l),
-    err: () => {},
-  })
+  const rc = (deps.guardsRefresh ?? syncGuards)(
+    { home: env.home, userHome },
+    { out: (l) => lines.push(l), err: () => {} },
+  )
   if (rc === 0 && lines.some((l) => /changed \S/.test(l))) res.changed.push('re-pinned the guard hook to this Talos')
   const refused = rc === 0 ? undefined : /refused ([a-z-]+)/.exec(lines.join('\n'))?.[1]
   if (refused === 'checkout-moved' && guards.state === 'other-live') {
@@ -608,6 +610,9 @@ export function repairAgentFolder(
     res.notes.push(
       `The guard hook in the Talos home belongs to another clone of Talos (${guards.checkout}) that still works; it was left as it is.`,
     )
+  } else if (refused && refused !== 'not-installed' && (guards.state === 'own' || guards.state === 'none')) {
+    // the smaller check stops no command when it is not up to date: said, and the folder is connected
+    res.notes.push(NOT_UPDATED_LINE)
   } else if (refused && refused !== 'not-installed') {
     res.ok = false
     res.verified = false

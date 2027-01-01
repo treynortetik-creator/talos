@@ -44,6 +44,7 @@ async function world() {
     idle: () => child,
     start: (text, uuid) => started.push({ text, uuid }) > 0,
     pointer: () => pointers++,
+    nothing: () => {},
   })
   first.begin(true)
   const open = async () => {

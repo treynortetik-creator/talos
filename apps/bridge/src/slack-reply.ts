@@ -19,6 +19,7 @@ import {
 } from '@talos-app/protocol'
 import type { LedgerRow } from './cards-ledger.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from './context.ts'
+import { doneCardWaits } from './done-note.ts'
 import { cardCreateFrame, cardUpdateFrame } from './frames-out.ts'
 import type { SlackBots } from './slack-bots.ts'
 import {
@@ -310,12 +311,13 @@ export class SlackReply {
         }),
       )
       .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
-    await this.tell(thread, text, ok)
+    await this.tell(thread, text, ok, ok && doneCardWaits(ctx, row))
   }
 
-  /** The owner's line in the thread and the agent's notification, the same words. */
-  private async tell(thread: string, text: string, silent = false): Promise<void> {
-    await postSystemNotice(this.ctx, text, { thread: this.ref(thread), toAgent: true, silent }).catch((e) =>
+  /** The owner's line in the thread and the agent's notification, the same words. `later`: the agent reads it with the owner's next message. */
+  private async tell(thread: string, text: string, silent = false, later = false): Promise<void> {
+    const agent = later ? { agentText: text } : { toAgent: true }
+    await postSystemNotice(this.ctx, text, { thread: this.ref(thread), silent, ...agent }).catch((e) =>
       this.ctx.log.warn('slack reply notice not sent', { error: (e as Error).message }),
     )
   }

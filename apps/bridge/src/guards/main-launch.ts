@@ -17,6 +17,7 @@ import { claudeJsonHome } from '../supervisor/worker-mcp.ts'
 import { settingsFileRules } from '../supervisor/worker-policy.ts'
 import { QUIET_NOTICE_SETTINGS } from '../supervisor/worker-quiet-settings.ts'
 import { homeFor } from '../test-run.ts'
+import { isOwnCheck } from './install.ts'
 import {
   type OsSandboxPieces,
   osSandboxRecheck,
@@ -399,7 +400,8 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
   const perms = (typeof g.permissions === 'object' && g.permissions !== null ? g.permissions : {}) as Json
   const had = Array.isArray(perms.deny) ? (perms.deny as unknown[]) : []
   const nyxDeny = isApproved(talosHome, 'main') ? [] : [NYX_DENY]
-  const deny = [...had, ...[...supervisorDenyRules(talosHome), ...lockDeny, ...nyxDeny].filter((r) => !had.includes(r))]
+  const added = isOwnCheck(g) ? [] : supervisorDenyRules(talosHome) // the smaller check names no bare file name (own-rules.ts)
+  const deny = [...had, ...[...added, ...lockDeny, ...nyxDeny].filter((r) => !had.includes(r))]
   const current = { ...g, permissions: { ...perms, deny } }
   try {
     write(

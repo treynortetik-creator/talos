@@ -22,6 +22,9 @@ enum MacSettingsBridge {
     f.config = model.configNow
     f.configured = model.configured
     f.sdkDefault = SdkDefault.read(atPath: SupervisorController.configPath)
+    let guards = FileManager.default.contents(atPath: GuardsSettings.path(talosHome: model.workersHome))
+    f.fullGuards = guards != nil && !GuardsRefresh.isOwnCheck(settings: guards)
+    f.extraLock = model.extraLockOn
     f.loginItem = LoginItemController.shared.isOn
     f.loginPending = LoginItemController.shared.isPending
     f.dockIcon = defaults.bool(forKey: "showDockIcon")
@@ -120,6 +123,7 @@ enum MacSettingsBridge {
     case (.openTerminalOnDialog, .on(let on)): save { $0.openTerminalOnDialog = on }
     case (.unstickMain, .on(let on)): flip(.unstickMain, on)
     case (.sdkDefault, .on(let on)): flip(.sdkDefault, on)
+    case (.ownCheck, .on(let on)): model.setOwnCheck(on, then: then)
     default: then(false)  // a value of another key's kind: the decoder lets none through
     }
   }

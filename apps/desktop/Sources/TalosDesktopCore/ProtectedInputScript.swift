@@ -55,6 +55,13 @@ public enum ProtectedInputScript {
         } catch (_) {}
         row.dispatchEvent(new Event(ok ? 'talos-copied' : 'talos-copy-failed'));
       };
+      // The Mac answers true once the job was started, paused or resumed.
+      const pressJob = async (row, setting) => {
+        row.dispatchEvent(new Event('talos-job-taken'));
+        let ok = false;
+        try { ok = (await window.webkit.messageHandlers.talosGuard.postMessage({ setting })) === true; } catch (_) {}
+        row.dispatchEvent(new Event(ok ? 'talos-job-done' : 'talos-job-failed'));
+      };
       const TEXT_BOX = 'textarea, input[type="text"], input:not([type])';
       const DOWN = ['leftMouseDown', 'rightMouseDown', 'otherMouseDown'];
       const UP = ['leftMouseUp', 'rightMouseUp', 'otherMouseUp'];
@@ -117,7 +124,11 @@ public enum ProtectedInputScript {
             began = null;
             if (b.copy) {
               if (b.copy === copyRequest(row)) void copyFile(row, b.copy);
-            } else if (!copyRequest(row)) tell({ setting: String(row.getAttribute('data-talos-setting')) });
+            } else if (!copyRequest(row)) {
+              const setting = String(row.getAttribute('data-talos-setting'));
+              if (setting.startsWith('schedule_job:')) void pressJob(row, setting);
+              else tell({ setting });
+            }
           }
         }
         if (row && s && (key || e.type === 'pointerup' || e.type === 'mouseup')) tell({ aimed: true });

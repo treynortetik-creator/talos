@@ -1,14 +1,5 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
-import {
-  linkSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import { SIGNIN_FILES } from '@talos-app/protocol'
 import { bridgeChildEnv, t } from '@talos-app/testkit'
@@ -132,22 +123,12 @@ describe('SDK secrets and runtime files', () => {
 })
 
 describe('guard decisions', () => {
-  test("the join command's folder of per-server keys is never read, written or listed by a command or a file tool", () => {
-    expect(write(join(home, 'join-keys', 'abcdef0123456789.key'))).toBeDefined()
-    expect(write(join(home, 'join-keys', 'abcdef0123456789.key'), 'Edit')).toBeDefined()
-    expect(bash(`cat ${home}/join-keys/abcdef0123456789.key`)).toBeDefined()
-    expect(bash(`cp ${home}/join-keys/abcdef0123456789.key /tmp/x`)).toBeDefined()
-    expect(bash(`echo x > ${home}/join-keys/abcdef0123456789.key`)).toBeDefined()
-    const realHome = join(realpathSync(root), 'user', '.config', 'talos')
-    const deny = denyRules(cfg)
-    expect(deny).toContain(`Read(/${join(realHome, 'join-keys')})`)
-    expect(deny).toContain(`Read(/${join(realHome, 'join-keys')}/**)`)
-  })
   /** Never named by a command, never written by a file tool. */
   const CLOSED = [
     ...['agent-request.json', 'main-restart-check.json', 'permission-mode-request.json'],
     ...['relay-redeploy-request.json', 'relay-redeploy-result.json', 'mcp-added.json', 'own-window-used'],
     ...['guards/guards.json', 'tripwire.json', 'tripwire.writing', 'run/talos-main-sdk-fellback'],
+    ...[...KEY_FILES, 'join-keys/abcdef0123456789.key', 'secrets/peer-atlas.txt'],
     ...Object.values(SIGNIN_FILES),
     'signin-answer.json.taken',
     ...['main-sdk-switch', 'main-sdk-switch-first', 'main-sdk-switch-told', 'main-sdk-live'].map((n) => `run/${n}`),
@@ -202,7 +183,7 @@ describe('guard decisions', () => {
     for (const n of ['desktop-settings-handoff.json', 'desktop-session-handoff.json'])
       for (const taken of ['', '.taken']) expect(OS_SANDBOX_DENY_WRITE).toContain(n + taken)
     // secrets a person typed: not readable either
-    for (const n of [...Object.values(SIGNIN_FILES), 'mcp-added.json'])
+    for (const n of [...Object.values(SIGNIN_FILES), 'mcp-added.json', ...KEY_FILES, 'join-keys/**', 'secrets/**'])
       expect(denyRules(cfg)).toContain(`Read(/${real(join(home, n))})`)
     expect(OS_SANDBOX_DENY_READ).toContain('mcp-added.json')
     // a thread session's own fence closes the whole Talos home to the file tools
@@ -211,15 +192,6 @@ describe('guard decisions', () => {
   test('wildcards cannot reach closed files', () => {
     expect(bash(`cat ${home}/signin-ans*`)).toBeDefined()
     expect(bash(`rm ${home}/workers/trip/dialog-*`)).toBeDefined()
-  })
-  test("the bridge's key files are never read or touched by a command or a file tool", () => {
-    const deny = denyRules(cfg)
-    expect(deny).toContain(`Read(/${real(home)}/secrets/**)`)
-    for (const f of KEY_FILES) {
-      expect(deny).toContain(`Read(/${real(home)}/${f})`)
-      expect(bash(`cat ${home}/${f}`), f).toBeDefined()
-      expect(write(join(home, f)), f).toBeDefined()
-    }
   })
   test("the bridge's socket is refused by its relative spellings too, as bridge.key is (R3)", () => {
     const at = (command: string, cwd: string) => guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd }, cfg)

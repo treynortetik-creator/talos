@@ -1711,7 +1711,7 @@ export async function runCli(
       case 'install-guards':
         return (await import('./guards/install.ts')).cmdInstallGuards(env, rest, io)
       case 'guards':
-        return (await import('./guards/refresh.ts')).cmdGuards(env, rest, io)
+        return (await import('./guards/own-check.ts')).cmdGuards(env, rest, io)
       case 'install-ask-rules':
         await cmdInstallAskRules(env, rest, io)
         break

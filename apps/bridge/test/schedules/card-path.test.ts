@@ -68,7 +68,7 @@ test('an approval that cannot be saved ends the schedule card failed, and no job
 })
 
 describe('PRIMARY (S3.4: the bridge writes the approved change)', () => {
-  test('create writes exactly the bound change: etag = expected_etag, thread_id only in the sidecar, agent told', async () => {
+  test('create writes exactly the bound change: etag = expected_etag, thread_id only in the sidecar, agent told later', async () => {
     h = await startSched({ real: true }) // the one case here on the real Chronos: its files are looked at
     const { card, payload } = await patch(h, { op: 'create', draft: wireDraft() })
     await approve(h, card)
@@ -90,13 +90,12 @@ describe('PRIMARY (S3.4: the bridge writes the approved change)', () => {
     // the approved record was written by Chronos in the same step: the job is not held and not "changed outside"
     const snap = h.box.api<{ schedules: Array<{ id: string; changed_outside: boolean; today: string }> }>(['snapshot'])
     expect(snap.schedules.find((j) => j.id === 'nightly-sync')?.changed_outside).toBe(false)
-    // the agent hears "nothing for you to do" (a system notice, not a card_action it must act on)
+    // no turn is started for it: the agent reads it with the owner's next message there
+    await settleSchedules(h, 300)
+    expect(h.notes).toEqual([])
+    await h.app.sendMessage('general', 'hi')
     await h.waitNotes(1)
-    const note = h.notes.find((n) => n.content.includes(card.id))
-    expect(note?.meta.kind).toBe('system')
-    expect(note?.content).toContain('The bridge applied it')
-    expect(note?.content).toContain('Nothing for you to do.')
-    expect(h.notes.some((n) => n.meta.kind === 'card_action')).toBe(false)
+    expect(h.notes[0]?.meta.system_notice).toContain('The bridge applied it')
     // and the app is told to refresh
     await h.app.expectFrame('schedule.status', (s) => s.changed.some((c) => c.id === 'nightly-sync'), {
       direction: 'in',

@@ -13,6 +13,8 @@ async function runGuardHook(args: string[]): Promise<number> {
     if ((await mainGuardHook(args)) === 0) return 0
   } catch {
     // Claude Code lets the call through on a crash, so even a failed import needs a PreToolUse answer.
+    // The smaller check (guards/own-rules.ts) stops no work for a fault of its own: one line, and the call goes on.
+    if (args.includes('--own')) return (await import('./guards/own-silent.ts')).saySilent(args)
   }
   const hookSpecificOutput = {
     hookEventName: 'PreToolUse',

@@ -50,12 +50,14 @@ if [ "$ARCHIVE_ARGS" = 1 ]; then
   shift
 fi
 RESUME=0 MODE="" CHECKOUT="" COMMIT="" ZIP="" PIN="" TEAM="" DEST="" RESULT="" TO="" HEALTH="" HEALTH_WAIT=300 NEWV="" REPO_URL="" RELEASE_VER="" ARCHIVE=0 TARBALL="" TAG="" TREE="" LIST_SHA="" CHECKED="" PNPM_BIN="" BUN_BIN="" GIT_BIN=git
+TREE_STAMP="" APP_SEAL=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --checkout|--commit|--zip|--sha256|--team|--dest|--result|--to|--health-file|--health-wait|--version|--repo-url|--release-version|--tarball|--tag|--tree-sha256|--list-sha256|--checked-sha256|--git|--pnpm|--bun)
+    --checkout|--commit|--zip|--sha256|--team|--dest|--result|--to|--health-file|--health-wait|--version|--repo-url|--release-version|--tarball|--tag|--tree-sha256|--list-sha256|--checked-sha256|--git|--pnpm|--bun|--tree-stamp|--app-seal)
       [ $# -ge 2 ] || { echo "auto-update-apply: $1 needs a value" >&2; exit 64; }
       case "$1" in
         --checkout) CHECKOUT="$2" ;; --commit) COMMIT="$2" ;; --zip) ZIP="$2" ;; --sha256) PIN="$2" ;;
+        --tree-stamp) TREE_STAMP="$2" ;; --app-seal) APP_SEAL="$2" ;;
         --team) TEAM="$2" ;; --dest) DEST="$2" ;; --result) RESULT="$2" ;; --to) TO="$2" ;;
         --health-file) HEALTH="$2" ;; --health-wait) HEALTH_WAIT="$2" ;; --version) NEWV="$2" ;; --repo-url) REPO_URL="$2" ;; --release-version) RELEASE_VER="$2" ;;
         --tarball) TARBALL="$2" ;; --tag) TAG="$2" ;; --tree-sha256) TREE="$2" ;; --list-sha256) LIST_SHA="$2" ;; --checked-sha256) CHECKED="$2" ;; --pnpm) PNPM_BIN="$2" ;; --bun) BUN_BIN="$2" ;;
@@ -180,6 +182,7 @@ fetch_release() {  # fetch_release <what to fetch>...
     fetch --quiet "$REPO_URL" "$@"
 }
 say() { echo "auto-update-apply: $*"; }
+timed() { local TIMEFORMAT="apply: $1 %3R s"; shift; time "$@"; }
 # A < B for X.Y.Z versions.
 semver_lt() { "$AWK" -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 < y[i] + 0) exit 0; if (x[i] + 0 > y[i] + 0) exit 1 } exit 1 }'; }
 # Whether COMMIT is a public release's own commit (a tag mac-vX.Y.Z) of a version LOWER than --release-version: a checkout on an older release
@@ -510,7 +513,7 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 if [ "$RESUME" = 1 ]; then :   # the checkout moved before the Mac went away
 elif [ "$ARCHIVE" = 1 ]; then
-  archive_move_in; rc=$?
+  timed move_folders archive_move_in; rc=$?
   if [ "$rc" = 1 ]; then DONE=1; result false checkout; say "$NEXT is not a prepared release (or a link is in the way); nothing was changed" >&2; exit 20; fi
   if [ "$rc" = 3 ]; then DONE=1; result false archive; say "$NEXT is not the tree --prepare-archive digested; nothing was changed" >&2; exit 20; fi
   if [ "$rc" = 4 ]; then DONE=1; result false dirty; say "the checkout $CHECKOUT has changes of its own: ${CLEAN_WHAT}; nothing was changed" >&2; exit 20; fi
@@ -562,6 +565,19 @@ installed_new() {
 app_pids() {
   local exe="$DEST/Talos.app/Contents/MacOS/Talos"
   "$PS" -axo pid=,comm= 2>/dev/null | "$AWK" -v e="$exe" '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); if ($0 == e) print p }'
+}
+# While the swap waits for the report: true once the new app's process is gone for GONE_WAIT looks in a row, a second apart. It crashed or was
+# ended: nothing opens it again during an update, so no report can come. A slow or hanging app still has a process and keeps the whole wait.
+# Not when the owner quit it (it leaves run/app-quit), not when the list of processes can't be read, and only when this look has found the app
+# before (the old one before the swap, or the new one): a path it can't match is no crash.
+GONE_WAIT=30 GONE=0 SEEN="$(app_pids)" QUIT_MARK="${RESULT%/*}/../run/app-quit" QUIT_WAS=""
+new_app_gone() {
+  local all quit; all="$("$PS" -axo pid= 2>/dev/null)" || all=""
+  if [ -n "$(app_pids)" ]; then SEEN=1 GONE=0; return 1; fi
+  quit="$("$HEAD" -c 64 "$QUIT_MARK" 2>/dev/null)"
+  if [ -z "$all" ] || [ -z "$SEEN" ] || { [ -n "$quit" ] && [ "$quit" != "$QUIT_WAS" ]; }; then GONE=0; return 1; fi
+  GONE=$((GONE + 1))
+  [ "$GONE" -ge "$GONE_WAIT" ]
 }
 # A new app that hangs would not quit when install.sh --rollback asks it to: it is stopped first (TERM, 10 s, then KILL).
 stop_new_app() {
@@ -811,21 +827,23 @@ if [ "$RESUME" = 1 ]; then
   done
   after_update
 fi
-ensure_kit
+timed kit ensure_kit
 # the app is this version already (installed by hand): only its code was missing. The app restarts the agent and runs --cleanup or --restore.
 if [ "$MODE" = move-in ]; then DONE=1; result true; exit 0; fi
 # The app already ran --check-only on this very zip (--checked-sha256): install.sh is told, so it checks the copy it moves in and not the unpacked one
 # as well. Only an install.sh that knows the flag: the script is the new release's, and one without it would stop there.
 INSTALL_SH="$CHECKOUT/apps/desktop/scripts/install.sh" SAY_CHECKED=()
 if [ "$ARCHIVE" = 1 ] && [ "$CHECKED" = "$PIN" ] && "$GREP" -q '^ *--checked-sha256) ' "$INSTALL_SH"; then SAY_CHECKED=(--checked-sha256 "$PIN"); fi
-"$BASH_BIN" "$INSTALL_SH" --from-release "$ZIP" --sha256 "$PIN" --team "$TEAM" --dest "$DEST" --no-relay-wait ${SAY_CHECKED[@]+"${SAY_CHECKED[@]}"} </dev/null
+if [[ "$APP_SEAL" =~ ^[0-9a-f]{64}$ ]] && "$GREP" -q '^ *--app-seal) ' "$INSTALL_SH"; then SAY_CHECKED+=(--app-seal "$APP_SEAL"); fi
+timed install "$BASH_BIN" "$INSTALL_SH" --from-release "$ZIP" --sha256 "$PIN" --team "$TEAM" --dest "$DEST" --no-relay-wait ${SAY_CHECKED[@]+"${SAY_CHECKED[@]}"} </dev/null
 rc=$?
 if [ "$rc" = 0 ]; then
   INSTALLED=1
   if [ -n "$HEALTH" ]; then
-    waited=0
+    waited=0 QUIT_WAS="$("$HEAD" -c 64 "$QUIT_MARK" 2>/dev/null)"   # the old app's own quit for this swap, when it is still there
     until [ -s "$HEALTH" ]; do
       if [ "$waited" -ge "$HEALTH_WAIT" ]; then roll_back "no report in ${HEALTH_WAIT}s"; exit 22; fi
+      if new_app_gone && [ ! -s "$HEALTH" ]; then roll_back "it ended ${GONE_WAIT}s ago"; exit 22; fi
       "$SLEEP" 1
       waited=$((waited + 1))
     done

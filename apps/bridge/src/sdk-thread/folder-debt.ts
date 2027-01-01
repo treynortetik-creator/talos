@@ -19,12 +19,13 @@ export function folderReplaced(rec: Rec, thread: WorkerThread): boolean {
 }
 
 /**
- * A message kept owed over a missing folder can wait for days, and Main may take it or the owner drop it meanwhile: nothing tells the
- * runner. So it is looked up before it is acted on. True: nothing waits any more, and the debt is cleared and saved. When that
- * cannot be told, the message counts as waiting: one turn that finds nothing is better than a message nobody reads.
+ * A message can be owed after the running turn has read it, and one kept over a missing folder can wait for days while Main takes it or
+ * the owner drops it: nothing tells the runner. So it is looked up before it is acted on. True: nothing waits any more, and the debt is
+ * cleared and saved. When that cannot be told, or the message is just being fetched for a turn (first-turn.ts), it counts as waiting:
+ * one turn that finds nothing is better than a message nobody reads.
  */
 export function debtPaid(rec: Rec, p: Pick<SdkThreadPort, 'messageWaits'>, save: (rec: Rec) => void): boolean {
-  if (!rec.owed || goneFolder(rec.entry) === null || p.messageWaits?.(rec.id) !== false) return false
+  if (!rec.owed || rec.asking || p.messageWaits?.(rec.id) !== false) return false
   rec.owed = false
   rec.rerunNext = false
   save(rec)

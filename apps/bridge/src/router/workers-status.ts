@@ -122,6 +122,7 @@ export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorRea
     main_rewind: mainRewindStatus(ctx, now),
     rewind: true, // controls.ts rewindChat
     warm: true, // warm.ts
+    ...(menus ? { permissions: true as const } : {}),
     active_threads: true, // config-file.ts threadLimit
     ...(ctx.secretCards ? { save_key: true as const } : {}), // secrets/service.ts prepareNew
     ...(ctx.folderDrop?.available ? { folder_drop: true as const } : {}), // files/folder-drop.ts

@@ -22,7 +22,8 @@ downloaded. The bridge talks to Chronos through a narrow adapter interface (S3.1
 - **A second scheduler inside Talos**, now or later as a silent fallback. There's no cron maths in
   TypeScript. The adapter computes due times, next runs and plain-words text, and Talos displays them. One would have
   to detect an installed Chronos and refuse to run beside it, so the same job can never fire twice.
-- **Editing event triggers or command jobs** from the app. They are listed read-only. Chronos already refuses to let its
+- **Editing event triggers or command jobs** from the app. Nobody edits them there. Run now, Pause and Resume of a command
+  job take the person's own press in the Mac app's window (`apps/web/src/features/schedules/JobPress.tsx`). Chronos already refuses to let its
   own web UI create or edit command jobs (`apps/chronos/README.md`, "Command jobs").
 - **Waking a sleeping Mac.** Catch-up windows cover the gap after wake.
 - **Two Macs on one relay.** The relay keeps one bridge socket (SPEC 4.1, 4409), and a registry or state dir in a

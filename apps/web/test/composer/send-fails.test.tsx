@@ -155,6 +155,10 @@ describe('a silent edit', () => {
         await vi.advanceTimersByTimeAsync(450)
       }) // two polls of the focused box
       expect(box.value).toBe('')
+      const heard = vi.spyOn(window, 'dispatchEvent') // a key going down reads them before the poll, and wakes the vase
+      set?.call(box, 'dictated')
+      fireEvent.keyDown(box, { key: 'Shift' }) // any redraw the key causes must already have these words
+      expect(heard).toHaveBeenCalledWith(expect.objectContaining({ type: 'input' }))
     })
   })
 })

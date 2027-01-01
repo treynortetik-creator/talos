@@ -49,6 +49,8 @@ function prepare(db: Database, now = Date.now()) {
     if (!fields.some((f) => f.name === 'direct')) db.run('ALTER TABLE main_inbound ADD COLUMN direct TEXT')
     // when Main surely got the row: tells what a turn that is stopped had read (settleStopped)
     if (!fields.some((f) => f.name === 'read_at')) db.run('ALTER TABLE main_inbound ADD COLUMN read_at INTEGER')
+    // 1 once a turn that had read the row ended by itself, with nothing of it still running (markEnded)
+    if (!fields.some((f) => f.name === 'ended')) db.run('ALTER TABLE main_inbound ADD COLUMN ended INTEGER')
     db.run('CREATE INDEX IF NOT EXISTS main_inbound_owner_at ON main_inbound(owner_at) WHERE owner_at IS NOT NULL')
   }).immediate()
   prepared.add(db)
@@ -103,6 +105,18 @@ export class MainQueueAge {
         .get()?.owner_at
     } catch {
       return undefined
+    }
+  }
+  /** Has the owner written (or tapped) since then? A scheduled run is not that. An inbox that cannot be read counts as yes. */
+  ownerSince(ms: number): boolean {
+    try {
+      return !!this.connection()
+        .query(
+          "SELECT 1 FROM main_inbound WHERE owner_at > ? AND json_extract(notification,'$.meta.kind') IS NOT 'schedule_run' LIMIT 1",
+        )
+        .get(ms)
+    } catch {
+      return true
     }
   }
   close() {
@@ -163,7 +177,7 @@ export function claimMainInbound(db: Database, acknowledged?: string, session?: 
           db.query('UPDATE main_inbound SET batch_id=NULL, was_claimed=1 WHERE id=?').run(row.id)
       }
       db.query(
-        'UPDATE main_inbound SET batch_id=?, handed_to=?, landed=NULL, also=NULL WHERE batch_id IS NULL AND id NOT IN (SELECT value FROM json_each(?))',
+        'UPDATE main_inbound SET batch_id=?, handed_to=?, landed=NULL, also=NULL, ended=NULL WHERE batch_id IS NULL AND id NOT IN (SELECT value FROM json_each(?))',
       ).run(randomUUID(), session ?? null, JSON.stringify(held(db).map((r) => r.id)))
       // a row from before this column, handed out again just now: from here it is this session's
       if (session)
@@ -204,7 +218,9 @@ function mainTimer({ meta }: Notification): boolean {
 }
 /**
  * The supervisor starts the turn `uuid` with what waits: everything is handed out as by a read of `session`, or nothing at all. Nothing,
- * unless it is the owner's own words or one timer, never handed out before and short enough.
+ * unless it is the owner's own words or one timer, never handed out before and short enough. No messages: nothing waits, so no turn is
+ * needed. What the owner is asked about does not wait for Main, nor does what a turn that ended by itself had read: that one comes along
+ * with the next read until it is confirmed.
  * The rows keep the uuid until it is known that they arrived (`settleFirst`), and count as seen only once the message went in
  * (`firstWentIn`): a read that ends too late to start a turn must not let another turn's post confirm them.
  */
@@ -212,13 +228,17 @@ export function claimFirst(db: Database, uuid: string, session: string) {
   prepare(db)
   return db
     .transaction(() => {
+      const asked = new Set(held(db).map((r) => r.id))
       const rows = db
-        .query<{ id: number; notification: string; claimed: number }, []>(
-          'SELECT id,notification,(batch_id IS NOT NULL OR was_claimed IS NOT NULL) AS claimed FROM main_inbound ORDER BY id',
+        .query<{ id: number; notification: string; claimed: number; over: number }, []>(
+          `SELECT id,notification,(batch_id IS NOT NULL OR was_claimed IS NOT NULL) AS claimed,
+           (batch_id IS NOT NULL AND ended IS NOT NULL) AS over FROM main_inbound ORDER BY id`,
         )
         .all()
+        .filter((r) => !asked.has(r.id))
       let chars = 0
       const messages: Array<Notification & { delivery_id: string }> = []
+      if (rows.every((r) => r.over)) return { messages }
       for (const row of rows) {
         const n = row.claimed ? undefined : decodeNotification(row.notification)
         chars += row.notification.length
@@ -226,11 +246,10 @@ export function claimFirst(db: Database, uuid: string, session: string) {
         if (!onlyOwnersWords(n) && !(rows.length === 1 && mainTimer(n))) return undefined
         messages.push({ ...n, delivery_id: String(row.id) })
       }
-      if (!messages.length) return undefined
-      db.query('UPDATE main_inbound SET batch_id=?1, handed_to=?2, landed=NULL, also=NULL, direct=?1').run(
-        uuid,
-        session,
-      )
+      db.query(
+        `UPDATE main_inbound SET batch_id=?1, handed_to=?2, landed=NULL, also=NULL, direct=?1
+         WHERE id IN (SELECT value FROM json_each(?3))`,
+      ).run(uuid, session, JSON.stringify(rows.map((r) => r.id)))
       return { messages, batch_id: uuid }
     })
     .immediate()
@@ -247,6 +266,19 @@ export function firstWentIn(home: string, uuid: string): void {
   const db = openInbox(join(home, 'history.sqlite'))
   try {
     db.query('UPDATE main_inbound SET landed=1, read_at=? WHERE direct=?').run(Date.now(), uuid)
+  } finally {
+    db.close()
+  }
+}
+/** Main's turn that began at `since` ended by itself and nothing it started still runs: no later start is needed for what it had read. */
+export function markEnded(home: string, since: number): void {
+  if (newestInbound(home) === 0) return
+  const db = openInbox(join(home, 'history.sqlite'))
+  try {
+    prepare(db)
+    db.query(
+      'UPDATE main_inbound SET ended=1 WHERE batch_id IS NOT NULL AND landed=1 AND ended IS NULL AND read_at>=?',
+    ).run(since)
   } finally {
     db.close()
   }
@@ -347,7 +379,7 @@ function takeBack(db: Database, uuid: string): number {
         ).run(uuid)
       return db
         .query(
-          'UPDATE main_inbound SET batch_id=NULL, handed_to=NULL, landed=NULL, also=NULL, direct=NULL WHERE direct=?',
+          'UPDATE main_inbound SET batch_id=NULL, handed_to=NULL, landed=NULL, also=NULL, direct=NULL, ended=NULL WHERE direct=?',
         )
         .run(uuid).changes
     })

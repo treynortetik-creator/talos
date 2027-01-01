@@ -15,6 +15,8 @@ public enum MacSettingsText {
 
   /// Under a setting that does nothing for an agent that runs without a window.
   public static let onlyInAWindow = "Used when your agent runs in a window."
+  /// Why "Protect Talos's own settings" cannot be changed; the page says the same (apps/web thismac/words.ts).
+  public static let ownCheckNeeded = "The extra lock, or a stricter check set up on this Mac, needs this on."
   /// In a Talos window that is too small for the settings this Mac draws.
   public static let tooSmallHere = "There is too little room for these settings here."
   public static let openSeparately = "Open in a separate window"

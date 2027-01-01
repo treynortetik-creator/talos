@@ -12,6 +12,7 @@ import {
   type SdkApprovalDecisionT,
   type SdkPermissionAskT,
 } from '@talos-app/protocol'
+import { SCHEDULE_ASK } from '../guards/own-rules.ts'
 import { say as words } from '../owner-words.ts'
 import { NO_ANSWER_YET } from '../permission/question-words.ts'
 import { NOBODY_TO_ASK, OPENS_NOT_SHOWN } from '../permission/sdk-ask.ts'
@@ -118,7 +119,7 @@ export function cardNote(a: ToolAsk): { note: string; once: string; prompt: stri
       ? null
       : shown.fullAccessOverride === 'ask_rule'
         ? 'One of your own "ask first" rules stopped this call.'
-        : "Claude Code's own check stopped this call, even with full access."
+        : `${a.decisionReason?.includes(SCHEDULE_ASK) ? 'Talos' : 'Claude Code'}'s own check stopped this call, even with full access.`
   const build = (withSession: boolean): string =>
     [
       a.defaultToNo ? LOOK_CLOSELY : null,

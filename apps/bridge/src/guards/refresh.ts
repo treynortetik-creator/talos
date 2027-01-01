@@ -17,16 +17,13 @@
 // parses it strictly: it names WHAT changed, never a rule.
 import { closeSync, constants, lstatSync, openSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
-import type { BridgeEnv } from '../config.ts'
 import { BUN_CACHE_OFF, bridgeBunfig } from '../mcp-config.ts'
 import { processStartTime, sameStart } from '../proc-identity.ts'
 import { readRegularFile } from '../safe-open.ts'
 import { parseGuardConfig } from './hook.ts'
 import {
   BUN_VARS_OFF,
-  CHECKOUT,
   collectRules,
-  currentBun,
   GUARD_HOOK_GONE_JSON,
   guardFiles,
   HOOK_MATCHER,
@@ -342,14 +339,4 @@ function refreshLocked(
   collectRules(a.home, a.now)
   io.out(`${REFRESH_LINE} changed ${CHANGES.filter((c) => changed.has(c)).join(' ')}`)
   return 0
-}
-
-/** `talos-app guards refresh`. The home is the one this CLI runs for; the checkout and the bun are the ones running this code. */
-export function cmdGuards(env: BridgeEnv, args: string[], io: Out): number {
-  const [sub, ...rest] = args
-  if (sub !== 'refresh') {
-    io.err('usage: talos-app guards refresh')
-    return 2
-  }
-  return runGuardsRefresh({ home: env.home, checkout: CHECKOUT, bun: currentBun() }, rest, io)
 }

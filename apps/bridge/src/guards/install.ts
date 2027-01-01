@@ -30,6 +30,7 @@ import { say } from '../owner-words.ts'
 import { realFileSync } from '../real-file.ts'
 import { mcpLeftOutLine } from '../supervisor/launch-notes.ts'
 import { mainLaunchArgs } from './main-launch.ts'
+import { ownDenyRules } from './own-rules.ts'
 import { buildGuardConfig, denyRules, type GuardConfig, real, WRITE_TOOLS } from './rules.ts'
 
 type Out = { out(l: string): void; err(l: string): void }
@@ -102,6 +103,58 @@ export function hookCommand(bun: string, checkout: string, rulesFile: string, sh
   return `[ -f ${b} ] && [ -x ${b} ] && [ -f ${cli} ] && [ -f ${conf} ] && ${BUN_VARS_OFF} && ${BUN_CACHE_OFF.name}=${BUN_CACHE_OFF.value} exec ${b} --no-env-file --config=${conf} ${cli} guard-hook --config ${JSON.stringify(rulesFile)} --sha ${sha} || printf '%s\\n' '${GUARD_HOOK_GONE_JSON}'`
 }
 
+/** At the end of the smaller check's hook command (own-rules.ts): how the settings file, the hook and the Mac app tell it from the full guards. */
+export const OWN_FLAG = '--own'
+/** A folder in the guards folder: the line below was written (one line, not one per call). Claude Code shows it in the agent's window. */
+export const HOOK_SILENT_MARK = 'check-not-running'
+export const OWN_CHECK_GONE_LINE =
+  "Talos's own settings aren't protected right now: the check can't run. Your agent goes on working. Restart it to repair this."
+
+/**
+ * The smaller check's command line. It never stops a person's work because a program is gone: it takes the first Bun that is there (this
+ * one, the app's own, then the usual places).
+ */
+export function ownHookCommand(
+  bun: string,
+  checkout: string,
+  rulesFile: string,
+  sha: string,
+  userHome: string,
+): string {
+  const usual = [
+    '/Applications/Talos.app/Contents/Helpers/bun',
+    '/opt/homebrew/bin/bun',
+    join(userHome, '.bun/bin/bun'),
+  ]
+  const buns = [...new Set([bun, ...usual])]
+  const cli = join(checkout, 'apps', 'bridge', 'src', 'cli.ts')
+  const conf = bridgeBunfig(join(checkout, 'apps', 'bridge'))
+  const mark = join(dirname(rulesFile), HOOK_SILENT_MARK)
+  for (const p of [...buns, checkout, rulesFile]) {
+    const why = shellUnsafe(p)
+    if (why) throw new Error(`${p} cannot be pinned in the guard hook: ${why}`)
+  }
+  const q = JSON.stringify
+  const gone = q({ systemMessage: OWN_CHECK_GONE_LINE }).replaceAll("'", '\\u0027')
+  return `for b in ${buns.map((b) => q(b)).join(' ')}; do [ -f "$b" ] && [ -x "$b" ] && [ -f ${q(cli)} ] && [ -f ${q(conf)} ] && ${BUN_VARS_OFF} && ${BUN_CACHE_OFF.name}=${BUN_CACHE_OFF.value} exec "$b" --no-env-file --config=${q(conf)} ${q(cli)} guard-hook --config ${q(rulesFile)} --sha ${sha} ${OWN_FLAG}; done; /bin/mkdir ${q(mark)} 2>/dev/null && printf '%s\\n' '${gone}'; true`
+}
+
+/** Whether a settings file (its text, or read) carries the smaller check and not the full guards. */
+export function isOwnCheck(settings: string | object): boolean {
+  try {
+    const o = (typeof settings === 'string' ? JSON.parse(settings) : settings) as {
+      hooks?: { PreToolUse?: Array<{ hooks?: Array<{ command?: unknown }> }> }
+    } | null
+    const command = o?.hooks?.PreToolUse?.[0]?.hooks?.[0]?.command
+    return typeof command === 'string' && command.includes(` ${OWN_FLAG}; done; `)
+  } catch {
+    return false
+  }
+}
+
+/** The Bun the smaller check's command names first; undefined when the file holds none. */
+export const ownCheckBun = (settings: string): string | undefined => /for b in \\"([^"\\]+)\\"/.exec(settings)?.[1]
+
 /** The tools the hook is registered for (the PreToolUse matcher). */
 export const HOOK_MATCHER = ['Bash', ...WRITE_TOOLS, 'Read', 'Grep'].join('|')
 
@@ -119,13 +172,17 @@ export function guardFiles(
   // the hook only trusts a rules file whose hash matches the one written here, into the settings file beside it
   const sha = createHash('sha256').update(rules).digest('hex')
   const rulesFile = rulesFileFor(home, sha)
+  const own = cfg.scope === 'own'
+  const command = own
+    ? ownHookCommand(bun, cfg.checkout, rulesFile, sha, cfg.userHome)
+    : hookCommand(bun, cfg.checkout, rulesFile, sha)
   const settings = {
-    permissions: { deny: denyRules(cfg) },
+    permissions: { deny: own ? ownDenyRules(cfg) : denyRules(cfg) },
     hooks: {
       PreToolUse: [
         {
           matcher: HOOK_MATCHER,
-          hooks: [{ type: 'command', command: hookCommand(bun, cfg.checkout, rulesFile, sha) }],
+          hooks: [{ type: 'command', command }],
         },
       ],
     },

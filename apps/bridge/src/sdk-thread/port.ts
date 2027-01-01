@@ -126,12 +126,15 @@ export type StoredSdk = {
   /** When the newest message that waits for a held start came (ms). Absent: no start is held, or an older bridge wrote the file. */
   messageAt?: number
   rerunNext?: boolean
+  rerunOf?: string
   /** The names of the background work the child runs, or ran when the last bridge ended and the thread was not told yet (lost-work.ts). The Mac's updater reads it. */
   background?: string[]
   /** Start of the newest live background task (wall-clock ms). */
   backgroundStartedAt?: number
   /** When the thread was last woken for lost work (ms): at most once an hour. */
   workWokeAt?: number
+  /** What the session has to hear of the reply its cut turn was sending (rerun.ts). */
+  replyNote?: 'sent' | 'unsent'
   /** A failed start whose cause can clear by itself: a restart tries it again (start-retry.ts). */
   retryable?: true
   /** The Talos version whose start failed: a newer one tries it again once, since the update may have mended the cause. Absent: an older one. */
@@ -199,11 +202,13 @@ export interface SdkThreadPort extends SdkHostPort {
   /** Does the pane engine still hold this thread (a session, or a pid)? A start waits for it: one owner at a time. */
   paneHolds?(threadId: string): boolean
   /** Does a message still wait for this thread's session (worker/waiting.ts)? Null, or no such function: unknown, taken as yes. */
-  messageWaits?(threadId: string): boolean | null
+  messageWaits?(threadId: string, since?: number): boolean | null
   /** The owner stopped the turn that began at `since`: its messages are done for good (worker/first-reads.ts `endStoppedTurn`). */
   endStoppedTurn?(threadId: string, since: number, pointer: boolean): void
   /** Did the owner tap Go on for the turn that was cut then (worker/waiting.ts)? The message that comes is that tap's. */
   goneOn?(threadId: string, cutAt: string): boolean
+  /** Did this thread's session send that reply (worker/waiting.ts)? Null, or no such function: that can't be told. */
+  replySent?(threadId: string, reply: { at: number; text: string; to?: string }): boolean | null
   /** Is a card, a set wake or a job in steps of this thread still open (worker/waiting.ts)? True also when that cannot be told. */
   holdsOpen?(threadId: string): boolean
   /** The session id (and a message left owed) handed over between the runtimes (worker-lifecycle/switch.ts): taken at a start, given when a thread goes back to the pane engine. */

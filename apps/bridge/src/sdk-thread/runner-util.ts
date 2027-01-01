@@ -104,8 +104,9 @@ function turnStored(rec: Rec): Rec['turn'] {
 function menuMode(rec: Rec): WorkerEntryT['sdk_permission'] {
   if (!rec.q?.setPermissionMode || !rec.permission || rec.permission.changing || rec.ending || rec.agent !== null)
     return
-  if (rec.reportedMode === 'bypassPermissions') return 'bypass'
-  if (rec.reportedMode !== 'default') return
+  const mode = rec.reportedMode ?? rec.permission.started
+  if (mode === 'bypassPermissions') return 'bypass'
+  if (mode !== 'default') return
   return rec.permission.chosen === 'default' ? 'ask' : (rec.permission.chosen ?? 'inherit')
 }
 
@@ -122,6 +123,7 @@ export function storedOf(rec: Rec): StoredSdk {
     ...(background.length > 0 ? { background } : {}),
     ...(rec.lostWork.length === 0 && background.length ? { backgroundStartedAt: backgroundStartedAt(rec) } : {}),
     ...(rec.workWokeAt !== null ? { workWokeAt: rec.workWokeAt } : {}),
+    ...(rec.replyNote ? { replyNote: rec.replyNote } : {}),
     owed: rec.owed,
     start: rec.child?.start ?? null,
     switchingUntil: rec.switchingUntil,
@@ -130,7 +132,7 @@ export function storedOf(rec: Rec): StoredSdk {
     turn: turnStored(rec),
     ...(rec.movedFrom ? { movedFrom: rec.movedFrom } : {}),
     ...(rec.owed && rec.startCancelled ? { startCancelled: true } : {}),
-    ...(rec.owed && rec.rerunNext ? { rerunNext: true } : {}),
+    ...(rec.owed && rec.rerunNext ? { rerunNext: true, ...(rec.rerunOf ? { rerunOf: rec.rerunOf } : {}) } : {}),
     ...(rec.state === 'failed' && rec.retryable ? { retryable: true } : {}),
     ...(rec.state === 'failed' ? { failedIn: BRIDGE_VERSION } : {}),
     ...(rec.folderUnknown ? { folderUnknown: true } : {}),

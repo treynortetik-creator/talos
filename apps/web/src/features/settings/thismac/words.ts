@@ -28,6 +28,7 @@ const NOT_AVAILABLE_WORDS: Partial<Record<MacSettingKey, string>> = {
   keep_working: 'Your agent stops when you quit Talos: this Mac is missing a helper that keeps it going.',
   open_terminal_on_dialog: 'Used when your agent runs in a window.',
   unstick_main: 'Used when your agent runs in a window.',
+  own_check: 'The extra lock, or a stricter check set up on this Mac, needs this on.',
 }
 export const macLockWords = (key: MacSettingKey, lock: MacFailure): string =>
   (lock === 'not_available' && NOT_AVAILABLE_WORDS[key]) || MAC_REASON_WORDS[lock]

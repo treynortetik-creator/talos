@@ -136,6 +136,7 @@ export async function applyThreadPermission(
     if (why) return tell(why)
     // If the control channel fails, we can no longer vouch for the earlier mode.
     delete rec.reportedMode
+    delete launch.started
     // Claude Code's own Auto is off in every thread (worker-spec.ts), so it refuses that mode. A thread on Auto runs in `default`,
     // and Talos leaves out the cards (no-card.ts).
     const own = mode === 'auto' ? 'default' : mode

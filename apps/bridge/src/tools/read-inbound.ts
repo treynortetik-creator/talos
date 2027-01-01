@@ -224,7 +224,7 @@ export const readInboundTool: ToolRecord = {
       if (!claimed) return ok('') // the supervisor then tells Main to read
       const ids = claimed.messages.map((m) => Number(m.delivery_id))
       if (ids.length && !first) callWritten(() => markLanded(ctx, ids))
-      if (!first) askAboutHeld(ctx)
+      askAboutHeld(ctx)
       for (const m of claimed.messages)
         ctx.seen?.debt?.arm('main', String(m.meta.thread_id ?? ''), m.meta.message_id ?? '', m.content, m.meta)
       mainReceipts(ctx, claimed.messages)

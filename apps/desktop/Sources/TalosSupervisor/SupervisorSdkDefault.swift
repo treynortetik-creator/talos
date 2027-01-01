@@ -31,6 +31,8 @@ extension Supervisor {
       // Judged on the queue, at the moment of the create: only the setup that really creates the file writes the switch.
       let fileMissing = !FileManager.default.fileExists(atPath: self.options.configPath)
       let creates = newInstall && fileMissing
+      var c = c
+      if creates { c.ownCheck = true }  // a new Mac starts with Talos's own settings protected; an older one is never switched on
       self.applyConfigLocked(c, createFile: true)
       if fileMissing, let appVersion, !self.configUnreadable {
         let stamped = SetupStamp.write(version: appVersion, atPath: self.options.configPath)

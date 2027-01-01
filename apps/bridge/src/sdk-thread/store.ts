@@ -110,6 +110,7 @@ function storedFrom(raw: Record<string, unknown>): StoredSdk | null {
     ...(raw.sdk_start_cancelled === true ? { startCancelled: true as const } : {}),
     ...(typeof raw.sdk_message_at === 'number' ? { messageAt: raw.sdk_message_at } : {}),
     ...(raw.sdk_rerun_next === true ? { rerunNext: true } : {}),
+    ...(typeof raw.sdk_rerun_of === 'string' ? { rerunOf: raw.sdk_rerun_of } : {}),
     ...(Array.isArray(raw.sdk_background)
       ? { background: raw.sdk_background.filter((n): n is string => typeof n === 'string') }
       : {}),
@@ -117,6 +118,7 @@ function storedFrom(raw: Record<string, unknown>): StoredSdk | null {
       ? { backgroundStartedAt: raw.sdk_background_started_at }
       : {}),
     ...(typeof raw.sdk_work_woke_at === 'number' ? { workWokeAt: raw.sdk_work_woke_at } : {}),
+    ...(raw.sdk_reply_note === 'sent' || raw.sdk_reply_note === 'unsent' ? { replyNote: raw.sdk_reply_note } : {}),
     ...(raw.sdk_retryable === true ? { retryable: true as const } : {}),
     ...(typeof raw.sdk_failed_in === 'string' ? { failedIn: raw.sdk_failed_in } : {}),
     ...(raw.sdk_folder_unknown === true ? { folderUnknown: true as const } : {}),
@@ -166,12 +168,14 @@ export function fileSdkStore(home: string): SdkStore {
           ...(s.agent ? { sdk_agent: s.agent } : {}),
           ...(s.rewindResult ? { sdk_rewind_result: s.rewindResult } : {}),
           ...(s.reportedMode ? { sdk_reported_mode: s.reportedMode } : {}),
+          ...(s.replyNote ? { sdk_reply_note: s.replyNote } : {}),
           ...(s.holdSince !== undefined ? { sdk_hold_since: s.holdSince } : {}),
           ...(s.messageAt !== undefined ? { sdk_message_at: s.messageAt } : {}),
           ...(s.owed ? { sdk_owed: true } : {}),
           ...(s.switchingUntil ? { sdk_switching_until: s.switchingUntil } : {}),
           ...(s.startCancelled ? { sdk_start_cancelled: true } : {}),
           ...(s.rerunNext ? { sdk_rerun_next: true } : {}),
+          ...(s.rerunOf ? { sdk_rerun_of: s.rerunOf } : {}),
           ...(s.background?.length ? { sdk_background: s.background } : {}),
           ...(s.backgroundStartedAt !== undefined ? { sdk_background_started_at: s.backgroundStartedAt } : {}),
           ...(s.workWokeAt !== undefined ? { sdk_work_woke_at: s.workWokeAt } : {}),

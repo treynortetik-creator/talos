@@ -94,6 +94,8 @@ export class MainSdkHost {
   private savedAt?: { agentDir: string; configDir: string }
   private readonly crons = { hasCrons: false }
   private owed = false
+  /** The running turn's own words already tell Main to read what is owed, so no second line does. */
+  private toldToRead = false
   private readonly debt = new MainDebtGate({
     deps: () => this.d,
     home: () => this.env?.TALOS_APP_HOME ?? this.home,
@@ -125,6 +127,10 @@ export class MainSdkHost {
         : (this.child ?? undefined),
     start: (text, uuid) => this.sendOwed(text, uuid),
     pointer: () => this.sendOwed(MAIN_POINTER),
+    nothing: () => {
+      this.owed = false
+      this.d.audit('main_nothing_waits')
+    },
   })
   /** Ends a turn at the reply marked as its last (main-last-reply.ts), unless that is switched off. */
   private readonly last = new MainLastReply((e, f) => this.d.audit(e, f))
@@ -559,6 +565,7 @@ export class MainSdkHost {
       this.queueAge = new MainQueueAge(bridgeHome)
       this.watch = new MainStreamWatch()
       this.owed = this.queueAge.hasUnread()
+      this.toldToRead = false
       this.debt.begin(bridgeHome)
       this.startedWallMs = this.d.wallMs()
       stage = 'SDK initialization'
@@ -658,7 +665,10 @@ export class MainSdkHost {
             this.debt.goesOn(turnBegan)
             this.marker.goesOn(turnBegan)
           }
-          if (this.send(restartWords(goOn, lost, this.owed), undefined, this.owed)) dropHelpersNote(bridgeHome)
+          if (this.send(restartWords(goOn, lost, this.owed), undefined, this.owed)) {
+            this.toldToRead = goOn && this.owed
+            dropHelpersNote(bridgeHome)
+          }
         }
       }
     } catch (error) {
@@ -876,10 +886,11 @@ export class MainSdkHost {
             limit,
             !background && this.authTold, // a background result neither uses nor clears the foreground turn's mark
           )
+          const said = this.ownWaits.saidAlready(line, limit, (ms) => this.queueAge?.ownerSince(ms) ?? true)
           if (this.ownWaits.ended(line, limit)) this.publish()
           if (!background) this.limitHit = undefined // the foreground turn's own result may still need it
           if (!background) this.authTold = false
-          if (line)
+          if (line && !said)
             tellStopLine(this.d, line, home, this.state.sessionId, background ? undefined : this.assistantUuid, msg)
           if (background) {
             // a notification turn that took the queued pointer answered it: the foreground turn's own result must not wait for it
@@ -901,6 +912,8 @@ export class MainSdkHost {
           this.marker.clear()
           this.drained?.()
           this.drained = undefined
+          if (this.toldToRead) this.owed = this.queueAge?.hasUnclaimed() === true
+          this.toldToRead = false
           if (this.steerMove.leftUnread(this.queueAge)) this.owed = true // before the gate, which then stays quiet
           this.debt.end(end, !!line)
           if (this.owed && !this.halted) {
@@ -996,8 +1009,11 @@ export class MainSdkHost {
     // the app reads the marker as "a turn is running" (MAIN_TURN_FILE): a long quiet tool call must not let it age out
     if (this.busy) this.marker.refresh()
     // while the bridge is asked for a first message a newer wake stays untaken: it is one more message, for the next look
-    if (!this.first.asking && this.debt.freshWake(this.env?.TALOS_APP_HOME ?? this.home, true)) this.owed = true
-    if (this.owed && !this.queuedPointer && !this.first.asking) {
+    if (!this.first.asking && this.debt.freshWake(this.env?.TALOS_APP_HOME ?? this.home, true)) {
+      this.owed = true
+      this.toldToRead = false
+    }
+    if (this.owed && !this.toldToRead && !this.queuedPointer && !this.first.asking) {
       if (!this.busy) {
         // while Claude surely can't answer, the message stays unread: the owner can still change it or take it back
         const cannot = this.ownWaits.waiting(this.d.signInNeed?.status(false).claudeSignInNeeded)

@@ -106,10 +106,17 @@ export const PERMISSION_MODE_TEXT = {
     `Asked the Talos app on the Mac to switch Main to ${PERMISSION_MODE_LABEL[mode]}. Sent to the Mac, which saves it and restarts Main when it has finished; the Mac posts whether it saved. If it saves, Main will restart when it has finished what it is doing and this session will end then. The new start waits at the development-channel dialog until the owner confirms it at the Mac (or on the phone card), so Main is quiet until then. The Mac app tells the owner itself.`,
 } as const
 
-export const sdkBypassRefusal = (ctx: BridgeContext, mode: PermissionModeName) =>
-  ctx.env.mainSdk && mode === 'bypass' && !ctx.env.mainBypassAllowed
-    ? 'Bypass all needs Main started with bypass allowed.'
-    : undefined
+/** A session can switch to Bypass all only when it was started with it. The Mac's own choice restarts Main, and its threads start with it too. */
+export function sdkBypassRefusal(ctx: BridgeContext, mode: PermissionModeName, target?: ThreadTarget) {
+  if (!ctx.env.mainSdk || mode !== 'bypass' || ctx.env.mainBypassAllowed) return
+  const name = ctx.config.config.agent.name
+  const why = target
+    ? `This chat can use Bypass all only when ${name} does.`
+    : `${name} has to start with Bypass all before it can use it.`
+  return ownerHost() === 'mac'
+    ? `${why} To choose it for ${name} and all its chats, open Settings → This Mac → Permissions on your Mac.`
+    : why
+}
 
 /** Looked at before the owner gets a card: an Allow that can change nothing is not asked for. */
 export const threadModeRefusal = (ctx: BridgeContext, mode: PermissionModeName, target?: ThreadTarget) =>
@@ -250,7 +257,7 @@ export class PermissionModeConsent {
     )
       return { ok: false, text: 'That chat stopped or restarted. Try again.' }
     const { mode } = choice
-    const refusal = sdkBypassRefusal(ctx, mode) ?? threadModeRefusal(ctx, mode, target)
+    const refusal = sdkBypassRefusal(ctx, mode, target) ?? threadModeRefusal(ctx, mode, target)
     if (refusal) return { ok: false, text: refusal }
     if (mode === 'ask') {
       const result = sendRequest(ctx, { mode, target, ownerTap: true })
@@ -439,7 +446,7 @@ export class PermissionModeConsent {
       return this.end(row, false, 'Main changed runtimes before approval. Ask Main again.')
     ctx.config.refresh()
     if (ctx.config.config.settings_lock === true) return this.end(row, false, PERMISSION_MODE_TEXT.lockedAtApproval)
-    const refusal = sdkBypassRefusal(ctx, mode)
+    const refusal = sdkBypassRefusal(ctx, mode, target)
     if (refusal) return this.end(row, false, refusal)
     const w = writePermissionModeRequest(ctx, mode, target)
     if (!w.ok) return this.end(row, false, w.text)

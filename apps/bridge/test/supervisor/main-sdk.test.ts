@@ -271,52 +271,61 @@ it('a company rule that turns off the protection hooks holds Main until the rest
   await w.host.stop()
 })
 
-it('continues a taken owner turn after a supervisor halt, unless it finished during the drain', async () => {
-  for (const finished of [false, true]) {
-    const w = world()
-    await w.host.start()
-    const history = openHistory(join(w.home, 'history.sqlite'))
-    try {
-      queueMainInbound(history.db, w.home, {
-        content: 'Please finish the report',
-        meta: { trust: 'owner', kind: 'text' },
-      })
-      await w.host.tick()
-      const batch = claimMainInbound(history.db)
-      expect(batch.messages).toHaveLength(1)
-      expect(claimMainInbound(history.db, batch.batch_id).messages).toEqual([])
-    } finally {
-      history.close()
-    }
-    w.sdk.last().assistant('I am working on that.')
-    await flush()
+it('a start goes on with a cut turn, wakes Main once for what waits, and not for what a finished or stopped turn had read', async () => {
+  const w = world()
+  const { db } = openHistory(join(w.home, 'history.sqlite'))
+  const say = (kind: string, trust: string) => queueMainInbound(db, w.home, { content: kind, meta: { trust, kind } })
+  const read = () => {
+    const ids = claimMainInbound(db, undefined, 'main').messages.map((m) => Number(m.delivery_id))
+    markLanded({ store: { db }, clock: { now: w.deps.wallMs } } as BridgeContext, ids)
+  }
+  const restart = async (finish = false) => {
     w.host.halt()
-    expect(w.sdk.last().closed).toBe(false)
-    if (finished) w.sdk.last().finishTurn()
+    if (w.sdk.children.length) expect(w.sdk.last().closed).toBe(false)
+    if (finish) w.sdk.last().finishTurn()
     else w.host['drained']?.() // the 3 s it gives a running turn are over
     await w.host.idle()
-    const next = new MainSdkHost(w.deps, w.home, w.sdk.queryFn)
-    await next.start()
-    await flush()
-    expect(w.sdk.last().options.resume).toBe(w.id)
-    expect(JSON.stringify(w.sdk.last().inputs).includes('Continue where you left off.')).toBe(!finished)
-    await next.stop()
+    w.host = new MainSdkHost(w.deps, w.home, w.sdk.queryFn)
+    await w.host.start()
+    w.host.bridge.readFirst = async (uuid) => JSON.stringify(claimFirst(db, uuid, 'next') ?? '')
+    for (let i = 0; i < 3; i++) await w.host.tick().then(flush)
+    return w.sdk.last().inputs.map((m) => JSON.stringify(m).includes('Continue where you left off.'))
   }
-})
-
-it('a message whose turn the owner stopped is not handed out again, one that came later is', async () => {
-  const w = world()
-  await w.host.start()
-  const { db } = openHistory(join(w.home, 'history.sqlite'))
-  const say = (content: string) => queueMainInbound(db, w.home, { content, meta: { trust: 'owner', kind: 'text' } })
-  say('Write a story')
-  await w.host.tick()
-  await flush()
-  const { messages } = claimMainInbound(db, undefined, 'reader')
-  markLanded({ store: { db }, clock: { now: w.deps.wallMs } } as BridgeContext, [Number(messages[0]?.delivery_id)])
-  say('What time is it?')
-  await w.host.stop({ byOwner: true })
-  expect(claimMainInbound(db, undefined, 'reader').messages.map((m) => m.content)).toEqual(['What time is it?'])
+  const task = (subtype: string, more: object) =>
+    w.sdk.last().say({ type: 'system', subtype, task_id: 'h1', session_id: w.id, ...more } as never)
+  say('schedule_run', 'system')
+  expect(await restart()).toEqual([false])
+  read()
+  await endTurn(w, { subtype: 'error_during_execution', is_error: true })
+  w.advanceTo(200)
+  w.sdk.last().assistant('Compacted.')
+  await endTurn(w)
+  expect(await restart()).toEqual([false]) // the turn that read it failed; the good one after it had not read it
+  w.advanceTo(300)
+  read()
+  task('task_started', { task_type: 'local_agent', is_backgrounded: true })
+  task('task_notification', { status: 'completed', summary: 'Done' })
+  await endTurn(w)
+  expect(await restart()).toEqual([false]) // a helper's result may still have been on its way
+  w.advanceTo(400)
+  read()
+  expect(await restart(true)).toEqual([]) // read, and its turn ended by itself while Talos stopped
+  expect(w.sdk.last().options.resume).toBe(w.id)
+  say('card_action', 'owner')
+  await w.host.tick().then(flush)
+  read()
+  await endTurn(w)
+  expect(await restart()).toEqual([])
+  expect(db.query('SELECT 1 FROM main_inbound WHERE batch_id IS NULL').all()).toEqual([]) // it can still be confirmed
+  say('wake', 'system')
+  await w.host.tick().then(flush)
+  read()
+  say('text', 'owner')
+  expect(await restart()).toEqual([true]) // the turn was cut: its one line says to read the new message too
+  read()
+  say('later', 'owner')
+  await w.host.stop({ byOwner: true }) // what the stopped turn had read is done for good, what came later is not
+  expect(claimMainInbound(db, undefined, 'main').messages.map((m) => m.content)).toEqual(['later'])
   db.close()
 })
 

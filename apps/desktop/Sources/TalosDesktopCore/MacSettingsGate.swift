@@ -14,6 +14,10 @@ public enum MacSettingsGate {
     public var configured = false
     /// `sdk_default` as desktop.json has it (`SdkDefault`): no field of the config.
     public var sdkDefault = false
+    /// The full guards of `talos-app install-guards` are there: this switch neither replaces nor removes them.
+    public var fullGuards = false
+    /// The extra lock on protected files is on: it starts no agent without this check.
+    public var extraLock = false
     public var loginItem = false
     public var loginPending = false
     public var dockIcon = false
@@ -72,6 +76,7 @@ public enum MacSettingsGate {
     case .openTerminalOnDialog: return .on(f.config.openTerminalOnDialog)
     case .unstickMain: return .on(f.config.unstickMain)
     case .sdkDefault: return .on(f.sdkDefault)
+    case .ownCheck: return .on(f.fullGuards || f.config.ownCheck == true)
     }
   }
 
@@ -88,6 +93,7 @@ public enum MacSettingsGate {
       }
     // also while the person's own Stop stands: it goes along to the other side (`Supervisor.helperHoldsStop`, `sdkToCli`)
     case .sdkDefault: return f.configured ? nil : .notAvailable
+    case .ownCheck: return !f.configured || f.fullGuards || (f.extraLock && f.config.ownCheck == true) ? .notAvailable : nil
     case .unstickMain, .openTerminalOnDialog: return f.onSdk ? .notAvailable : nil
     default: return nil
     }

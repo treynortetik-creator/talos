@@ -184,7 +184,9 @@ extension WorkerManager {
     for id in rt.keys.sorted() {
       guard let r = rt[id], r.entry.state == "live" || r.entry.state == "busy", !r.adoptPending, let s = settings.threads[id] else { continue }
       let file = options.talosHome + "/workers/\(id)/settings.json"
-      guard let pins = GuardsRefresh.pins(settings: FileManager.default.contents(atPath: file)) else { continue }
+      let its = FileManager.default.contents(atPath: file)
+      // the smaller check blocks nothing when its bun is gone, and a thread's own fence stands without it
+      guard let pins = GuardsRefresh.pins(settings: its), !GuardsRefresh.isOwnCheck(settings: its) else { continue }
       if FileManager.default.isExecutableFile(atPath: pins.bun) && FileManager.default.fileExists(atPath: pins.cli) {
         updateState.hookGone.remove(id)  // its hook works again: an ordinary restart from here on
         continue

@@ -82,7 +82,6 @@ struct AutoUpdaterArchiveTests {
       return out
     }
 
-    /// The app's own install.sh as the updater calls it: the check of the zip, and the checked app's Info.plist.
     func installScript(commit: String, sourceSHA: String) throws -> String {
       let path = r.root + "/app-install.sh"
       let text = AutoUpdaterArchiveTests.plistText([
@@ -91,7 +90,7 @@ struct AutoUpdaterArchiveTests {
       try r.write(r.root + "/app-info.plist", text)
       try r.write(
         path,
-        "#!/bin/bash\nwhile [ $# -gt 0 ]; do [ \"$1\" = --print-info ] && /bin/cp '\(r.root)/app-info.plist' \"$2\"; shift; done\nexit 0\n",
+        "#!/bin/bash\nwhile [ $# -gt 0 ]; do case $1 in --print-info) /bin/cp '\(r.root)/app-info.plist' \"$2\" ;; --stage-app) echo app-seal \(sourceSHA) ;; esac; shift; done\n",
         mode: 0o755)
       return path
     }
@@ -159,8 +158,6 @@ struct AutoUpdaterArchiveTests {
     #expect(zipDownloads == (failure == "same" ? 1 : 2))
   }
 
-  /// The next release is built during the check, and the press names that tree. A newer release that came instead never gets the older one's.
-  /// The apply script is a stand-in here: whether a named tree is still good is the script's own check (auto-update-apply-archive-cases.sh).
   @Test(arguments: [false, true]) func theTreeBuiltEarlyIsUsedForItsOwnReleaseOnly(newer: Bool) throws {
     let d = try Download(), next = d.dl + ".next", home = d.r.home
     let builds = AutoUpdaterTests.Box<[[String]]>([]), fails = AutoUpdaterTests.Box(false)
@@ -172,7 +169,7 @@ struct AutoUpdaterArchiveTests {
         if fails.get() { return RunResult(status: 20, stdout: Data(), stderr: Data(), timedOut: false) }
         try? FileManager.default.createDirectory(atPath: next, withIntermediateDirectories: true)
         try? Self.noteNext(home, next)
-        said = #"{"v":1,"ok":true,"tree_sha256":"tree\#(builds.get().count)","list_sha256":"list"}"#
+        said = #"{"v":1,"ok":true,"tree_sha256":"tree\#(builds.get().count)","list_sha256":"list","tree_stamp":"stamp"}"#
       }
       try? Data(said.utf8).write(to: URL(fileURLWithPath: argv[argv.firstIndex(of: "--result")! + 1]))
       return RunResult(status: 0, stdout: Data(), stderr: Data(), timedOut: false)
@@ -188,7 +185,8 @@ struct AutoUpdaterArchiveTests {
     if newer {
       d.r.on.set(false)
       u.tick()
-      #expect(!d.exists(next), "it goes with its release")
+      #expect(!d.exists(next) && !d.exists(d.r.dest + "/.Talos.app.stage"), "both go with their release")
+      try FileManager.default.createDirectory(atPath: d.r.dest + "/.Talos.app.stage/theirs", withIntermediateDirectories: true)
       _ = try d.tarball(version: "1.6.0")
       let info = d.r.root + "/app-info.plist", sum = AutoUpdater.sha256(d.releases + "/mac-v1.6.0/talos-source-mac-v1.6.0.tar.gz")!
       try d.r.write(info, Self.plistText(["CFBundleShortVersionString": "1.6.0", "TalosSourceCommit": Self.new, "TalosSourceSHA256": sum]))
@@ -202,10 +200,10 @@ struct AutoUpdaterArchiveTests {
     d.r.driveToSwap(u)
     let press = try #require(builds.get().last), swap = try #require(d.r.spawns.get().first, "\(d.r.audit())")
     #expect(press[0] == "/bin/bash" && press.contains("tree1") == !newer && press.contains("--tree-sha256") == !newer)
+    #expect(press.contains("stamp") == !newer && swap.contains("--app-seal") == !newer && swap.contains(d.sourceSHA) == !newer)
     #expect(swap.contains("tree\(builds.get().count)") && swap.contains(newer ? "1.6.0" : "1.5.0") && swap.contains("--checked-sha256"))
   }
 
-  /// What the script writes when it makes `.next`: the folder's inode.
   static func noteNext(_ home: String, _ next: String) throws {
     let made = try #require(try FileManager.default.attributesOfItem(atPath: next)[.systemFileNumber] as? Int)
     try FileManager.default.createDirectory(atPath: home + "/auto-update", withIntermediateDirectories: true)

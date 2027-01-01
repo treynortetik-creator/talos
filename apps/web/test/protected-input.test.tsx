@@ -3,9 +3,10 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { type CardT, composeDialogCard } from '@talos-app/protocol'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeAll, expect, it } from 'vitest'
+import { JobPress } from '../src/features/schedules/JobPress.tsx'
 import { LiveCard, makeCard, renderWith, setup } from './cards/helpers.tsx'
 import { armed } from './helpers/arm.ts'
 
@@ -95,4 +96,20 @@ it("sends a question's own answer by one click on its button, once", async () =>
   await userEvent.click(button)
   await waitFor(() => expect(sent()).toHaveLength(1))
   expect(sent()[0]).toMatchObject({ choice: 2, text: 'like this' })
+})
+
+it("runs a command job only by the person's own press on its button, and hears how it went", async () => {
+  const asked: string[] = []
+  const postMessage = async (m: { setting?: string }) => (m.setting ? asked.push(m.setting) > 0 : undefined)
+  Object.assign(window, { webkit: { messageHandlers: { talosGuard: { postMessage } } } })
+  const went: boolean[] = []
+  render(<JobPress act="run" id="nightly" onPress={async (done) => void went.push(await done)} />)
+  const button = screen.getByRole('button')
+  button.focus()
+  await userEvent.keyboard('{Enter}') // not the owner's keys
+  button.click()
+  expect(asked).toEqual([])
+  await userEvent.click(button)
+  await waitFor(() => expect(went).toEqual([true]))
+  expect(asked).toEqual(['schedule_job:run:nightly'])
 })

@@ -40,10 +40,12 @@ import { bothTimes, nextFire } from './clocks.ts'
 import { COPY, PROMPT_PREVIEW_LINES, RECENT_RUNS } from './constants.ts'
 import { HeartbeatDetailBody, HeartbeatStatus } from './heartbeat/HeartbeatDetail.tsx'
 import { isHeartbeat } from './heartbeat/logic.ts'
+import { commandHere, JobPress } from './JobPress.tsx'
 import { failedRun, onHold, permissionWords, runKeyLabel, runNowAsk, runnerWords } from './logic.ts'
 import { ProposalSheet } from './Proposal.tsx'
 import { SchedulesScreen, useTellAgent } from './SchedulesScreen.tsx'
 import { Notice, refusal, Section, StatusText, useSchedTime } from './shared.tsx'
+import { refreshSchedules } from './sync.ts'
 
 const ScheduleForm = lazyPanel(async () => (await import('./ScheduleForm.tsx')).ScheduleForm)
 
@@ -194,7 +196,10 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
     runs: s.last_run ? [s.last_run] : [],
   }
   const st = t.status(s)
-  const off = !s.enabled || (health?.paused_all ?? false) || s.kind === 'command' || s.when.type === 'events'
+  // a job that runs a command: its buttons work in the window of the Mac it runs on, and nowhere else
+  const here = commandHere(s)
+  const stopped = !s.enabled || (health?.paused_all ?? false) || s.when.type === 'events'
+  const off = stopped || (s.kind === 'command' && !here)
   const thread = s.thread_id ? (threads.find((x) => x.id === s.thread_id)?.name ?? s.thread_id) : null
   const lines = detail.prompt.replace(/\n+$/, '').split('\n')
   const shownPrompt = promptAll ? lines : lines.slice(0, PROMPT_PREVIEW_LINES)
@@ -236,6 +241,15 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
     } finally {
       setBusy(false)
     }
+  }
+  const pressed = async (done: Promise<boolean>, said: string | null) => {
+    setBusy(true)
+    const ok = await done
+    setBusy(false)
+    setRunAsk(false)
+    void refreshSchedules(client) // the bridge did not do it, so it may see the change only at its next look
+    if (!ok) setNotice(refusal(null))
+    else if (said) setNotice(said)
   }
   const openReport = async (r: ScheduleLastRunT) => {
     if (!r.run_id) return
@@ -402,7 +416,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
             {s.permissions === 'full' && s.runner === 'headless' ? (
               <IconAlert width={16} height={16} className="mt-1 shrink-0 text-warn" />
             ) : null}
-            {permissionWords(s)}
+            {here ? null : permissionWords(s)}
           </p>
           <p data-mask={thread ? true : undefined} className="m-0 text-sm text-text-2">
             {[s.model ? `Model: ${modelLabel(s.model)}` : null, `Posts to ${thread ?? 'the default thread'}`]
@@ -413,7 +427,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
 
         <Section title="What it does">
           {s.kind === 'command' ? (
-            <p className="m-0 text-sm text-text-2">{placeWords(COPY.fixedJob, host)}</p>
+            <p className="m-0 text-sm text-text-2">{here ? COPY.fixedJobHere : placeWords(COPY.fixedJob, host)}</p>
           ) : (
             <>
               <pre
@@ -459,13 +473,34 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
 
       <div className="shrink-0 border-t border-line bg-surface p-3" data-testid="action-bar">
         <div className="mx-auto flex max-w-[760px] flex-wrap items-center gap-2">
-          <Button
-            disabled={!canWrite || busy || held || off}
-            onClick={() => (ask && !ask.needsSheet ? void run('default') : setRunAsk(true))}
-          >
-            Run now
-          </Button>
-          {!off || (s.enabled && s.paused && !health?.paused_all) ? (
+          {here && ask && !ask.needsSheet ? (
+            <JobPress
+              act="run"
+              id={s.id}
+              disabled={!canWrite || busy || held || off}
+              onPress={(done) => void pressed(done, 'Started.')}
+            >
+              Run now
+            </JobPress>
+          ) : (
+            <Button
+              disabled={!canWrite || busy || held || off}
+              onClick={() => (ask && !ask.needsSheet ? void run('default') : setRunAsk(true))}
+            >
+              Run now
+            </Button>
+          )}
+          {here && !off ? (
+            <JobPress
+              act={s.paused ? 'resume' : 'pause'}
+              id={s.id}
+              variant="outline"
+              disabled={!canWrite || busy || held}
+              onPress={(done) => void pressed(done, null)}
+            >
+              {s.paused ? 'Resume' : 'Pause'}
+            </JobPress>
+          ) : !off || (s.enabled && s.paused && !health?.paused_all) ? (
             <Button variant="outline" disabled={!canWrite || busy || held} onClick={pause}>
               {s.paused ? 'Resume' : 'Pause'}
             </Button>
@@ -491,7 +526,11 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
             </Button>
           ) : (
             <span className="text-sm text-text-2" data-testid="read-only-reason">
-              {s.read_only_reason ? (
+              {here ? (
+                COPY.commandHere
+              ) : s.kind === 'command' && !stopped ? (
+                placeWords(COPY.commandAway, host)
+              ) : s.read_only_reason ? (
                 <>
                   {placeWords('This one can only be changed at the Mac.', host)}
                   <ShowDetails>{s.read_only_reason}</ShowDetails>
@@ -521,9 +560,20 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
             ))}
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button disabled={busy || !canWrite} onClick={() => run('default')}>
-              {ask?.again ? 'Run again' : 'Run now'}
-            </Button>
+            {here ? (
+              <JobPress
+                act={ask?.again ? 'again' : 'run'}
+                id={s.id}
+                disabled={busy || !canWrite}
+                onPress={(done) => void pressed(done, 'Started.')}
+              >
+                {ask?.again ? 'Run again' : 'Run now'}
+              </JobPress>
+            ) : (
+              <Button disabled={busy || !canWrite} onClick={() => run('default')}>
+                {ask?.again ? 'Run again' : 'Run now'}
+              </Button>
+            )}
             {ask?.offerSession ? (
               <Button variant="outline" disabled={busy || !canWrite} onClick={() => run('session')}>
                 Run with your agent instead

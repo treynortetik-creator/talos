@@ -47,3 +47,15 @@ final class ActivationPolicyController {
     AppMenu.shared.repairSoon()
   }
 }
+
+extension NSWindow {
+  /// On screen below the last window of the app in front: `orderFront` puts it on top of that app, even while this one is not active.
+  func orderBehindFrontApp() {
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let shown = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    let last = shown.last {
+      $0[kCGWindowOwnerPID as String] as? pid_t == front && $0[kCGWindowLayer as String] as? Int == 0
+    }?[kCGWindowNumber as String] as? Int
+    if let last { order(.below, relativeTo: last) } else { orderFront(nil) }
+  }
+}

@@ -245,6 +245,13 @@ public enum CompanionPlacement {
     return cut.isNull || cut.isEmpty ? nil : cut
   }
 
+  /// This app's own settings on the page, as things he stands clear of: all of them, and once more the right end of their rows, where the
+  /// buttons and switches are. With no room beside them (a full screen) that end counts most, so he stands on words, not on a button.
+  public static func settingsRects(_ part: CGRect) -> [CGRect] {
+    let end = min(240, part.width)
+    return [part, CGRect(x: part.maxX - end, y: part.minY, width: end, height: part.height)]
+  }
+
   // MARK: Rounds
 
   /// How far a short wander goes out, in points.

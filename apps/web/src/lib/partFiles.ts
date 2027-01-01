@@ -1,6 +1,8 @@
 // Every import() of the built app goes through here (vite.config.ts puts it in the place of Vite's own helper). WebKit keeps a
 // failed import() for as long as the page lives and never asks again, so nothing is imported before all its files have come.
 // Links bring them: import() uses those bytes. A link that failed is stuck the same way, but a plain fetch asks again.
+// Catch a failed part with .catch() or await: the build moves a .then() right after import() into `load` below, and a second
+// argument of it never hears of a file that did not come.
 import { isChunkError, PartNotLoaded } from '../ui/chunkError.ts'
 import { checkServerVersion, useAppUpdate } from './appUpdate.ts'
 

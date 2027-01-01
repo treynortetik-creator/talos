@@ -21,6 +21,7 @@ import {
   type SessionInventoryT,
 } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
+import { noteForNextMessage } from '../done-note.ts'
 import { sessionControlResultFrame } from '../frames-out.ts'
 import { RESET_REFUSAL, signedBeforeReset } from '../history-recover.ts'
 import { sdkMainState } from '../main-wake.ts'
@@ -396,16 +397,10 @@ export class SessionControls {
    * hangs on the thread's newest message and comes with the owner's next one (clock-meta.ts `system_notice`).
    */
   private noteStopLater(thread: string): void {
-    const { store, log } = this.ctx
     try {
-      const last = store.page({ thread_id: thread, limit: 1 }).messages[0]
-      if (!last) return
-      const key = `agent_later:${last.id}`
-      const had = store.kvGet(key)
-      if (!had?.includes(OWNER_STOP_AGENT_TEXT))
-        store.kvSet(key, had ? `${OWNER_STOP_AGENT_TEXT} ${had}` : OWNER_STOP_AGENT_TEXT)
+      noteForNextMessage(this.ctx, thread, OWNER_STOP_AGENT_TEXT)
     } catch (e) {
-      log.warn('stop not noted for the agent', { thread, error: (e as Error).message }) // the stop itself stands
+      this.ctx.log.warn('stop not noted for the agent', { thread, error: (e as Error).message }) // the stop itself stands
     }
   }
 

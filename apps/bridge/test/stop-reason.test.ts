@@ -3,14 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  classifyStop,
-  endsWithQuestion,
-  REPEAT_BUSY_N,
-  REPEAT_N,
-  type StopInput,
-  type StopReason,
-} from '../src/router/stop-reason.ts'
+import { classifyStop, endsWithQuestion, REPEAT_BUSY_N, REPEAT_N } from '../src/router/stop-reason.ts'
 
 const FIX = join(import.meta.dir, 'fixtures', 'transcripts')
 const fixture = (name: string): string[] =>
@@ -20,18 +13,12 @@ const fixture = (name: string): string[] =>
 const rows = (lines: string[]) => lines.map((l) => JSON.parse(l) as Record<string, unknown>)
 const lines = (rs: Record<string, unknown>[]) => rs.map((r) => JSON.stringify(r))
 const quiet = { quietMs: 5_000 }
-const of = (name: string, input: StopInput = quiet): StopReason => classifyStop(fixture(name), input)
-
-describe('each sample, one answer', () => {
-  test('an open AskUserQuestion: question (ask)', () => {
-    expect(of('open-ask-question')).toMatchObject({ kind: 'question', how: 'ask' })
-  })
-  test('a reply that ends by asking: question (text)', () => {
-    expect(of('trailing-question')).toMatchObject({ kind: 'question', how: 'text' })
-  })
-})
 
 describe('the question rule', () => {
+  test('an open AskUserQuestion (ask), and a reply that ends by asking (text)', () => {
+    expect(classifyStop(fixture('open-ask-question'), quiet)).toMatchObject({ kind: 'question', how: 'ask' })
+    expect(classifyStop(fixture('trailing-question'), quiet)).toMatchObject({ kind: 'question', how: 'text' })
+  })
   test('a ? in code or in a quote is not a question (real shapes, made-up words)', () => {
     expect(endsWithQuestion('Changed `name` to `String?`')).toBe(false)
     expect(endsWithQuestion('The tag pattern is now `^v\\d+(-rc)?`')).toBe(false)

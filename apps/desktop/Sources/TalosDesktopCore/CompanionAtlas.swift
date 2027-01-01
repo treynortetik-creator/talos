@@ -133,6 +133,14 @@ public struct CompanionAtlas: Equatable, Sendable {
     }
   }
 
+  /// The base loop for a Mac left alone: the same frames, and before each round he stands (or lies) still for twelve seconds. Each new frame
+  /// makes the whole screen be put together again.
+  public static func resting(_ frames: [Frame]) -> [Frame] {
+    guard var first = frames.first else { return frames }
+    first.ms += 12_000
+    return [first] + frames.dropFirst()
+  }
+
   public static let minLimitMs = 80
   public static let maxLimitMs = 4000
 

@@ -3,7 +3,7 @@
 // SDK thread runner both call this; each only gathers its own facts (was it a real end, is something running, did the owner stop it).
 import { join } from 'node:path'
 import { readJsonFile } from './fsutil.ts'
-import { newestInbound, settleStopped } from './main-inbound.ts'
+import { markEnded, newestInbound, settleStopped } from './main-inbound.ts'
 import { WakeSeen } from './main-wake.ts'
 import { type Debt, withDebt } from './reply-debt.ts'
 import { type Decision, decideAtTurnEnd, nudgeLine, reminderLine } from './reply-debt-decide.ts'
@@ -210,6 +210,8 @@ export class MainDebtGate {
   /** The running turn: when it began, and the newest inbox row it was started to read (0: it was started for something else). */
   private turn = { since: 0, upTo: 0 }
   private from: number | undefined
+  /** When a turn last failed or was stopped: a later good end, or a quiet check, says nothing about what was read until then. */
+  private unfinished = 0
   private waiting = NOTHING
   /** The last turn left its messages to the next one (a newer message, a sub-agent, the extra pass), so none of them is a leftover. */
   private carried = false
@@ -311,6 +313,14 @@ export class MainDebtGate {
     const superseded = this.h.superseded() || this.freshWake(this.h.home())
     this.carried = true // the extra pass is typed inside the step below, while its transaction holds the file
     const held = this.h.held()
+    if (!real || stopped) this.unfinished = this.d.wallMs()
+    // a helper that has just ended may still bring its result to a turn of its own: what was read for it is not over yet
+    else if (!held && this.d.wallMs() >= judgedFrom(this.h.heldUntil, 0))
+      try {
+        markEnded(this.h.home(), Math.max(this.turn.since, this.unfinished + 1))
+      } catch {
+        this.d.audit('main_read_not_marked') // the next start is then told of it again
+      }
     const { kind, waiting } = judgeTurnEnd({
       home: this.h.home(),
       now: () => this.d.wallMs(),

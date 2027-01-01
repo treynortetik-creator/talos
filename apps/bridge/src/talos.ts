@@ -488,7 +488,7 @@ export const COMMANDS: readonly CommandInfo[] = [
     name: 'guards refresh',
     who: 'internal',
     summary:
-      'Rebuild the installed guards from this version, pinned to this bun and checkout (the Mac app runs it at each start of Main; it never installs or removes them)',
+      'Rebuild the installed guards from this version, pinned to this bun and checkout (Talos runs it at each start of Main), and put in place or take away what the switch "Protect Talos\'s own settings" says',
   },
   {
     name: 'supervise',

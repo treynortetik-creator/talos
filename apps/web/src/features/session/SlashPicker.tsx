@@ -65,10 +65,7 @@ export function useSlashPicker(text: string, threadId: string) {
   useEffect(() => {
     if (!open || closeCommands) return
     let gone = false
-    import('./closeCommands.ts').then(
-      (f) => !gone && setCloseCommands(() => f.closeCommands),
-      () => {}, // offline: the list matches as typed
-    )
+    import('./closeCommands.ts').then((f) => !gone && setCloseCommands(() => f.closeCommands)).catch(() => {}) // offline: the list matches as typed
     return () => {
       gone = true
     }

@@ -119,44 +119,25 @@ describe('commands answered from the chat’s own readings', () => {
     expect(typed).toEqual(['/status', '/bug'])
   })
   it('gives the total, a table by kind, and the biggest memory files by name', async () => {
-    const a = await answerSlash(
-      seat({
-        totalTokens: 153_000,
-        maxTokens: 400_000,
-        categories: [
-          { name: 'Messages', tokens: 90_000, kind: 'used' },
-          { name: 'System tools', tokens: 12_000, kind: 'used' },
-          { name: 'MCP tools', tokens: 8_000, kind: 'used' },
-          { name: 'MCP tools (deferred)', tokens: 40_000, kind: 'deferred' },
-          { name: 'Odd thing', tokens: 3_000, kind: 'used' },
-          { name: 'Free space', tokens: 200_000, kind: 'free' },
-          { name: 'Autocompact buffer', tokens: 47_000, kind: 'buffer' },
-        ],
-        memoryFiles: [{ path: '/home/alex/proj/CLAUDE.md', tokens: 5_000 }],
-      }),
-      '/context',
+    const kinds =
+      'Messages,90,used;System tools,12,used;MCP tools,8,used;MCP tools (deferred),40,deferred;Odd thing,3,used;Free space,200,free;Autocompact buffer,47,buffer'
+    const categories = kinds.split(';').map((c) => {
+      const [name, k, kind] = c.split(',')
+      return { name, tokens: Number(k) * 1000, kind }
+    })
+    const memoryFiles = [{ path: '/home/alex/proj/CLAUDE.md', tokens: 5_000 }]
+    const full = seat({ totalTokens: 153_000, maxTokens: 400_000, categories, memoryFiles })
+    const { text } = await answerSlash(full, '/context')
+    expect(text).toBe(
+      'This chat is 38% full: 153k of 400k tokens\n\nConversation: 90k (23%)\nTools: 20k (5%)\nOdd thing: 3k (under 1%)\nKept free for compacting: 47k (12%)\nFree: 200k (50%)\n\nBiggest memory files\nCLAUDE.md: 5k',
     )
-    expect(a.text.split('\n')[0]).toBe('This chat is 38% full: 153k of 400k tokens')
-    expect(a.text).toContain('Conversation: 90k (23%)\nTools: 20k (5%)')
-    expect(a.text).toContain('Odd thing: 3k (under 1%)\nKept free for compacting: 47k (12%)\nFree: 200k (50%)')
-    expect(a.text).not.toMatch(/deferred|\/home/)
-    expect(a.text).toContain('CLAUDE.md: 5k')
-    const r = readContextText(a.text)
-    expect(r?.used.map((p) => [p.name, p.tokens, p.percent])).toEqual([
-      ['Conversation', 90_000, 23],
-      ['Tools', 20_000, 5],
-      ['Odd thing', 3_000, 0],
-    ])
-    expect([r?.percent, r?.kept?.tokens, r?.free?.tokens, r?.files[0]?.name]).toEqual([
-      38,
-      47_000,
-      200_000,
-      'CLAUDE.md',
-    ])
-    expect([readContextText(`${a.text}\nx`), readContextText('Free: 1k (1%)')]).toEqual([undefined, undefined])
-    expect((await answerSlash(seat({ totalTokens: 1000, maxTokens: 4000, categories: 'x' }), '/context')).text).toBe(
-      'This chat is 25% full: 1k of 4k tokens',
-    )
+    const r = readContextText(text)
+    const used = r?.used.map((p) => `${p.name} ${p.tokens} ${p.percent}`)
+    expect(used).toEqual(['Conversation 90000 23', 'Tools 20000 5', 'Odd thing 3000 0'])
+    expect([r?.percent, r?.kept?.tokens, r?.free?.tokens, r?.files[0]?.name].join()).toBe('38,47000,200000,CLAUDE.md')
+    expect([readContextText(`${text}\nx`), readContextText('Free: 1k (1%)')]).toEqual([undefined, undefined])
+    const bare = seat({ totalTokens: 1000, maxTokens: 4000, categories: 'x' })
+    expect((await answerSlash(bare, '/context')).text).toBe('This chat is 25% full: 1k of 4k tokens')
   })
   it('reads the table a terminal session writes, and nothing it does not hold', () => {
     const t =

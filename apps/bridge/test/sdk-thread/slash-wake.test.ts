@@ -1,22 +1,13 @@
 // The supervisor half of a slash command for an SDK thread: the runner's tick (wiring.ts) takes the hub's `command` wake, and every answer is posted in the thread.
-import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, it } from 'bun:test'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { WAKE_COMMAND_MAX, WORKER_POINTER_TEXT, type WorkerThread } from '@talos-app/protocol'
-import { FAKE_THREAD, fakeClock, scriptedSdkQuery, sdkCompactBoundary, sdkResult } from '@talos-app/testkit'
-import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
+import { FAKE_THREAD, scriptedSdkQuery, sdkCompactBoundary, sdkResult } from '@talos-app/testkit'
 import { SLASH_WORDS } from '../../src/sdk-thread/slash.ts'
-import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
 import { writeCommand } from '../../src/worker/files.ts'
+import { flush, wired } from './rig.ts'
 
-const flush = async () => {
-  for (let i = 0; i < 40; i++) await Promise.resolve()
-}
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 const SDK: WorkerThread = { ...FAKE_THREAD, id: 'trip', runtime: 'sdk' }
 const COMMANDS = [{ name: 'compact' }, { name: 'context' }, { name: 'usage' }]
 
@@ -24,39 +15,8 @@ async function rig(
   turn: Parameters<typeof scriptedSdkQuery>[0][number] = [sdkCompactBoundary({ postTokens: 800 }), sdkResult()],
   thread: () => WorkerThread = () => SDK,
 ) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-slashwake-')))
-  dirs.push(home)
-  const clock = fakeClock()
   const sdk = scriptedSdkQuery([[], turn], { commands: COMMANDS })
-  const posts: Array<[string, string]> = []
-  const w = createSdkRunner({
-    home,
-    threads: () => [thread()],
-    plan: (r) => ({
-      launch: {
-        session: `t-${r.thread.id}`,
-        argv: ['/usr/bin/claude', r.resume ? '--resume' : '--session-id', r.sessionId],
-        cwd: r.thread.cwd,
-        env: { ...r.baseEnv, TALOS_APP_WORKER_NONCE: r.nonce },
-      },
-      settingsJSON: '{}',
-      cwd: r.thread.cwd,
-    }),
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
-    sealOk: () => true,
-    sessionSaved: () => true,
-    newSessionId: () => 'aaaaaaaa-0000-4000-8000-000000000001',
-    maxLive: () => null,
-    liveElsewhere: () => 0,
-    audit: () => undefined,
-    post: async (t, text) => {
-      posts.push([t, text])
-      return 'sent'
-    },
-    clock,
-    queryFn: sdk.queryFn as unknown as SdkQueryFn,
-    options: { realFile: (p) => p },
-  })
+  const { home, clock, posts, w } = wired(sdk, thread)
   await w.runner.restore()
   // an idle session: a pointer started it and its turn ended
   await w.runner.notify('trip')

@@ -196,7 +196,7 @@ test('flag:TALOS_APP_MAIN_BYPASS_ALLOWED rechecks SDK bypass when signed approva
   Object.assign(h.bridge.ctx.env, { mainBypassAllowed: false })
   await h.app.resolveCard(card, 'primary', card.payload_hash)
   await eventually(() => expect(updates(card.id).some((u) => u.state === 'failed' || u.state === 'done')).toBe(true))
-  expect(ended(card.id, 'failed')).toBeDefined()
+  expect(ended(card.id, 'failed')?.result?.text).toMatch(/has to start with Bypass all/)
   expect(existsSync(join(h.home, 'sdk-host-requests/.main-permission'))).toBe(false)
 })
 

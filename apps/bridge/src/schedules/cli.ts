@@ -9,7 +9,7 @@ import { discover } from './discovery.ts'
 import { listText } from './format.ts'
 import { removedTriggersLine } from './removed-triggers.ts'
 
-const USAGE = 'usage: talos-app schedules [open | on | adopt [--yes] | notify <message>]'
+const USAGE = 'usage: talos-app schedules [open | on | adopt [--yes] | run|again|pause|resume <job> | notify <message>]'
 
 const discovery = (env: BridgeEnv) =>
   discover(env, {
@@ -43,6 +43,8 @@ export async function cmdSchedules(env: BridgeEnv, args: string[], rawIo: CliIO)
     if ((await chronos?.raw(['open'])) !== true) throw new Error('Couldn’t open the control page.')
     return
   }
+  if ((sub === 'run' || sub === 'again' || sub === 'pause' || sub === 'resume') && rest.length === 1)
+    return commandJob(env, sub, rest[0] as string)
   if (sub === 'notify') return notify(env, rest, io)
   throw new Error(USAGE)
 }
@@ -64,6 +66,24 @@ async function turnOn(env: BridgeEnv, io: CliIO) {
   const r = await chronos.restartScheduler()
   if (!r.ok) throw new Error(r.text)
   io.out(r.text)
+}
+
+/**
+ * Run now, Pause and Resume of a job that runs a command, for the person's own press in the Mac app's window. Every other job goes
+ * through the bridge, which knows its session, its memory and its cards.
+ */
+async function commandJob(env: BridgeEnv, act: 'run' | 'again' | 'pause' | 'resume', id: string) {
+  if (process.env.CLAUDECODE || process.env.TALOS_APP_WORKER_NONCE)
+    throw new Error("This is the owner's own press in Talos. An agent can't do it.")
+  const { chronos } = await discovery(env)
+  if (!chronos) throw new Error('No usable scheduler found.')
+  const snap = await chronos.snapshot()
+  if (snap.health.issues.some((i) => i.code === 'session_runner_conflict'))
+    throw new Error('Talos does not manage this scheduler yet.')
+  if (snap.schedules.find((s) => s.id === id)?.kind !== 'command') throw new Error('No such job that runs a command.')
+  if (act === 'pause' || act === 'resume') return chronos.setPaused({ id }, act === 'pause')
+  const r = await chronos.startHeadless(id, { again: act === 'again' })
+  if (!r.ok) throw new Error(r.message)
 }
 
 const yes = (a: string) => /^\s*y(es)?\s*$/i.test(a)

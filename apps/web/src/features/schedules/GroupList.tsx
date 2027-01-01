@@ -16,6 +16,7 @@ import { useNow } from '../cards/util.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { COPY, fill } from './constants.ts'
+import { commandHere } from './JobPress.tsx'
 import {
   countdownText,
   isUpkeep,
@@ -66,6 +67,7 @@ function Row({
   // After a move even fixed tasks and event jobs are paused individually and can be resumed here.
   const off = !s.enabled || paused || (!s.paused && (s.kind === 'command' || s.when.type === 'events'))
   const held = onHold(s, snap?.health ?? null)
+  const here = commandHere(s)
   const st: JobStatus = off
     ? {
         glyph: '',
@@ -74,7 +76,9 @@ function Row({
           : s.kind === 'command'
             ? isUpkeep(s)
               ? ''
-              : COPY.statusCommand
+              : here
+                ? COPY.statusCommandShort
+                : COPY.statusCommand
             : s.when.type === 'events'
               ? COPY.statusEvents
               : COPY.statusPaused,
@@ -108,7 +112,9 @@ function Row({
   const canEdit = s.editable && t.macOnline
   const editWhy = !t.macOnline
     ? macWords(COPY.editOffline)
-    : placeWords(s.read_only_reason ? 'This one can only be changed at the Mac.' : COPY.editWhy, host)
+    : here
+      ? COPY.commandHere
+      : placeWords(s.read_only_reason ? 'This one can only be changed at the Mac.' : COPY.editWhy, host)
   // who runs the job, in words: shown when it differs from what its group says, read out always
   const who = jobRunnerText(s, runner, threadName, agent)
   const normal = jobRunnerText(

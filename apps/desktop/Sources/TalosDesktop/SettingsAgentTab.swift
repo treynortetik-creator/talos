@@ -33,8 +33,20 @@ extension SettingsView {
               sdkDefaultOn = on
               model.setSwitch(.sdkDefault, on)
             }), locked: !model.configured)  // before setup there is no desktop.json to hold it
+        SettingsDivider()
+        ownCheckRow
       }
     }
+  }
+
+  private var ownCheckRow: some View {
+    let row = MacSettingsBridge.facts(changing: .ownCheck, model: model).map { MacSettingsGate.rows($0) }?.first { $0.key == .ownCheck }
+    return SettingsKeyRow(
+      key: .ownCheck,
+      isOn: Binding(
+        get: { row?.value == .on(true) },
+        set: { on in if loaded { model.setOwnCheck(on) } }),
+      note: model.configured && row?.locked != nil ? MacSettingsText.ownCheckNeeded : "", locked: row?.locked != nil)
   }
 
   private var windowOnly: String { model.mainOnSdkNow ? MacSettingsText.onlyInAWindow : "" }

@@ -208,5 +208,6 @@ extension WebController {
       applyTerminal()
       applyShellPane()
     }
+    tellCompanion()
   }
 }

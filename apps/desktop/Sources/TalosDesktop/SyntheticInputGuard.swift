@@ -152,7 +152,8 @@ final class DropCounter: NSObject, WKScriptMessageHandlerWithReply {
     replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void
   ) {
     var request: String?
-    defer { replyHandler(request, nil) }
+    var answersLater = false
+    defer { if !answersLater { replyHandler(request, nil) } }
     guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any] else { return }
     func int(_ k: String) -> Int64 { (body[k] as? NSNumber)?.int64Value ?? 0 }
     let window = message.webView?.window as? WebNSWindow
@@ -160,6 +161,10 @@ final class DropCounter: NSObject, WKScriptMessageHandlerWithReply {
       if let k = MacSettingKey(rawValue: key), k.needsPress || k == .keepAwakeOnAC { window?.settingPressed(k) }
       if key == MacSettingsNativeRow.joinServer.rawValue { window?.joinPressed() }
       if key == "schedule_control", window?.takeScheduleControlPress() == true { WebController.shared.openScheduleControl(message) }
+      if let job = ScheduledJobPress(mark: key), window?.takeScheduledJobPress(job) == true {
+        answersLater = true
+        WebController.shared.scheduledJob(job, message) { replyHandler($0, nil) }
+      }
     } else if let id = body["copy"] as? String {
       request = window?.copyPressed(id)
     } else if body["aimed"] != nil {
@@ -293,6 +298,11 @@ final class WebNSWindow: NSWindow {
   func takeScheduleControlPress() -> Bool {
     settingAimedAt()
     return settingsPress.takeScheduleControl(now: activationClock()) && isKeyForActivation()
+  }
+
+  func takeScheduledJobPress(_ job: ScheduledJobPress) -> Bool {
+    settingAimedAt()
+    return settingsPress.take(job, now: activationClock()) && isKeyForActivation()
   }
 
   func copyPressed(_ id: String) -> String? {

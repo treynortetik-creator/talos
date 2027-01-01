@@ -45,6 +45,7 @@ export const MAC_SETTING_SWITCH_KEYS = [
   'open_terminal_on_dialog',
   'unstick_main',
   'sdk_default',
+  'own_check',
 ] as const
 /** `value` of `character_size`, as the Mac app stores it. */
 export const MAC_CHARACTER_SIZES = ['standard', 'mini'] as const
@@ -160,6 +161,14 @@ export const MAC_SETTINGS_ROWS: readonly MacSettingsRow[] = [
     'Run my agent and threads without a window',
     'They run inside Talos. A busy one moves when it is done.',
     ['hidden', 'background'],
+    press,
+  ),
+  page(
+    'own_check',
+    'agent',
+    "Protect Talos's own settings",
+    "Your agent is kept from changing Talos's switches and schedules by itself. You can still ask it to. A change here counts after your agent's next restart.",
+    ['safety', 'guard', 'keys', 'schedules'],
     press,
   ),
 

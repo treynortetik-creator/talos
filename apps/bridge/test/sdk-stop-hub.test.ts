@@ -37,14 +37,17 @@ const entry = (state: string) => ({
   runtime: 'sdk',
 })
 
-function setup(sdkState: 'busy' | 'live') {
+function setup(sdkState: 'busy' | 'live', more = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-sdkstop-')))
   homes.push(home)
   writeFileSync(
     join(home, 'config.json'),
     JSON.stringify({ threads: THREADS, default_thread: 'general', dedicated: { enabled: true } }),
   )
-  writeFileSync(join(home, 'sdk-workers.json'), JSON.stringify({ v: 1, threads: { work: entry(sdkState) } }))
+  writeFileSync(
+    join(home, 'sdk-workers.json'),
+    JSON.stringify({ v: 1, threads: { work: { ...entry(sdkState), ...more } } }),
+  )
   // the supervisor's own file: its heartbeat says the runner is alive
   writeFileSync(
     join(home, 'workers.json'),
@@ -144,6 +147,11 @@ describe('the owner’s stop on an SDK thread', () => {
     expect(t.noted).toEqual([])
     expect(t.kv.get('last_stop_at')).toBe(String(NOW - 1))
     expect(t.notices).toEqual([]) // the runner says the one line in the thread, so the hub says none
+  })
+
+  test('a stop for a cut turn whose message is due to run again is written, though no turn runs', () => {
+    const t = setup('live', { sdk_rerun_of: TURN })
+    expect(t.result(t.run({}))).toMatchObject({ ok: true, text: SDK_STOP_WORDS.asked })
   })
 
   test('a tap for another turn (a late or a double tap on an older one) is refused and writes nothing', () => {

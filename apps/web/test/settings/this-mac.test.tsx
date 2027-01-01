@@ -51,6 +51,6 @@ it('the rows that need a person at the Mac send the change inside the marked cli
     }
   }
   const switches =
-    'open_at_login auto_update start_session_on_launch auto_restart keep_working unstick_main sdk_default'
+    'open_at_login auto_update start_session_on_launch auto_restart keep_working unstick_main sdk_default own_check'
   expect(marked).toEqual(new Set(switches.split(' ')))
 })

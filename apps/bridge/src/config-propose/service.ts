@@ -45,6 +45,7 @@ import type { LedgerRow } from '../cards-ledger.ts'
 import { localClock } from '../clock-meta.ts'
 import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from '../context.ts'
 import { pendingDesktopSettings } from '../desktop-handoff.ts'
+import { doneCardWaits } from '../done-note.ts'
 import { emitConfigEvents } from '../events.ts'
 import {
   cardCreateFrame,
@@ -640,6 +641,8 @@ export class ConfigProposals {
         cardUpdateFrame(ctx.clock.now(), { card_id: cardId, state: ok ? 'done' : 'failed', result: { ok, text, at } }),
       )
       .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
+    // saved: the line `tellOwner` posted keeps what the agent is to know for the owner's next message (done-note.ts)
+    if (ok && ctx.store.getMessage(toldId(cardId)) && doneCardWaits(ctx, row)) return
     await ctx
       .emit(
         systemNotification({

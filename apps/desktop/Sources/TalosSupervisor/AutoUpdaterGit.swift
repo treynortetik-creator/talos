@@ -89,9 +89,7 @@ extension AutoUpdater {
       refuse(m, .checkout)
       return false
     }
-    let r = hooks.run(
-      ["/bin/bash", install, "--from-release", zip, "--sha256", m.zipSha256, "--team", m.teamId, "--check-only"], checkEnv,
-      options.checkTimeout)
+    let r = checkApp(m, zip: zip, script: install, env: checkEnv)
     guard r.ok else {
       audit("app_check_failed", ["exit": "\(r.status)", "timed_out": r.timedOut ? "1" : "0", "said": String(r.err.suffix(300))])
       refuse(m, AutoUpdate.installFailure(exit: r.status), space: AutoUpdate.spaceDetail(fromInstallError: r.err))

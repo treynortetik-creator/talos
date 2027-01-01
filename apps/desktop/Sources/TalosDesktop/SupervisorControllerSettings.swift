@@ -164,6 +164,21 @@ extension SupervisorController {
     }
   }
 
+  /// "Protect Talos's own settings", from a person's press only (`MacSettingKey.needsPress`; the phone and the agent have no key for it). The
+  /// check is put in place or taken away at the start of the agent, so an agent that is up restarts; a busy one is asked about first.
+  func setOwnCheck(_ on: Bool, then: (@MainActor @Sendable (_ kept: Bool) -> Void)? = nil) {
+    saveSetting({ $0.ownCheck = on }) { [weak self] kept in
+      then?(kept)
+      guard kept, let self else { return }
+      self.configRevision += 1
+      // after the page has its answer: the question about a busy agent waits for a person
+      Task { @MainActor in if self.agentIsUp { self.restart() } }
+    }
+  }
+
+  /// The extra lock on protected files is on, or was at the last good reading.
+  var extraLockOn: Bool { OsSandbox.switchState(talosHome: workersHome).isOn }
+
   /// Turning it on also opens Talos at login: after a restart only the open app keeps the Mac awake. `login`: false for a change no person
   /// is known to have pressed, which leaves the login item alone. `then` is about the mode; a login item that failed says so itself.
   func setAwakeMode(_ mode: DesktopConfig.AwakeMode, login: Bool = true, then: (@MainActor @Sendable (Bool) -> Void)? = nil) {

@@ -29,7 +29,10 @@ extension Supervisor {
   /// a new bun is told to the owner once; a failure gets a row and one phone line per run, and Main starts under the guards as they were.
   func refreshGuards(env _: [String: String]) {
     checkFolderHooks()  // whether or not the guards are installed: an old install may have left a hook in the folder's own settings
-    guard let data = probe.readFile(GuardsSettings.path(talosHome: talosAppHome)) else { return }
+    guard let data = probe.readFile(GuardsSettings.path(talosHome: talosAppHome)) else {
+      if config.ownCheck == true { installOwnCheck() }
+      return
+    }
     let pinned = GuardsRefresh.pins(settings: data).map { Self.realPath($0.bun) ?? $0.bun }
     let outcome = runGuardsRefresh(data)
     // the owner hears once whenever the bun the app finds is not the one the hook was pinned to, whatever the refresh said (R2-3)
@@ -52,6 +55,25 @@ extension Supervisor {
       guardsRefresh.busyTold = guardsRefresh.failureTold
     }
     if report.tellOwner, !guardsRefresh.failureTold { tellNotUpdated() }
+  }
+
+  /// "Protect Talos's own settings" is on and the check is not there yet (a new Mac, or just switched on): the same command puts it there. With
+  /// no hook to name the checkout, the program is found as for every other owner-only call (`OwnerCli`).
+  private func installOwnCheck() {
+    let found = OwnerCli.resolve(
+      OwnerCli.Inputs(
+        home: options.home, talosHome: talosAppHome, agentDir: config.expandedAgentDir(home: options.home), bunCandidates: options.guardsBunCandidates,
+        tmpRoots: options.guardsTmpRoots))
+    let outcome: GuardsRefresh.Outcome
+    if case .found(let f) = found {
+      let r = probe.guardsRefresh(command: f.command, env: GuardsRefresh.childEnv(home: options.home, talosHome: talosAppHome))
+      outcome = GuardsRefresh.parse(status: r.status, timedOut: r.timedOut, stdout: r.stdout)
+    } else {
+      outcome = .failed("talos-app not found")
+    }
+    guard let report = GuardsRefresh.report(outcome) else { return }
+    audit(report.event, report.fields)
+    if report.tellOwner { tellNotUpdated() }
   }
 
   /// One sentence for every reason, so it is said once per run of the app.
@@ -121,7 +143,10 @@ extension Supervisor {
     if let at = guardsRefresh.goneCheckedAt, now - at < timings.restartCheckEvery { return }
     guardsRefresh.goneCheckedAt = now
     checkFolderHooks()
-    guard let pins = GuardsRefresh.pins(settings: probe.readFile(GuardsSettings.mainLaunchPath(talosHome: talosAppHome))) else { return }
+    let launch = probe.readFile(GuardsSettings.mainLaunchPath(talosHome: talosAppHome))
+    guard let pins = GuardsRefresh.pins(settings: launch) else { return }
+    let own = GuardsRefresh.isOwnCheck(settings: launch)
+    if own, chosenBun() != nil, FileManager.default.fileExists(atPath: pins.cli) { return }  // its hook runs with the bun found now
     guard !probe.isExecutable(pins.bun) || !FileManager.default.fileExists(atPath: pins.cli) else { return }
     let pin = pins.bun + "|" + pins.cli
     if guardsRefresh.goneFor != pin {
@@ -130,7 +155,7 @@ extension Supervisor {
       guardsRefresh.goneRestarted = false
       audit("guard_hook_gone", ["session": "main", "was": pin])
     }
-    if !guardsRefresh.goneTold { guardsRefresh.goneTold = postToPhone { _ in GuardsRefresh.mainHookGoneLine } }
+    if !guardsRefresh.goneTold { guardsRefresh.goneTold = postToPhone { _ in own ? GuardsRefresh.ownCheckGoneLine : GuardsRefresh.mainHookGoneLine } }
     guard !guardsRefresh.goneRestarted else { return }
     // a restart that could not re-pin would only stop Main again: wait for a bun to be found
     guard chosenBun() != nil else { return }

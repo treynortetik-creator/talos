@@ -9,6 +9,8 @@ struct CompanionLook {
   var output: CompanionOutput
   var stillOnly: Bool
   var animationsAllowed: Bool
+  /// Nobody has touched the Mac for a while (`CompanionModel.alone`): the base loop rests between two rounds.
+  var alone = false
 }
 
 /// Ember opacity, as discrete steps. Smooth opacity loops made WindowServer run at full refresh (PROBE 15.1% of a core against
@@ -67,6 +69,9 @@ final class CompanionSpriteView: CompanionHoverView {
   /// True while the rest is drawn as its base loop (Idle's breathing, Needs you's rock): one frame animation, glow baked into the
   /// body, no ember layer, no bob.
   private var restLooping = false
+  /// `CompanionLook.alone` at the last look, and as the base loop on screen was made.
+  private var alone = false
+  private var loopAlone = false
   private var playingUntilCleared = false
   private(set) var playingClip: String?
   /// The sheet of the clip on screen: an acts or tree sheet is dropped from the atlas when the next clip is on another sheet or the clip ends.
@@ -204,6 +209,7 @@ final class CompanionSpriteView: CompanionHoverView {
       applyMini(look, atlas)
       return
     }
+    alone = look.alone
     let o = look.output
     let still = look.stillOnly || !look.animationsAllowed
     if still {
@@ -230,7 +236,7 @@ final class CompanionSpriteView: CompanionHoverView {
       let framesGone = spriteLayer.animation(forKey: "frames") == nil
       let idleLoopGone = restLooping ? framesGone : (o.rest == .idle && (framesGone || spriteLayer.animation(forKey: "breath") == nil))
       let emberGone = !restLooping && emberMode.period > 0 && emberLayer.animation(forKey: "ember") == nil
-      if currentRest != o.rest || emberMode != wantEmber || !restAnimated || idleLoopGone || emberGone {
+      if currentRest != o.rest || emberMode != wantEmber || !restAnimated || idleLoopGone || emberGone || (restLooping && loopAlone != alone) {
         showRest(o.rest, atlas: atlas, animated: true, state: o.state)
       }
     } else {
@@ -322,7 +328,9 @@ final class CompanionSpriteView: CompanionHoverView {
     {
       spriteLayer.contents = loopImg
       spriteLayer.contentsRect = rectFor(loop, col: loop.frames[0].col, in: atlas)
-      spriteLayer.add(Self.frameAnimation(atlas: atlas.manifest, clip: loop, frames: loop.frames, repeatCount: .infinity, repeatDuration: nil), forKey: "frames")
+      loopAlone = alone
+      let frames = alone ? CompanionAtlas.resting(loop.frames) : loop.frames
+      spriteLayer.add(Self.frameAnimation(atlas: atlas.manifest, clip: loop, frames: frames, repeatCount: .infinity, repeatDuration: nil), forKey: "frames")
       emberLayer.removeAllAnimations()
       emberLayer.isHidden = true
       emberMode = Self.ember(for: rest, state: state)

@@ -2,11 +2,13 @@
 // session is the runner's, in the supervisor. So the bridge checks the tap here and hands it over as a `command` wake whose text is
 // OWNER_STOP_TEXT (sdk-thread/owner-stop.ts), which the runner turns into an interrupt of the turn that is running. Only the owner's
 // signed `session.control` comes here (inbound.ts checks the signature first); the main session's `thread_session` tool has no stop.
-// A thread that is not in a turn is a no-op that succeeds: nothing is written, so a stop can never land on the NEXT turn.
-import { checkControlFresh, supervisorFresh } from '@talos-app/protocol'
+// A thread that is not in a turn is a no-op that succeeds, except for a turn Talos cut itself and takes up again; the runner stops
+// only the turn the wake names, so a stop can never land on the NEXT turn.
+import { checkControlFresh, supervisorFresh, type WorkerEntryT } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { say } from '../owner-words.ts'
 import { ownerStopWake } from '../sdk-thread/owner-stop.ts'
+import { readSdkWorkersRaw } from '../sdk-thread/store.ts'
 import { WorkersReader, writeStop } from '../worker/files.ts'
 
 export const SDK_STOP_WORDS = {
@@ -33,6 +35,17 @@ export type SdkStopOutcome = {
   asked: boolean
 }
 
+/**
+ * A turn Talos cut itself (an update, a setting) that the session still has to take up: it is going on, its message is due again or runs
+ * again, or the session is on its way out and the runner alone knows which turn that is. The app still names the cut turn then.
+ */
+function takesUp(home: string, id: string, entry: WorkerEntryT, turn: string): boolean {
+  if (entry.state === 'stopping' || (entry.cut_turn?.goes_on && entry.cut_turn.turn === turn)) return true
+  const raw = readSdkWorkersRaw(home).threads?.[id]
+  const rerun = raw?.sdk_turn as { began?: unknown } | undefined
+  return raw?.sdk_rerun_of === turn || rerun?.began === turn
+}
+
 export function sdkStop(
   ctx: Pick<BridgeContext, 'clock' | 'paths' | 'log'>,
   f: {
@@ -54,11 +67,12 @@ export function sdkStop(
   // a snapshot that cannot be read for this thread is not "idle": say so rather than claim nothing was running
   if (file?.unavailable.includes(f.thread_id))
     return { result: { ok: false, code: 'worker_unavailable', text: SDK_STOP_WORDS.down }, asked: false }
-  if (entry?.state !== 'busy') return { result: { ok: true, text: SDK_STOP_WORDS.idle }, asked: false }
+  const cut = !!entry && !!f.turn_id && takesUp(ctx.paths.home, f.thread_id, entry, f.turn_id)
+  if (entry?.state !== 'busy' && !cut) return { result: { ok: true, text: SDK_STOP_WORDS.idle }, asked: false }
   if (!supervisorFresh(file, ctx.clock.now()) || !file?.supervisor.workers_supported)
     return { result: { ok: false, code: 'worker_unavailable', text: SDK_STOP_WORDS.down }, asked: false }
   // the pane's rule: the tap names the turn it was made on, and only that turn is stopped
-  if (!f.turn_id || f.turn_id !== entry.turn_started_at)
+  if (!f.turn_id || (f.turn_id !== entry?.turn_started_at && !cut))
     return { result: { ok: false, code: 'turn_mismatch', text: SDK_STOP_WORDS.gone }, asked: false }
   try {
     writeStop(ctx.paths.home, {

@@ -82,10 +82,16 @@ export type Rec = {
   turn: TurnRecord | null
   /** The next pointer is the re-run of a cut turn. */
   rerunNext: boolean
+  /** With `rerunNext`: when the cut turn began, the id a Stop pressed during the cut names it by. Kept in the file. */
+  rerunOf?: string | undefined
   /** The background work the last bridge's end cut off, until the thread was told (lost-work.ts). Kept in the file. */
   lostWork: string[]
   /** When it was last woken for that (ms). Kept in the file. */
   workWokeAt: number | null
+  /** Did the reply a cut turn was sending go out? Until the session is told (rerun.ts `REPLY_WORDS`). Kept in the file. */
+  replyNote: 'sent' | 'unsent' | null
+  /** The turn Talos cuts for a restart or a setting, kept over its interrupt: the session goes on with it (rerun.ts). */
+  cutPlanned: TurnRecord | null
   resumeTimer: unknown
   /** The wait before the next start of a thread that failed to start (start-retry.ts), the tries made since the last good start, and a retry that is starting now. */
   retryTimer: unknown
@@ -116,6 +122,8 @@ export type Rec = {
   lastLimit?: UsageLimitHit
   /** The turn the owner stopped (its `turn_started_at`): its result is not judged as a lost message (owner-stop.ts). */
   stoppedTurn?: string
+  /** The cut turn a Stop named last: a second tap on it says nothing (owner-stop.ts). */
+  stoppedCut?: string
   lastTurnStart: number
   /** The command names the init message listed (the fallback when the live query cannot be asked, slash.ts). */
   initCommands: string[]
@@ -129,6 +137,8 @@ export type Rec = {
     bypass: boolean
     check(mode: string): Promise<string | null>
     changing?: boolean
+    /** The mode it was started in, until Claude reports one with its first turn: only the menu shows it. */
+    started?: string
     /** Ask me or Auto, once the owner changed it here. The session runs in Claude Code's `default` under both (no-card.ts). */
     chosen?: 'default' | 'auto'
   }
@@ -217,6 +227,8 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
     rerunNext: false,
     lostWork: [],
     workWokeAt: null,
+    replyNote: null,
+    cutPlanned: null,
     resumeTimer: null,
     retryTimer: null,
     requestTimer: null,
@@ -304,6 +316,7 @@ export function recAsks(
         if (r) {
           r.mode = m
           delete r.reportedMode // wait for the child to confirm the mode update
+          delete r.permission?.started
           save(r)
         }
       },
@@ -466,10 +479,12 @@ export function restoreRec(rec: Rec, s: StoredSdk): void {
   settleMove(rec, 'parked')
   rec.rewindResult = s.rewindResult
   rec.workWokeAt = s.workWokeAt ?? null
+  rec.replyNote = s.replyNote ?? null
   rec.switchingUntil = s.switchingUntil ?? null
   rec.owed = s.owed // on every path (an old group that will not end too): a later save must not drop the message
   rec.startCancelled = s.owed && s.startCancelled === true
   rec.rerunNext = s.owed && s.rerunNext === true
+  rec.rerunOf = rec.rerunNext ? s.rerunOf : undefined
   rec.retryable = rec.state === 'failed' && s.retryable === true
   rec.holdSince = s.owed ? (s.holdSince ?? null) : null // nothing owed, nothing waiting: an old stamp is dropped
   rec.messageAt = s.owed ? (s.messageAt ?? null) : null
@@ -485,7 +500,9 @@ export function recordReportedMode(rec: Rec, m: SdkMessage): boolean {
   if (m.subtype === 'status' && !('permissionMode' in m)) return false
   const mode = 'permissionMode' in m && typeof m.permissionMode === 'string' ? m.permissionMode : undefined
   if (mode) rec.mode = mode
-  if (rec.reportedMode === mode) return false
+  const started = rec.permission?.started !== undefined
+  delete rec.permission?.started
+  if (rec.reportedMode === mode) return started
   if (mode) rec.reportedMode = mode
   else delete rec.reportedMode
   return true

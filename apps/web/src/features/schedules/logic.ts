@@ -395,12 +395,16 @@ export function isFailedJob(s: ScheduleT, o: { nowMs: number; health: SchedulerH
   return rowStatus(s, { nowMs: o.nowMs, tz: o.health.tz, macOnline: true, agent: '' }).tone === 'danger'
 }
 
+/** Whether the job's next run will come. A command job counts too: only its switch is missing on a phone. */
+const willRun = (s: ScheduleT, health: SchedulerHealthT): boolean =>
+  s.enabled && !health.paused_all && !s.paused && !onHold(s, health)
+
 /** The one job that runs next: the earliest run still to come among the jobs that are on. */
 export function nextJob(rows: readonly ScheduleT[], health: SchedulerHealthT, nowMs: number): ScheduleT | null {
   let best: ScheduleT | null = null
   let bestAt = Number.POSITIVE_INFINITY
   for (const s of rows) {
-    if (isOff(s, health) || s.paused || onHold(s, health) || !s.next_run) continue
+    if (!willRun(s, health) || !s.next_run) continue
     const at = Date.parse(s.next_run)
     if (at > nowMs && at < bestAt) {
       best = s
@@ -480,7 +484,7 @@ export function organize(
     if (rows.length === 0) continue
     const failed = rows.some((s) => isFailedJob(s, fo))
     const upcoming = rows
-      .filter((s) => !isOff(s, o.health) && !s.paused && !onHold(s, o.health) && s.next_run)
+      .filter((s) => willRun(s, o.health) && s.next_run)
       .map((s) => s.next_run as string)
       .filter((iso) => Date.parse(iso) > o.nowMs)
       .sort((a, b) => Date.parse(a) - Date.parse(b))
@@ -870,6 +874,7 @@ export function runNowAsk(s: ScheduleT, h: SchedulerHealthT, nowMs: number, devi
     lines.push(`This counts as today's run; the ${ahead} run won't happen.`)
   }
   const offerSession =
+    s.kind !== 'command' &&
     s.runner === 'headless' &&
     s.permissions !== 'restricted' &&
     (h.headless === 'blocked' || h.issues.some((i) => i.code === 'headless_blocked' || i.code === 'tcc_suspected'))

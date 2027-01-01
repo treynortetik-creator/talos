@@ -1,59 +1,14 @@
 // The owner's Stop on an SDK thread, runner half (issue 249; the hub half is test/sdk-stop-hub.test.ts).
-import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import type { WorkerThread } from '@talos-app/protocol'
-import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
-import { LATE_STOP_LINE, ownerStopWake } from '../../src/sdk-thread/owner-stop.ts'
-import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
+import { describe, expect, it } from 'bun:test'
+import { fakeSdkQuery } from '@talos-app/testkit'
+import { LATE_STOP_LINE, NOT_GOING_ON_LINE, OWNER_STOP_LINE, ownerStopWake } from '../../src/sdk-thread/owner-stop.ts'
 import { SLASH_WORDS } from '../../src/sdk-thread/slash.ts'
-import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
 import { writeStop } from '../../src/worker/files.ts'
-
-const flush = async () => {
-  for (let i = 0; i < 40; i++) await Promise.resolve()
-}
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
-const SDK: WorkerThread = { ...FAKE_THREAD, id: 'trip', runtime: 'sdk' }
+import { flush, records, wired } from './rig.ts'
 
 async function rig(o: Parameters<typeof fakeSdkQuery>[0] = {}) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-ownerstop-')))
-  dirs.push(home)
-  const clock = fakeClock()
   const sdk = fakeSdkQuery(o)
-  const posts: Array<[string, string]> = []
-  const w = createSdkRunner({
-    home,
-    threads: () => [SDK],
-    plan: (r) => ({
-      launch: {
-        session: `t-${r.thread.id}`,
-        argv: ['/usr/bin/claude', r.resume ? '--resume' : '--session-id', r.sessionId],
-        cwd: r.thread.cwd,
-        env: { ...r.baseEnv, TALOS_APP_WORKER_NONCE: r.nonce },
-      },
-      settingsJSON: '{}',
-      cwd: r.thread.cwd,
-    }),
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
-    sealOk: () => true,
-    sessionSaved: () => true,
-    newSessionId: () => 'aaaaaaaa-0000-4000-8000-000000000001',
-    maxLive: () => null,
-    liveElsewhere: () => 0,
-    audit: () => undefined,
-    post: async (t, text) => {
-      posts.push([t, text])
-      return 'sent'
-    },
-    clock,
-    queryFn: sdk.queryFn as unknown as SdkQueryFn,
-    options: { realFile: (p) => p },
-  })
+  const { home, clock, posts, w } = wired(sdk)
   await w.runner.restore()
   // a pointer wake starts the session and its turn begins
   await w.runner.notify('trip')
@@ -120,5 +75,41 @@ describe('the owner’s stop wake on the runner’s tick', () => {
     expect(x.sdk.last().interrupts).toBe(0)
     expect(x.w.runner.stateOf('trip')).toBe('running')
     expect(x.posts).toEqual([['trip', LATE_STOP_LINE]])
+  })
+
+  it('a stop for a turn that Talos cut ends what goes on with it or runs its message again, or keeps that from starting', async () => {
+    for (const how of ['run, tool', 'park, tool', 'run', 'run, new', 'park', 'park, new']) {
+      const [state, called, newer] = [
+        how.startsWith('run') ? 'running' : 'parked',
+        how.includes('tool'),
+        how.includes('new'),
+      ]
+      const x = await rig()
+      const { route, waiting } = records(x.home)
+      await x.w.tick() // the first pass starts what a restart left, and takes no Stop
+      const turn = x.turn()
+      const read = { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Read' }] } }
+      if (called) x.sdk.last().say(read as never)
+      route('m_own', 'text', Date.parse(turn))
+      route('m_tap', 'card_action', Date.parse(turn)) // a Stop does not retire a tap: it waits on, and must not run the stopped work again
+      if (newer) route('m_newer', 'text', Date.parse(turn) + 1)
+      await flush()
+      x.sdk.last().exit(1)
+      await flush()
+      if (state === 'running') x.clock.advance(60_000)
+      await flush()
+      expect(x.w.runner.stateOf('trip')).toBe(state as never)
+      x.posts.length = 0
+      x.stop({ turn })
+      await x.w.tick()
+      await flush()
+      x.clock.advance(60_000)
+      await flush()
+      expect(x.sdk.last().interrupts).toBe(state === 'running' ? 1 : 0)
+      expect(x.sdk.children).toHaveLength(state === 'running' || newer ? 2 : 1)
+      expect(x.sdk.last().inputs).toHaveLength(how === 'run, new' ? 2 : 1) // the newer message still runs
+      if (!called) expect(waiting()).toEqual(newer ? ['m_tap', 'm_newer'] : ['m_tap'])
+      expect(x.posts[0]).toEqual(['trip', state === 'running' ? OWNER_STOP_LINE : NOT_GOING_ON_LINE])
+    }
   })
 })

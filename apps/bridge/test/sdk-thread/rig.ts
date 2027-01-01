@@ -1,8 +1,14 @@
 // The real SdkThreadRunner on the testkit's fake query and fake clock, for the tests that drive a thread's session.
+import { Database } from 'bun:sqlite'
+import { realpathSync } from 'node:fs'
+import { join } from 'node:path'
 import { WORKER_POINTER_TEXT, type WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import type { SdkQueryFn, SdkStore, SdkThreadPort, StoredSdk } from '../../src/sdk-thread/port.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
+import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
+import { WorkerStore } from '../../src/worker/store.ts'
+import { testTempDir } from '../temp-dirs.ts'
 import { hostPart } from './host-part.ts'
 
 export const flush = async () => {
@@ -23,6 +29,17 @@ export class MemStore implements SdkStore {
   delete(id: string) {
     return this.map.delete(id) || true
   }
+}
+
+/** The real records of what waits for thread `trip` in this home: `route` puts the owner's item of one kind there, woken at `at`. */
+export function records(home: string) {
+  const db = new Database(join(home, 'history.sqlite'))
+  const store = new WorkerStore(db)
+  const route = (id: string, kind: string, at: number) => {
+    const notification = { content: id, meta: { message_id: id, kind, trust: 'owner' } } as never
+    store.addRoute({ message_id: id, thread_id: 'trip', notification, woke_at: at, deadline_at: at, cold: true })
+  }
+  return { db, store, route, waiting: () => store.waiting('trip').map((r) => r.message_id) }
 }
 
 export type Sent = { message: { content: string }; priority?: string; uuid?: string }
@@ -77,6 +94,18 @@ export function rigPort(
     ...more,
   }
   return { port, sdk, clock, store, posts, audits }
+}
+
+/** The runner as the supervisor wires it (wiring.ts), on the same fakes and a Talos home of its own. */
+export function wired(
+  sdk: { queryFn: unknown },
+  thread: () => WorkerThread = () => ({ ...FAKE_THREAD, id: 'trip', runtime: 'sdk' }),
+) {
+  const { port, clock, posts } = rigPort({}, thread)
+  const home = realpathSync(testTempDir('talos-wired-'))
+  const queryFn = sdk.queryFn as SdkQueryFn
+  const w = createSdkRunner({ ...port, home, queryFn, maxLive: () => null, liveElsewhere: () => 0 })
+  return { home, clock, posts, w }
 }
 
 export function rig(...args: Parameters<typeof rigPort>) {

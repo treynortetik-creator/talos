@@ -34,6 +34,7 @@ import { closeReplaced as closeReplacedCard, refuseCardLater, sendCard } from '.
 import type { LedgerRow } from '../cards-ledger.ts'
 import { localClock } from '../clock-meta.ts'
 import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from '../context.ts'
+import { noteDoneCard } from '../done-note.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { TEST_REQUIRED_FIELD, testRequiredProblem, untestedWarning } from '../heartbeat/tested.ts'
 import { cardActionNotification, systemNotification } from '../notify.ts'
@@ -337,7 +338,7 @@ export async function applyCard(this: ScheduleService, row: LedgerRow, approved:
   }
 }
 
-/** The card's last word: ledger, card.update, a refresh, and the agent told. Only the bridge's own write path calls it. */
+/** The card's last word: ledger, card.update, a refresh, and the agent told (done-note.ts: now or with the owner's next message). Only the bridge's own write path calls it. */
 export async function endCard(
   this: ScheduleService,
   row: LedgerRow,
@@ -356,15 +357,20 @@ export async function endCard(
     await this.refresh().catch(() => {})
     return
   }
+  const thread = cardThread(ctx, row)
+  const made = ScheduleCardPayload.safeParse(row.binding.payload)
+  const asks = ok && made.success && made.data.change.op === 'create' && claimAwakeQuestion(ctx)
+  const applied = `Card ${cardId} → PRIMARY. The bridge applied it: ${text}`
+  // before anything is awaited: a stop in the waits below cannot lose it
+  const waits = ok && !asks && noteDoneCard(ctx, row, thread.id, `${applied} Nothing for you to do.`)
   // Only the first close gets here, so one line per card, also after a restart. Posted before the relay's answer to card.update is
   // awaited (up to 8 s), so a stop in that wait cannot lose it; its rows are written before its first await. It pushes (not silent).
   if (!ok && tellOwnerOnFailure)
     void postSystemNotice(ctx, cardProblemLine(row.binding.title, text, row.resolution), {
-      thread: cardThread(ctx, row),
+      thread,
     }).catch(() => {})
   // Without a relay no card shows how it ended: the chat on this Mac says it, and a yes nobody gave is seen there too
-  if (ok && !ctx.env.relayUrl)
-    void postSystemNotice(ctx, `${row.binding.title}. ${text}`, { thread: cardThread(ctx, row) }).catch(() => {})
+  if (ok && !ctx.env.relayUrl) void postSystemNotice(ctx, `${row.binding.title}. ${text}`, { thread }).catch(() => {})
   await ctx.transport
     .sendDurable(
       cardUpdateFrame(this.now(), {
@@ -376,14 +382,13 @@ export async function endCard(
     .catch((e) => this.log('card.update not sent', { error: (e as Error).message }))
   this.chronos()?.invalidate()
   await this.refresh().catch(() => {})
-  const made = ScheduleCardPayload.safeParse(row.binding.payload)
-  const asks = ok && made.success && made.data.change.op === 'create' && claimAwakeQuestion(ctx)
+  if (waits) return
   await ctx
     .emit(
       systemNotification({
-        thread: cardThread(ctx, row),
+        thread,
         text: ok
-          ? `Card ${cardId} → PRIMARY. The bridge applied it: ${text} ${asks ? `It runs only while this Mac is awake, so now ${ASK_AWAKE}` : 'Nothing for you to do.'}`
+          ? `${applied} ${asks ? `It runs only while this Mac is awake, so now ${ASK_AWAKE}` : 'Nothing for you to do.'}`
           : cardProblemForAgent(cardId, text),
         ts: this.iso(),
         id: `${cardId}-applied`,

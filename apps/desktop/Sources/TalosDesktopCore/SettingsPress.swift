@@ -41,9 +41,12 @@ public struct SettingsPress: Sendable {
   /// The same for a button of the page that opens one of the app's own rows.
   public mutating func pressed(_ row: MacSettingsNativeRow) { pressed(target: .row(row.rawValue)) }
   /// The isolated script's press is the entire request. The page itself supplies no command or address.
-  public mutating func takeScheduleControl(now: Double) -> Bool {
-    pressed(target: .row("schedule_control"))
-    return take(target: .row("schedule_control"), now: now)
+  public mutating func takeScheduleControl(now: Double) -> Bool { takeAtOnce("schedule_control", now: now) }
+  /// The same for Run now, Pause and Resume of a job that runs a command.
+  public mutating func take(_ job: ScheduledJobPress, now: Double) -> Bool { takeAtOnce("\(job)", now: now) }
+  private mutating func takeAtOnce(_ row: String, now: Double) -> Bool {
+    pressed(target: .row(row))
+    return take(target: .row(row), now: now)
   }
   /// The reply identifies this request even for a text preview, which has no media id.
   public mutating func pressed(copy id: String) -> String? {
@@ -69,4 +72,21 @@ public struct SettingsPress: Sendable {
     guard let press, press.target == target, now >= press.at else { return false }
     return now - press.at <= seconds
   }
+}
+
+/// What the page marks on a button of a job that runs a command, `schedule_job:<act>:<id>`. Only these four acts and a job's own id get
+/// through, and `talos-app schedules` refuses every other kind of job.
+public struct ScheduledJobPress: Equatable, Sendable, CustomStringConvertible {
+  public enum Act: String, Sendable { case run, again, pause, resume }
+  public let act: Act
+  public let id: String
+
+  public init?(mark: String) {
+    let p = mark.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+    guard p.count == 3, p[0] == "schedule_job", let act = Act(rawValue: p[1]), (2...40).contains(p[2].utf8.count),
+      p[2].utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }) else { return nil }
+    self.act = act
+    id = p[2]
+  }
+  public var description: String { "schedule_job:\(act.rawValue):\(id)" }
 }

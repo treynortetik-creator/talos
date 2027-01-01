@@ -65,6 +65,15 @@ describe('logic', () => {
       const groups = groupByThread(snap({ health: h, schedules: [held] }), NOW_MS, o)
       expect(organize(groups, { nowMs: NOW_MS, health: h, filters: new Set(), query: '' })[0]?.next).toBeNull()
     })
+    it('a command job can be the next to run, on the page and in its group', () => {
+      const [soon, later] = ['2026-10-06T07:30:00-04:00', '2026-10-06T08:30:00-04:00']
+      const script = job({ id: 'script', kind: 'command', permissions: 'command', today: 'not_due', next_run: soon })
+      const rows = [job({ id: 'wake-up', today: 'not_due', next_run: later }), script]
+      expect(nextJob(rows, health(), NOW_MS)?.id).toBe('script')
+      const groups = groupByThread(snap({ health: health(), schedules: rows }), NOW_MS, o)
+      const shown = organize(groups, { nowMs: NOW_MS, health: health(), filters: new Set(), query: '' })
+      expect(shown[0]?.next).toBe(soon)
+    })
   })
 
   describe('the form (S5.4)', () => {

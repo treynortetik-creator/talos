@@ -33,6 +33,7 @@ const answersMain = (m: SdkMessage): boolean =>
  */
 export class MainOwnWaits {
   private limit: { resets_at?: string } | undefined
+  private saidAt = 0 // when the owner was last told of `limit`
   private signIn = false
   private home: string | undefined // where the reset is kept for the bridge's wake (wake-me/limit-reset.ts)
   private kept = false
@@ -53,6 +54,22 @@ export class MainOwnWaits {
       keepMainReset(this.home, undefined)
     }
     return answersMain(msg) && this.clear()
+  }
+  /**
+   * Before `ended`: the owner has been told of this very limit, and has not written since, so `line` says nothing new (a turn that Talos or
+   * a job started ran into it again). His own message always gets its answer.
+   */
+  saidAlready(
+    line: string | undefined,
+    limit: { hit?: UsageLimitHit; nowMs: number; zone?: string },
+    ownerSince: (ms: number) => boolean,
+  ): boolean {
+    if (line === undefined || line !== MAIN_ERROR_LINE.usage(limit.hit, limit.nowMs, limit.zone)) return false
+    const at = new Date((limit.hit?.resetsAt ?? Number.NaN) * 1000)
+    const resets = Number.isFinite(at.getTime()) ? at.toISOString() : undefined
+    if (this.limit && this.limit.resets_at === resets && !ownerSince(this.saidAt)) return true
+    this.saidAt = limit.nowMs
+    return false
   }
   /** The turn's result: `line` is what the owner is told (mainResultLine), from the same `limit`. */
   ended(line: string | undefined, limit: { hit?: UsageLimitHit; nowMs: number; zone?: string }): boolean {

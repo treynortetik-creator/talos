@@ -266,7 +266,9 @@ function CardView({
   const client = useTalosClient()
   const agent = useTalos((s) => s.config?.agent.name ?? 'Talos')
   // The relay's clock: `expires_at` is its time, and a phone clock minutes off must not expire a live card (or keep a dead one).
-  const now = useRelayNow(card.state === 'pending' ? 1000 : 30_000)
+  // Once it has run out nothing on it counts seconds any more.
+  const slow = useRelayNow(30_000)
+  const now = Math.max(slow, useRelayNow(card.state === 'pending' && !isExpiredNow(card, slow) ? 1000 : 30_000))
   const rootRef = useRef<HTMLElement>(null)
   const titleId = useId()
   const phone = usePhoneCard()

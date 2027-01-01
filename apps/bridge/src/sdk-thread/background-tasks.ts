@@ -38,13 +38,26 @@ type Seen = {
   filed: string
   /** What the newest task is, for the card about a cut turn (rerun.ts). */
   kind: 'command' | 'helper'
+  /** The tasks that are only a build or a check, and whether every task was one: of the turn, and of those that ran on into it. */
+  builds: Set<string>
+  onlyBuilds: boolean
 }
 const seen = new WeakMap<Rec, Seen>()
 
 function seenOf(rec: Rec): Seen {
   let s = seen.get(rec)
   if (!s || s.gen !== rec.gen) {
-    s = { gen: rec.gen, level: false, ids: new Map(), since: null, ended: null, filed: '', kind: 'command' }
+    s = {
+      gen: rec.gen,
+      level: false,
+      ids: new Map(),
+      since: null,
+      ended: null,
+      filed: '',
+      kind: 'command',
+      builds: new Set(),
+      onlyBuilds: true,
+    }
     seen.set(rec, s)
   }
   return s
@@ -76,6 +89,9 @@ function noteTaskFrame(rec: Rec, m: SdkMessage, now: number): boolean {
   const record = (id: string, name: string) => {
     s.ids.set(id, { name, startedAt: previous.get(id)?.startedAt ?? now })
   }
+  const [task, call] = [text(o.task_id), text(o.tool_use_id)]
+  if (sub === 'task_started' && task && call && rec.turn?.builds?.includes(call)) s.builds.add(task)
+  if (had === 0 && s.ended?.turn !== rec.lastTurnStart) s.onlyBuilds = true // one that ended in this turn still counts
   const noted = (type: unknown) => {
     s.kind = /agent|teammate|workflow/.test(String(type)) ? 'helper' : 'command'
   }
@@ -107,6 +123,7 @@ function noteTaskFrame(rec: Rec, m: SdkMessage, now: number): boolean {
     else if (id && sub === 'task_updated' && /^(completed|failed|killed)$/.test(String(patch.status))) s.ids.delete(id)
   }
   const last = had > 0 && s.ids.size === 0
+  if ([...previous.keys()].some((id) => !s.ids.has(id) && !s.builds.has(id))) s.onlyBuilds = false
   if (s.ids.size > 0) s.ended = null
   else s.since = null // the hold is over
   if (last) s.ended = { at: now, turn: rec.lastTurnStart }
@@ -120,10 +137,11 @@ export function holdsBackground(rec: Rec): boolean {
 }
 
 /** What the turn that runs has in the background, or had until its last task ended in it: how far that got, its calls don't say. */
-export function workOf(rec: Rec): string | undefined {
+export function workOf(rec: Rec): 'command' | 'helper' | 'build' | undefined {
   const s = seen.get(rec)
   if (!s || s.gen !== rec.gen) return undefined
-  return s.ids.size > 0 || s.ended?.turn === rec.lastTurnStart ? s.kind : undefined
+  if (s.ids.size === 0 && s.ended?.turn !== rec.lastTurnStart) return undefined
+  return s.onlyBuilds && [...s.ids.keys()].every((id) => s.builds.has(id)) ? 'build' : s.kind
 }
 
 /**

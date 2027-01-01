@@ -241,6 +241,7 @@ public final class AutoUpdater: @unchecked Sendable {
     }
   }
   var timer: DispatchSourceTimer?
+  var stagedApp: (zip: String, seal: String)?
   var earlyTimer: DispatchSourceTimer?, restartRetry: DispatchSourceTimer?  // AutoUpdaterLooks.swift
   private var saidOff = false
   /// Install this update with the setting off (#1323, `installOnce`): this release only; it ends when the updater is idle again.
@@ -329,6 +330,10 @@ public final class AutoUpdater: @unchecked Sendable {
 
   public func stop() {
     queue.sync {
+      switch phase {
+      case .applying: break  // the installer still needs its copy when it asks us to quit
+      default: if stagedApp != nil { discardStagedApp() }
+      }
       cancelLaunchLook(); cancelFinalLooks(); cancelSettleLooks(); cancelEarlyLook()
       restartRetry?.cancel()
       restartRetry = nil
@@ -553,6 +558,7 @@ public final class AutoUpdater: @unchecked Sendable {
   }
 
   func dropDownload(_ r: Ready) {
+    discardStagedApp()
     if r.archive != nil { discardNext(r.checkout) }
     try? FileManager.default.removeItem(atPath: (r.zip as NSString).deletingLastPathComponent)
   }
@@ -560,6 +566,7 @@ public final class AutoUpdater: @unchecked Sendable {
   var retryZip: String { dir + "/retry.zip" }
 
   func keepZipForRetry(_ m: ReleaseManifest) {
+    discardStagedApp()
     let folder = dir + "/" + m.version
     rename(folder + "/" + m.zipName, retryZip)
     try? FileManager.default.removeItem(atPath: folder)
@@ -798,7 +805,7 @@ public final class AutoUpdater: @unchecked Sendable {
   /// The swap, in a session of its own (it quits this app).
   private func swap(_ r: Ready, ref: String) {
     let m = r.manifest
-    let argv = r.archive.map { archiveSwapArgv(r, $0) } ?? swapArgv(r, ref: ref)
+    var argv = r.archive.map { archiveSwapArgv(r, $0) } ?? swapArgv(r, ref: ref)
     // the checkout must be on the release's commit right now (an agent could have moved it since the prepare): else nothing starts.
     // A download has not moved yet: it must still be unchanged (the script looks again right before it renames)
     var headWhy: AutoUpdate.Failure? = r.archive == nil ? preflight(r.checkout) : archivePreflight(r.checkout)
@@ -817,6 +824,8 @@ public final class AutoUpdater: @unchecked Sendable {
     let agentDown = agentDownAtPress(forced && forcedThreads.byOwner)
     writeRestartedList(m.version)  // the background-helper threads in a turn right now; cleared if the spawn refuses
     if let guardEnv = env() { armGuard(argv, env: guardEnv) }  // AutoUpdaterGuard.swift
+    // Recovery never installs again. Only the live swap gets this process's proof.
+    if let app = stagedApp, app.zip == m.zipSha256 { argv += ["--app-seal", app.seal] }
     guard var p = readPending(), let swapEnv = env(), let pid = hooks.spawn(argv, swapEnv, dir + "/apply.log") else {
       clearRestartedList()
       restore(r, ref: ref)

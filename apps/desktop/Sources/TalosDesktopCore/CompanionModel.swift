@@ -101,6 +101,7 @@ public struct CompanionEnv: Equatable, Sendable {
   public init() {}
   /// Every state shows its still.
   public var stillOnly: Bool { reduceMotion || lowPower }
+  public var alone: Bool { secondsSinceInput >= CompanionModel.alone }
 }
 
 /// A clip the sprite plays once or for a while, then rests.
@@ -212,9 +213,9 @@ public struct CompanionModel {
   public static let walkSpan: TimeInterval = 8
   /// A short wander along his line and back, this often while idle and awake.
   public static let wanderGap: ClosedRange<Double> = 60...180
-  /// Slower when the Mac has been left alone: the gap grows 1.5x after 5 minutes without a key or a click, 2x (the most) after 15.
-  public static let anticAwayShort: TimeInterval = 300
-  public static let anticAwayLong: TimeInterval = 900
+  /// The Mac has been left alone (no key, no click, no pointer) for this long: he rests between small movements. The gaps above grow four
+  /// times, and the view holds his base loop still between two rounds of it (`CompanionAtlas.resting`).
+  public static let alone: TimeInterval = 120
   /// The sleep clip's lying-down half and the wake's getting-up half last this long each (the first and the last five cells of the
   /// `nap` clip, a test pins it to the manifest). A wake that cuts the sleep earlier than this into it plays `wake-low` (the
   /// getting-up from a seat); a later one plays `wake`, from the lying cell.
@@ -608,7 +609,7 @@ public struct CompanionModel {
 
   /// The factor on an antic's gap for a Mac nobody has touched for `seconds`.
   static func awayFactor(_ seconds: Double) -> Double {
-    seconds >= anticAwayLong ? 2.0 : (seconds >= anticAwayShort ? 1.5 : 1.0)
+    seconds >= alone ? 4.0 : 1.0
   }
 
   /// A random antic from what the art has, never the one just played (unless it is the only one). Sorted first, so the same dice

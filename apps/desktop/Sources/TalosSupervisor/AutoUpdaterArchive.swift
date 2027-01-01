@@ -18,6 +18,7 @@ extension AutoUpdater {
     var tag: String
     /// What `--prepare-archive` digested; the swap moves in only that tree. Set early (`preparedEarly`) or at the press.
     var tree = ""
+    var stamp: String?
     /// The digest of the list of files that was written with it.
     var list = ""
     /// The sha256 of the zip that passed `--check-only` in this run of the app. The swap tells install.sh, which then makes the checks once, on
@@ -69,7 +70,9 @@ extension AutoUpdater {
   /// nil: the folder is a download with no changes of its own. Otherwise why not, as `preflight` says it for a git checkout.
   func archivePreflight(_ co: String) -> AutoUpdate.Failure? {
     try? FileManager.default.removeItem(atPath: preflightPath)
+    let start = hooks.awake()
     let out = runArchive(["--preflight", "--archive", "--checkout", co, "--result", preflightPath], timeout: options.gitTimeout)
+    audit("archive_preflight", ["ms": "\(Int((hooks.awake() - start) * 1000))"])
     let res = readResult(preflightPath)
     if out.ok, res?.ok == true {
       dirtyDetail = nil
@@ -91,9 +94,7 @@ extension AutoUpdater {
     let info = folder + "/app-info.plist"
     var env = archiveEnv()
     env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
-    let r = hooks.run(
-      ["/bin/bash", install, "--from-release", zip, "--sha256", m.zipSha256, "--team", m.teamId, "--check-only", "--print-info", info], env,
-      options.checkTimeout)
+    let r = checkApp(m, zip: zip, script: install, env: env, info: info)
     guard r.ok else {
       audit("app_check_failed", ["exit": "\(r.status)", "timed_out": r.timedOut ? "1" : "0", "said": String(r.err.suffix(300))])
       return no(AutoUpdate.installFailure(exit: r.status), space: AutoUpdate.spaceDetail(fromInstallError: r.err))
@@ -137,11 +138,13 @@ extension AutoUpdater {
     _ co: String, _ plan: ArchivePlan, commit: String, version: String, early: Bool = false
   ) -> (out: RunResult, res: AutoUpdate.Result?) {
     try? FileManager.default.removeItem(atPath: preparePath)
+    let stamp = early ? "save" : plan.stamp
+    let reuse = plan.tree.isEmpty ? [] : ["--tree-sha256", plan.tree, "--list-sha256", plan.list]
     let out = runArchive(
       [
         "--prepare-archive", "--checkout", co, "--tarball", plan.tarball, "--sha256", plan.sha256, "--commit", commit,
         "--tag", plan.tag, "--version", version, "--result", preparePath,
-      ] + (plan.tree.isEmpty ? [] : ["--tree-sha256", plan.tree, "--list-sha256", plan.list]) + packageTools(archiveEnv()["PATH"] ?? ""),
+      ] + reuse + (stamp.map { ["--tree-stamp", $0] } ?? []) + packageTools(archiveEnv()["PATH"] ?? ""),
       timeout: early ? min(options.prepareTimeout, Self.earlyLimit) : options.prepareTimeout, early: early)
     return (out, readResult(preparePath))
   }
@@ -174,11 +177,14 @@ extension AutoUpdater {
     audit("prepared_early", ["version": m.version])
     var done = plan
     (done.tree, done.list) = (tree, list)
+    done.stamp = res?.tree_stamp
     return done
   }
 
   /// A `.next` no waiting release needs: built before a restart of the app, or updates are off. Never one of a catch-up.
   func discardUnusedNext() {
+    if case .applying = phase { return }  // switching off cannot take either folder from a running swap
+    discardStagedApp()
     guard catchup == nil, catchupOffer == nil, catchupBackoff == nil, let co = hooks.checkout(), Self.route(for: co) != .clone else { return }
     discardNext(co)
   }
@@ -209,6 +215,7 @@ extension AutoUpdater {
     if skipsMainGates { p.setup_unfinished = true }
     guard writePending(p) else { return refused(.install) }
     phase = .final(r, QuietWait(), owner: owner, ref: head)
+    let start = hooks.awake()
     let (out, res) = unpackBeside(r.checkout, plan, commit: m.gitSha, version: m.version)
     guard out.ok, res?.ok == true, let tree = res?.tree_sha256 else {
       discardFailed(r.checkout, out, res)
@@ -217,10 +224,14 @@ extension AutoUpdater {
       return refuseApply(m, res?.why.flatMap(AutoUpdate.Failure.init(rawValue:)) ?? (out.timedOut ? .deps : .checkout))
     }
     (plan.tree, plan.list) = (tree, res?.list_sha256 ?? "")
+    if res?.reused != true { plan.stamp = nil }
     var ready = r
     ready.archive = plan
     phase = .final(ready, QuietWait(), owner: owner, ref: head)
-    audit("prepared", ["version": m.version, "commit": String(m.gitSha.prefix(12)), "route": "archive", "early": res?.reused == true ? "1" : "0"])
+    audit("prepared", [
+      "version": m.version, "commit": String(m.gitSha.prefix(12)), "route": "archive", "early": res?.reused == true ? "1" : "0",
+      "ms": "\(Int((hooks.awake() - start) * 1000))",
+    ])
     startFinalLooks()  // an Update now does not wait a whole quiet poll for its last look (AutoUpdaterLooks.swift)
   }
 

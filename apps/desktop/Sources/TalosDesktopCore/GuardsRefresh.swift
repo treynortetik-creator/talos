@@ -18,7 +18,10 @@ public enum GuardsRefresh {
 
   /// Where the app looks for bun, in order, each by its real path: Homebrew's two and bun's own installer. Never desktop.json's PATH or
   /// `talos_app_command`, which a session can edit (Fable R1-1).
-  public static func bunCandidates(home: String) -> [String] { ["/opt/homebrew/bin/bun", "/usr/local/bin/bun", home + "/.bun/bin/bun"] }
+  /// Last the one inside this app, which a Mac without any of those still has.
+  public static func bunCandidates(home: String, bundled: String? = BundledTools.dir) -> [String] {
+    ["/opt/homebrew/bin/bun", "/usr/local/bin/bun", home + "/.bun/bin/bun"] + (bundled.map { [$0 + "/bun"] } ?? [])
+  }
   /// Folders anything may write without a guard (temp folders): never a bun or a checkout to pin.
   public static let tmpRoots = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"]
   /// The refresh's own environment: nothing from desktop.json, nothing a session set.
@@ -64,6 +67,15 @@ public enum GuardsRefresh {
       }
     }
     return nil
+  }
+
+  /// The settings carry the smaller check (guards/own-rules.ts) and not the full guards. Its hook takes another bun when its own is gone, and
+  /// without any it lets the call go on.
+  public static func isOwnCheck(settings data: Data?) -> Bool {
+    guard let data, let o = SettingsJSON.object(data), let hooks = o["hooks"] as? [String: Any],
+      let pre = hooks["PreToolUse"] as? [[String: Any]], let h = (pre.first?["hooks"] as? [[String: Any]])?.first
+    else { return false }
+    return (h["command"] as? String)?.contains(" --own; done; ") == true
   }
 
   /// Every guard hook in a settings file, whatever its event: the event, the command, and the bun and cli.ts the command names. The
@@ -187,6 +199,9 @@ public enum GuardsRefresh {
   /// Main's guard hook names a bun (or a checkout) that is gone: every guarded call is blocked until Main restarts.
   public static let mainHookGoneLine =
     "Your agent can\u{2019}t do anything on your Mac right now: its safety checks can\u{2019}t run. Talos restarts it as soon as it can. If that doesn\u{2019}t help, restart it yourself."
+  /// Main's smaller check cannot run: nothing is blocked, and Talos's own settings are open until Main restarts.
+  public static let ownCheckGoneLine =
+    "Talos\u{2019}s own settings aren\u{2019}t protected right now: the check can\u{2019}t run. Your agent goes on working. Restart it to repair this."
   /// The same for a thread's session; `name` is the thread's name as config.json gives it.
   public static func threadHookGoneLine(_ name: String) -> String {
     "\(name) can\u{2019}t do anything on your Mac right now: its safety checks can\u{2019}t run. Talos restarts it as soon as it can."

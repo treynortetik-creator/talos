@@ -1,7 +1,10 @@
 import Foundation
 
-/// Open the owner's chat once per launch after setup, including at login when enabled. A watchdog relaunch stays in the background.
+/// Open the owner's chat once per launch after setup, including at login when enabled. A watchdog relaunch stays in the background, and
+/// after a crash the window comes back only if it was open.
 public struct LaunchWindowGate: Sendable {
+  /// Whether the chat window is open, kept for a crash. Every other start begins with none open.
+  public static let openKey = "chatWindowOpen"
   private var spent = false
   public init() {}
 

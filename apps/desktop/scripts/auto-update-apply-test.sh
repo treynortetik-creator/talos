@@ -395,11 +395,34 @@ fresh; prepare; echo stale > "$HEALTH_OUT"; : > "$STUBLOG"; HEALTH_AFTER=1 hswap
 if [ "$rc" = 0 ] && head_is "$B" && [ "$(res)" = '{"v":1,"ok":true,"step":"swap"}' ] && ! grep -q -- '--rollback' "$STUBLOG"; then
   ok "the new app reports healthy in time: ok, nothing rolled back"
 else bad "healthy: exit $rc, result $(res), log: $(cat "$STUBLOG")"; fi
-fresh; prepare; echo stale > "$HEALTH_OUT"; : > "$STUBLOG"; hswap; rc=$?
-if [ "$rc" = 22 ] && head_is "$A" && on_main && [ "$(res)" = '{"v":1,"ok":false,"step":"swap","why":"unhealthy","restored":true}' ] \
-  && grep -q "^install B --rollback --dest $DEST --no-open$" "$STUBLOG" && grep -q "^open $DEST/Talos.app$" "$STUBLOG" && [ ! -e "$HEALTH_OUT" ]; then
-  ok "no report from the new app (a stale one from before is removed first): the previous app back, the checkout back, reopened"
-else bad "never healthy: exit $rc, head $(git -C "$T/co" rev-parse --short HEAD), result $(res), log: $(cat "$STUBLOG")"; fi
+# The new app's process, on a stand-in clock: sleep moves it on a second at once, ps shows the app at the seconds in APP_AT. The pid is above any
+# real one, so nothing can be signalled. run/app-quit holds the old app's own quit; a quit by the owner writes another one.
+GS="$T/gone-stub"; export CLOCK="$T/clock" QUIT_FILE="$T/run/app-quit" APP_EXE="$DEST/Talos.app/Contents/MacOS/Talos"; mkdir -p "$GS" "$T/run" "$T/auto-update"
+cat > "$GS/sleep" <<'S'
+#!/bin/bash
+[ "$1" = 1 ] || exec /bin/sleep "$@"
+n=$(($(cat "$CLOCK") + 1)); echo "$n" > "$CLOCK"
+[ "$n" != "${QUIT_AT:-}" ] || echo owner > "$QUIT_FILE"
+[ "$n" != "${REPORT_AT:-}" ] || echo '{"v":1}' > "$HEALTH_OUT"
+S
+cat > "$GS/ps" <<'S'
+#!/bin/bash
+case "$*" in "-axo pid=,comm=" | "-axo pid=") echo "1 /sbin/launchd" ;; *) exec /bin/ps "$@" ;; esac
+case "$* $APP_AT " in *comm=*" $(cat "$CLOCK") "*) echo "99999999 $APP_EXE" ;; esac
+S
+chmod +x "$GS"/*; tool_dirs_copy apply-gone "$(nospace "$GS") $TOOLSTUB /usr/bin /bin /usr/sbin /sbin"
+gone_swap() {  # gone_swap <exit> <seconds waited> <ok|back> <words in the log> <label>: 40 seconds at most
+  local rc want='{"v":1,"ok":true,"step":"swap"}' head="$B" backs=0
+  [ "$3" = ok ] || { want='{"v":1,"ok":false,"step":"swap","why":"unhealthy","restored":true}'; head="$A"; backs=1; }
+  fresh; prepare; echo stale > "$HEALTH_OUT"; : > "$STUBLOG"; echo 0 > "$CLOCK"; echo old > "$QUIT_FILE"
+  APPLY="$T/apply-gone.sh" swap --result "$T/auto-update/result.json" --health-file "$HEALTH_OUT" --health-wait 40; rc=$?
+  if [ "$rc" = "$1" ] && [ "$(cat "$CLOCK")" = "$2" ] && [ "$(cat "$T/auto-update/result.json")" = "$want" ] && head_is "$head" && { [ "$3" = ok ] || on_main; } && grep -q "$4" "$T/out.log" \
+    && [ "$(grep -c "^install B --rollback --dest $DEST --no-open$" "$STUBLOG")" = "$backs" ] && [ "$(grep -c "^open $DEST/Talos.app$" "$STUBLOG")" = "$backs" ]; then ok "$5"
+  else bad "$5: exit $rc after $(cat "$CLOCK") s, result $(cat "$T/auto-update/result.json"), log: $(cat "$STUBLOG"), out: $(cat "$T/out.log")"; fi
+}
+APP_AT="0 1" gone_swap 22 31 back "it ended 30s ago" "the new app's process gone for 30 seconds: the previous app and the checkout back then, reopened"
+APP_AT="0 1" QUIT_AT=2 gone_swap 22 40 back "no report in 40s" "the owner quit the new app: the full wait (a stale report is removed first), then the previous app back"
+APP_AT="0 1 31" REPORT_AT=35 gone_swap 0 35 ok "updated" "gone for 29 seconds, back, and gone again: counted anew, and its report keeps it"
 fresh; prepare; : > "$STUBLOG"; ROLLBACK_RC=3 hswap; rc=$?
 if [ "$rc" = 22 ] && head_is "$B" && [ "$(res)" = '{"v":1,"ok":false,"step":"swap","why":"rollback_failed","restored":false}' ] \
   && [ -d "$DEST/.Talos.app.previous" ] && grep -q "^open $DEST/Talos.app$" "$STUBLOG"; then

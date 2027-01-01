@@ -68,7 +68,7 @@ export const permissionMode: ToolRecord = {
     touchThread(ctx, threadId)
     const why = (str(args.why) ?? '').trim().slice(0, WHY_MAX)
     if (ctx.config.config.settings_lock === true) return fail(SETTINGS_LOCKED)
-    const refusal = sdkBypassRefusal(ctx, mode) ?? threadModeRefusal(ctx, mode, target)
+    const refusal = sdkBypassRefusal(ctx, mode, target) ?? threadModeRefusal(ctx, mode, target)
     if (refusal) return fail(refusal)
     // Ask me is never wider than the mode Main has now; the bridge cannot tell what that is, so only it is made without the owner's
     // words. Auto and bypass are made on his own words in the named thread with nothing from outside since, in ANY thread, and no

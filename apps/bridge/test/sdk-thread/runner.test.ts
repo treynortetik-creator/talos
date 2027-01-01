@@ -7,6 +7,7 @@ import {
   FleetMode,
   newUlid,
   WORKER_POINTER_TEXT,
+  WORKER_TIMING,
   type WorkerEntryT,
   type WorkerPlanRequest,
   type WorkerThread,
@@ -33,6 +34,7 @@ import { threadPermissionPath } from '../../src/sdk-thread/permission-change.ts'
 import type { SdkQuery, SdkStore, SdkThreadPort, StoredSdk } from '../../src/sdk-thread/port.ts'
 import { freshEntry } from '../../src/sdk-thread/rec.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
+import { replySent } from '../../src/worker/waiting.ts'
 import { fleetConfig, writeMainMode } from '../peer/fleet-helpers.ts'
 import { testTempDir } from '../temp-dirs.ts'
 import { hostPart } from './host-part.ts'
@@ -87,6 +89,7 @@ function rig(
       return plan
     },
     homePaths: hostPart(o.home).homePaths,
+    replySent: (id, reply) => replySent(o.home ?? '/nohome', id, reply),
     handoff: {
       peek,
       take: (id) => {
@@ -296,6 +299,10 @@ describe('a bridge restart', () => {
   })
 
   it('delivers a message that was owed and untouched when the bridge stopped, once, with a plain resume', async () => {
+    const read = seeded(was('live', { owed: true }))
+    read.runner['p'].messageWaits = () => false // the turn before the stop had read it
+    await read.runner.restore()
+    expect(read.sdk.children).toHaveLength(0)
     const r = seeded(was('live', { owed: true }))
     await r.runner.restore()
     await flush()
@@ -399,7 +406,7 @@ describe('a turn that was cut', () => {
     expect(r.posts).toEqual([])
     // the re-run is cut by the next restart: its record says it was a re-run, so nothing is typed this time
     const again = rig({ store: r.store as MemStore })
-    expect(stored(again)?.turn).toEqual({ tools: false, rerun: true })
+    expect(stored(again)?.turn).toEqual({ tools: false, rerun: true, began: '2026-10-28T14:30:00.000Z' })
     await again.runner.restore()
     await flush()
     expect(again.sdk.children.length).toBe(0)
@@ -412,10 +419,11 @@ describe('a turn that was cut', () => {
     await flush()
     expect(words(r)).toEqual([[expect.stringContaining('Continue where you left off')]])
     const again = rig({ store: r.store as MemStore })
-    const unseen = cutBy({ tools: true, rerun: false, open: { t1: 'Bash' } })
+    const loop = cutBy({ tools: true, rerun: true, open: {}, planned: true }) // its own work may restart Talos
+    Object.assign(stored(loop)!.entry, { cut_turn: { at: loop.clock.iso(), goes_on: true } })
     for (const [x, why] of [
+      [loop, 'twice'],
       [again, 'twice'],
-      [unseen, 'command'],
       [cutBy({ tools: true, rerun: false, open: {}, work: 'helper' }), 'helper'], // in the background
     ] as const) {
       await x.runner.restore()
@@ -424,6 +432,102 @@ describe('a turn that was cut', () => {
       expect(x.sdk.children.length).toBe(0)
       expect(stored(x)?.entry.cut_turn).toMatchObject({ goes_on: false, why })
     }
+  })
+
+  const reply = 'mcp__talos-app__reply'
+  const use = (id: string, name: string, input = {}) =>
+    ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } }) as never
+  /** A Talos home whose thread has sent "Done.". */
+  const sentReply = () => {
+    const home = testTempDir('cut-reply')
+    const message = { id: `m_${newUlid()}`, thread_id: 'trip', author: 'agent', kind: 'text', text: 'Done.', seq: 1 }
+    debtHistory(join(home, 'history.sqlite')).addMessage({ ...message, created_at: fakeClock().iso() } as never)
+    return home
+  }
+
+  it('(c) an update goes on with a build and never sends a reply twice; a mail, or a crash, is asked about', async () => {
+    const home = sentReply()
+    const cut = async (planned: boolean, name: string, input: Record<string, unknown>) => {
+      const r = rig()
+      await r.runner.notify('trip')
+      await flush()
+      r.sdk.last().say(use('t1', name, input))
+      await flush()
+      if (planned) void r.runner.drain(0)
+      const next = rig({ home })
+      ;(next.store as MemStore).map.set('trip', { ...(structuredClone(stored(r)) as StoredSdk), start: null })
+      await next.runner.restore()
+      await flush()
+      return [words(next).flat().join() || null, stored(next)?.entry.cut_turn?.why ?? null]
+    }
+    expect((await cut(true, reply, { text: 'Done.' }))[0]).toContain('do not send it again')
+    expect(await cut(true, reply, { text: 'Done.', last: true })).toEqual([null, null])
+    expect(await cut(true, reply, { text: 'Not out.' })).toEqual([expect.stringContaining('was not sent'), 'planned'])
+    const build = { command: 'cd app && pnpm build 2>&1 | tail -5' }
+    expect((await cut(true, 'Bash', build))[0]).toContain('Continue where')
+    expect(await cut(true, 'Bash', { command: 'pnpm build && ./send.sh' })).toEqual([null, 'command'])
+    expect(await cut(true, 'mcp__mail__reply', { text: 'Done.' })).toEqual([null, 'step']) // not Talos's reply
+    expect(await cut(false, 'Bash', build)).toEqual([null, 'command'])
+    expect(await cut(false, reply, { text: 'Done.' })).toEqual([null, 'sent'])
+  })
+
+  it('(d) cut for a setting: a sent reply is not sent again, a mail begun meanwhile is asked about; cut for room, nothing goes on', async () => {
+    const home = sentReply()
+    const cut = async (r: Rig, how: (r: Rig) => unknown) => {
+      r.sdk.last().say(use('t1', reply, { text: 'Done.' }))
+      await flush()
+      void how(r)
+      r.clock.advance(WORKER_TIMING.turn_wait_cap_s * 1000)
+      for (let i = 0; i < 3; i++) await flush().then(() => r.clock.advance(1))
+      return [words(r).slice(1).flat().join(), stored(r)?.entry.cut_turn?.why]
+    }
+    const restart = (r: Rig) => r.runner.requestRestart('trip', false)
+    const start = async (late?: string) => {
+      const r: Rig = rig({
+        home,
+        wrapQuery: (q) => {
+          const stop = q.interrupt.bind(q)
+          q.interrupt = async () => {
+            if (late) r.sdk.last().say(use('t2', late))
+            return flush().then(stop)
+          }
+        },
+      })
+      const first = {
+        read: async () => '',
+        take: () => true,
+        settle: () => {},
+        recover: () => false,
+        holds: () => true,
+      }
+      Object.assign(r.runner['p'], { first }) // the interrupt's own result is in the conversation
+      await r.runner.notify('trip')
+      await flush()
+      return r
+    }
+    const r = await start()
+    expect(await cut(r, restart)).toEqual([expect.stringContaining('do not send it again'), 'planned'])
+    expect(stored(r)?.entry.cut_turn?.turn).toBeDefined() // for a Stop, though the interrupt's result came first
+    expect((await cut(r, restart))[1]).toBe('planned') // long after the first
+    expect(await cut(await start('mcp__mail__send'), restart)).toEqual(['', 'step'])
+    expect(await cut(await start(), (x) => x.runner.park('trip', 'cap'))).toEqual(['', undefined])
+  })
+
+  it('(e) background work that was no build still counts when it ended before the cut', async () => {
+    const r = rig()
+    await r.runner.notify('trip')
+    const list = (...ids: string[]) =>
+      r.sdk.last().say({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: ids.map((task_id) => ({ task_id, task_type: 'local_bash' })),
+      } as never)
+    list('deploy')
+    list()
+    list()
+    await flush()
+    void r.runner.drain(0)
+    expect(stored(r)?.turn?.work).toBe('command')
   })
 })
 
@@ -550,7 +654,7 @@ describe('canUseTool on every query', () => {
     r.clock.advance(1)
     await r.runner.restart('trip', false)
     await change('ask')
-    expect(r.sdk.last().permissionModes).toEqual([])
+    expect([r.sdk.last().permissionModes, stored(r)?.entry.sdk_permission]).toEqual([[], 'bypass'])
   })
 
   it('withdraws the ask of a background job’s turn when it ends, though the owner’s message still waits for its own turn', async () => {

@@ -606,7 +606,7 @@ final class CompanionController: NSObject, ObservableObject {
     { stopWalk() }
     var look = o
     if let a = walk?.anim { look.animation = a }  // the model knows nothing of the walk: keep asserting its clip
-    sv.apply(CompanionLook(output: look, stillOnly: env.stillOnly, animationsAllowed: allowed))
+    sv.apply(CompanionLook(output: look, stillOnly: env.stillOnly, animationsAllowed: allowed, alone: env.alone))
     replayWalkClipIfCut()
     controlsView?.wordLabel.stringValue = o.word
     if bubbleVisible, env.micRunning || o.quiet { hideBubble() }  // a bubble already up when a clamp starts goes too
@@ -695,7 +695,7 @@ final class CompanionController: NSObject, ObservableObject {
     if !allowed { sv.removeAllMotion() }
     var look = o
     if let a = walk?.anim { look.animation = a }  // a redraw that is not the model's must keep asserting the walk's clip too
-    sv.apply(CompanionLook(output: look, stillOnly: env.stillOnly, animationsAllowed: allowed))
+    sv.apply(CompanionLook(output: look, stillOnly: env.stillOnly, animationsAllowed: allowed, alone: env.alone))
     replayWalkClipIfCut()
   }
 
@@ -1440,7 +1440,7 @@ final class CompanionController: NSObject, ObservableObject {
     guard var o = output, let sv = spriteView else { return }
     o.animation = walk?.anim
     let env = currentEnv()
-    sv.apply(CompanionLook(output: o, stillOnly: env.stillOnly, animationsAllowed: animationsAllowed))
+    sv.apply(CompanionLook(output: o, stillOnly: env.stillOnly, animationsAllowed: animationsAllowed, alone: env.alone))
   }
 
   private func decline(_ kind: CompanionWalkKind) { pump { $0.walkDeclined(kind, mono: $1, wall: $2) } }
@@ -1489,7 +1489,7 @@ final class CompanionController: NSObject, ObservableObject {
       let env = currentEnv()
       var rest = o
       rest.animation = nil
-      sv.apply(CompanionLook(output: rest, stillOnly: env.stillOnly, animationsAllowed: animationsAllowed))
+      sv.apply(CompanionLook(output: rest, stillOnly: env.stillOnly, animationsAllowed: animationsAllowed, alone: env.alone))
     }
   }
 

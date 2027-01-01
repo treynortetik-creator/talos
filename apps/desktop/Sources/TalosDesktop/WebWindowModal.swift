@@ -6,16 +6,22 @@ extension WebController {
   /// Tells the companion where the page's open sheet is on the screen, or that none is (`modal_view`), and where its controls are
   /// (`controls_view`). Needs a signed-in page that someone can see (`pageCanBeSeen`); the page's rectangle is cut to the web view.
   /// A window that moves or resizes asks again, since the sheet goes with it.
-  func applyModal() {
+  func applyModal() { applyMacSettings() }
+
+  /// The end of `applyMacSettings`, which lays this app's own settings over the page or takes them away: the page knows nothing of their buttons.
+  func tellCompanion() {
     var keepOut: CGRect?
     var controls: [CGRect] = []
-    if signedIn, pageReady, modalRect != nil || !controlRects.isEmpty, let wv = webView, let w = window, windowVisibleForTest ?? pageCanBeSeen(w) {
+    if signedIn, pageReady, modalRect != nil || !controlRects.isEmpty || macPanel.isShown, let wv = webView, let w = window, windowVisibleForTest ?? pageCanBeSeen(w) {
       let web = w.convertToScreen(wv.convert(wv.bounds, to: nil))
       keepOut = modalRect.flatMap { CompanionPlacement.screenRect(of: $0, in: web) }
       controls = controlRects.compactMap { CompanionPlacement.screenRect(of: $0, in: web) }
+      if macPanel.isShown {
+        let part = w.convertToScreen(macPanel.view.convert(macPanel.view.bounds, to: nil)).intersection(web)
+        if !part.isEmpty { controls += CompanionPlacement.settingsRects(part) }
+      }
     }
     onModalKeepOut?(keepOut, modalIsComposer, controls)
-    applyMacSettings()
   }
 
   /// On screen, and not wholly behind other windows (`isVisible` stays true there): he floats above every app, and must not step

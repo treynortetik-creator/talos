@@ -310,13 +310,20 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     build(relay)
   }
 
-  func show() {
+  /// `behind` (Talos came back after a crash): behind the app in front, and no key the owner types lands here.
+  func show(behind: Bool = false) {
     if MovedAwayController.shared.show() { return }
     guard let relay else { return showLocalChat() }
     if window == nil { build(relay) }
     if loadFailed { reload() }
-    NSApp.activate(ignoringOtherApps: true)
-    window?.makeKeyAndOrderFront(nil)
+    UserDefaults.standard.set(true, forKey: LaunchWindowGate.openKey)
+    if behind {
+      window?.orderBehindFrontApp()
+      ActivationPolicyController.shared.refresh(activate: false)
+    } else {
+      NSApp.activate(ignoringOtherApps: true)
+      window?.makeKeyAndOrderFront(nil)
+    }
     applyTerminal()
     applyShellPane()
     applyModal()  // the page keeps its DOM while hidden: a sheet still open there is still in the way
@@ -470,6 +477,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     terminal.close()  // a hidden window keeps no tmux viewer; `show()` brings it back
     shellPane.hide()  // the shells keep running; `show()` lays the pane back
     sender.orderOut(nil)
+    UserDefaults.standard.set(false, forKey: LaunchWindowGate.openKey)
     // willClose never posts for a window that only hides, so the Dock icon is told here (a hidden window does not count).
     ActivationPolicyController.shared.refresh(excluding: sender)
     applyModal()
@@ -591,21 +599,32 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
   /// Only the isolated click handler calls this. The one-time link stays between Chronos and the default browser.
   func openScheduleControl(_ message: WKScriptMessage) {
-    guard isCurrentView(message.webView), bridge?.accept(message.frameInfo, mainFrameURL: webView?.url) == true,
-      let path = webView?.url?.path, path == "/schedules" || path.hasPrefix("/schedules/"), pageHasMacSettings, !shellPaneBarred, windowIsKey,
-      let model = SupervisorController.current, model.configured else { return }
-    let config = model.configNow, home = model.workersHome
+    guard let opening = schedules(["open"], for: message) else { return }
     Task {
-      let opened = await Task.detached {
-        guard let cli = TalosAppCLI.resolve(config: config) else { return false }
-        return SuperviseAgentRunner.run(arguments: ["schedules", "open"], command: cli.command, env: cli.env, home: home, timeout: 25).ok
-      }.value
-      if !opened, let window {
+      if !(await opening.value), let window {
         let alert = NSAlert()
         alert.messageText = "Couldn’t open the control page."
         alert.informativeText = "If you installed Chronos yourself, open its page the way you always do."
         _ = await alert.beginSheetModal(for: window)
       }
+    }
+  }
+
+  /// Run now, Pause or Resume of a job that runs a command: the isolated click handler calls this with a press the window has just spent.
+  func scheduledJob(_ job: ScheduledJobPress, _ message: WKScriptMessage, done: @escaping @MainActor @Sendable (Bool) -> Void) {
+    guard let doing = schedules([job.act.rawValue, job.id], for: message) else { return done(false) }
+    Task { done(await doing.value) }
+  }
+
+  /// `talos-app schedules …` for a press on the Schedules page of this window. Nil: not that page, or this Mac runs no agent.
+  private func schedules(_ arguments: [String], for message: WKScriptMessage) -> Task<Bool, Never>? {
+    guard isCurrentView(message.webView), bridge?.accept(message.frameInfo, mainFrameURL: webView?.url) == true,
+      let path = webView?.url?.path, path == "/schedules" || path.hasPrefix("/schedules/"), pageHasMacSettings, !shellPaneBarred, windowIsKey,
+      let model = SupervisorController.current, model.configured else { return nil }
+    let config = model.configNow, home = model.workersHome
+    return Task.detached {
+      guard let cli = TalosAppCLI.resolve(config: config) else { return false }
+      return SuperviseAgentRunner.run(arguments: ["schedules"] + arguments, command: cli.command, env: cli.env, home: home, timeout: 25).ok
     }
   }
 

@@ -219,7 +219,7 @@ public enum UpdateStatus: Equatable, Sendable {
         return Words(
           headline: threads.line,
           detail:
-            "Talos \(UpdateStatus.one(v)) goes in when they finish. To go now, press Update now anyway: anything they were still working on is cut off, and you can send it again from the thread.\(note)"
+            "Talos \(UpdateStatus.one(v)) goes in when they finish. To go now, press Update now anyway: anything they were still working on is cut off. After the update they go on with it, or ask you first.\(note)"
         )
       }
       return Words(

@@ -56,6 +56,8 @@ export type GuardConfig = {
   protectedPaths: string[]
   /** Files and folders no tool call may write. */
   writeDenied: string[]
+  /** `own`: the smaller check every new Mac starts with (own-rules.ts). Absent: the full guards of `talos-app install-guards`. */
+  scope?: 'own'
 }
 
 /** `cwd` is the hook input's working folder (Claude Code sends it to every hook); absent, relative names are not taken as the home's. */
@@ -111,7 +113,7 @@ export const appSupportDir = (userHome: string): string =>
   join(userHome, 'Library', 'Application Support', 'app.talos.desktop')
 
 /** Verbs of git that change a repository (its config, hooks, refs, index or files); reading ones (log, status, diff, show, rev-parse) are not here. */
-const GIT_MUTATES =
+export const GIT_MUTATES =
   /\bgit\b[^;&|\n]*?\s(?:checkout|switch|reset|clean|commit|add|rm|mv|config|pull|fetch|merge|rebase|restore|stash|apply|am|cherry-pick|revert|update-ref|symbolic-ref|worktree|gc|prune|init|clone|push|submodule|(?:branch|tag)\s+(?:-[dDmMfcC]\b|--(?:delete|force|move|copy|set-upstream-to|unset-upstream)\b|[^-\s])|remote\s+(?:add|remove|rm|rename|set-url|set-head|prune|update))\b/
 
 /** realpath of the deepest part that exists, so a symlink or `..` cannot step round a rule. */
@@ -289,7 +291,7 @@ const DIALOG_FILE_NAMES: string[] = [
   WORKER_FILES.hookCard,
 ]
 /** The needs-you file `abs` (lower-cased, resolved) names inside a worker's folder, or undefined. */
-function dialogFileAt(abs: string, home: string): string | undefined {
+export function dialogFileAt(abs: string, home: string): string | undefined {
   const name = DIALOG_FILE_NAMES.find((n) => basename(abs) === n)
   const inWorkers = spellings(join(home, 'workers')).some((w) => abs.startsWith(`${w}${sep}`))
   return name && inWorkers ? name : undefined
@@ -436,12 +438,16 @@ const WRITES_STRICT = new RegExp(SHELL_WRITES)
 const WRITES = new RegExp(`${SHELL_WRITES}|\\b(?:python3?|node|ruby)\\b|\\bbun\\b(?!\\s+test\\b)`)
 const quiet = (cmd: string) => cmd.replace(/\d*>&\d+|\d*>>?\s*\/dev\/null/g, ' ')
 
-/** The name of the terminal-only command this one runs, or undefined. Looks only where a command is, not at any word. */
-function gatedIn(cmd: string, depth = 0): string | undefined {
+/**
+ * The name of the terminal-only command this one runs, or undefined. Looks only where a command is, not at any word. `open`: commands,
+ * by their first word, that are let through (own-rules.ts).
+ */
+export function gatedIn(cmd: string, depth = 0, open?: ReadonlySet<string>): string | undefined {
   if (depth > 4) return undefined
+  const closed = (name: string | undefined) => (name && open?.has(name.split(' ')[0] ?? '') ? undefined : name)
   const inner = [...cmd.matchAll(/\$\(([^)]*)\)|`([^`]*)`/g)].map((m) => m[1] ?? m[2] ?? '')
   for (const sub of inner) {
-    const hit = gatedIn(sub, depth + 1)
+    const hit = gatedIn(sub, depth + 1, open)
     if (hit) return hit
   }
   for (const words of simpleCommands(cmd)) {
@@ -476,26 +482,27 @@ function gatedIn(cmd: string, depth = 0): string | undefined {
     )
       return 'update'
     if (base === 'talos-app' || base === 'talos') {
-      const hit =
+      const hit = closed(
         terminalOnly(firstWord(words.slice(i + 1)), base) ??
-        (base === 'talos-app' ? appOnly(firstWord(words.slice(i + 1))) : undefined)
+          (base === 'talos-app' ? appOnly(firstWord(words.slice(i + 1))) : undefined),
+      )
       if (hit) return hit
     } else if (RUNNERS.has(base)) {
       const at = words.findIndex((w, k) => k > i && /^(?:cli(?:-main)?|talos)(?:\.[tj]s)?$/.test(basename(w)))
       if (at > 0) {
         const prog = /^talos/.test(basename(words[at] as string)) ? 'talos' : 'talos-app'
         const rest = firstWord(words.slice(at + 1))
-        const hit = terminalOnly(rest, prog) ?? (prog === 'talos-app' ? appOnly(rest) : undefined)
+        const hit = closed(terminalOnly(rest, prog) ?? (prog === 'talos-app' ? appOnly(rest) : undefined))
         if (hit) return hit
       }
     } else if (SHELLS.has(base)) {
       const c = words.findIndex((w, k) => k > i && /^-\w*c\w*$/.test(w))
       if (c > 0 && words[c + 1] !== undefined) {
-        const hit = gatedIn(words[c + 1] as string, depth + 1)
+        const hit = gatedIn(words[c + 1] as string, depth + 1, open)
         if (hit) return hit
       }
     } else if (base === 'eval') {
-      const hit = gatedIn(words.slice(i + 1).join(' '), depth + 1)
+      const hit = gatedIn(words.slice(i + 1).join(' '), depth + 1, open)
       if (hit) return hit
     }
   }
@@ -506,7 +513,7 @@ function gatedIn(cmd: string, depth = 0): string | undefined {
  * `~`, `$HOME` and `${HOME}` written out, and the Talos home's own `$TALOS_APP_HOME` / `${TALOS_APP_HOME}`, so the rest of the
  * checks see one spelling.
  */
-function expandHome(cmd: string, userHome: string, home = ''): string {
+export function expandHome(cmd: string, userHome: string, home = ''): string {
   const out = cmd
     .replace(/(^|[\s='":;|&(<>])~(?=$|[/\s'":;|&)<>])/g, `$1${userHome}`)
     .replace(/\$\{HOME\}|\$HOME\b/g, userHome)
@@ -523,7 +530,7 @@ const unquoted = (cmd: string): string =>
     .join('\n')
 
 /** Everything a command line says about paths, in one lower-cased string: the text itself and each absolute word resolved. */
-function haystack(cmd: string, userHome: string, home = ''): { hay: string; tokens: string[] } {
+export function haystack(cmd: string, userHome: string, home = ''): { hay: string; tokens: string[] } {
   const expanded = expandHome(cmd, userHome, home)
   // the text as written, and as its words read once quotes and backslashes are gone
   const text = `${expanded}\n${unquoted(expanded)}`
@@ -537,7 +544,7 @@ function haystack(cmd: string, userHome: string, home = ''): { hay: string; toke
  * link): a write through that name writes the protected file. Seen only for a link made before the command (one the same command
  * makes is past what a guard reads).
  */
-function hardLinkTo(path: string, protectedFiles: readonly string[]): string | undefined {
+export function hardLinkTo(path: string, protectedFiles: readonly string[]): string | undefined {
   try {
     const st = lstatSync(path)
     if (!st.isFile() || st.nlink < 2) return undefined
@@ -568,10 +575,10 @@ function writeTargets(cmd: string, cfg: GuardConfig): string[] {
   return out.map((t) => (t.startsWith('/') ? real(t) : t))
 }
 
-const MAYBE = Symbol('maybe the home')
+export const MAYBE = Symbol('maybe the home')
 
 /** One simple command and the folder it runs in: a path, MAYBE (see below), or not known; `byCd` when a cd in the command set it. */
-type Ran = { text: string; p: Parsed; at: string | typeof MAYBE | undefined; byCd: boolean }
+export type Ran = { text: string; p: Parsed; at: string | typeof MAYBE | undefined; byCd: boolean }
 
 /**
  * Each simple command with the folder it runs in. The folder starts at the call's `cwd` (Claude Code gives it to every hook) and
@@ -580,7 +587,7 @@ type Ran = { text: string; p: Parsed; at: string | typeof MAYBE | undefined; byC
  * from a folder not known) leaves the folder not known, which is NOT the home: those are ordinary in every build script (Pantheon
  * 2026-11-13). From a folder not known, a relative `cd` through `.config` or the home's own folder name is MAYBE the home.
  */
-function whereEachRuns(cmd: string, cfg: GuardConfig, cwd: string | undefined): Ran[] {
+export function whereEachRuns(cmd: string, cfg: GuardConfig, cwd: string | undefined): Ran[] {
   const homeName = basename(cfg.home).toLowerCase()
   const out: Ran[] = []
   let at: Ran['at'] = cwd?.startsWith('/') ? real(cwd) : undefined

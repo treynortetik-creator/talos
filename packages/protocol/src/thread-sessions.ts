@@ -920,6 +920,8 @@ export const WorkersStatus = z.object({
    */
   rewind: z.literal(true).optional().catch(undefined),
   main_rewind: MainRewind.optional().catch(undefined),
+  /** This bridge says each running chat's permissions: a chat without them can show them after its next message. An older bridge sends none. */
+  permissions: z.literal(true).optional().catch(undefined),
   /** Archived threads do not count toward MAX_THREADS here. An older bridge refuses at 40 in all. Here for the same reason. */
   active_threads: z.literal(true).optional().catch(undefined),
   /** This bridge saves a key the owner pasted (`secret.keys` op `new`; SECRET_NEW_FEATURE is the relay's half). Here for the same reason. */

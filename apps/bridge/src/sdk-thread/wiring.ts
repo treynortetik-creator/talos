@@ -23,7 +23,7 @@ import { TokenLedger } from '../usage/token-ledger.ts'
 import { createTurnUsageHook } from '../usage/turn-usage.ts'
 import { paneTakesMessage, readNonce, takeRest, takeWarm } from '../worker/files.ts'
 import { endStoppedTurn } from '../worker/first-reads.ts'
-import { goneOn, holdsOpen, messageWaits } from '../worker/waiting.ts'
+import { goneOn, holdsOpen, messageWaits, replySent } from '../worker/waiting.ts'
 import {
   decideControl,
   giveSession,
@@ -172,9 +172,10 @@ export function createSdkRunner(p: SdkWiringPieces) {
     ...(p.keepLive ? { keepLive: p.keepLive } : {}),
     liveElsewhere: p.liveElsewhere,
     ...(p.paneHolds ? { paneHolds: p.paneHolds } : {}),
-    messageWaits: (id) => messageWaits(p.home, id, p.clock.now()),
+    messageWaits: (id, since) => messageWaits(p.home, id, p.clock.now(), since),
     endStoppedTurn: (id, since, pointer) => endStoppedTurn(p.home, id, since, p.clock.now(), pointer),
     goneOn: (id, at) => goneOn(p.home, id, at),
+    replySent: (id, reply) => replySent(p.home, id, reply),
     holdsOpen: (id) => p.threads() === null || holdsOpen(p.home, id), // null: config.json cannot be read now
     handoff: {
       peek: (id) => peekHandoff(p.home, id),

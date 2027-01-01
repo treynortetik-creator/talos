@@ -1,13 +1,11 @@
 // The runner as the supervise command builds it (src/sdk-thread/wiring.ts): it takes the hub's wake and control files for the sdk threads
 // (the pane engine's reader skips those threads), keeps its own file and the trace, and leaves a thread that is not sdk alone.
-import { Database } from 'bun:sqlite'
 import { describe, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { Socket } from 'node:net'
 import { join } from 'node:path'
 import { newUlid, WorkerEntry, type WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery, startCanUseTool } from '@talos-app/testkit'
-import type { Notification } from '../../src/notify.ts'
 import { CANCELLED_MESSAGE } from '../../src/sdk-thread/can-use-tool.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { fileSdkStore, readRewindResult } from '../../src/sdk-thread/store.ts'
@@ -15,8 +13,9 @@ import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
 import { SUPERVISOR_FILES, takeLock } from '../../src/supervisor/lock.ts'
 import { gatedWake } from '../../src/supervisor/wake-watch.ts'
 import { sdkWorkersPath, writeControl, writeWake } from '../../src/worker/files.ts'
-import { WorkerStore } from '../../src/worker/store.ts'
+import type { WorkerStore } from '../../src/worker/store.ts'
 import { testTempDir } from '../temp-dirs.ts'
+import { records } from './rig.ts'
 
 const flush = async () => {
   for (let i = 0; i < 40; i++) await Promise.resolve()
@@ -253,16 +252,8 @@ describe('a saved start whose folder was missing', () => {
       start: null,
       owed: true,
     })
-    const db = new Database(join(x.home, 'history.sqlite'))
-    const store = new WorkerStore(db)
-    store.addRoute({
-      message_id: M1,
-      thread_id: 'trip',
-      notification: { content: 'x', meta: { message_id: M1, kind: 'text' } } as unknown as Notification,
-      woke_at: x.clock.now(),
-      deadline_at: x.clock.now(),
-      cold: true,
-    })
+    const { db, store, route } = records(x.home)
+    route(M1, 'text', x.clock.now())
     const owed = () => JSON.parse(readFileSync(sdkWorkersPath(x.home), 'utf8')).threads.trip.sdk_owed === true
     const open = async () => {
       await x.w.runner.restore()

@@ -45,6 +45,8 @@ export type FirstRequestHost = {
   start: (text: string, uuid: string) => boolean
   /** Starts the turn with the fixed line instead. */
   pointer: () => void
+  /** Nothing waits for Main: no turn is started. */
+  nothing: () => void
 }
 
 export class MainFirstRequest {
@@ -81,6 +83,7 @@ export class MainFirstRequest {
       result = await this.h.read(uuid)
       if (result) {
         const { messages } = JSON.parse(result)
+        if (messages.length === 0) return this.h.nothing()
         thread = turnThreadOf(messages)
         if (messages[0].meta.kind === 'wake') line = MAIN_TIMER_LINE
       }

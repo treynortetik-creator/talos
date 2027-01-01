@@ -53,7 +53,7 @@ GIT_DIR="$(git rev-parse --absolute-git-dir)" GIT_WORK_TREE="$TREE" refused "$TR
 [ ! -e "$CTL/check/Talos.app/Contents/_CodeSignature" ] || bad "signed a modified hook"
 
 PL="$APP/Contents/Info.plist"
-KEYS="NSDesktopFolderUsageDescription NSDocumentsFolderUsageDescription NSDownloadsFolderUsageDescription NSNetworkVolumesUsageDescription NSRemovableVolumesUsageDescription NSFileProviderDomainUsageDescription NSAppleEventsUsageDescription NSMicrophoneUsageDescription NSCameraUsageDescription NSContactsUsageDescription NSPhotoLibraryUsageDescription NSAppleMusicUsageDescription NSAppDataUsageDescription"
+KEYS="NSDesktopFolderUsageDescription NSDocumentsFolderUsageDescription NSDownloadsFolderUsageDescription NSNetworkVolumesUsageDescription NSLocalNetworkUsageDescription NSRemovableVolumesUsageDescription NSFileProviderDomainUsageDescription NSAppleEventsUsageDescription NSMicrophoneUsageDescription NSCameraUsageDescription NSContactsUsageDescription NSPhotoLibraryUsageDescription NSAppleMusicUsageDescription NSAppDataUsageDescription"
 MISSING=""
 for k in $KEYS; do
   v="$(/usr/libexec/PlistBuddy -c "Print :$k" "$PL" 2>/dev/null || true)"

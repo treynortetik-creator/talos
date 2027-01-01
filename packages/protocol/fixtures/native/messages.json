@@ -58,7 +58,8 @@
                   "reply_banners",
                   "open_terminal_on_dialog",
                   "unstick_main",
-                  "sdk_default"
+                  "sdk_default",
+                  "own_check"
                 ]
               },
               "value": {
@@ -2348,6 +2349,14 @@
         "press": true
       },
       {
+        "id": "own_check",
+        "tab": "agent",
+        "draw": "page",
+        "title": "Protect Talos's own settings",
+        "line": "Your agent is kept from changing Talos's switches and schedules by itself. You can still ask it to. A change here counts after your agent's next restart.",
+        "press": true
+      },
+      {
         "id": "claude_account",
         "tab": "accounts",
         "draw": "native",
@@ -3012,6 +3021,15 @@
           "type": "mac_settings_set",
           "req": "r12",
           "key": "sdk_default",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "own_check",
           "value": false
         }
       },

@@ -27,6 +27,9 @@ extension AutoUpdater {
       self.cancelEarlyLook()
       self.timer?.schedule(deadline: .now() + self.options.quietPoll, repeating: self.options.quietPoll)
       self.timerLook()
+      // Observe readiness from the actual restart look. Waiting until second seven can miss the start of the steady stretch.
+      let every = self.options.settleLookEvery
+      self.settleTimer?.schedule(deadline: .now() + every, repeating: every)
     }
     earlyTimer = t
     t.resume()

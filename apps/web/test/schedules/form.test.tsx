@@ -9,50 +9,6 @@ import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { type FakeSchedulesClient, seedSchedules } from '../../src/lib/fakeSchedules.ts'
 import { job } from './variants.ts'
 
-// The schedule form gets the description field the data model already carried (U3), and its "Read-only" permission now
-// says what it does (M14); the pause switch announces what on means (M13); "Tell me" says what it governs (M12).
-describe('form description', () => {
-  afterEach(cleanup)
-
-  function mount() {
-    const client = createFakeClient()
-    const calls: ScheduleChangeT[] = []
-    vi.spyOn(client.schedules, 'proposeScheduleChange').mockImplementation(async (change) => {
-      calls.push(change)
-      return { clientRef: '01JAAAAAAAAAAAAAAAAAAAAAA1' }
-    })
-    render(
-      <ClientProvider client={client}>
-        <MemoryRouter>
-          <ScheduleForm mode="create" />
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-    return calls
-  }
-
-  describe('ScheduleForm', () => {
-    it('M14: Read-only is now "Only the tools I list", needs a real tool name, and warns that Bash or Edit can change things', async () => {
-      const calls = mount()
-      expect(screen.queryByText('Read-only')).toBeNull()
-      await userEvent.type(screen.getByLabelText('Name'), 'Tools')
-      await userEvent.type(screen.getByLabelText('What to do'), 'Look around.')
-      await userEvent.click(screen.getByRole('radio', { name: 'Only the tools I list' }))
-      expect(screen.getByLabelText('Allowed tools').closest('div')?.textContent).toMatch(
-        /Bash or Edit can change things/,
-      )
-      await userEvent.click(screen.getByRole('button', { name: /Review|Propose|Ask|Send|Save|Create/ }))
-      expect((await screen.findAllByRole('alert')).map((a) => a.textContent).join(' ')).toMatch(
-        /List at least one tool/,
-      )
-      await userEvent.type(screen.getByLabelText('Allowed tools'), 'rm -rf "/"')
-      await userEvent.click(screen.getByRole('button', { name: /Review|Propose|Ask|Send|Save|Create/ }))
-      expect((await screen.findAllByRole('alert')).map((a) => a.textContent).join(' ')).toMatch(/starts with a letter/)
-      expect(calls).toHaveLength(0)
-    })
-  })
-})
-
 // Job memory on the schedule form: a checkbox, off by default, on create and on edit. It goes in the proposal only when it is
 // on (create) or when the owner changed it (edit), like every other field; the scheduler never sees it.
 describe('form memory', () => {

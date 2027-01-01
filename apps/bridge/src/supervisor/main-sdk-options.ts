@@ -6,12 +6,14 @@ import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import type { MainLaunchConfig } from '@talos-app/protocol'
 import { mainClaudeDir } from '../claude-dir.ts'
 import { smallText } from '../fsutil.ts'
+import { refreshForMain } from '../guards/own-check.ts'
 import { mcpEntry } from '../mcp-config.ts'
 import { NYX_MAIN_FILE } from '../nyx-agents/entry.ts'
 import { billingSettingLine, loadedBillingSettings, SDK_SETTINGS_MAX_BYTES } from '../sdk-thread/checks.ts'
 import { buildSdkThreadOptions } from '../sdk-thread/options.ts'
 import { settingsEnvReader } from './api-reach-settings.ts'
 import type { buildMainEnv } from './launch-env.ts'
+import { claimOnce } from './launch-notes.ts'
 import type { MainDeps } from './main-deps.ts'
 import { mainMcpScope } from './main-mcp-scope.ts'
 import { bypassRuledOut, mainMode } from './main-mode.ts'
@@ -37,6 +39,10 @@ export function mainSdkOptions(
   const program = d.resolveClaude(cfg.claudePath, env)
   if (!program) throw new Error('Main could not find its configured Claude executable.')
   if (!d.isDir(cfg.agentDir)) throw new Error('Main could not find its configured agent folder.')
+  refreshForMain(home, env.HOME ?? home, {
+    audit: d.audit,
+    tell: (text) => claimOnce(text) && d.tell?.({ kind: 'lock_note', text }),
+  })
   const guarded = mainArgsWithGuards(stripSessionFlags(cfg.args), home, cfg.agentDir, d, env)
   const selected = settingSources(guarded.args, env)
   const sources = [...(selected ?? ['user', 'project', 'local'])]

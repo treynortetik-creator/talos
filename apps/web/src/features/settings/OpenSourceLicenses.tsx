@@ -34,10 +34,9 @@ export function OpenSourceLicenses() {
   const [open, setOpen] = useState(false)
   useEffect(() => {
     let live = true
-    import('../../../../../THIRD_PARTY_NOTICES.md?raw').then(
-      (m) => live && setNotices(parseNotices(m.default)),
-      () => live && setFailed(true),
-    )
+    import('../../../../../THIRD_PARTY_NOTICES.md?raw')
+      .then((m) => live && setNotices(parseNotices(m.default)))
+      .catch(() => live && setFailed(true))
     return () => {
       live = false
     }

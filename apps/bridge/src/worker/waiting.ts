@@ -1,7 +1,8 @@
-// Does a message still wait for a thread's session? Asked by the SDK runner before it starts a session only for a message an earlier
-// start left owed (sdk-thread/folder-debt.ts `debtPaid`): Main may have taken it since, or the owner dropped it. Read only, on a short
-// handle of its own: the runner lives in the supervisor's process, which holds no database.
+// Does a message still wait for a thread's session? Asked by the SDK runner before it acts on a message it still owes
+// (sdk-thread/folder-debt.ts `debtPaid`): the last turn may have read it, Main may have taken it since, or the owner dropped it. Read
+// only, on a short handle of its own: the runner lives in the supervisor's process, which holds no database.
 import { Database } from 'bun:sqlite'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { WAITING_TASK_SQL, waitingTaskSince } from '../peer/ledger.ts'
 
@@ -11,24 +12,62 @@ const has = (db: Database, table: string): boolean =>
 /**
  * True when `read_inbound` would find something for this thread: a routed message nobody claimed (not one the owner has already given to
  * Main, nor one whose files are not in the thread's inbox yet), or a fleet job offered to it again. Null when that cannot be told.
+ * `since`: only what arrived later than this counts (a Stop asks what is newer than the turn it stopped).
  */
-export function messageWaits(home: string, thread: string, now: number): boolean | null {
+export function messageWaits(home: string, thread: string, now: number, since = 0): boolean | null {
   let db: Database | undefined
   try {
     db = new Database(join(home, 'history.sqlite'), { readonly: true })
     db.exec('PRAGMA busy_timeout = 1000')
     const routed = db
       .query(
-        `SELECT 1 FROM worker_routes r WHERE r.thread_id = ? AND r.held_files = 0
+        `SELECT 1 FROM worker_routes r WHERE r.thread_id = ? AND r.held_files = 0 AND COALESCE(r.first_woke_at, r.woke_at) > ?
          AND NOT EXISTS (SELECT 1 FROM inbound_claims c WHERE c.message_id = r.message_id)
          AND NOT EXISTS (SELECT 1 FROM route_offers o WHERE o.message_id = r.message_id AND o.taken_at IS NOT NULL) LIMIT 1`,
       )
-      .get(thread)
+      .get(thread, since)
     if (routed !== null) return true
     if (!has(db, 'fleet_jobs')) return false
     return (
-      db.query(`SELECT 1 FROM fleet_jobs WHERE ${WAITING_TASK_SQL} LIMIT 1`).get(thread, waitingTaskSince(now)) !== null
+      db
+        .query(`SELECT 1 FROM fleet_jobs WHERE ${WAITING_TASK_SQL} LIMIT 1`)
+        .get(thread, Math.max(waitingTaskSince(now), since)) !== null
     )
+  } catch {
+    return null
+  } finally {
+    db?.close()
+  }
+}
+
+/** A reply's words, short: how the record of a turn names a reply whose id it never heard (sdk-thread/rerun.ts). */
+export const textMark = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 24)
+
+/** A call's first sign can reach the supervisor a moment after its message was made. */
+const REPLY_SLACK_MS = 1_000
+
+/**
+ * Did the thread's session send this reply (a call that began at `at`)? Yes: the server has it, or it is in the outbox and goes out by
+ * itself. No: no such message was ever made. Null: it was made and neither is known, or that cannot be read.
+ */
+export function replySent(
+  home: string,
+  thread: string,
+  reply: { at: number; text: string; to?: string },
+): boolean | null {
+  let db: Database | undefined
+  try {
+    db = new Database(join(home, 'history.sqlite'), { readonly: true })
+    db.exec('PRAGMA busy_timeout = 1000')
+    const rows = db
+      .query<{ id: string; seq: number | null; json: string }, [string, string]>(
+        "SELECT id, seq, json FROM messages WHERE thread_id = ? AND author = 'agent' AND created_at >= ?",
+      )
+      .all(reply.to ?? thread, new Date(reply.at - REPLY_SLACK_MS).toISOString())
+      .filter((r) => textMark(JSON.parse(r.json).text ?? '') === reply.text)
+    if (rows.length === 0) return false
+    const waits = db.query("SELECT 1 FROM outbox WHERE type = 'reply' AND json_extract(json, '$.message.id') = ?")
+    return rows.some((r) => r.seq !== null || waits.get(r.id) !== null) ? true : null
   } catch {
     return null
   } finally {

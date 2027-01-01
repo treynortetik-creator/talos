@@ -34,20 +34,30 @@ tree_digest() {
     export LC_ALL=C
     set_sha256
     unset QUOTING_STYLE   # (GNU stat's %N follows it)
-    [ -z "$("$FIND" . \( -name $'*\n*' -o -lname $'*\n*' \) -print 2>/dev/null | "$HEAD" -n 1)" ] || exit 1
+    bad="$("$FIND" . \( -name $'*\n*' -o -lname $'*\n*' \) -print -quit)" && [ -z "$bad" ] || exit 1
     {
-      "$FIND" . -type d -print | "$SED" 's/^/d /'
-      "$FIND" . -type f -exec "${SHA256[@]}" {} + | "$SED" -E 's/^([0-9a-f]{64}) [ *](.*)$/f \2 \1/'
+      "$FIND" . -type d -print | "$SED" 's/^/d /' || exit 1
+      "$FIND" . -type f -exec "${SHA256[@]}" {} + | "$SED" -E 's/^([0-9a-f]{64}) [ *](.*)$/f \2 \1/' || exit 1
       if "$STAT" -c %a . >/dev/null 2>&1; then
-        "$FIND" . \( -type f -o -type d \) -exec "$STAT" -c '%a %n' {} +
+        "$FIND" . \( -type f -o -type d \) -exec "$STAT" -c 'm %n %a' {} + || exit 1
         "$FIND" . -type l -exec "$STAT" -c 'o %n l %N' {} +
       else
-        "$FIND" . \( -type f -o -type d \) -exec "$STAT" -f '%Lp %N' {} +
+        "$FIND" . \( -type f -o -type d \) -exec "$STAT" -f 'm %N %Lp' {} + || exit 1
         "$FIND" . -type l -exec "$STAT" -f 'o %N l %Y' {} +
-      fi | "$SED" -E 's/^([0-7]+) (.*)$/m \2 \1/'
+      fi || exit 1
       "$FIND" . \( -type p -exec "$PRINTF" 'o %s p\n' {} + \) -o \( -type s -exec "$PRINTF" 'o %s s\n' {} + \) \
         -o \( -type c -exec "$PRINTF" 'o %s c\n' {} + \) -o \( -type b -exec "$PRINTF" 'o %s b\n' {} + \)
     } | "$SORT" | sha256_stdin )
+}
+# A hint for the press only. mtree walks physically, escaping names and link targets. Even a hit still needs the full byte digest
+# in archive_move_in, before any rename. No mtree or unsupported fields: use the full digest both times.
+tree_stamp() {
+  LC_ALL=C /usr/sbin/mtree -c -n -k type,mode,uid,gid,nlink,flags,size,time,ctime,inode,link -p "$1" | sha256_stdin
+}
+prepared_tree_matches() {
+  local seen
+  if [[ "$TREE_STAMP" =~ ^[0-9a-f]{64}$ ]] && seen="$(tree_stamp "$NEXT")" && [ "$seen" = "$TREE_STAMP" ]; then return 0; fi
+  seen="$(tree_digest "$NEXT")" && [ "$seen" = "$TREE" ]
 }
 # Says why (and returns 0) when the tarball must not be unpacked: judged from its listing, before anything is written. The names come from
 # `tar -tzf` (one per line) and the entry types from `tar -tzvf` (only each line's first letter is read); the two lists must have as
@@ -370,20 +380,21 @@ STAGE=0 HAD_OLD=0
 # 0 moved in; 1 refused with nothing moved (why checkout); 3 refused, the tree is not the one prepare digested (why archive); 4 refused, DIR
 # has changes of its own (why dirty); 2 a rename failed or did not leave what it should (archive_put_back undoes it by STAGE).
 archive_move_in() {
-  local p digest disposal=drop
+  local p digest checking changes=0 disposal=drop
   for p in "$CHECKOUT" "$NEXT" "$PREV" "$FAILED"; do [ ! -L "$p" ] || return 1; done
   [ -d "$NEXT" ] && stamp_ok "$NEXT" || return 1
   [ ! -e "$CHECKOUT" ] || [ -d "$CHECKOUT" ] || return 1
   [ ! -e "$PREV" ] || [ -d "$PREV" ] || return 1
   [ ! -e "$CHECKOUT/.git" ] && [ ! -L "$CHECKOUT/.git" ] || return 1   # a git checkout is the git route's, always
   { [ ! -e "$FAILED" ] && [ ! -L "$FAILED" ]; } || return 1
-  digest="$(tree_digest "$NEXT")" && [ "$digest" = "$TREE" ] || return 3
   # no DIR while the updater's own .previous is there: a swap was cut here, and moving on would delete the only way back
   [ -e "$CHECKOUT" ] || ! previous_ours || return 1
-  if [ -e "$CHECKOUT" ]; then
-    local_changes "$CHECKOUT"
-    case "$?" in 1) return 4 ;; 2) disposal=keep ;; esac
-  fi
+  # Independent reads of two folders. Both have to finish before anything can move.
+  ( digest="$(timed new_folder tree_digest "$NEXT")" && [ "$digest" = "$TREE" ] ) &
+  checking=$!
+  if [ -e "$CHECKOUT" ]; then timed old_folder local_changes "$CHECKOUT" || changes=$?; fi
+  wait "$checking" || return 3
+  case "$changes" in 1) return 4 ;; 2) disposal=keep ;; esac
   if [ -e "$PREV" ]; then
     if previous_ours && [ "$(previous_disposal)" = drop ]; then note_made "$PREV" drop; "$MV" "$PREV" "$CHECKOUT.trash.$$" || return 1
     else keep_aside "$PREV" kept || return 1; fi
@@ -447,11 +458,11 @@ if [ "$MODE" = prepare-archive ]; then
   for leftover in "$("$DIRNAME" "$CHECKOUT")"/.apply-tar.*; do
     if [ -d "$leftover" ] && [ ! -L "$leftover" ] && [ -O "$leftover" ]; then rm_tree "$leftover" || true; fi
   done
-  # Built before (the app does it as soon as it has the release) and still exactly that tree: the digest over every entry, which the swap takes once
-  # more, the stamp of this release, and its list of files by its own digest (the update after this one compares the folder with it). Anything else is built from the tarball below, as if nothing were there. Not with a built
+  # Built before, with the same metadata (or full digest), release stamp and list of files. The swap always takes the full digest.
+  # Anything else is built from the tarball below, as if nothing were there. Not with a built
   # relay in DIR: it may have come since, and wants packages the tree has not (BUN_ONLY).
   if [ -n "$TREE" ] && [ -n "$BUN_ONLY" ] && next_ours && stamp_ok "$NEXT" && [ -f "$LISTS/$COMMIT" ] && [ ! -L "$LISTS/$COMMIT" ] \
-    && [ -n "$LIST_SHA" ] && [ "$(sha256_of "$LISTS/$COMMIT")" = "$LIST_SHA" ] && [ "$(tree_digest "$NEXT")" = "$TREE" ]; then
+    && [ -n "$LIST_SHA" ] && [ "$(sha256_of "$LISTS/$COMMIT")" = "$LIST_SHA" ] && prepared_tree_matches; then
     DONE=1
     RESULT_EXTRA=",\"tree_sha256\":\"$TREE\",\"list_sha256\":\"$LIST_SHA\",\"reused\":true"
     result true; say "$NEXT is the prepared release already"; exit 0
@@ -486,10 +497,13 @@ if [ "$MODE" = prepare-archive ]; then
     && "$CHMOD" 644 "$stamp_tmp" && "$MV" -f "$stamp_tmp" "$NEXT/.talos-source.json" || refuse archive "could not write the stamp"
   say "unpacked $TAG into $NEXT"
   net archive_deps || { low_space && refuse no_space "there is not enough free space"; refuse deps "the packages could not be installed"; }
+  STAMP_NOW=""
+  if [ "$TREE_STAMP" = save ]; then STAMP_NOW="$(tree_stamp "$NEXT" 2>/dev/null)" || STAMP_NOW=""; fi
   TREE_NOW="$(tree_digest "$NEXT")" && [[ "$TREE_NOW" =~ ^[0-9a-f]{64}$ ]] || refuse archive "could not digest the tree"
   LIST_NOW="$(sha256_of "$LISTS/$COMMIT")" && [[ "$LIST_NOW" =~ ^[0-9a-f]{64}$ ]] || refuse archive "could not digest the list of the release's files"
   DONE=1
   RESULT_EXTRA=",\"tree_sha256\":\"$TREE_NOW\",\"list_sha256\":\"$LIST_NOW\""
+  if [[ "$STAMP_NOW" =~ ^[0-9a-f]{64}$ ]]; then RESULT_EXTRA+=",\"tree_stamp\":\"$STAMP_NOW\""; fi
   result true
   exit 0
 fi

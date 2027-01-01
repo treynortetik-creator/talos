@@ -26,6 +26,7 @@ public enum MacSettingKey: String, CaseIterable, Sendable {
   case openTerminalOnDialog = "open_terminal_on_dialog"
   case unstickMain = "unstick_main"
   case sdkDefault = "sdk_default"
+  case ownCheck = "own_check"
 }
 
 extension MacSettingKey {
@@ -33,7 +34,7 @@ extension MacSettingKey {
   /// click `run_witness` spends. No `default`: a new key has to be decided here.
   public var needsPress: Bool {
     switch self {
-    case .openAtLogin, .autoUpdate, .startSessionOnLaunch, .autoRestart, .keepWorking, .unstickMain, .sdkDefault:
+    case .openAtLogin, .autoUpdate, .startSessionOnLaunch, .autoRestart, .keepWorking, .unstickMain, .sdkDefault, .ownCheck:
       return true
     case .openWindowAtLaunch, .showInDock, .quitShortcut, .keepAwakeOnAC, .characterShow, .characterWander, .characterSize,
       .characterReplies, .characterSeasonal, .notifyThread, .replyBanners, .openTerminalOnDialog:

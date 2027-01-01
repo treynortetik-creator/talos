@@ -9,14 +9,6 @@ import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
-function stubMedia(matches: (query: string) => boolean) {
-  vi.stubGlobal('matchMedia', (q: string) => ({
-    matches: matches(q),
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  }))
-}
-
 // Enter in the message box: a computer sends, a touch keyboard starts a new line, Shift+Enter always starts a new line, and
 // Enter that confirms an input-method choice never sends. Help promises the touch and Shift rules.
 describe('enter key', () => {
@@ -26,16 +18,11 @@ describe('enter key', () => {
     vi.unstubAllGlobals()
   })
 
-  function pointer(coarse: boolean, finePointerToo = false) {
-    stubMedia((q) =>
-      q.includes('any-pointer: fine') ? finePointerToo : q.includes('pointer: coarse') ? coarse : false,
-    )
-  }
-
   // The box keeps a draft per thread, so every test uses its own thread and none inherits another's words.
   let n = 0
   async function setup(coarse: boolean, finePointerToo = false) {
-    pointer(coarse, finePointerToo)
+    const matching = { '(any-pointer: fine)': finePointerToo, '(pointer: coarse)': coarse }
+    vi.stubGlobal('matchMedia', (q: keyof typeof matching) => ({ matches: matching[q] ?? false }))
     const client = createFakeClient()
     const send = vi.spyOn(client, 'sendMessage').mockResolvedValue({ clientMsgId: 'x', state: 'sent' })
     render(
@@ -70,25 +57,22 @@ describe('enter key', () => {
   })
 })
 
-function msg(thread: string, i: number, author: 'owner' | 'agent', text: string, via: string = 'app') {
-  return Message.parse({
-    id: `m_01JBF3V7Q8K2M4N6P8R0S2T${String(i).padStart(3, '0')}`,
-    thread_id: thread,
-    seq: i,
-    author,
-    kind: 'text',
-    text,
-    via,
-    created_at: '2026-10-28T15:00:00.000Z',
-  })
-}
-
 // #1534: Up in the empty box recalls the last prompt sent, even when this device does not hold it (older rows are asked for first).
 // Typed words and a caret off the first line keep their own Up.
 describe('history recall older', () => {
   afterEach(() => cleanup())
 
-  const row = (seq: number, author: 'owner' | 'agent', text: string): MessageT => msg('general', seq, author, text)
+  const row = (seq: number, author: 'owner' | 'agent', text: string): MessageT =>
+    Message.parse({
+      id: `m_01JBF3V7Q8K2M4N6P8R0S2T${String(seq).padStart(3, '0')}`,
+      thread_id: 'general',
+      seq,
+      author,
+      kind: 'text',
+      text,
+      via: 'app',
+      created_at: '2026-10-28T15:00:00.000Z',
+    })
 
   // What the Mac holds, oldest first; the device starts with only `held` of it (the newest rows).
   const BACKLOG = [
@@ -121,23 +105,19 @@ describe('history recall older', () => {
     return { box, client, load }
   }
 
-  describe('Up recalls a prompt older than the rows held (#1534)', () => {
-    it('words typed while the older rows load are not replaced', async () => {
-      const { box, load } = setup([BACKLOG[4] as MessageT])
-      let release: () => void = () => {}
-      const gate = new Promise<void>((res) => {
-        release = res
-      })
-      const inner = load.getMockImplementation() as (t: string, b?: number) => Promise<{ hasMore: boolean }>
-      load.mockImplementation(async (t, b) => {
-        await gate
-        return inner(t, b)
-      })
-      await userEvent.keyboard('{ArrowUp}')
-      await userEvent.keyboard('typed meanwhile')
-      await act(async () => release())
-      expect(box.value).toBe('typed meanwhile')
+  it('words typed while the older rows load are not replaced', async () => {
+    const { box, load } = setup([BACKLOG[4] as MessageT])
+    let release = () => {}
+    const gate = new Promise<void>((res) => (release = res))
+    const inner = load.getMockImplementation() as (t: string, b?: number) => Promise<{ hasMore: boolean }>
+    load.mockImplementation(async (t, b) => {
+      await gate
+      return inner(t, b)
     })
+    await userEvent.keyboard('{ArrowUp}')
+    await userEvent.keyboard('typed meanwhile')
+    await act(async () => release())
+    expect(box.value).toBe('typed meanwhile')
   })
 })
 
@@ -174,26 +154,24 @@ describe('thread mention', () => {
   }
   const options = () => screen.queryAllByRole('option').map((o) => o.textContent)
 
-  describe('typing @ in the box', () => {
-    it('narrows by any part of the name; Enter writes the name in the middle of the words and sends nothing', async () => {
-      const { ta, send } = box()
-      expect(fireEvent.keyDown(document.body, { key: 'k', metaKey: true })).toBe(true)
-      const button = screen.getByLabelText('Attach')
-      button.focus()
-      expect(fireEvent.keyDown(button, { key: ' ' })).toBe(true)
-      expect(document.activeElement).toBe(button)
-      button.blur()
-      expect(fireEvent.keyDown(document.body, { key: ' ' })).toBe(true)
-      await userEvent.keyboard('Compare  today')
-      expect(document.activeElement).toBe(ta)
-      ta.setSelectionRange(8, 8)
-      await userEvent.keyboard('@PLAN')
-      expect(options()).toEqual(['Kitchen plans'])
-      await userEvent.keyboard('{Enter}')
-      expect(ta.value).toBe('Compare @Kitchen plans today')
-      expect(ta.selectionStart).toBe('Compare @Kitchen plans '.length)
-      expect(options()).toEqual([])
-      expect(send).not.toHaveBeenCalled()
-    })
+  it('narrows by any part of the name; Enter writes the name in the middle of the words and sends nothing', async () => {
+    const { ta, send } = box()
+    expect(fireEvent.keyDown(document.body, { key: 'k', metaKey: true })).toBe(true)
+    const button = screen.getByLabelText('Attach')
+    button.focus()
+    expect(fireEvent.keyDown(button, { key: ' ' })).toBe(true)
+    expect(document.activeElement).toBe(button)
+    button.blur()
+    expect(fireEvent.keyDown(document.body, { key: ' ' })).toBe(true)
+    await userEvent.keyboard('Compare  today')
+    expect(document.activeElement).toBe(ta)
+    ta.setSelectionRange(8, 8)
+    await userEvent.keyboard('@PLAN')
+    expect(options()).toEqual(['Kitchen plans'])
+    await userEvent.keyboard('{Enter}')
+    expect(ta.value).toBe('Compare @Kitchen plans today')
+    expect(ta.selectionStart).toBe('Compare @Kitchen plans '.length)
+    expect(options()).toEqual([])
+    expect(send).not.toHaveBeenCalled()
   })
 })

@@ -10,9 +10,11 @@ its arguments, what it answers and why each check is there. "Here" and "below" m
       app fetched while waiting) and installs its packages. Any failure puts the checkout back. The app waits for this one.
   auto-update-apply.sh --swap --checkout DIR --commit SHA --to REF --zip PATH --sha256 HEX --team TEAM --dest DIR --result FILE
                        [--health-file FILE --health-wait SECONDS --version X.Y.Z]
-      runs the release commit's own install.sh --from-release --no-relay-wait (it checks the zip again, quits Talos, swaps with
+      runs the release commit's own install.sh --from-release --no-relay-wait (it checks the release again, quits Talos, swaps with
       the old copy kept and opens the new one). Refused unless the checkout is still on SHA and clean. If install.sh fails, the
       checkout goes back to REF and the kept Talos is opened again. The app starts this one in a session of its own: it quits the app.
+      --app-seal HEX (optional, both routes): the live app passes this only for the zip it checked, and only a release installer
+      that knows the flag gets it. See “The staged app” below. The guard never installs from a saved seal.
   auto-update-apply.sh --swap ... --resume
       the guard (AutoUpdaterGuard.swift), started by the scheduler's timer: the same swap, cut short (power lost, or this process killed). Nothing is
       installed again. With the new app in place it is opened and given --health-wait seconds for its healthy report, then rolled back
@@ -84,8 +86,10 @@ old folder is kept as DIR.before-update-<time> instead of being deleted.
       A packages failure removes DIR.next, why "deps". DIR is never touched.
       The inode of the DIR.next it makes is written to `next-folder` beside FILE of --result. Only that folder is ever deleted; another one of that name is
       set aside as DIR.kept-<time>. The app deletes by the same record, and never while a run holds apply.lock.
-      --tree-sha256 HEX --list-sha256 HEX (optional): what an earlier run of this mode answered. When DIR.next is still exactly that tree (the digest over
-      every entry, the stamp of this commit and version, the digest of its list of files) nothing is built and the answer has "reused":true. In any other
+      --tree-sha256 HEX --list-sha256 HEX (optional): what an earlier run of this mode answered. With --tree-stamp save, the early build
+      also returns tree_stamp, a hash of mtree's physical listing including names, types, modes, owners, sizes, modification and change
+      times, inodes and link targets. At the press, --tree-stamp HEX can save one read of the contents. A missing or changed stamp
+      requires the full digest here. With a match, the right commit and version, and the same list digest, nothing is built and the answer has "reused":true. In any other
       case, and when DIR has a built relay, it is built from FILE as above. The app builds it once while it checks a release, before it offers it, at low priority
       and for two minutes at most, and runs this mode again at the press. The swap digests the tree once more, as ever.
       Failures: {"v":1,"ok":false,"step":"prepare-archive","why":W} with W: tarball (FILE missing or unreadable), sha256, archive,
@@ -103,7 +107,7 @@ old folder is kept as DIR.before-update-<time> instead of being deleted.
       far the swap got ("restored":true|false, as in the git swap). DIR.previous is deleted only after the new app's healthy report. Exits as the git swap: 0, 21 failed (restored or not), 22 not
       healthy or rollback_failed.
       --checked-sha256 HEX (optional): the zip that passed `install.sh --check-only` in the app that started this swap. When it is --sha256, and
-      the new tree's install.sh knows the flag, it is passed on: install.sh then hashes and unpacks its private copy as ever, but runs codesign, Gatekeeper and
+      the new tree's install.sh knows the flag, it is passed on: when unpacking again, install.sh hashes and unpacks its private copy, but runs codesign, Gatekeeper and
       the team requirement only on the staged copy, inside its lock, before Talos quits. That round is never left out.
   auto-update-apply.sh --restore --archive --checkout DIR --result FILE
       puts DIR.previous back as DIR (a release tree in the way is removed, or kept when somebody changed a file in it; anything else is set aside): the app's way back after a
@@ -111,8 +115,8 @@ old folder is kept as DIR.before-update-<time> instead of being deleted.
       a .git folder, with no link in the way. 21 if a rename failed.
 The health gate (--swap with --health-file): after install.sh put the new app in place and opened it, the swap waits up to
 --health-wait seconds (default 300) for the NEW app's own report that it came up healthy, the file it writes once it is (named
-for its version, removed here before the swap so no older one counts). The old app never writes it. No report in time, or the
-swap stopped while it waits: install.sh --rollback puts the kept previous app back, the checkout goes back to REF, the result says
+for its version, removed here before the swap so no older one counts). The old app never writes it. No report in time, the
+new app's process gone for 30 seconds in a row (unless the owner quit it: run/app-quit), or the swap stopped while it waits: install.sh --rollback puts the kept previous app back, the checkout goes back to REF, the result says
 "unhealthy", and the previous app is opened. This runs in the swap's own session, so it happens whether or not the new app ever
 started. If the rollback itself fails, the checkout stays with the app that is installed, the kept copy (.Talos.app.previous)
 is left where it is, and the result says "rollback_failed".
@@ -139,3 +143,51 @@ by .git/info/exclude, a planted .gitignore, and assume-unchanged / skip-worktree
 left alone: `clean`). The release's commit is fetched only from --repo-url (an https address the app
 gives), never from the checkout's own remote.
 ```
+
+## The staged app
+
+With at least 2.5 GB free on the app's volume, the updater reserves a private `.Talos.app.stage` beside Talos. It records the
+inode for cleanup. The check uses `--check-only --stage-app --dest DIR`. On the same volume it can rename the
+already checked app straight into that folder as `incoming`. That keeps about 350 MB until the swap. Without room, on a different
+volume or if staging fails, the normal install still works. The updater removes only its own folder when an update is dropped,
+fails or settles, and clears leftovers on the next check or when updates are off.
+An empty folder of that name, left by a power cut before the record, is replaced at the next check.
+
+The check returns a SHA-256 over the signed manifest's zip hash and team plus a physical listing of the app with a SHA-256 for
+every file, names, types, modes, owners, flags, sizes, modification times, inodes and link targets. The running app keeps this
+value in memory. Under the install lock the installer checks it alongside the zip hash and the usual deep signature, Gatekeeper
+and team checks. The signing identity still has to match. A failed comparison deletes the staged copy to free its room and takes the ordinary path from the zip before quit.
+After the rename the installer checks the installed signature and the seal again before letting the old copy rotate or opening
+the new one. A failure here puts the old app back. The code folder's full content check and the live folder's check run together
+before either moves.
+
+## Timing a small update
+
+Seconds since **Update now** on an idle Mac. The first column of times is a reported 0.1.100 to 0.1.101 run. The estimates
+assume both folders were prepared, local storage and a prompt Gatekeeper answer. Use a starting build with the new updater.
+The steps after the app opens are as before: about 5 s to the new agent process and 5 s more until it is ready.
+
+| Milestone         | Before (measured) | After (estimate) |
+| ----------------- | ----------------: | ---------------: |
+| Prepared          |                 6 |              1–2 |
+| App closed        |                22 |              5–9 |
+| App open          |                27 |            10–14 |
+| New agent process |                32 |            15–19 |
+| Agent ready       |                37 |            20–24 |
+| Updated           |                60 |            43–48 |
+
+Synthetic files only, no installer run. For 26,000 files, the median of three reads was 1.24 s for the content and modes,
+0.09 s for the metadata and 0.28 s for the 8,000 source files alone. A 345 MB mock bundle took 0.35 s to seal and 0.17 s
+for a strict signature check with an ad hoc signature. Copying its 345 MB zip took 0.55 s, hashing took
+0.77 s (median), unpacking 1.93 s and copying the app 1.37 s. Real downloads compress differently.
+
+- Compare repeated runs on the same test Mac, with staging on both folders and with the ordinary fallback. Check
+  `app_checked` with `staged=1`, `prepared_early`, `update_now`, `archive_preflight`, `prepared` with `early=1` and `applying` in the app log.
+  The `ms` on `prepared` times the folder operation alone. In `apply.log`, check for reuse and time the two folders,
+  kit, zip, staged app, release checks, identity, quit and installed app. Compare the copy and unpack times on fallback.
+  Parallel times overlap.
+- Record quit and reopen, `app_opened`, `helper_kick`, the new process start, `bridge_up`, the first real reply,
+  `healthy` and `updated`. The last health check needs 20 steady seconds. A ready message alone does not measure a reply.
+- On disposable copies, change a staged byte while restoring the modification time, swap a link, remove a file, change the zip,
+  and run low on space. Confirm fallback or refusal, cleanup and no launch of the changed copy. Interrupt before and between
+  renames and before the health report. Check recovery of the app, code folder, drafts and pending messages.

@@ -237,6 +237,7 @@ export async function launchTry(
     lead: !!thread.fleetLead,
     bypass: options.allowDangerouslySkipPermissions === true,
     check: (mode) => check({ ...rules, mode }),
+    started: options.permissionMode,
   }
   rec.q = q
   launchOffOf(q, p.homePaths.home) // what this session starts denied, pinned now (mcp-off-list.ts)

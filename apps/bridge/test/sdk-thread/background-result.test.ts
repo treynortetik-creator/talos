@@ -1,58 +1,15 @@
 // The result of a turn that Claude starts for an ended background job is not the end of the turn of an owner message sent meanwhile.
-import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { describe, expect, it } from 'bun:test'
 import { WORKER_POINTER_TEXT } from '@talos-app/protocol'
-import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
-import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
-import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
+import { fakeSdkQuery } from '@talos-app/testkit'
+import { flush, wired } from './rig.ts'
 
-const flush = async () => {
-  for (let i = 0; i < 40; i++) await Promise.resolve()
-}
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
-const SDK = { ...FAKE_THREAD, id: 'trip', runtime: 'sdk' as const }
 const SESSION = 'aaaaaaaa-0000-4000-8000-000000000001'
 
 /** A thread whose first turn is over: its session is idle, with a background job running. */
 async function rig() {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-bgresult-')))
-  dirs.push(home)
-  const clock = fakeClock()
   const sdk = fakeSdkQuery()
-  const posts: string[] = []
-  const w = createSdkRunner({
-    home,
-    threads: () => [SDK],
-    plan: (r) => ({
-      launch: {
-        session: `t-${r.thread.id}`,
-        argv: ['/usr/bin/claude', r.resume ? '--resume' : '--session-id', r.sessionId],
-        cwd: r.thread.cwd,
-        env: { ...r.baseEnv, TALOS_APP_WORKER_NONCE: r.nonce },
-      },
-      settingsJSON: '{}',
-      cwd: r.thread.cwd,
-    }),
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
-    sealOk: () => true,
-    sessionSaved: () => true,
-    newSessionId: () => SESSION,
-    maxLive: () => null,
-    liveElsewhere: () => 0,
-    audit: () => undefined,
-    post: async (_t, text) => {
-      posts.push(text)
-      return 'sent'
-    },
-    clock,
-    queryFn: sdk.queryFn as unknown as SdkQueryFn,
-    options: { realFile: (p) => p },
-  })
+  const { clock, posts, w } = wired(sdk)
   const say = async (m: Record<string, unknown>) => {
     sdk.last().say({ session_id: SESSION, ...m } as never)
     await flush()

@@ -107,6 +107,9 @@ export function useComposerTextBox(o: {
     const v = taRef.current?.value
     if (v === undefined || v === drawnValue.current) return
     setText((cur) => (cur === v ? cur : v))
+    // The owner is there (idle/input.ts): the vase must not go on hiding these words. Said here, so that a key-up or a blur that
+    // reads them before the check below says it too. On the window only, so it never comes back to this box.
+    window.dispatchEvent(new Event('input'))
   }, [])
 
   // A tool that writes the value straight on the element fires no event at all. While the box has focus, notice a value
@@ -123,7 +126,7 @@ export function useComposerTextBox(o: {
     if (!active()) return
     watching.current ??= setInterval(() => {
       if (!active()) unwatch()
-      else if (taRef.current?.value !== drawnValue.current) syncFromDom()
+      else syncFromDom()
     }, 200)
   }
   // biome-ignore lint/correctness/useExhaustiveDependencies: they read refs only

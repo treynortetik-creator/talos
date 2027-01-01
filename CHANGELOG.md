@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.105
+
+- **After an update or a restart**, a chat that was in the middle of its work goes on by itself more often. It asks you only when it can't be sure that repeating its last step is safe, such as sending an email. If its answer had already reached you, it isn't sent again. This helps from the update after this one.
+- **Quicker updates:** when your Mac has room, Talos gets the next update ready ahead of time, so your agent can come back sooner after you choose **Update now**. This helps from the update after this one, too.
+- **Your Claude plan lasts a little longer:** when your Mac or Talos starts again, your agent rarely goes back to what it has already dealt with, and approving a schedule or a setting no longer uses some of your plan just to say that it is done.
+- **Dictating while the vase is on screen:** the chat now comes back at once, with your words in the message box. Before, some dictation apps filled the box while the vase went on covering it. And words a dictation app had just written were lost when a key followed at once.
+- **Talos uses less power while nothing happens:** when nobody has touched the Mac for two minutes, the robot stands still for a moment between his small movements and plays them less often. He is as lively as before when you are back.
+- **The robot** makes room for the buttons and switches in **Settings**, under **This Mac**.
+- **Schedules that run a command:** in Talos on the Mac your agent runs on, you can now run, pause and resume them. **Next to run** counts them too, on every device.
+- **Stop during an update:** if you tap **Stop** while Talos updates or restarts, a chat that was in the middle of its work no longer goes on with it afterwards.
+- **Permissions** is in a chat's menu as soon as the chat runs. Before that, the menu says to send a message first.
+- **Bypass all** in a chat: when your agent doesn't allow it, Talos says why and where to change it.
+- **After a crash** on your Mac, the chat window comes back if it was open: in the same place, behind the app you are using.
+- **When an update crashes at its start**, your Mac goes back to the version before after about half a minute instead of five. This helps from the update after this one.
+- **Command palette (Cmd+K):** when it can't load on a bad connection, it now says so and offers **Try again**.
+- **When your plan's limit is reached**, your main chat says so once instead of again and again.
+
+**New Macs**
+
+- **Protect Talos's own settings:** on a new Mac, your agent is kept from changing Talos's switches and schedules by itself. You can still ask it to: for a schedule, Talos asks you first. Your own files and projects are not affected. To turn it off, open Settings, This Mac, Agent; it counts after your agent's next restart. A Mac that already has Talos stays as it is until you turn it on there.
+
 ## 0.1.104
 
 - **Replies start sooner**, even when a chat has been idle.

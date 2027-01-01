@@ -30,6 +30,7 @@ extension MacSettingKey {
     case .openTerminalOnDialog: return ("Show my agent's screen when it needs me", "")
     case .unstickMain: return ("Unstick my agent when it stops answering", "Presses Esc once and sends your message again when your agent hangs on it.")
     case .sdkDefault: return ("Run my agent and threads without a window", "They run inside Talos. A busy one moves when it is done.")
+    case .ownCheck: return ("Protect Talos's own settings", "Your agent is kept from changing Talos's switches and schedules by itself. You can still ask it to. A change here counts after your agent's next restart.")
     }
   }
 }

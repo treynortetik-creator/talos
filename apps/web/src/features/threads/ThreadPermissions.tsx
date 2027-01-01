@@ -23,7 +23,7 @@ const choices = [
   ['bypass', 'Bypass all', 'Asks almost nothing.'],
 ] as const
 
-/** Only this connection's report of a running, changeable chat counts. */
+/** Only this connection's report of a running, changeable chat counts. `asleep`: it has none before the next message. */
 function usePermissions(thread: ThreadT, watching: boolean) {
   const ctl = useThreadSessionsController()
   const hello = useTalos((s) =>
@@ -48,7 +48,9 @@ function usePermissions(thread: ThreadT, watching: boolean) {
     )
       return
     const row = status.threads.find((t) => t.thread_id === thread.id)
-    if (row?.runtime === 'sdk' && (row.state === 'live' || row.state === 'busy')) return row.permissions
+    if (row?.runtime !== 'sdk') return
+    const running = row.state === 'live' || row.state === 'busy'
+    return (running && row.permissions) || (status.permissions && 'asleep') || undefined
   })
 }
 
@@ -60,17 +62,20 @@ export function usePermissionMenu(
   onCloseAutoFocus?: (e: Event) => void,
 ) {
   const [shown, setShown] = useState<{ id: string; choice: ThreadPermissionsT }>()
-  const current = usePermissions(thread, !row || row.open || !!shown)
+  const now = usePermissions(thread, !row || row.open || !!shown)
+  const current = now === 'asleep' ? undefined : now
   if (shown && shown.id !== thread.id) setShown(undefined)
-  const label = choices.find(([mode]) => mode === current?.mode)?.[1]
+  const label = current ? choices.find(([mode]) => mode === current.mode)?.[1] : 'Send a message first'
   const item = (className: string, menu = true, after?: ReactNode) =>
-    current && (
+    now && (
       <button
         type="button"
         role={menu ? 'menuitem' : undefined}
         aria-haspopup="dialog"
-        className={className}
+        disabled={!current}
+        className={cn(className, !current && 'text-text-2')}
         onClick={() => {
+          if (!current) return
           setShown({ id: thread.id, choice: current })
           closeMenu()
         }}
@@ -78,7 +83,7 @@ export function usePermissionMenu(
         {menu && <Shield size={18} strokeWidth={1.75} aria-hidden="true" />}
         Permissions
         <span className={cn('ml-auto text-text-2', !after && 'text-sm')}>{label}</span>
-        {after}
+        {current && after}
       </button>
     )
   const dialog = shown && shown.id === thread.id && (
@@ -93,7 +98,7 @@ export function usePermissionMenu(
       }}
     />
   )
-  return { available: !!current, item, dialog }
+  return { available: !!now, item, dialog }
 }
 
 /** On a phone the three dots open the settings at once, so the row stands there; a computer has it in the thread's menu. */

@@ -8,11 +8,7 @@ export type { MascotState } from './mascotClips.ts'
 
 // The crash screen draws a mascot too: a player that cannot be fetched leaves the still, never a second crash.
 const Player = lazyPage<MascotProps>(
-  () =>
-    import('./MascotPlayer.tsx').then(
-      (m) => m.default,
-      () => Still,
-    ),
+  () => import('./MascotPlayer.tsx').then((m) => m.default).catch(() => Still),
   (p) => <Still {...p} />,
 )
 
