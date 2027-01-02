@@ -1,26 +1,21 @@
 // SDK Main's `/` list on its way to the app (session/sdk-main-inventory.ts): the bridge sends the list Main's host wrote as a
 // `session.inventory` frame, again when it changes, and a typed skill from that list is handed to Main's host as its own slash command.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { newUlid } from '@talos-app/protocol'
 import { MAIN_COMMAND_FILE } from '../src/mcp-signin-files.ts'
 import { inventoryFromSdkCommands } from '../src/sdk-thread/command-inventory.ts'
 import { SessionControls } from '../src/session/controls.ts'
 import { MainInventoryFeed, writeMainInventory } from '../src/session/sdk-main-inventory.ts'
+import { testTempDir } from './temp-dirs.ts'
 
-const homes: string[] = []
-afterEach(() => {
-  for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true })
-})
 const T0 = Date.parse('2026-12-14T12:00:00.000Z')
 const EPOCH = '11111111-2222-3333-4444-555555555555'
 const THREADS = [{ id: 'general', name: 'general', kind: 'chat' }]
 
 function world() {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-maininv-')))
-  homes.push(home)
+  const home = realpathSync(testTempDir('talos-maininv-'))
   let now = T0
   const link = { online: true }
   const sent: Record<string, unknown>[] = []

@@ -21,7 +21,7 @@ extension SettingsView {
     let reading = PermissionModeSetting.read(cfg.args)
     // the picked card is the mode the agent works in; what is saved, when it differs, stands in `unappliedLine`
     let shown = model.agentIsUp ? runningMode.map { .mode($0.mode) } ?? reading : reading
-    // beside each other in the Mac's window; the page's column is too narrow for three
+    // beside each other over the whole window; the page's column is too narrow for three
     let cards = look == nil ? AnyLayout(HStackLayout(alignment: .top, spacing: 10)) : AnyLayout(VStackLayout(spacing: 8))
     return SettingsSection(title: PermissionModeSetting.title) {
       cards {
@@ -40,7 +40,7 @@ extension SettingsView {
         HStack(spacing: 6) {
           SettingsCaption(line, color: keptFromChat ? SP.muted : SP.orange, size: 12).accessibilityIdentifier("permission-unapplied-line")
           if !keptFromChat {
-            Button("Restart") { restartForMode(chosen: false) }.buttonStyle(SettingsLinkStyle()).accessibilityIdentifier("permission-restart")
+            Button("Restart") { restartForMode(chosen: false) }.buttonStyle(SettingsLinkStyle()).accessibilityIdentifier("permission-restart").background(PostedOK())
           }
         }
       }
@@ -121,6 +121,8 @@ extension SettingsView {
     .accessibilityValue(Text(picked ? "Selected" : ""))
     .accessibilityAddTraits(picked ? [.isButton, .isSelected] : .isButton)
     .accessibilityIdentifier("mode-\(m.rawValue)")
+    // a card that lets the agent ask less takes no posted press; `chooseMode` asks for the person's own press besides
+    .background { if !PermissionModeSetting.asksLess(m, saved: PermissionModeSetting.read(cfg.args), running: runningMode?.mode) { PostedOK() } }
   }
 
   /// A choice among the cards: the mode already in force does nothing; a running agent is restarted for you, and asked about first

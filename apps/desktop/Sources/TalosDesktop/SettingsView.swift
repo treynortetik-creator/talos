@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 import TalosDesktopCore
 
-/// Which tab of the Mac's own settings window is showing, so any opener (the menus, the setup checklist, a link on another tab) can land on
-/// the matching one. The same five tabs as "This Mac" in the page's Settings.
+/// Which tab of this app's own Settings is showing, so any opener (the menus, the setup checklist, a link on another tab) can land on the
+/// matching one. The same five tabs as "This Mac" in the page's Settings.
 @MainActor
 final class SettingsNavigator: ObservableObject {
   static let shared = SettingsNavigator()
@@ -29,14 +29,16 @@ final class SettingsNavigator: ObservableObject {
     }
   }
   @Published var selected: Tab = .general
-  /// Set by "Add invite link" in the chat window: Settings opens on Setup with the Join a server sheet already up.
+  /// Set by "Add invite link" and "Use another server": Settings opens on Setup with the Join a server sheet already up.
   @Published var joinRequested = false
+  /// Counts each time the part inside the page is laid again.
+  @Published var partLaid = 0
 }
 
-/// The settings this app draws. By itself, in a window of its own (opened from the menu; the only Settings while there is no server or the page
-/// cannot help): all five tabs. Inside the Talos page (`part`): one tab, where the page left room for it (`MacSettingsPanel`), while General and
-/// Agent are the page's. One line per setting and no engineer words outside Setup. Each change is written to `desktop.json` at once through the
-/// supervisor (atomic, 0600). Before setup there is no `desktop.json` and a change is held (see `PreSetup`).
+/// The settings this app draws. By itself, over the whole Talos window (`SettingsCover`): all five tabs. Inside the Talos page (`part`): one
+/// tab, where the page left room for it (`MacSettingsPanel`), while General and Agent are the page's. One line per setting and no engineer
+/// words outside Setup. Each change is written to `desktop.json` at once through the supervisor (atomic, 0600). Before setup there is no
+/// `desktop.json` and a change is held (see `PreSetup`).
 struct SettingsView: View {
   @ObservedObject var nav = SettingsNavigator.shared
   @ObservedObject var model: SupervisorController
@@ -52,7 +54,7 @@ struct SettingsView: View {
   @State var sdkDefaultOn = false
   /// Text boxes are saved by Return or a button, never per keystroke and never by going away: a half-typed address must not be the live one.
   @ObservedObject var typed: SettingsTyped
-  /// Inside the Talos page: the one tab this app draws there. nil: the Mac's own window, with its list of tabs.
+  /// Inside the Talos page: the one tab this app draws there. nil: over the whole window, with the list of tabs.
   var part: MacSettingsSection?
   @State var pendingMode: PermissionMode?
   @State var confirmRestart = false
@@ -64,7 +66,6 @@ struct SettingsView: View {
   @State var generalNote = ""
   @State var joinOpen = false
   @StateObject var join: JoinServerModel
-  @Environment(\.openWindow) var openWindow
   @Environment(\.settingsLook) var look
   @AppStorage("showDockIcon") var showDock = false
   @AppStorage(QuitShortcut.defaultsKey) var quitShortcut = QuitShortcut.hold
@@ -79,7 +80,7 @@ struct SettingsView: View {
 
   var body: some View {
     Group {
-      if let part { partTab(part) } else { window }
+      if let part { partTab(part) } else { cover }
     }
     .sheet(
       isPresented: $joinOpen,
@@ -87,7 +88,10 @@ struct SettingsView: View {
         // joining set the address behind this window's back: the box follows it
         cfg = model.configNow
         typed.drafts.follow(model.configNow)
-        if join.changedServer { OwnServerHost.shared.connect(model: model) }
+        if join.changedServer {
+          OwnServerHost.shared.connect(model: model)
+          if part == nil, web.hasRelay { SettingsCover.shared.close() }  // joined: the new window shows the page
+        }
       }
     ) { joinSheet }
     .onAppear {
@@ -97,11 +101,11 @@ struct SettingsView: View {
       loadThreads()
       loaded = true
       if part == nil { login.refresh() }
-      if part == nil { takeJoinRequest() }
+      takeJoinRequest()
     }
-    .onChange(of: nav.joinRequested) { if part == nil { takeJoinRequest() } }
-    // what is typed stays typed; a token does not outlive the window (inside the page it goes with the page, `applyMacSettings`)
-    .onDisappear { if part == nil { typed.forgetTokens() } }
+    .onChange(of: nav.joinRequested) { takeJoinRequest() }
+    .onChange(of: part) { takeJoinRequest() }
+    .onChange(of: nav.partLaid) { takeJoinRequest() }
     // Import and Adopt rewrite desktop.json while this window is open; the boxes follow (unless he is typing in one).
     .onChange(of: model.configRevision) {
       cfg = model.configNow
@@ -117,9 +121,11 @@ struct SettingsView: View {
     }
   }
 
-  /// The Mac's own window: the list of tabs, and the one that is chosen.
-  private var window: some View {
+  /// Over the whole window: what this is and the way back, then the tabs and the one that is chosen. The tabs stand at the left, or on top
+  /// where the window is narrow.
+  private var cover: some View {
     VStack(spacing: 0) {
+      head
       if !model.configured {
         HStack(spacing: 12) {
           Text(BlockedText.notSetUpLine)
@@ -128,32 +134,65 @@ struct SettingsView: View {
             .accessibilityIdentifier("settings-not-set-up")
           Button(OnboardingCopy.menuSetUp) {
             model.setAsideIfStale()
-            _ = SetupForward.takes(model: model, via: { openWindow(id: $0) })
+            _ = SetupForward.takes(model: model, via: { SettingsRouter.openWindow?($0) })
           }
           .buttonStyle(SettingsPillStyle(kind: .primary))
+          .background(PostedOK())
           .accessibilityIdentifier("settings-set-up")
         }
         .padding(.horizontal).padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SP.cream)
       }
-      HStack(spacing: 0) {
-        sidebar
-        SP.line.frame(width: 1)
-        Group {
-          switch nav.selected {
-          case .general: generalTab
-          case .agent: agentTab
-          case .accounts: accountsTab
-          case .permissions: permissionsTab
-          case .setup: setupTab
+      SP.line.frame(height: 1)
+      GeometryReader { room in
+        let narrow = room.size.width < 720
+        let layout = narrow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        layout {
+          if narrow {
+            WrapLayout(spacing: 4) { ForEach(SettingsNavigator.Tab.allCases, id: \.self) { tabButton($0, wide: false) } }
+              .padding(8).frame(maxWidth: .infinity, alignment: .leading).background(SP.nav)
+          } else {
+            sidebar
+            SP.line.frame(width: 1)
           }
+          Group {
+            switch nav.selected {
+            case .general: generalTab
+            case .agent: agentTab
+            case .accounts: accountsTab
+            case .permissions: permissionsTab
+            case .setup: setupTab
+            }
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
-    .frame(minWidth: 820, idealWidth: SP.width, minHeight: 560, idealHeight: SP.height)
     .background(SP.cream)
+  }
+
+  private var head: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 10) {
+        Text(MacSettingsText.title).settingsFont(18, .semibold).foregroundStyle(SP.ink).accessibilityAddTraits(.isHeader)
+        Spacer(minLength: 0)
+        if web.pageState == .signedIn, !web.pageHasMacSettings, MovedAwayController.shared.moved == nil, web.hasRelay {
+          Button(MacSettingsText.restOfSettings) {
+            SettingsCover.shared.close(byPerson: true)
+            web.sendWhenReady(.navigate(path: SettingsDoor.path), reveal: false)
+          }
+          .buttonStyle(SettingsPillStyle()).background(PostedOK()).accessibilityIdentifier("settings-rest")
+        }
+        // with no server and no agent set up there is nothing behind to go back to
+        let nothing = !model.configured && !web.hasRelay
+        Button(nothing ? MacSettingsText.closeWindow : MacSettingsText.back) {
+          if nothing { SettingsCover.shared.view.window?.close() } else { SettingsCover.shared.close(byPerson: true) }
+        }
+        .buttonStyle(SettingsPillStyle()).background(PostedOK()).accessibilityIdentifier("settings-back")
+      }
+      SettingsCaption(SettingsCover.shared.line(web)).accessibilityIdentifier("settings-line")
+    }
+    .padding(.horizontal, 16).padding(.vertical, 10)
   }
 
   @ViewBuilder private func partTab(_ part: MacSettingsSection) -> some View {
@@ -167,7 +206,8 @@ struct SettingsView: View {
 
   /// A press of "Add invite link" asked for the Join a server sheet: put it up once, with the field empty.
   private func takeJoinRequest() {
-    guard nav.joinRequested else { return }
+    // one view takes it: the one over the window, or Setup while it is on screen inside the page
+    guard nav.joinRequested, part == nil || part == .setup && web.macPanel.isShown else { return }
     nav.joinRequested = false
     openJoin()
   }
@@ -183,9 +223,9 @@ struct SettingsView: View {
     VStack(alignment: .leading, spacing: 4) {
       Text(MacWords.thisMac).settingsFont(13, .semibold).foregroundStyle(SP.muted).padding(.horizontal, 12).padding(.bottom, 4)
         .accessibilityAddTraits(.isHeader)
-      ForEach(SettingsNavigator.Tab.allCases.filter { $0 != .setup }, id: \.self) { tabButton($0) }
+      ForEach(SettingsNavigator.Tab.allCases.filter { $0 != .setup }, id: \.self) { tabButton($0, wide: true) }
       Spacer(minLength: 12)
-      tabButton(.setup)
+      tabButton(.setup, wide: true)
     }
     .padding(.horizontal, 12).padding(.vertical, 20)
     .frame(width: SP.sidebarWidth)
@@ -195,7 +235,7 @@ struct SettingsView: View {
     .accessibilityLabel("Settings sections")
   }
 
-  private func tabButton(_ tab: SettingsNavigator.Tab) -> some View {
+  private func tabButton(_ tab: SettingsNavigator.Tab, wide: Bool) -> some View {
     let on = nav.selected == tab
     return Button {
       nav.selected = tab
@@ -203,7 +243,7 @@ struct SettingsView: View {
       HStack(spacing: 10) {
         Image(systemName: tab.symbol).frame(width: 18)
         Text(tab.title).settingsFont(tab == .setup ? 13 : 14, on ? .semibold : .regular)
-        Spacer(minLength: 0)
+        if wide { Spacer(minLength: 0) }
       }
       .foregroundStyle(on ? SP.onAccent : (tab == .setup ? SP.muted : SP.ink))
       .padding(.horizontal, 12)
@@ -212,6 +252,8 @@ struct SettingsView: View {
       .contentShape(RoundedRectangle(cornerRadius: 10))
     }
     .buttonStyle(.plain)
+    .keyStop(radius: 10) { nav.selected = tab }
+    .background(PostedOK())
     .accessibilityLabel(tab.title)
     .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     .accessibilityIdentifier("settings-tab-\(tab.rawValue)")
@@ -269,9 +311,9 @@ struct SettingsView: View {
     }
   }
 
-  /// Opens one of the app's own windows. A view inside the Talos page belongs to no SwiftUI scene, so there the app's own opener does it.
+  /// Opens one of the app's own windows. This view is hosted by hand and belongs to no SwiftUI scene, so the app's own opener does it.
   func openScene(_ id: String) {
-    if part != nil, let open = SettingsRouter.openWindow { open(id) } else { openWindow(id: id) }
+    SettingsRouter.openWindow?(id)
     NSApp.activate(ignoringOtherApps: true)
   }
 

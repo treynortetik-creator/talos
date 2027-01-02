@@ -1,24 +1,16 @@
 // BSVC-1: a .json attachment and its metadata sidecar were both written to media/<id>.json, so the sidecar replaced the
 // attachment. A .json payload is now stored as <id>.data.json; the sidecar keeps <id>.json.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { describe, expect, test } from 'bun:test'
 import { type AttachmentRefT, newId, sha256Hex } from '@talos-app/protocol'
 import { paths } from '../src/config.ts'
 import { MediaStore } from '../src/media.ts'
 import type { RelayHttp } from '../src/relay-http.ts'
-
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
+import { testTempDir } from './temp-dirs.ts'
 
 const BYTES = new TextEncoder().encode('{"a":1}')
 
 function store() {
-  const home = mkdtempSync(join(tmpdir(), 'media-json-'))
-  dirs.push(home)
+  const home = testTempDir('media-json-')
   const p = paths(home)
   const puts: Array<{ id: string; bytes: Uint8Array; sha: string }> = []
   const http = {

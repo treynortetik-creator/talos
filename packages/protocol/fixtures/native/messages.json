@@ -2353,7 +2353,7 @@
         "tab": "agent",
         "draw": "page",
         "title": "Protect Talos's own settings",
-        "line": "Your agent is kept from changing Talos's switches and schedules by itself. You can still ask it to. A change here counts after your agent's next restart.",
+        "line": "Your agent is kept from changing Talos's switches and schedules by itself. You can still ask it to. A change here restarts your agent if it is running.",
         "press": true
       },
       {

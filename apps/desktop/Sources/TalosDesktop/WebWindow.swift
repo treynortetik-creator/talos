@@ -22,7 +22,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   @Published private(set) var signedIn = false {
     didSet {
       if signedIn { refreshDevicePinned() }
-      if !signedIn { companionGone(); PdfWindow.closeAll(); macSettings.pageGone() }
+      if !signedIn { companionGone(); PdfWindow.closeAll(); macSettings.pageGone(); overlays.end(.signedOut) }
       applyTerminal()
       applyShellPane()
     }
@@ -116,6 +116,16 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   private(set) var offersMacSettings = false  // `WebPolicy.macSettings` is in the user agent of the page that is up
   var connectingThisMac = false  // the page connected this Mac and was not replaced since (`followAgentPlace`)
   let macPanel = MacSettingsPanel()  // the part of Settings this app draws over the page (MacSettingsPanel.swift)
+  /// What this app lays over the whole window (MacOverlay.swift).
+  private(set) lazy var overlays: MacOverlays = {
+    let overlays = MacOverlays()
+    overlays.onChange = { [weak self] in
+      self?.applyTerminal()
+      self?.applyShellPane()
+      self?.applyModal()
+    }
+    return overlays
+  }()
   var shellPaneSlot: (thread: String, rect: TerminalViewRect)?
   /// Set while this Mac is signing out or being forgotten, until the next document loads: the page that is on its way out is
   /// still alive and may say it is signed in and ask for a pane, and no shell may start for it.
@@ -230,25 +240,37 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
   func configure(relay r: RelayOrigin?) {
     guard r != relay else { return }
+    overlays.end(.serverChanged)
+    let shownIn = SettingsCover.shared.view.window ?? macPanel.view.window ?? localChat?.window, chat = localChat, quiet = swapsUnasked && !NSApp.isActive
     let reveal = localChat?.window?.isVisible == true
+    let chatWindow = chat?.window  // a chat window opened while a sheet is still up is a new one, and stays
     if r != nil, let words = localChat?.unsentWords() {
       Task {
         if let words = await words.value { carried = words }
         handOverWords()
       }
     }
-    localChat?.close()
     PdfWindow.closeAll(); macSettings.pageGone()
     if relay != nil, signedIn { setSignedIn(false) }  // the page there now is another server's: whoever waits for a sign-in waits for the new one
     offersAnotherServer = false
     relay = r
     devicePinned = nil
-    if r == nil { displayHold.pageGone(); window?.orderOut(nil) }
+    if r == nil { displayHold.pageGone() }
     if let wv = webView, let r { wv.load(URLRequest(url: r.url)) }
     else if r != nil { prepare() }  // set after launch (Settings): the page must start loading now, not at the next Show Talos
     if let r { bridge?.relay = r }
-    guard reveal, r != nil else { return }
-    if swapsUnasked, !NSApp.isActive { prepare(); window?.orderBack(nil) } else { showUnlessSettingUp() }
+    // The old window goes and the new one comes now, or, with a sheet open there (Join a server), once the sheet is gone.
+    SettingsCover.shared.whenFree(shownIn) { [weak self] in
+      guard let self else { return }
+      let closeOldChat = { @MainActor in if let chatWindow, chat?.window === chatWindow { chatWindow.close() } }
+      if !hasRelay {
+        window?.orderOut(nil)
+      } else if reveal {
+        if quiet { prepare(); window?.orderBack(nil) } else { showUnlessSettingUp() }
+      }
+      SettingsCover.shared.follow()  // before the chat window goes: Settings over it moves to the new one
+      if hasRelay { closeOldChat(); applyMacSettings() }
+    }
   }
 
   /// Typed in the small chat and not sent: into the page's box once it is signed in. `taken` means they lie in its stored drafts; a page
@@ -261,6 +283,9 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   }
 
   var hasRelay: Bool { relay != nil }
+
+  /// The one Talos window there is now: the old Mac's note after a move, the window with the page, or the chat window without a server.
+  var settingsWindow: NSWindow? { MovedAwayController.shared.window ?? (hasRelay ? window : localChat?.window) }
 
   var pageState: PageState { PageState.resolve(pageReady: pageReady, signedIn: signedIn, loadFailed: loadFailed) }
 
@@ -361,12 +386,13 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
       contentRect: NSRect(x: 0, y: 0, width: 1120, height: 780),
       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     w.title = "Talos"
-    w.contentView = wv
+    w.contentView = TalosContentView(page: wv)
+    w.makeFirstResponder(wv)  // the container takes no keys: the page has the keyboard from the start
     w.isReleasedWhenClosed = false
     w.delegate = self
     w.intercept = { [weak self] e in self?.interceptKey(e) ?? false }
     wireInputStamps(w)
-    w.tabbed = { [weak self] e in self?.macPanel.tab(e) == true }
+    w.tabbed = { [weak self] e in self?.overlays.tab(e) == true || self?.macPanel.tab(e) == true }
     macPanel.onLeave = { [weak self] e in self?.leaveMacPart(e) }
     w.center()
     w.setFrameAutosaveName("TalosWebWindow")
@@ -452,7 +478,8 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     guard let relay, let w = window else { return }
     let fresh = makeWebView()
     displayHold.pageGone()
-    w.contentView = fresh
+    overlays.end(.navigated)
+    if let container = w.contentView as? TalosContentView { container.page = fresh } else { w.contentView = fresh }
     if let old = webView { retireWebView(old) }
     webView = fresh
     pageReady = false
@@ -501,6 +528,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     guard hung, webView === wv else { return }  // a view replaced meanwhile is not judged by the old answer
     pageReady = false
     loadFailed = Self.noted("page did not answer", first: !loadFailed)
+    overlays.end(.died)
     replaceWebView()
   }
 
@@ -513,6 +541,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     shellPane.hide()  // the shells keep running; `show()` lays the pane back
     displayHold.pageGone()
     sender.orderOut(nil)
+    overlays.end(.hidden)
     UserDefaults.standard.set(false, forKey: LaunchWindowGate.openKey)
     // willClose never posts for a window that only hides, so the Dock icon is told here (a hidden window does not count).
     ActivationPolicyController.shared.refresh(excluding: sender)
@@ -536,7 +565,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   /// not signed in, or what is left of the room inside the window is too small.
   func applyTerminal() {
     if !signedIn { stopTerminalSessions() }
-    guard !macPanel.isShown, let wv = webView,
+    guard !macPanel.isShown, !overlays.isShown, let wv = webView,
       let frame = TerminalViewRect.placement(
         asked: terminalRect, pageReady: pageReady, signedIn: signedIn,
         windowVisible: windowVisibleForTest ?? (window?.isVisible == true), in: wv.bounds.size, flipped: wv.isFlipped,
@@ -549,6 +578,10 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
   /// Sends now when the page has said `ready`; otherwise holds the message and sends it once, when the page is ready.
   func sendWhenReady(_ m: NativeToWeb, reveal: Bool = true) {
+    if case .navigate = m {  // the person asked for a page
+      MacAskPanel.shared.end()
+      SettingsCover.shared.leave()
+    }
     if pageReady { deliver(m) } else { queued.append(m) }
     if reveal { show() }
   }
@@ -733,9 +766,13 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     case .newPairCode: newPairCodeAsked()
     case .phoneQuestion(let connect): phoneQuestionAnswered(connect: connect)
     case .controlsView(let rects): controlRects = rects; applyModal()
-    case .macSettingsGet: macSettingsAsked()
+    case .macSettingsGet:
+      SettingsRouter.pageShowed()
+      macSettingsAsked()
     case .macSettingsSet(let req, let key, let value): macSettings.set(req: req, key: key, value: value)
-    case .macSettingsOpen(let section, let rect, let look, let row, let enter): macSettings.open(section, rect: rect, look: look, row: row, enter: enter)
+    case .macSettingsOpen(let section, let rect, let look, let row, let enter):
+      if rect != nil { SettingsRouter.pageShowed() }
+      macSettings.open(section, rect: rect, look: look, row: row, enter: enter)
     }
   }
 
@@ -863,6 +900,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   /// (a cancelled 204, a dropped connection) leaves the old page up and ready, and must not strand the next message.
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     pageReady = false
+    overlays.end(.navigated)
     shellPaneBarred = false  // a new document: the page that was signed out is gone
     loadFailed = false
     retryAttempt = 0
@@ -886,6 +924,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     displayHold.pageGone()
     pageReady = false
+    overlays.end(.died)
     loadFailed = Self.noted("page process ended", first: !loadFailed)
     scheduleRetry(after: 1)
   }
@@ -950,16 +989,21 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
     completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void
   ) {
-    let p = NSOpenPanel()
-    p.allowsMultipleSelection = parameters.allowsMultipleSelection
-    p.canChooseDirectories = parameters.allowsDirectories
-    p.begin { r in completionHandler(r == .OK ? p.urls : nil) }
+    let (several, folders) = (parameters.allowsMultipleSelection, parameters.allowsDirectories)
+    overlays.whenClear { clear in
+      guard clear else { return completionHandler(nil) }
+      let p = NSOpenPanel()
+      p.allowsMultipleSelection = several
+      p.canChooseDirectories = folders
+      p.begin { r in completionHandler(r == .OK ? p.urls : nil) }
+    }
   }
 
   func webView(
     _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
     completionHandler: @escaping @MainActor @Sendable (Bool) -> Void
   ) {
+    if overlays.isShown { return completionHandler(false) }
     let a = NSAlert()
     a.messageText = String(message.prefix(500))
     a.addButton(withTitle: "OK")
@@ -971,6 +1015,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
     completionHandler: @escaping @MainActor @Sendable () -> Void
   ) {
+    if overlays.isShown { return completionHandler() }
     let a = NSAlert()
     a.messageText = String(message.prefix(500))
     a.runModal()

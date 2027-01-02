@@ -1,19 +1,16 @@
 // A Talos home that is not the account's default COPIES the legacy (un-namespaced) peer secret into its own name when its config has a peer of
 // that name, never deletes or changes it, marks the copy, and a send refused after a copy reads as "needs re-linking". Fixed fake secrets only.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   realpathSync,
-  rmSync,
   statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SecretStore } from '@talos-app/protocol'
 import { loadExampleConfig } from '@talos-app/testkit'
@@ -21,6 +18,7 @@ import { ConfigFile } from '../../src/config-file.ts'
 import { PEER_SECRET_SERVICE, peerSecretAccount } from '../../src/peer/records.ts'
 import { PEER_COPIED_FILE, peerCopyState, peerScopedStore } from '../../src/peer/secret-store.ts'
 import { homeScopedService } from '../../src/secrets/home-scope.ts'
+import { testTempDir } from '../temp-dirs.ts'
 
 const SVC = PEER_SECRET_SERVICE
 const ACC = peerSecretAccount('atlas')
@@ -49,13 +47,8 @@ type KC = ReturnType<typeof keychain>
 const legacy = (kc: KC) => kc.data.get(`${SVC}\u0000${ACC}`)
 const own = (kc: KC, home: string) => kc.data.get(`${homeScopedService(SVC, home)}\u0000${ACC}`)
 
-const made: string[] = []
-afterEach(() => {
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 function setup() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'copy-')))
-  made.push(root)
+  const root = realpathSync(testTempDir('copy-'))
   const mk = (n: string) => {
     mkdirSync(join(root, n), { recursive: true })
     return join(root, n)

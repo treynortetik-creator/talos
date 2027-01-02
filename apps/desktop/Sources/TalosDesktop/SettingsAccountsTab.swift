@@ -11,7 +11,7 @@ extension SettingsView {
         SettingsMacRow(.claudeAccount) {
           Button("Switch account\u{2026}") { model.showSignIn(startNow: true) }
             .buttonStyle(SettingsPillStyle())
-            .accessibilityIdentifier("switch-account")
+            .accessibilityIdentifier("switch-account").background(PostedOK())
         }
         SettingsDivider()
         SettingsMacRow(.connectThisMac, line: macDetail) {
@@ -24,7 +24,7 @@ extension SettingsView {
           Button("Sign out\u{2026}") { SignOutAction.run(web: web) }
             .buttonStyle(SettingsPillStyle())
             .disabled(web.pageState != .signedIn)
-            .accessibilityIdentifier("sign-out-window")
+            .accessibilityIdentifier("sign-out-window").background(PostedOK())
         }
         SettingsDivider()
         SettingsMacRow(.disconnectThisMac, line: !web.hasRelay ? "This Mac hasn't joined a Talos server." : web.onOwnServer ? OwnServerCopy.disconnect : nil) {
@@ -34,7 +34,7 @@ extension SettingsView {
           }
           .buttonStyle(SettingsPillStyle(kind: .danger))
           .disabled(!web.hasRelay || web.onOwnServer)
-          .accessibilityIdentifier("disconnect-this-mac")
+          .accessibilityIdentifier("disconnect-this-mac").background(PostedOK())
         }
         // not in the shared list: the page's Account & devices sends people to this button
         if let phone = SignInAction.phoneTitle(model: model) {
@@ -42,7 +42,7 @@ extension SettingsView {
           SettingsRow(title: "Your phone") {
             Button(phone) { SignInAction.startPhone(model: model) }
               .buttonStyle(SettingsPillStyle())
-              .accessibilityIdentifier("connect-phone")
+              .accessibilityIdentifier("connect-phone").background(PostedOK())
           }
         }
       }
@@ -59,8 +59,8 @@ extension SettingsView {
         SignInAction.start(model: model)
       }
       .buttonStyle(SettingsPillStyle(kind: .primary))
-      .accessibilityIdentifier("connect-this-mac")
-    case .unreachable: Button("Try now") { web.retryNow() }.buttonStyle(SettingsPillStyle())
+      .accessibilityIdentifier("connect-this-mac").background(PostedOK())
+    case .unreachable: Button("Try now") { web.retryNow() }.buttonStyle(SettingsPillStyle()).background(PostedOK())
     case .needsRelay:
       Button(JoinCopy.settingsButton) { openJoin() }
         .buttonStyle(SettingsPillStyle(kind: .primary))

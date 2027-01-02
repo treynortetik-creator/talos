@@ -4,10 +4,23 @@ import Foundation
 /// are `MacSettingsGate`'s; what this Mac says, how a setting is saved and how a message leaves are handed in (`Deps`), so the order of the
 /// answers is tested without a window.
 ///
+/// A row that needs a press and got none may be asked about in a box of the app's own (`Deps.ask`). The page then hears `ok` at once, which
+/// only ends its waiting: the list keeps the old value until the person says yes there.
+///
 /// A set is answered in this order, always: apply or refuse, the list if anything in it changed, then the result for that `req`. When a list
 /// already showed the new value and the save fails, the old value goes out before the refusal.
 @MainActor
 public final class MacSettingsDesk {
+  /// What came of asking in the app's own box.
+  public enum Asked: Sendable {
+    /// The box is up.
+    case box
+    /// A click that is no press was seen on the row, and no box may come up now.
+    case notNow
+    /// Nothing was seen on the row: an older page, or no click at all.
+    case noPress
+  }
+
   public struct Deps {
     /// `MacSettingsGate.answers`, with the app's own switch for all of this. False: silence.
     public var answers: () -> Bool
@@ -16,8 +29,10 @@ public final class MacSettingsDesk {
     public var windowIsKey: () -> Bool
     /// Spends the person's press on the row of this key.
     public var takePress: (MacSettingKey) -> Bool
-    /// Changes the setting; `then` once, with whether it was kept.
-    public var apply: (MacSettingKey, MacSettingValue, _ then: @escaping @MainActor @Sendable (Bool) -> Void) -> Void
+    /// Changes the setting; `then` once, with whether it was kept. `pressed`: the person pressed this row, or said yes in the box.
+    public var apply: (MacSettingKey, MacSettingValue, _ pressed: Bool, _ then: @escaping @MainActor @Sendable (Bool) -> Void) -> Void
+    /// Asks in the app's own box; `yes` is called if the person says yes there, and never otherwise.
+    public var ask: (MacSettingKey, MacSettingValue, _ yes: @escaping @MainActor () -> Void) -> Asked
     public var send: (NativeToWeb) -> Void
     /// Runs it that many seconds from now, on the main thread.
     public var after: (Double, @escaping @MainActor @Sendable () -> Void) -> Void
@@ -27,7 +42,8 @@ public final class MacSettingsDesk {
     public init(
       answers: @escaping () -> Bool, facts: @escaping (MacSettingKey?) -> MacSettingsGate.Facts?, windowIsKey: @escaping () -> Bool,
       takePress: @escaping (MacSettingKey) -> Bool,
-      apply: @escaping (MacSettingKey, MacSettingValue, @escaping @MainActor @Sendable (Bool) -> Void) -> Void,
+      apply: @escaping (MacSettingKey, MacSettingValue, Bool, @escaping @MainActor @Sendable (Bool) -> Void) -> Void,
+      ask: @escaping (MacSettingKey, MacSettingValue, @escaping @MainActor () -> Void) -> Asked = { _, _, _ in .noPress },
       send: @escaping (NativeToWeb) -> Void, after: @escaping (Double, @escaping @MainActor @Sendable () -> Void) -> Void,
       partChanged: @escaping () -> Void = {}
     ) {
@@ -36,6 +52,7 @@ public final class MacSettingsDesk {
       self.windowIsKey = windowIsKey
       self.takePress = takePress
       self.apply = apply
+      self.ask = ask
       self.send = send
       self.after = after
       self.partChanged = partChanged
@@ -76,14 +93,25 @@ public final class MacSettingsDesk {
 
   public func set(req: String, key: MacSettingKey, value: MacSettingValue) {
     guard deps.answers(), let facts = deps.facts(key) else { return }
-    if let why = MacSettingsGate.refusal(key, value, facts, windowIsKey: deps.windowIsKey(), pressed: { deps.takePress(key) }) {
-      return answer(req, why)
+    // the person's press on this row is spent here, whatever comes of the request
+    let pressed = (key.needsPress || key == .keepAwakeOnAC) && deps.takePress(key)
+    guard deps.windowIsKey() else { return answer(req, .needsClick) }
+    if let why = MacSettingsGate.blocked(key, value, facts) { return answer(req, why) }
+    let before = MacSettingsGate.value(key, facts)
+    // keeping the Mac awake also sets Talos to open at login, which takes the person's yes
+    if !pressed, key.needsPress || (key == .keepAwakeOnAC && value != .on(false) && !facts.loginItem) {
+      if value == before { return answer(req, nil) }
+      switch deps.ask(key, value, confirmed(key, value, before: before)) {
+      case .box: return answer(req, nil)
+      case .notNow: return answer(req, .needsClick)
+      case .noPress where key.needsPress: return answer(req, .needsClick)
+      case .noPress: break  // an older page: only the sleep changes
+      }
     }
     let id = nextSave
     nextSave += 1
-    let before = MacSettingsGate.value(key, facts)
     let saving = Saving()
-    deps.apply(key, value) { [weak self] kept in
+    deps.apply(key, value, pressed) { [weak self] kept in
       guard !saving.over else { return }
       saving.over = true
       guard let self else { return }
@@ -101,6 +129,17 @@ public final class MacSettingsDesk {
       saving.answered = true
       self.slow[id] = (key, before)
       self.answer(req, .couldNotSave)
+    }
+  }
+
+  /// The yes in the box: the row is read again, and nothing changes if its value or its lock is no longer what it was when the box came up.
+  private func confirmed(_ key: MacSettingKey, _ value: MacSettingValue, before: MacSettingValue) -> @MainActor () -> Void {
+    { [weak self] in
+      guard let self, deps.answers(), let now = deps.facts(key), MacSettingsGate.value(key, now) == before,
+        MacSettingsGate.blocked(key, value, now) == nil
+      else { return }
+      deps.apply(key, value, true) { [weak self] _ in self?.refresh() }
+      refresh()
     }
   }
 

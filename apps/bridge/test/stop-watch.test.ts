@@ -1,16 +1,6 @@
 // When a thread session's agent stops, its thread gets ONE line saying why (router/stop-watch.ts). Fake clock (the file's mtime is set from it).
-import { afterEach, describe, expect, test } from 'bun:test'
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { WorkersFileT } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
@@ -19,6 +9,7 @@ import { STUCK_MS } from '../src/router/stop-reason.ts'
 import { QUESTION_QUIET_MS, type StopLine, StopWatch } from '../src/router/stop-watch.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
 import type { WorkerEvent } from '../src/worker-lifecycle/index.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 const FIX = join(import.meta.dir, 'fixtures', 'transcripts')
 const fixture = (name: string): string[] =>
@@ -29,15 +20,7 @@ const SESSION = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
 const CWD = '/home/alex/project'
 const POLL = 10_000
 
-const tmps: string[] = []
-afterEach(() => {
-  for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true })
-})
-const tmp = () => {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), 'stopw-')))
-  tmps.push(d)
-  return d
-}
+const tmp = () => realpathSync(testTempDir('stopw-'))
 
 type Entry = Record<string, unknown>
 function setup(opts: { entry?: Entry; permission?: () => boolean; seen?: Set<string> } = {}) {

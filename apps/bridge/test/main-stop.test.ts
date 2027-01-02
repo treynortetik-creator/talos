@@ -1,26 +1,20 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
 import { type MainLine, MainStopWatch } from '../src/router/main-stop.ts'
 import { STUCK_MS } from '../src/router/stop-reason.ts'
 import { StopWatch, type StopWatchDeps } from '../src/router/stop-watch.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 const SESSION = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
 const CWD = '/home/alex/project'
 const POLL = 10_000
 
-const tmps: string[] = []
-afterEach(() => {
-  for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true })
-})
-
 function setup({ seen = new Set<string>(), held = false } = {}) {
   const clock = fakeClock('2031-03-10T12:00:00.000Z')
-  const claude = realpathSync(mkdtempSync(join(tmpdir(), 'stopw-')))
-  tmps.push(claude)
+  const claude = realpathSync(testTempDir('stopw-'))
   const path = transcriptPath(claude, CWD, SESSION)
   const posts: { at: number; line: MainLine }[] = []
   // the awake clock is the stop watch's own: it only needs the clock, since the poll with no workers file just keeps time

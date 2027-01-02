@@ -1,28 +1,13 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { ConfigFile } from '../src/config-file.ts'
 import { desktopHandoffPath } from '../src/desktop-handoff.ts'
-
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
+import { testTempDir } from './temp-dirs.ts'
 
 function rig(macApp: boolean) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'dhand-')))
-  dirs.push(home)
+  const home = realpathSync(testTempDir('dhand-'))
   const talosHome = join(home, '.talos-app')
   mkdirSync(talosHome)
   const path = join(talosHome, 'config.json')

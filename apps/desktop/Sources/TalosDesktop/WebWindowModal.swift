@@ -21,6 +21,9 @@ extension WebController {
         if !part.isEmpty { controls += CompanionPlacement.settingsRects(part) }
       }
     }
+    for view in overlays.shownViews {
+      if let w = view.window { controls += CompanionPlacement.settingsRects(w.convertToScreen(view.convert(view.bounds, to: nil))) }
+    }
     onModalKeepOut?(keepOut, modalIsComposer, controls)
   }
 
@@ -33,6 +36,7 @@ extension WebController {
   /// The page sends the new room a moment after a resize. Until then the terminal is cut to what the window has left.
   func windowDidResize(_ notification: Notification) {
     macPanel.resized()
+    overlays.resized()
     applyTerminal()
     applyShellPane()
     applyModal()
@@ -48,12 +52,24 @@ extension WebController {
   }
 
   /// The new place may be told only after the edge is let go: the pause counts from here.
-  func windowDidEndLiveResize(_ notification: Notification) { macPanel.resized() }
+  func windowDidEndLiveResize(_ notification: Notification) {
+    macPanel.resized()
+    overlays.resized()
+  }
   func windowDidMiniaturize(_ notification: Notification) { applyModal() }
   func windowDidDeminiaturize(_ notification: Notification) { applyModal() }
-  func windowDidMove(_ notification: Notification) { applyModal() }
+  func windowDidMove(_ notification: Notification) {
+    overlays.resized()
+    applyModal()
+  }
   func windowDidChangeOcclusionState(_ notification: Notification) { applyModal() }
   // The key window counts as seen, and the cover may be reported before the window stops being key: ask again on both.
-  func windowDidBecomeKey(_ notification: Notification) { applyModal() }
-  func windowDidResignKey(_ notification: Notification) { applyModal() }
+  func windowDidBecomeKey(_ notification: Notification) {
+    overlays.resized()
+    applyModal()
+  }
+  func windowDidResignKey(_ notification: Notification) {
+    overlays.end(.lostKey)
+    applyModal()
+  }
 }

@@ -1,20 +1,16 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fakeProgram } from '@talos-app/testkit'
 import { ACCOUNT_HOME_TEST, runTalos } from '../src/talos.ts'
 import { cliIO } from './helpers.ts'
+import { testTempDir } from './temp-dirs.ts'
 
-const dirs: string[] = []
 function tmp() {
-  const dir = mkdtempSync(join(tmpdir(), 'talos-cli-'))
-  dirs.push(dir)
-  return dir
+  return testTempDir('talos-cli-')
 }
 afterEach(() => {
   ACCOUNT_HOME_TEST.home = null
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
 describe('talos update, rollback and restore', () => {

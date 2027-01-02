@@ -704,6 +704,12 @@ final class SupervisorController: ObservableObject {
       markQuit: { [weak self] in if let h = self?.workersHome { AppQuitMarker.write(talosHome: h, atMs: Date().timeIntervalSince1970 * 1000) } })
   }
 
+  /// Where `askRestart`'s box can't come up at all, and `confirmSdkRestart` asks instead: Settings lies over the window, or there is no server.
+  var restartAsksByAlert: () -> Bool = { SettingsCover.shared.isShown || !WebController.shared.hasRelay }
+  /// The same question in the app's own box over the Talos window (`setOwnCheck`); false when the box cannot come up there.
+  var askRestart: (@escaping @MainActor (_ yes: Bool) -> Void) -> Bool = {
+    WebController.shared.askInWindow(MacAskWords.restart, fromPage: false, done: $0)
+  }
   /// Asked before an SDK restart cuts a turn in progress; a test replaces it (the real one is a modal alert).
   var confirmSdkRestart: (String, String) -> Bool = { title, message in
     NSApplication.shared.activate(ignoringOtherApps: true)

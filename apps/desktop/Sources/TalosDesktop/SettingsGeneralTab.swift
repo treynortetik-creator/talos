@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import TalosDesktopCore
 
-/// General in the Mac's own window: when Talos opens, the Dock, what ⌘Q asks for, keeping the Mac awake, updates and the Talos character.
+/// General, as this app draws it: when Talos opens, the Dock, what ⌘Q asks for, keeping the Mac awake, updates and the Talos character.
 /// Inside the Talos page these are the page's rows (`MacSettingsBridge`); the words are the same shared ones (`MacSettingKey`).
 extension SettingsView {
   var generalTab: some View {
@@ -11,8 +11,9 @@ extension SettingsView {
         SettingsKeyRow(
           key: .openAtLogin, isOn: Binding(get: { login.isOn }, set: { login.set($0) }), note: login.message,
           warns: login.message == MacSettingsText.loginPending)
+        .background(PostedOK())
         SettingsDivider()
-        SettingsKeyRow(key: .openWindowAtLaunch, isOn: bind(\.openWindowAtLaunch))
+        SettingsKeyRow(key: .openWindowAtLaunch, isOn: bind(\.openWindowAtLaunch)).background(PostedOK())
         SettingsDivider()
         SettingsKeyRow(
           key: .showInDock,
@@ -22,11 +23,12 @@ extension SettingsView {
               showDock = $0
               ActivationPolicyController.shared.refresh()
             }))
+        .background(PostedOK())
         SettingsDivider()
         quitShortcutRow
         awakeRow
         SettingsDivider()
-        SettingsKeyRow(key: .autoUpdate, isOn: flips(.autoUpdate, \.autoUpdate))
+        SettingsKeyRow(key: .autoUpdate, isOn: flips(.autoUpdate, \.autoUpdate)).background(PostedOK())
       }
       CompanionCard()
     }
@@ -49,7 +51,7 @@ extension SettingsView {
         .labelsHidden()
         .pickerStyle(.menu)
         .accessibilityLabel(title)
-        .accessibilityIdentifier("keep-awake")
+        .accessibilityIdentifier("keep-awake").background(PostedOK())
       }
       SettingsCaption(cfg.awakeMode.detail + " Turning this on also sets Talos to open when you log in.", size: 12)
         .padding(.horizontal, 18).padding(.bottom, 10)
@@ -81,7 +83,7 @@ extension SettingsView {
         .pickerStyle(.menu)
         .frame(width: 170)
         .accessibilityLabel(MacSettingKey.quitShortcut.title)
-        .accessibilityIdentifier("quit-shortcut")
+        .accessibilityIdentifier("quit-shortcut").background(PostedOK())
       }
       SettingsCaption(MacSettingsText.quitShortcutHelp(quitShortcut), size: 12).padding(.horizontal, 18).padding(.bottom, 10)
       SettingsDivider()
@@ -89,7 +91,7 @@ extension SettingsView {
   }
 }
 
-/// A switch of the shared list in the Mac's own window: its name, its line, and what this Mac has to say about it now.
+/// A switch of the shared list as this app draws it: its name, its line, and what this Mac has to say about it now.
 struct SettingsKeyRow: View {
   let key: MacSettingKey
   @Binding var isOn: Bool

@@ -9,48 +9,45 @@ import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { type FakeSchedulesClient, seedSchedules } from '../../src/lib/fakeSchedules.ts'
 import { job } from './variants.ts'
 
+const submitButton = () => screen.getByRole('button', { name: /Review|Propose|Ask|Send|Save|Create/ })
+const detailOf = (schedule: ScheduleT, prompt: string): ScheduleDetailT => ({
+  schedule,
+  prompt,
+  prompt_truncated: false,
+  guard: null,
+  next_runs: [],
+  runs: [],
+})
+
+/** The edit form open on an editable job; returns what it proposes. */
+function openEdit(over: Partial<ScheduleT>) {
+  const client = createFakeClient()
+  const calls: ScheduleChangeT[] = []
+  vi.spyOn(client.schedules, 'proposeScheduleChange').mockImplementation(async (change) => {
+    calls.push(change)
+    return { clientRef: '01JAAAAAAAAAAAAAAAAAAAAAA1' }
+  })
+  const base = { id: 'weekly-cleanup', name: 'Weekly cleanup', editable: true, read_only_reason: null }
+  const schedule: ScheduleT = job({ ...base, ...over })
+  const detail = detailOf(schedule, 'Tidy up.')
+  render(
+    <ClientProvider client={client}>
+      <MemoryRouter>
+        <ScheduleForm mode="edit" schedule={schedule} detail={detail} onCancel={() => {}} onDone={() => {}} />
+      </MemoryRouter>
+    </ClientProvider>,
+  )
+  return calls
+}
+
 // Job memory on the schedule form: a checkbox, off by default, on create and on edit. It goes in the proposal only when it is
 // on (create) or when the owner changed it (edit), like every other field; the scheduler never sees it.
 describe('form memory', () => {
   afterEach(cleanup)
 
-  const submitButton = () => screen.getByRole('button', { name: /Review|Propose|Ask|Send|Save|Create/ })
-
-  function mount() {
-    const client = createFakeClient()
-    const calls: ScheduleChangeT[] = []
-    vi.spyOn(client.schedules, 'proposeScheduleChange').mockImplementation(async (change) => {
-      calls.push(change)
-      return { clientRef: '01JAAAAAAAAAAAAAAAAAAAAAA1' }
-    })
-    const schedule: ScheduleT = job({
-      id: 'weekly-cleanup',
-      name: 'Weekly cleanup',
-      editable: true,
-      read_only_reason: null,
-      memory: true,
-    })
-    const detail: ScheduleDetailT = {
-      schedule,
-      prompt: 'Tidy up.',
-      prompt_truncated: false,
-      guard: null,
-      next_runs: [],
-      runs: [],
-    }
-    render(
-      <ClientProvider client={client}>
-        <MemoryRouter>
-          <ScheduleForm mode="edit" schedule={schedule} detail={detail} onCancel={() => {}} onDone={() => {}} />
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-    return calls
-  }
-
   describe('the form', () => {
     it('edit: a job with memory on shows the box on; clearing it sends memory:false, and a rename alone does not mention it', async () => {
-      const calls = mount()
+      const calls = openEdit({ memory: true })
       const box = screen.getByRole('checkbox', { name: /Remember between runs/ }) as HTMLInputElement
       expect(box.checked).toBe(true)
       const name = screen.getByLabelText('Name')
@@ -60,7 +57,7 @@ describe('form memory', () => {
       await waitFor(() => expect(calls).toHaveLength(1))
       expect(JSON.stringify(calls[0])).not.toContain('memory')
       cleanup()
-      const calls2 = mount()
+      const calls2 = openEdit({ memory: true })
       await userEvent.click(screen.getByRole('checkbox', { name: /Remember between runs/ }))
       await userEvent.click(submitButton())
       await waitFor(() => expect(calls2).toHaveLength(1))
@@ -74,45 +71,9 @@ describe('form memory', () => {
 describe('form tools edit', () => {
   afterEach(cleanup)
 
-  function mountEdit(tools: string[]) {
-    const schedule: ScheduleT = job({
-      id: 'weekly-cleanup',
-      name: 'Weekly cleanup',
-      runner: 'headless',
-      permissions: 'restricted',
-      allowed_tools: tools,
-      editable: true,
-      read_only_reason: null,
-    })
-    const detail: ScheduleDetailT = {
-      schedule,
-      prompt: 'Tidy up.',
-      prompt_truncated: false,
-      guard: null,
-      next_runs: [],
-      runs: [],
-    }
-    const client = createFakeClient()
-    const calls: ScheduleChangeT[] = []
-    vi.spyOn(client.schedules, 'proposeScheduleChange').mockImplementation(async (change) => {
-      calls.push(change)
-      return { clientRef: '01JAAAAAAAAAAAAAAAAAAAAAA1' }
-    })
-    render(
-      <ClientProvider client={client}>
-        <MemoryRouter>
-          <ScheduleForm mode="edit" schedule={schedule} detail={detail} onCancel={() => {}} onDone={() => {}} />
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-    return calls
-  }
-
-  const submitButton = () => screen.getByRole('button', { name: /Review|Propose|Ask|Send|Save|Create/ })
-
   describe('ScheduleForm edit keeps the tools it was opened with', () => {
     it('a list the owner edits is still checked, by the rule Chronos uses', async () => {
-      const calls = mountEdit(['Read'])
+      const calls = openEdit({ runner: 'headless', permissions: 'restricted', allowed_tools: ['Read'] })
       const box = screen.getByLabelText('Allowed tools')
       await userEvent.clear(box)
       await userEvent.type(box, 'rm -rf "/"')
@@ -128,14 +89,6 @@ describe('schedule second edit', () => {
   afterEach(cleanup)
   const row = (over: Partial<ScheduleT> = {}): ScheduleT =>
     job({ id: 'daily-digest', name: 'Daily digest', editable: true, read_only_reason: null, ...over })
-  const detailOf = (schedule: ScheduleT, prompt: string): ScheduleDetailT => ({
-    schedule,
-    prompt,
-    prompt_truncated: false,
-    guard: null,
-    next_runs: [],
-    runs: [],
-  })
 
   /** The edit form open on `OLD WORDS`, on a Mac that saves at once; `holds` swaps what that Mac has. */
   function mountEdit() {

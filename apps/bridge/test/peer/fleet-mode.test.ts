@@ -1,25 +1,20 @@
 // The caller's mode limit on a fleet TASK (peer/fleet-mode.ts): what a sender stamps, what a receiver accepts, and that nothing a caller
 // writes can make the job run wider than the receiving machine's own mode. A permission boundary: unknown means narrowest (sender) or refused (receiver).
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { newFleetJobId } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { landingMode, ownFleetMode } from '../../src/peer/fleet-mode.ts'
+import { testTempDir } from '../temp-dirs.ts'
 import { closeAll, fleetLink, fsend, jobs, LONG, machine, modePane, outbox } from './fleet-helpers.ts'
 import { deliver, type Install } from './helpers.ts'
 
 setDefaultTimeout(t(60_000))
 afterEach(closeAll)
 
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 const home = (supervisor?: unknown): { paths: { home: string }; env: { userHome: string } } => {
-  const d = mkdtempSync(join(tmpdir(), 'fleet-mode-'))
-  dirs.push(d)
+  const d = testTempDir('fleet-mode-')
   mkdirSync(join(d, 'user'))
   if (supervisor !== undefined) writeFileSync(join(d, 'supervisor.json'), JSON.stringify(supervisor))
   return { paths: { home: d }, env: { userHome: join(d, 'user') } } as never

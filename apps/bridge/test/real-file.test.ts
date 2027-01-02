@@ -1,5 +1,5 @@
 // gate-reads: apps/bridge/src/*
-import { afterEach, describe, expect, it } from 'bun:test'
+import { describe, expect, it } from 'bun:test'
 import {
   chmodSync,
   linkSync,
@@ -16,16 +16,9 @@ import { join } from 'node:path'
 import { real as guardReal } from '../src/guards/rules.ts'
 import { planAskRules, writePlan } from '../src/permission/ask-rules.ts'
 import { realFileSync, walkLinks } from '../src/real-file.ts'
+import { testTempDir } from './temp-dirs.ts'
 
-const dirs: string[] = []
-const tmp = () => {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), 'talos-real-file-')))
-  dirs.push(d)
-  return d
-}
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
+const tmp = () => realpathSync(testTempDir('talos-real-file-'))
 
 it('a `..` after a linked folder climbs from where that folder really is, not from the link', () => {
   const d = tmp()

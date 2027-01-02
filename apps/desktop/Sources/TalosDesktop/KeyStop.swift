@@ -44,18 +44,28 @@ private struct KeyStopped: ViewModifier {
   let radius: CGFloat
   let press: () -> Void
   @Environment(\.settingsLook) private var look
+  @Environment(\.keyStops) private var keyStops
   @Environment(\.isEnabled) private var isOn
   func body(content: Content) -> some View {
-    if look != nil {
+    if look != nil || keyStops {
       content.background(KeyStop(radius: radius, press: press))
     } else {
-      // the Mac's own window: SwiftUI presses the control that has the keyboard with Space, and does nothing with Return. A held key is one press
+      // the controls this app draws: SwiftUI presses the control that has the keyboard with Space, and does nothing with Return. A held key is one press
       content.onKeyPress(keys: [.return], phases: .down) { key in
         guard isOn, key.modifiers.isDisjoint(with: [.command, .control, .option, .shift]) else { return .ignored }
         press()
         return .handled
       }
     }
+  }
+}
+
+extension EnvironmentValues {
+  private struct StopsKey: EnvironmentKey { static let defaultValue = false }
+  /// Tab goes round these controls by itself (`goRound`), though they are not drawn as the page's are: Settings over the whole window.
+  var keyStops: Bool {
+    get { self[StopsKey.self] }
+    set { self[StopsKey.self] = newValue }
   }
 }
 

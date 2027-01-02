@@ -1,18 +1,13 @@
 // Main's auto-memory as every worker gets it (router/worker-context.ts mainAutoMemory): Claude Code's own order of settings files,
 // its folder naming (every character that is not a letter or digit becomes a dash, on the folder as it really is), and its default.
-import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, it } from 'bun:test'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { mainAutoMemory } from '../src/supervisor/main-auto-memory.ts'
+import { testTempDir } from './temp-dirs.ts'
 
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 function box(agentName = 'agent') {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'talos-mem-')))
-  dirs.push(root)
+  const root = realpathSync(testTempDir('talos-mem-'))
   const home = join(root, 'home')
   const claude = join(home, '.claude')
   const agent = join(home, agentName)

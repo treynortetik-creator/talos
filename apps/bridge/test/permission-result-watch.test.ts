@@ -1,18 +1,13 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { appendFileSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { ResultWatch, safeTranscriptPath } from '../src/permission/transcript-watch.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 const SID = '9a7c1e52-0b3d-4f6a-8c21-5d4e3f2a1b00'
 const ID = 'toolu_01AAAAAAAAAAAAAAAAAAAAAA'
 const OTHER = 'toolu_01BBBBBBBBBBBBBBBBBBBBBB'
-const tmps: string[] = []
-const tmp = (p: string) => {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), p)))
-  tmps.push(d)
-  return d
-}
+const tmp = (p: string) => realpathSync(testTempDir(p))
 /** `<root>/projects/<slug>/<SID>.jsonl`: the shape Claude Code gives a hook. */
 const transcriptIn = (root: string) => {
   const dir = join(root, 'projects', '-srv-proj')
@@ -23,10 +18,6 @@ const result = (id: string, extra: Record<string, unknown> = {}) =>
   `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] }, ...extra })}\n`
 const use = (id: string) =>
   `${JSON.stringify({ type: 'assistant', message: { id: 'msg_1', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'touch probe-1' } }] } })}\n`
-
-afterEach(async () => {
-  for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 
 describe('safeTranscriptPath: only the shape Claude Code gives a hook', () => {
   const root = '/home/alex/.claude'

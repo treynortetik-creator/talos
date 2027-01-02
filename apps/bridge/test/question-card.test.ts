@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { createConnection, createServer, type Server, type Socket } from 'node:net'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type CardT, newId, sha256Hex } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
@@ -9,6 +8,7 @@ import { NO_ANSWER_YET } from '../src/permission/question-words.ts'
 import { copyToInbox } from '../src/worker/inbox.ts'
 import { eventually, type Harness, sleep, startHarness, waitConsumed } from './helpers.ts'
 import { realPython } from './python.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -322,18 +322,15 @@ describe('the real kit hook: a restarted bridge, and answers only where they bel
       stdout: 'pipe',
       stderr: 'pipe',
     })
-  const dirs: string[] = []
   const servers: Server[] = []
   afterEach(() => {
     for (const s of servers.splice(0)) s.close()
-    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
   })
 
   /** A stand-in hub in a folder of its own: `script` is told which connection this is (1, 2, ...) and what the hook sent. */
   type StandIn = { restartAfter(ms: number): void; onClose?: (connection: number) => void }
   async function standIn(script: (n: number, msg: Record<string, unknown>, sock: Socket, hub: StandIn) => void) {
-    const dir = mkdtempSync(join(tmpdir(), 'qh'))
-    dirs.push(dir)
+    const dir = testTempDir('qh')
     mkdirSync(join(dir, 'run'))
     writeFileSync(join(dir, 'bridge.pid'), JSON.stringify({ pid: process.pid, started_at: '', instance: 'test' }))
     const path = join(dir, 'run', 'hub.sock')

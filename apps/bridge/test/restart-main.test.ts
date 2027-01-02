@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AgentRequestFile, MAIN_RESTART_CHECK_FILE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
@@ -12,6 +11,7 @@ import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
 import { readRestartCheck } from '../src/restart-main.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -217,15 +217,7 @@ test("a session's own tools cannot forge, move or delete the status file; the br
 // The reader alone, on a temp folder (no bridge): what `check` says about `last`.
 describe('the reader and `last`', () => {
   const at = '2026-11-12T10:00:00.250Z'
-  const home = () => {
-    const d = mkdtempSync(join(tmpdir(), 'rmcheck-'))
-    dirs.push(d)
-    return d
-  }
-  const dirs: string[] = []
-  afterEach(() => {
-    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-  })
+  const home = () => testTempDir('rmcheck-')
   const write = (h: string, o: Record<string, unknown>, ageMs = 0) =>
     writeFileSync(
       join(h, MAIN_RESTART_CHECK_FILE),

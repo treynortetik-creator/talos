@@ -1,23 +1,17 @@
 // While a terminal view holds an SDK thread on the CLI, the agent changes a thread (a rename, a new one, an archive, a plugin). Its
 // patch carries every thread whole, `runtime` included, which is not the owner choosing a runtime: closing the view gives the thread back.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { agentConfigPatch } from '@talos-app/protocol'
 import { fakeClock, loadExampleConfig } from '@talos-app/testkit'
 import { ConfigFile } from '../../src/config-file.ts'
 import type { BridgeContext } from '../../src/context.ts'
 import { terminalFlip } from '../../src/term/wiring.ts'
-
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
+import { testTempDir } from '../temp-dirs.ts'
 
 function openTerminal() {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'flipa-')))
-  dirs.push(home)
+  const home = realpathSync(testTempDir('flipa-'))
   const talosHome = join(home, '.talos-app')
   mkdirSync(talosHome)
   const path = join(talosHome, 'config.json')

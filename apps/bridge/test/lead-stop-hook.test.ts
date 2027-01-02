@@ -1,20 +1,15 @@
 // The BOARD.md Stop hook, run for real with bash: it blocks a stop once, with a plain reason, when the board was not
 // rewritten this turn or is over 4 KB; it never blocks twice in a row and it fails open on anything broken.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { testTempDir } from './temp-dirs.ts'
 
 const TEMPLATES = resolve(import.meta.dir, '..', '..', '..', 'kit', 'templates', 'lead')
 const STOP = join(TEMPLATES, 'board-stop.sh')
-const made: string[] = []
-afterEach(() => {
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 const lead = () => {
-  const d = mkdtempSync(join(realpathSync(tmpdir()), 'tl-hook-'))
-  made.push(d)
+  const d = realpathSync(testTempDir('tl-hook-'))
   mkdirSync(join(d, '.claude'))
   return d
 }

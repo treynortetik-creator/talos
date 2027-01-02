@@ -5,8 +5,7 @@
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { closeSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { closeSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Frame } from '@talos-app/protocol'
 import { fakeClock, t, testTmuxSocket, waitFor } from '@talos-app/testkit'
@@ -20,6 +19,7 @@ import { TermAudit } from '../../src/term/audit.ts'
 import { tmuxSourceOpener } from '../../src/term/control.ts'
 import { TermService } from '../../src/term/service.ts'
 import { tmuxKeys } from '../../src/term/wiring.ts'
+import { testTempDir } from '../temp-dirs.ts'
 
 setDefaultTimeout(t(300_000)) // the waits below scale with the machine; so does the limit on the whole test
 
@@ -38,7 +38,6 @@ const tmuxEnv = (): Record<string, string> => {
 
 let n = 0
 const sockets: string[] = []
-const dirs: string[] = []
 const fds: number[] = []
 const stops: Array<() => void> = []
 afterEach(() => {
@@ -48,15 +47,13 @@ afterEach(() => {
     spawnSync(TMUX, ['-L', s, 'kill-server'], { env: tmuxEnv() })
     rmSync(join('/tmp', `tmux-${process.getuid?.()}`, s), { force: true })
   }
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
 // A tmux server of its own whose pane is in RAW mode with no echo and copies every byte it receives to a file: the file holds what the test types, byte for byte, and nothing else.
 function rawPane() {
   const socket = testTmuxSocket(`${process.pid}-${n++}`)
   sockets.push(socket)
-  const dir = mkdtempSync(join(tmpdir(), 'talos-term-'))
-  dirs.push(dir)
+  const dir = testTempDir('talos-term-')
   const out = join(dir, 'typed')
   const r = spawnSync(
     TMUX,

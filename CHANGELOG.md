@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.110
+
+- **Mac app, one Settings:** Settings… always opens in the Talos window, also without a server or while you are signed out. The separate settings window is gone. With VoiceOver, Voice Control or a shared screen, Talos now asks you to confirm a switch that used to need that window.
+- **Mac app:** with VoiceOver you can now reach the settings under This Mac, and “My agent now”, in the Talos window.
+
 ## 0.1.109
 
 - **Listen** starts the moment you tap when the audio is ready, and then plays to the end without a break. While a chat is open, your Mac makes the audio of each new message as it arrives, and your phone or browser gets it ahead of time. That happens with the downloaded voice, or another one that costs nothing and is set up for it; a paid voice is used only when you tap. An older message starts within a moment, and a long one can have a short pause or two the first time. At most 30 MB an hour is fetched ahead, and what is already on your device plays even while your Mac is offline. Audio made for Listen is deleted after 12 hours; voice messages in a chat stay.
@@ -18,6 +23,8 @@
 - **Files with a very long name:** the card shows the start and the end of the name, and **Expand** is no longer cut off.
 - **Hands-free and long waits:** when your agent waits for something you asked out loud, such as a later time, your plan's limit or another agent's answer, what you always allow still needs a tap once it goes on.
 - **Signing in to Claude from a card** works the first time. Before, the code you sent could get lost on a Mac, and no new card came.
+- **Mac app, one Settings:** Settings… always opens in the Talos window, also without a server or while you are signed out. The separate settings window is gone. With VoiceOver, Voice Control or a shared screen, Talos now asks you to confirm a switch that used to need that window.
+- **Mac app:** with VoiceOver you can now reach the settings under This Mac, and “My agent now”, in the Talos window.
 
 ## 0.1.108
 

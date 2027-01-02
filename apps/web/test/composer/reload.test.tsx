@@ -8,27 +8,26 @@ import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
 
+const reset = () => useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {}, sendFailure: {} })
+const ui = (client: ReturnType<typeof setup>, storage: Storage) => (
+  <StorageProvider storage={storage}>
+    <ClientProvider client={client}>
+      <Composer threadId="general" placeholder="Message" />
+    </ClientProvider>
+  </StorageProvider>
+)
+const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
+const flush = () => act(async () => {})
+beforeEach(reset)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
 // Issue 848: a reload kept the caption of a draft but dropped its ready attachment. The chip's upload reference (the media id
 // the bridge keeps, never the file's bytes) is stored beside the draft and the chip comes back ready.
 describe('reload keeps attachment', () => {
   const CAPTION = 'Please review the attached notes'
-  const reset = () => useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {}, sendFailure: {} })
-
-  beforeEach(reset)
-  afterEach(() => {
-    cleanup()
-    vi.restoreAllMocks()
-  })
-
-  const ui = (client: ReturnType<typeof setup>, storage: Storage) => (
-    <StorageProvider storage={storage}>
-      <ClientProvider client={client}>
-        <Composer threadId="general" placeholder="Message" />
-      </ClientProvider>
-    </StorageProvider>
-  )
-  const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
-  const flush = () => act(async () => {})
   const chips = () => screen.queryAllByTestId('chip')
 
   /** Types the caption, attaches notes.txt and waits until the chip is ready. */
@@ -71,22 +70,6 @@ describe('reload keeps attachment', () => {
 
 // Issue 921: a reload kept the words of a reply draft but dropped the quote. The quoted message is stored beside the draft.
 describe('reload keeps reply', () => {
-  const reset = () => useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {}, sendFailure: {} })
-  beforeEach(reset)
-  afterEach(() => {
-    cleanup()
-    vi.restoreAllMocks()
-  })
-  const ui = (client: ReturnType<typeof setup>, storage: Storage) => (
-    <StorageProvider storage={storage}>
-      <ClientProvider client={client}>
-        <Composer threadId="general" placeholder="Message" />
-      </ClientProvider>
-    </StorageProvider>
-  )
-  const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
-  const flush = () => act(async () => {})
-
   async function draftReply(storage: Storage) {
     const view = render(ui(setup({}), storage))
     await flush()
@@ -123,28 +106,15 @@ describe('reload keeps reply', () => {
 
 // The phone locks during an upload and iOS drops the page. The caption comes back; the photo must not vanish
 describe('reload names unfinished', () => {
-  const reset = () => useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {}, sendFailure: {} })
-  beforeEach(reset)
-  afterEach(() => {
-    cleanup()
-    vi.restoreAllMocks()
-  })
   const CAPTION = 'Please check this contract'
   async function open(storage: Storage, client = setup({})) {
-    const view = render(
-      <StorageProvider storage={storage}>
-        <ClientProvider client={client}>
-          <Composer threadId="general" placeholder="Message" />
-        </ClientProvider>
-      </StorageProvider>,
-    )
+    const view = render(ui(client, storage))
     await act(async () => {})
     return { view, client }
   }
 
   // ---- What comes back, and when it goes ----
   const chips = () => screen.queryAllByTestId('chip').map((c) => `${c.dataset.state} ${c.textContent}`)
-  const flush = () => act(async () => {})
   const CUT = `error IMG_1.jpg${UNFINISHED_NOTE}`
   const photo = (name = 'IMG_1.jpg', type = 'image/jpeg') => new File(['x'], name, { type })
   const pick = (...files: File[]) => fireEvent.change(screen.getByTestId('pick-photos'), { target: { files } })

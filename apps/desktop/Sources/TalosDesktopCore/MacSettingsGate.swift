@@ -130,14 +130,8 @@ public enum MacSettingsGate {
   public static let serverFeature = "another-server/1"
   public static let phoneFeature = "phone-question/1"
 
-  /// Why a change may not happen, or nil: go ahead. `windowIsKey`: the Talos window is in front, now. `pressed`: a person pressed this very
-  /// row a moment ago and nothing has used that press yet; asked for once, for a row that needs it, whatever else would refuse the change
-  /// (`WebNSWindow.takeSettingPress` spends it). No value the page sends stands in for the press.
-  public static func refusal(
-    _ key: MacSettingKey, _ value: MacSettingValue, _ f: Facts, windowIsKey: Bool, pressed: () -> Bool
-  ) -> MacSettingReason? {
-    let vouched = !key.needsPress || pressed()
-    guard windowIsKey, vouched else { return .needsClick }
+  /// What stands against a change however it was asked for: the row's lock, or a value that cannot be kept.
+  static func blocked(_ key: MacSettingKey, _ value: MacSettingValue, _ f: Facts) -> MacSettingReason? {
     if let lock = lock(key, f) { return MacSettingReason(rawValue: lock.rawValue) ?? .notAvailable }
     if case .thread(let id?) = value {
       guard f.threads.readable else { return .notAvailable }

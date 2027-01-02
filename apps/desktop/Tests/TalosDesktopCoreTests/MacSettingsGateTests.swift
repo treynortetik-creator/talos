@@ -14,19 +14,6 @@ struct MacSettingsGateTests {
     return f
   }
 
-  @Test func sensitiveSettingsNeedAPressAndEveryChangeNeedsTheWindowInFront() {
-    let sensitive: [MacSettingKey] = [.openAtLogin, .autoUpdate, .startSessionOnLaunch, .autoRestart, .keepWorking, .unstickMain, .sdkDefault, .ownCheck]
-    for key in MacSettingKey.allCases {
-      let value = MacSettingsGate.value(key, ready)
-      func refusal(inFront: Bool, press: Bool) -> MacSettingReason? {
-        MacSettingsGate.refusal(key, value, ready, windowIsKey: inFront, pressed: { press })
-      }
-      #expect(refusal(inFront: true, press: true) == nil, "\(key)")
-      #expect(refusal(inFront: false, press: true) == .needsClick, "\(key)")
-      #expect(refusal(inFront: true, press: false) == (sensitive.contains(key) ? .needsClick : nil), "\(key)")
-    }
-  }
-
   @Test func aLockedRowStaysAsItIsAlsoWithAPressAndTheReasonIsTheLockTheRowShows() {
     var agent = ready, threads = ready, both = ready, sdk = ready, bare = ready, unset = ready
     agent.sessionUp = true
@@ -41,10 +28,10 @@ struct MacSettingsGateTests {
       (sdk, .unstickMain, .notAvailable), (sdk, .openTerminalOnDialog, .notAvailable), (unset, .sdkDefault, .notAvailable), (unset, .ownCheck, .notAvailable),
     ]
     for (f, key, why) in locked {
-      #expect(MacSettingsGate.refusal(key, .on(false), f, windowIsKey: true, pressed: { true }) == why, "\(key) \(why)")
+      #expect(MacSettingsGate.blocked(key, .on(false), f) == why, "\(key) \(why)")
       #expect(MacSettingsGate.rows(f).first { $0.key == key }?.locked?.rawValue == why.rawValue)
     }
-    func thread(_ id: String?) -> MacSettingReason? { MacSettingsGate.refusal(.notifyThread, .thread(id), ready, windowIsKey: true, pressed: { false }) }
+    func thread(_ id: String?) -> MacSettingReason? { MacSettingsGate.blocked(.notifyThread, .thread(id), ready) }
     #expect(thread("gone") == .unknownThread && thread("general") == nil && thread(nil) == nil)
   }
 

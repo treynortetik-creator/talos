@@ -1,23 +1,18 @@
 // The bridge's reader of worker-events.jsonl (router/worker-events-feed.ts): each new exited or turn_ended line handed to the stop
 // watch once, from a cursor kept in kv. Lines are written here as the supervisor's event-log.ts writes them.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { appendFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type StoppedEvent, WORKER_EVENTS_CURSOR_KEY, WorkerEventsFeed } from '../src/router/worker-events-feed.ts'
 import { WORKER_EVENTS_READ_CAP, WorkerEventsReader } from '../src/worker-lifecycle/index.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 const FILE = 'worker-events.jsonl'
-const tmps: string[] = []
-afterEach(() => {
-  for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 
 const NOW = Date.parse('2031-03-10T12:00:00.000Z')
 function setup() {
   const kv = new Map<string, string>()
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'wevents-')))
-  tmps.push(home)
+  const home = realpathSync(testTempDir('wevents-'))
   const got: StoppedEvent[] = []
   const make = () =>
     new WorkerEventsFeed({

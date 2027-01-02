@@ -34,6 +34,8 @@ final class MacSettingsPanel {
   var onLeave: ((NSEvent) -> Void)?
   /// Tab brought the keyboard into the part, and has not taken it out again (MacSettingsTab.swift).
   var tabbedIn = false
+  /// `applyMacSettings` waits for a sheet of the part to go.
+  var waitsForSheet = false
   func entered() { place.entered(now: now()) }
   func resized() { place.resized(now: now()) }
 
@@ -50,9 +52,13 @@ final class MacSettingsPanel {
     if let row { mark(row) } else if content.row.map({ $0.section != part.section }) == true { content.row = nil }
     view.appearance = NSAppearance(named: part.look.mode == .dark ? .darkAqua : .aqua)
     view.setAccessibilityLabel(part.section == .agentNow ? "My agent now" : "This Mac, \(part.section.title)")
-    if view.frame != frame { view.frame = frame }
-    guard view.superview !== web else { return }
-    web.addSubview(view)
+    // `frame` is the page's own: in a `TalosContentView` the part is the page's sibling, and is placed in the container's measure
+    let container = web.superview as? TalosContentView
+    let placed = container?.convert(frame, from: web) ?? frame
+    if view.frame != placed { view.frame = placed }
+    guard view.superview !== container ?? web else { return }
+    if let container { container.lay(view) } else { web.addSubview(view) }
+    SettingsNavigator.shared.partLaid += 1  // a view that is kept and laid again is not told that it appeared
   }
 
   /// `noRoom`: see `MacSettingsPlace.hide`.
@@ -83,15 +89,23 @@ final class MacSettingsPanel {
   }
 }
 
-/// Holds the drawing over the web view. No click or key that is for the part goes on to the page under it, and while presses do not count yet
-/// the part takes them and does nothing with them: a press that began then lands nowhere, also when it is let go later.
+/// Holds the drawing over the web view, beside it in the window's `TalosContentView`. No click or key that is for the part goes on to the page
+/// under it, and while presses do not count yet the part takes them and does nothing with them: a press that began then lands nowhere, also
+/// when it is let go later.
 final class MacSettingsPartView: NSView {
   private let takesPress: () -> Bool
+  /// Asked for each click and key that would reach a control here, after `takesPress`.
+  let admits: (NSEvent?) -> Bool
   private(set) var held: NSView?
+  /// The box and Settings over the window take the keyboard themselves: VoiceOver goes only where the keyboard is.
+  var takesKeyboard = false
+  override var acceptsFirstResponder: Bool { takesKeyboard }
 
-  init(takesPress: @escaping () -> Bool) {
+  init(takesPress: @escaping () -> Bool, admits: @escaping (NSEvent?) -> Bool = { _ in true }) {
     self.takesPress = takesPress
+    self.admits = admits
     super.init(frame: .zero)
+    clipsToBounds = true
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityIdentifier("mac-settings-part")
@@ -120,11 +134,11 @@ final class MacSettingsPartView: NSView {
     guard !isHidden, bounds.contains(convert(point, from: superview)) else { return nil }
     // scrolling is no press; the click that only brings the window to the front is none either
     let scrolls = NSApp?.currentEvent?.type == .scrollWheel
-    guard scrolls || (takesPress() && window?.isKeyWindow != false) else { return self }
+    guard scrolls || (takesPress() && admits(NSApp?.currentEvent) && window?.isKeyWindow != false) else { return self }
     return super.hitTest(point) ?? self
   }
 
-  // What nothing in the part wanted ends here. An NSView hands these on to its superview, which is the page.
+  // What nothing in the part wanted ends here. An NSView would hand these on up the responder chain.
   override func mouseDown(with event: NSEvent) {}
   override func mouseDragged(with event: NSEvent) {}
   override func mouseUp(with event: NSEvent) {}
@@ -156,38 +170,36 @@ private struct MacSettingsPartRoot: View {
   }
 }
 
-/// Where the part does not fit: the same settings in their own window, one press away.
+/// Where the part does not fit: what to do about it.
 struct MacPartTooSmall: View {
   let section: MacSettingsSection
   var body: some View {
-    ViewThatFits(in: .vertical) {
-      VStack(spacing: 8) {
-        SettingsCaption(MacSettingsText.tooSmallHere)
-        button
-      }
-      button
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(SP.cream)
-  }
-
-  private var button: some View {
-    Button(MacSettingsText.openSeparately) {
-      SettingsNavigator.shared.selected = section == .agentNow ? .agent : SettingsNavigator.Tab(rawValue: section.rawValue) ?? .general
-      if let open = SettingsRouter.openWindow { SettingsRouter.openMacWindow(via: open) }
-    }
-    .buttonStyle(SettingsPillStyle())
-    .accessibilityIdentifier("mac-part-separately")
+    SettingsCaption(MacSettingsText.tooSmallHere)
+      .multilineTextAlignment(.center).minimumScaleFactor(0.7)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(SP.cream)
   }
 }
 
 extension WebController {
   /// Lays the Mac's part over the room the page asked for, or takes it away: nothing asked, the window is hidden, the page is not loaded or
-  /// not signed in, a sheet of the page is open, this Mac is signing out, or the room is too small or not wholly inside the page.
+  /// not signed in, a sheet of the page is open, this Mac is signing out, the page's view is in another window (full screen), or the room is
+  /// too small or not wholly inside the page, or an overlay lies over the window.
   func applyMacSettings() {
+    // a sheet of the part (Join a server) stays with it: the part goes, if it must, once the sheet is gone
+    if macPanel.isShown, let window = macPanel.view.window, SettingsCover.shared.hasSheet(window) {
+      if !macPanel.waitsForSheet {
+        macPanel.waitsForSheet = true
+        SettingsCover.shared.whenFree(window) { [weak self] in
+          self?.macPanel.waitsForSheet = false
+          self?.applyMacSettings()
+        }
+      }
+      return tellCompanion()
+    }
     let was = macPanel.isShown
     let enters = macSettings.takeEnter()
-    if MacSettingsBridge.isListed(), pageReady, signedIn, !shellPaneBarred, !loadFailed, modalRect == nil || modalIsComposer, let wv = webView,
+    if MacSettingsBridge.isListed(), !overlays.isShown, pageReady, signedIn, !shellPaneBarred, !loadFailed, modalRect == nil || modalIsComposer, let wv = webView, wv.window === window,
       windowVisibleForTest ?? (window?.isVisible == true), let model = SupervisorController.current, var part = macSettings.part
     {
       let whole = MacSettingsPlace.frame(part.rect, of: part.section, in: wv.bounds.size, flipped: wv.isFlipped)

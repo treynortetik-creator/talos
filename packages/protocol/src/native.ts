@@ -285,6 +285,8 @@ export const NativeCaptureAck = msg('capture_ack', {
 export const SHELL_FEATURE_MAC_SETTINGS = 'mac-settings'
 /** The Mac app lists it when turning on Keep my Mac awake also opens Talos at login; without it the page doesn't promise that. */
 export const SHELL_FEATURE_AWAKE_LOGIN = 'awake-login'
+/** The Mac app lists it when it asks in a box of its own for a switch whose press the page could not show. */
+export const SHELL_FEATURE_MAC_ASK = 'mac-ask'
 /** The feature the page lists in its `ready` when it draws the group. */
 export const WEB_FEATURE_MAC_SETTINGS = 'mac-settings/1'
 /** Listed beside it by a page that takes `network` in `mac_agent_now`; an older page would refuse the whole message. */
@@ -317,7 +319,8 @@ export const NativeMacSettingsGet = msg('mac_settings_get', {})
  *
  * A `press` row (mac-settings-rows.ts) is taken only after a person's own press on that row in that window: a real click or key at
  * the Mac, never page script and not an assistive press. One press is spent by one set: a second set needs a second press, else
- * `needs_click`. It is not the click `run_witness` spends, and it never vouches for a Run.
+ * `needs_click`. It is not the click `run_witness` spends, and it never vouches for a Run. An app that lists `mac-ask` may ask in
+ * a box of its own instead: it answers `ok` at once, and the list keeps the old value until the owner confirms.
  */
 export const NativeMacSettingsSet = z.discriminatedUnion('key', [
   msg('mac_settings_set', { req: CompanionReq, key: MacSwitchKey, value: z.boolean() }),

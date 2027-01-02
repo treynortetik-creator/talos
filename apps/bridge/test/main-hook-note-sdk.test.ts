@@ -1,23 +1,19 @@
 // Main's permission hook when Main runs on the SDK (#236): the hook note is kept only when the SDK child the bridge sits under is a live child
 // of the supervisor that workers.json records, and Main's configured runtime is sdk. The pane path (a bridge that is not Main-on-SDK) is
 // unchanged. Process ancestry is faked through the same seams the pane tests use (the parent lookup, and whether a pid is alive).
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BridgeContext } from '../src/context.ts'
 import { noteMainHook } from '../src/permission/main-hook-note.ts'
 import { processStartTime } from '../src/proc-identity.ts'
 import { clearMainLive } from '../src/sdk-thread/main-ask-proof.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 const SESSION = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
 const SUP = 4100 // the recorded supervisor
 const CLAUDE = 4200 // the SDK child: the bridge's parent, the first of its session pids
 const HOOK = 4300
-const roots: string[] = []
-afterEach(() => {
-  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true })
-})
 
 function world(
   o: {
@@ -26,8 +22,7 @@ function world(
     live?: number
   } = {},
 ) {
-  const home = mkdtempSync(join(tmpdir(), 'talos-hooknote-'))
-  roots.push(home)
+  const home = testTempDir('talos-hooknote-')
   writeFileSync(
     join(home, 'supervisor.json'),
     JSON.stringify({ agent_dir: home, main: { runtime: 'sdk' }, session: { id: SESSION } }),

@@ -12,42 +12,68 @@ extension SupervisorController {
   }
 }
 
-/// Opens this Mac's settings: every door lands here.
+/// Opens Settings, always in the Talos window: every door lands here (`SettingsDoor`).
 @MainActor
 enum SettingsRouter {
   /// Opens a window of the app by its id, for a view that is in no SwiftUI scene. Set once the app is up.
   static var openWindow: ((String) -> Void)?
+  /// When the page was last asked for Settings, and when it last asked this app for something of This Mac.
+  private static var asked = -Double.infinity, heard = -Double.infinity
+  static func pageShowed() { heard = Monotonic.now() }
 
-  /// A tab of this Mac's settings: in the page's Settings where the page has them, else in the Mac's own window.
-  static func open(_ tab: SettingsNavigator.Tab, web: WebController = .shared, via open: (String) -> Void) {
-    SettingsNavigator.shared.selected = tab
-    guard web.pageHasMacSettings else { return openMacWindow(via: open) }
-    web.show()
-    web.sendWhenReady(.navigate(path: SettingsDoor.path(tab.rawValue)), reveal: false)
-  }
-
-  /// The Mac's own window on the tab used last. The menu keeps it for everybody the page cannot serve: with VoiceOver, Voice Control or a
-  /// shared screen seven settings change only here.
-  static func openMacWindow(via open: (String) -> Void) {
-    open("settings")
-    NSApp.activate(ignoringOtherApps: true)
-  }
-
-  /// Every plain "Settings" (the head menu, the top menu, the character): the page's own Settings, or the Mac window when the
-  /// page cannot help (`SettingsDoor`).
-  static func openSettings(web: WebController = .shared, via open: (String) -> Void) {
-    switch SettingsDoor.choose(hasRelay: web.hasRelay, page: web.pageState) {
-    case .page:
+  /// `tab`: one of the five tabs of this Mac. nil: plain "Settings". `waited`: the page had its moment to load. `join`: with the Join a server
+  /// sheet; any other way in forgets a request for it that Setup never took.
+  static func open(_ tab: SettingsNavigator.Tab? = nil, web: WebController = .shared, waited: Bool = false, join: Bool = false) {
+    if !waited { SettingsNavigator.shared.joinRequested = join }
+    if let tab { SettingsNavigator.shared.selected = tab }
+    let up = SettingsCover.shared
+    if up.isShown {
       web.show()
-      web.sendWhenReady(.navigate(path: SettingsDoor.path), reveal: false)
-    case .window: openMacWindow(via: open)
+      if up.view.window === web.settingsWindow { return }
+      up.close()  // it stayed in a window that has since been replaced
     }
+    let now = Monotonic.now()
+    let facts = SettingsDoor.Facts(
+      hasRelay: web.hasRelay, servesMac: web.pageHasMacSettings, moved: MovedAwayController.shared.moved != nil,
+      partShows: web.macPanel.isShown,
+      sinceAsked: !waited && web.window?.isVisible == true ? now - asked : .infinity, page: web.pageState)
+    switch SettingsDoor.choose(tab: tab?.rawValue, facts) {
+    case .page(let path):
+      asked = now
+      let there = web.webView?.url?.absoluteString.hasSuffix(path) == true
+      web.show()
+      web.sendWhenReady(.navigate(path: path), reveal: false)
+      guard tab != nil, !there else { return }
+      // a named tab must not depend on the page: nothing of this Mac after 3 s, and the app shows the tab itself
+      Task {
+        try? await Task.sleep(for: .seconds(3))
+        if asked == now, heard < now, !web.macPanel.isShown, web.window?.isVisible == true { cover(tab, web) }
+      }
+    case .waitThenCover where !waited:
+      asked = now
+      web.show()
+      Task {
+        for _ in 0..<20 where web.pageState == .loading { try? await Task.sleep(for: .milliseconds(100)) }
+        if asked == now { open(tab, web: web, waited: true) }
+      }
+    case .cover, .waitThenCover: cover(tab, web)
+    }
+  }
+
+  private static func cover(_ tab: SettingsNavigator.Tab?, _ web: WebController) {
+    web.show()  // and the cover in the same turn: what is under it does not flash
+    SettingsCover.shared.open(tab, model: .current, in: web.settingsWindow)
+  }
+
+  /// "Add invite link" and "Use another server": Setup, with the Join a server sheet up (`SettingsView` takes the request).
+  static func join(web: WebController = .shared) {
+    open(.setup, web: web, join: true)
   }
 
   /// "Take over a running agent": the Setup tab, then the search. The menu bar and the setup checklist both come
   /// through here.
-  static func openAdopt(model: SupervisorController, via open: (String) -> Void) {
-    Self.open(.setup, via: open)
+  static func openAdopt(model: SupervisorController) {
+    Self.open(.setup)
     model.findSessionToAdopt()
   }
 }
@@ -90,8 +116,7 @@ enum AppMenuActions {
       NSApp.activate(ignoringOtherApps: true)
     }
     switch a {
-    case .settings: SettingsRouter.openSettings(web: web, via: open)
-    case .macWindow: SettingsRouter.openMacWindow(via: open)
+    case .settings: SettingsRouter.open(web: web)
     case .help: HelpRouter.open(model: model, via: open)
     case .setupChecklist:
       model.setAsideIfStale()  // a file that is no longer good opens the setup screens, not the folder checklist (#1362)

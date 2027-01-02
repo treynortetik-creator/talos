@@ -1,14 +1,10 @@
 // Which enabled plugins can approve tool calls without asking the phone (a PermissionRequest or PreToolUse hook), for the Settings plugin list.
-import { afterEach, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { expect, test } from 'bun:test'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { approvingPlugins } from '../src/plugins/agent-plugins.ts'
+import { testTempDir } from './temp-dirs.ts'
 
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 const put = (path: string, v: unknown) => {
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, JSON.stringify(v))
@@ -16,8 +12,7 @@ const put = (path: string, v: unknown) => {
 const entry = [{ hooks: [{ type: 'command', command: 'true' }] }]
 
 function setup() {
-  const dir = mkdtempSync(join(tmpdir(), 'pa'))
-  dirs.push(dir)
+  const dir = testTempDir('pa')
   const rec = (n: string) => [{ scope: 'user', installPath: join(dir, 'plugins', 'cache', 'm', n), version: '1' }]
   put(join(dir, 'plugins', 'installed_plugins.json'), {
     version: 2,

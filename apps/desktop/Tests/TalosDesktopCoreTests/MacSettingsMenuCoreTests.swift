@@ -3,25 +3,6 @@ import Testing
 
 @testable import TalosDesktopCore
 
-@Suite("Settings text boxes follow the config")
-struct SettingsDraftsTests {
-  func cfg(dir: String, relay: String = "https://relay.example.com", cli: [String] = []) -> DesktopConfig {
-    var c = DesktopConfig.defaults
-    c.agentDir = dir
-    c.relayUrl = relay
-    c.talosAppCommand = cli
-    return c
-  }
-
-  @Test func aBoxHeIsTypingInIsNotOverwritten() {
-    var d = SettingsDrafts(from: .defaults)
-    d.relay = "https://half-typed"
-    d.follow(cfg(dir: "/home/alex/agent", relay: "https://relay.other.example.com"))
-    #expect(d.relay == "https://half-typed")
-    #expect(d.dir == "/home/alex/agent", "the untouched box still follows")
-  }
-}
-
 @Suite("Quit & Reopen helper")
 struct RelaunchWatchdogTests {
   @Test(arguments: [false, true])

@@ -1,13 +1,13 @@
-import { afterEach, describe, expect, it } from 'bun:test'
+import { describe, expect, it } from 'bun:test'
 import * as fs from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BridgeEnv } from '../src/config.ts'
 import * as TS from '../src/peer/tailscale-serve.ts'
 import { cmdRelayLocal, ensureEnvFile, type RelayLocalDeps } from '../src/relay-local.ts'
 import { LABEL } from '../src/relay-local-launchd.ts'
+import { testTempDir } from './temp-dirs.ts'
 
-const { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync } = fs
+const { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, statSync } = fs
 const { symlinkSync, writeFileSync } = fs
 type TsResult = TS.TsResult
 const NAME = 'machine.example-tailnet.ts.net'
@@ -51,13 +51,8 @@ function fakeLaunchctl(calls: Call[], live: { on: boolean }) {
   }
 }
 
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 function setup(o: { ts?: TsOpts; live?: boolean } = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'relay-local-'))
-  dirs.push(root)
+  const root = testTempDir('relay-local-')
   const calls: Call[] = []
   const live = { on: false }
   const userHome = join(root, 'fakehome')
@@ -114,8 +109,7 @@ it('never echoes stderr that holds a key', async () => {
 
 describe('the env file', () => {
   function envFile() {
-    const dir = mkdtempSync(join(tmpdir(), 'relay-env-'))
-    dirs.push(dir)
+    const dir = testTempDir('relay-env-')
     return join(dir, 'relay.env')
   }
   it('preserves an env file that cannot be read', () => {
@@ -125,8 +119,7 @@ describe('the env file', () => {
     expect(readlinkSync(p)).toBe('relay.env')
   })
   it('is mode 600 and keeps its keys on a second run', () => {
-    const d = mkdtempSync(join(tmpdir(), 'relay-env-'))
-    dirs.push(d)
+    const d = testTempDir('relay-env-')
     const p = join(d, 'sub', 'relay.env')
     ensureEnvFile(p)
     expect(statSync(p).mode & 0o777).toBe(0o600)
@@ -147,8 +140,7 @@ describe('the env file', () => {
     expect(statSync(p).mode & 0o777).toBe(0o600)
   })
   it('R1-5: never mints a new DATA_KEY when the data folder already holds relay.sqlite', () => {
-    const d = mkdtempSync(join(tmpdir(), 'relay-env-'))
-    dirs.push(d)
+    const d = testTempDir('relay-env-')
     mkdirSync(join(d, 'data'))
     writeFileSync(join(d, 'data', 'relay.sqlite'), 'x')
     const p = join(d, 'relay.env')

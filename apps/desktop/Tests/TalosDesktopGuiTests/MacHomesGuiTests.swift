@@ -162,39 +162,3 @@ struct SetupGuiTests {
     #expect(m.supervisor.currentConfig().launchFingerprint(resolvedClaude: "/x") != before.launchFingerprint(resolvedClaude: "/x"), "the next start is cold")
   }
 }
-
-// MARK: the screens
-
-@MainActor
-@Suite("Mac settings: screens", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
-struct MacHomesScreensGuiTests {
-  nonisolated(unsafe) static var keep: [NSWindow] = []
-
-  func host<V: View>(_ v: V, size: NSSize, dark: Bool) -> (NSWindow, NSHostingView<AnyView>) {
-    let name: NSAppearance.Name = dark ? .darkAqua : .aqua
-    let h = NSHostingView(rootView: AnyView(v.frame(width: size.width, height: size.height)))
-    let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
-    w.isReleasedWhenClosed = false
-    w.animationBehavior = .none
-    Self.keep.append(w)  // never freed mid-test: AppKit may still be animating it
-    w.appearance = NSAppearance(named: name)
-    w.contentView = h
-    h.appearance = NSAppearance(named: name)
-    h.frame = NSRect(origin: .zero, size: size)
-    h.layoutSubtreeIfNeeded()
-    return (w, h)
-  }
-
-  @Test func unsavedTextSurvivesATabChange() async throws {
-    let m = try scratchModel()
-    defer { removeScratchConfig() }
-    let (_, h) = host(SettingsView(model: m, part: .setup), size: NSSize(width: 504, height: 600), dark: true)
-    await pump(0.2)
-    m.typed.drafts.relay = "https://relay.example.com/typed"
-    for part in [MacSettingsSection.accounts, .setup] {
-      h.rootView = AnyView(SettingsView(model: m, part: part).id(part))
-      await pump(0.2)
-    }
-    #expect(m.typed.drafts.relay == "https://relay.example.com/typed" && m.configNow.relayUrl == DesktopConfig.defaults.relayUrl)
-  }
-}

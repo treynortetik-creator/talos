@@ -2,9 +2,7 @@
 // restart, within a daily budget; an unreachable machine is no news, only a final refusal ends it. The sender loop is played by the test.
 
 import { Database } from 'bun:sqlite'
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import {
   type FleetJobStateT,
@@ -17,12 +15,9 @@ import {
 import { FleetFollower } from '../../src/peer/fleet-follower.ts'
 import { PeerLedger } from '../../src/peer/ledger.ts'
 import { applySqliteTestSeam } from '../../src/sqlite-test-seam.ts'
+import { testTempDir } from '../temp-dirs.ts'
 
 const MIN = 60_000
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 
 type Rig = {
   db: Database
@@ -64,8 +59,7 @@ function boot(
   return { db, ledger, follower, now, cfg, lead }
 }
 const fresh = (): Rig => {
-  const d = mkdtempSync(join(tmpdir(), 'follower-'))
-  dirs.push(d)
+  const d = testTempDir('follower-')
   return boot(openDb(join(d, 'h.sqlite')))
 }
 const fileOf = (r: Rig): string => r.db.filename

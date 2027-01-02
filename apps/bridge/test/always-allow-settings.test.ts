@@ -1,8 +1,7 @@
 // "Always allow" on a tool rule is enforced by Claude Code's own engine: the stored rules are written, as rule strings, into
 // `permissions.allow` of the settings file of the session of their scope (Main's `--settings`, a thread worker's file), and nowhere else.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { alwaysAllowRules, workerAlwaysRules } from '../src/always-rules.ts'
 import { mainLaunchArgs } from '../src/guards/main-launch.ts'
@@ -10,16 +9,9 @@ import { CHANNEL_TOOLS } from '../src/supervisor/worker-allow.ts'
 import { fsProbe } from '../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, validateSpec, type WorkerInputs, WorkerSpecRefused } from '../src/supervisor/worker-spec.ts'
 import { grantToolRules, recordedWrite, Tripwire } from '../src/tripwire.ts'
+import { testTempDir } from './temp-dirs.ts'
 
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
-const tmp = (prefix: string) => {
-  const d = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), prefix)))
-  dirs.push(d)
-  return d
-}
+const tmp = (prefix: string) => realpathSync(testTempDir(prefix))
 const at = '2026-11-29T10:00:00.000Z'
 const entry = (tool: string, content: string, scope: string) => ({ tool, content, scope, added_at: at })
 const MAIN_RULES = [entry('Bash', 'git status', 'main'), entry('Bash', 'npm test:*', 'main')]

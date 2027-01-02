@@ -1,25 +1,19 @@
 // publish_page (docs/ORG-PAGES-SPEC.md, phase 1) through the real bridge against the fake relay's /bridge/pages.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { actCertAppOnly, type CardT, cardNotice } from '@talos-app/protocol'
 import { mkFrame, waitFor } from '@talos-app/testkit'
 import { PageShare } from '../src/page-share.ts'
 import { type Harness, startHarness, systemNotices } from './helpers.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 let h: Harness
-const dirs: string[] = []
 /** A folder outside the Talos home, as an agent's work folder is. */
-const outside = () => {
-  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'pages-'))
-  dirs.push(dir)
-  return dir
-}
+const outside = () => realpathSync(testTempDir('pages-'))
 afterEach(async () => {
   await h?.stop()
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
 const HTML = '<!doctype html><title>Rota</title><p>week 46</p>'

@@ -1,22 +1,20 @@
 // A thread's own plugin list through the settings proposal: an addition is always a card, another thread's list is refused. Real bridge and ledger.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { type CardT, CONFIG_PROPOSE_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { AgentPlugins } from '../src/plugins/agent-plugins.ts'
 import { PLUGIN_WORDS } from '../src/plugins/plugin-words.ts'
 import { eventually, type Harness, startHarness } from './helpers.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 setDefaultTimeout(t(60_000))
 
 let h: Harness | undefined
-const dirs: string[] = []
 afterEach(async () => {
   await h?.stop()
   h = undefined
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
 const put = (path: string, v: unknown) => {
@@ -45,8 +43,7 @@ async function start(o: { lock?: boolean } = {}) {
       threads: [...c.threads, thread('trip'), thread('work'), { ...thread('plain'), session: undefined }],
     })) as never,
   })
-  const claudeDir = mkdtempSync(join(tmpdir(), 'cd'))
-  dirs.push(claudeDir)
+  const claudeDir = testTempDir('cd')
   claudeDirOf = claudeDir
   // Main's config folder: notes@market is installed (and off), nothing else is
   put(join(claudeDir, 'plugins', 'installed_plugins.json'), {

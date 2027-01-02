@@ -1,21 +1,13 @@
 // The two lead profiles (docs/OPTION-C.md "Leads and the fence"): LIGHT is the default, `--sandbox` adds the locked OS sandbox. A re-run keeps the profile and never weakens it.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import defaultConfig from '../../../examples/config.default.json' with { type: 'json' }
 import { paths } from '../src/config.ts'
 import { cmdLead } from '../src/lead/cli.ts'
+import { testTempDir } from './temp-dirs.ts'
 
-const made: string[] = []
-afterEach(() => {
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true })
-})
-const tmp = (p: string) => {
-  const d = mkdtempSync(join(realpathSync(tmpdir()), p))
-  made.push(d)
-  return d
-}
+const tmp = (p: string) => realpathSync(testTempDir(p))
 
 function setup() {
   const talosHome = tmp('lp-home-')

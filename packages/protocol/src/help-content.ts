@@ -58,11 +58,11 @@ export const HELP_SECTIONS: Section[] = [
     blocks: [
       {
         kind: 'p',
-        text: 'Talos has three places to change things. [[Settings]] is the page inside the app. It looks the same on your phone, in a browser and in the Talos window on your Mac, and it holds everything shared by all your devices: names, notifications, voice, threads and connections. On a phone, tap Settings at the bottom. In a thread, which has no bottom bar, tap Open menu, then the gear.',
+        text: 'Everything you can change is in one place: [[Settings]], inside the app. It looks the same on your phone, in a browser and in the Talos window on your Mac, and it holds everything shared by all your devices: names, notifications, voice, threads and connections. On a phone, tap Settings at the bottom. In a thread, which has no bottom bar, tap Open menu, then the gear.',
       },
       {
         kind: 'p',
-        text: '[[This Mac]] in Settings holds what belongs to the Mac your agent runs on, in five tabs: [[General]], [[Agent]], [[Accounts]], [[Permissions]] and [[Setup]]. You see it only in the Talos window on that Mac. Setup is the quiet one, for how your agent starts, its folder and the address of your Talos server. [[Settings…]] (⌘,) in the Talos menu opens Settings. [[Settings in a Separate Window…]], in the same menu, opens these five tabs by themselves: use it with VoiceOver, with Voice Control or when you share the screen. Talos opens that window by itself while the page cannot help (no Talos server yet, signed out, or it cannot load).',
+        text: '[[This Mac]] in Settings holds what belongs to the Mac your agent runs on, in five tabs: [[General]], [[Agent]], [[Accounts]], [[Permissions]] and [[Setup]]. You see it only in the Talos window on that Mac. Setup is the quiet one, for how your agent starts, its folder and the address of your Talos server. [[Settings…]] (⌘,) in the Talos menu opens Settings in the Talos window. When the page can’t show This Mac, Talos shows these five tabs there itself. If they don’t appear, choose Settings… again.',
       },
       {
         kind: 'p',

@@ -17,7 +17,7 @@ final class MovedAwayController: ObservableObject {
   private(set) weak var model: SupervisorController?
   private let runner = AgentRestoreRunner()
   private var page: URL?
-  private var window: NSWindow?
+  private(set) var window: NSWindow?
 
   /// At launch, before anything is started: true when nothing may be.
   func holds(home: String) -> Bool {
@@ -73,7 +73,10 @@ final class MovedAwayController: ObservableObject {
       let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 480), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
       w.title = "Talos"
       w.isReleasedWhenClosed = false
-      w.contentView = NSHostingView(rootView: MovedAwayView(host: self))
+      let note = NSHostingView(rootView: MovedAwayView(host: self))
+      note.frame = w.contentLayoutRect
+      note.sizingOptions = []
+      w.contentView = TalosContentView(page: note)  // Settings is laid over it here
       w.center()
       window = w
     }

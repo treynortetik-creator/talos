@@ -1,8 +1,7 @@
 // What a launch gets for an agent the owner approved for Nyx: the `talos-nyx` entry in Main's locked file, Main's extra config with the
 // lock off, a thread's list plan, and the two read tools pre-allowed. An agent that is not approved gets none of it and has the tools denied; no list or proposal can add the entry. Throwaway trees only; nothing is started.
-import { afterEach, test as bunTest, describe, expect } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { test as bunTest, describe, expect } from 'bun:test'
+import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { alwaysAllowRules } from '../src/always-rules.ts'
 import { splitLine } from '../src/guards/command-line.ts'
@@ -13,24 +12,20 @@ import { NYX_ALLOW, NYX_DENY, NYX_SERVER, nyxEntry } from '../src/nyx-agents/ent
 import { setApproved } from '../src/nyx-agents/files.ts'
 import { planWorkerMcp } from '../src/supervisor/worker-mcp.ts'
 import { lockRecord } from './lock-record.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 // the entry is built from the record of Talos's own bridge: with none (the clone sits in a temp folder) these tests skip, and say why
 const { record: bridgeRecord, reason: noRecord } = lockRecord()
 if (noRecord) console.warn(`skipping the Nyx launch tests: ${noRecord}`)
 const test = (...a: Parameters<typeof bunTest>) => (noRecord ? bunTest.skip : bunTest)(...a)
 
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 const put = (p: string, v: string | object) => {
   mkdirSync(dirname(p), { recursive: true })
   writeFileSync(p, typeof v === 'string' ? v : JSON.stringify(v))
 }
 
 function tree(lock: boolean, prefix = 'nyxl-') {
-  const root = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), prefix)))
-  dirs.push(root)
+  const root = realpathSync(testTempDir(prefix))
   const w = {
     userHome: join(root, 'home'),
     claudeDir: join(root, 'home', '.claude'),

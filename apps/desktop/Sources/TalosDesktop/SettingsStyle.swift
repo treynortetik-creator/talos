@@ -6,7 +6,7 @@ import TalosDesktopCore
 /// is. Everything here is looks only; what a row says and does is in the tab that uses it.
 ///
 /// Drawn inside the Talos page (`settingsLook` in the environment is set), the same rows look like the page's: its theme, its text size, a
-/// thin line under a row instead of a card, outlined buttons. By itself, in the Mac's own window, nothing is different.
+/// thin line under a row instead of a card, outlined buttons. By itself, over the whole window, nothing is different.
 @MainActor
 enum SP {
   static let cream = SettingsColour(alone: OB.cream, page: \MacTheme.bg)
@@ -34,7 +34,7 @@ enum SP {
 
 extension EnvironmentValues {
   private struct LookKey: EnvironmentKey { static let defaultValue: MacSettingsLook? = nil }
-  /// How the Talos page is drawn, for settings drawn inside it; nil in the Mac's own window.
+  /// How the Talos page is drawn, for settings drawn inside it; nil over the whole window.
   var settingsLook: MacSettingsLook? {
     get { self[LookKey.self] }
     set { self[LookKey.self] = newValue }
@@ -72,7 +72,7 @@ private struct SettingsFont: ViewModifier {
 
 extension View {
   func settingsFont(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> some View { modifier(SettingsFont(size: size, weight: weight)) }
-  /// One of the Mac's own text styles in the Mac's window; in the page, the page's text at `size`.
+  /// One of the Mac's own text styles over the whole window; in the page, the page's text at `size`.
   func settingsFont(alone: Font, page size: CGFloat, _ weight: NSFont.Weight = .regular) -> some View {
     modifier(SettingsFont(alone: alone, size: size, weight: weight))
   }
@@ -175,6 +175,7 @@ struct ThinScroller: NSViewRepresentable {
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       enclosingScrollView?.scrollerStyle = .overlay
+      enclosingScrollView?.setAccessibilityLabel("Contents")  // VoiceOver makes a level of its own of a scroll area: it has a name there
       guard window != nil, observers.tokens.isEmpty else { return }
       // a mouse that is plugged in changes every scroll view back
       observers.tokens = [

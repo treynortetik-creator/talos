@@ -165,14 +165,24 @@ extension SupervisorController {
   }
 
   /// "Protect Talos's own settings", from a person's press only (`MacSettingKey.needsPress`; the phone and the agent have no key for it). The
-  /// check is put in place or taken away at the start of the agent, so an agent that is up restarts; a busy one is asked about first.
+  /// check is put in place or taken away at the start of the agent, so an agent that is up restarts. A busy one is asked about first, in the box
+  /// (`askRestart`); with "Not now", or where the box cannot come up just now, nothing restarts and the notice says when the change counts.
+  /// Over Settings or without a server it is the alert that asks (`restartAsksByAlert`).
   func setOwnCheck(_ on: Bool, then: (@MainActor @Sendable (_ kept: Bool) -> Void)? = nil) {
     saveSetting({ $0.ownCheck = on }) { [weak self] kept in
       then?(kept)
       guard kept, let self else { return }
       self.configRevision += 1
       // after the page has its answer: the question about a busy agent waits for a person
-      Task { @MainActor in if self.agentIsUp { self.restart() } }
+      Task { @MainActor in
+        guard self.agentIsUp else { return }
+        let place = self.agentPlace
+        guard place.onSdk, !place.moveWaits, MainSdkLive.busy(self.sdkLiveData), !self.restartAsksByAlert() else { return self.restart() }
+        let answer: @MainActor (Bool) -> Void = { [weak self] yes in
+          if yes { self?.restart(asked: true) } else { self?.notice = MacAskWords.restartLater }
+        }
+        if !self.askRestart(answer) { answer(false) }
+      }
     }
   }
 

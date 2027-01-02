@@ -72,4 +72,16 @@ it("only a person's press that begins and ends on a marked control is told to th
   expect(presses(...slideIn)).toBe(0)
   expect(presses(() => click('row', 'synthetic'))).toBe(0)
   expect(presses(...space('row', 'synthetic'), () => el('row').click())).toBe(0)
+  // a trusted click that is no press is told as `asked`; a press, and a click of Talos's own screen tool, are not
+  const asked = (act: () => void) => (
+    presses(act), told.filter((m) => (m as { asked?: string }).asked === 'auto_update').length
+  )
+  const begun = (id: string) => (
+    el(id).dispatchEvent(new MouseEvent('mousedown', { bubbles: true })), el('row').click()
+  )
+  expect(asked(() => (el('row').click(), begun('other')))).toBe(0)
+  expect([asked(() => begun('row')), asked(() => click('row', 'synthetic')), asked(() => click('row'))]).toEqual([
+    1, 1, 0,
+  ])
+  expect(asked(() => (stamp('synthetic', 'leftMouseUp', 7, 0), begun('row')))).toBe(0)
 })

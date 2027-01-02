@@ -403,14 +403,15 @@ The menu under the icon is short, with no submenus:
 1. One line that says how things are ("Talos is working", "Your agent is off", "Talos can't reach its server", ...), and at
    most one button under it that fixes it.
 2. **Open Talos**, **Send a quick message…**, **Restart my agent** (not shown while the button above is **Start Talos**).
-3. **Sign in to Claude…** (always there for an agent that runs inside Talos), **Install update…** and **Allow updates…** (only when there is something to do), **Settings…**, **Settings in a Separate Window…**, and, below a divider, one Quit item:
+3. **Sign in to Claude…** (always there for an agent that runs inside Talos), **Install update…** and **Allow updates…** (only when there is something to do), **Settings…**, and, below a divider, one Quit item:
    **Quit Talos** when the agent keeps running (tmux or the SDK), **Quit Talos and my agent** when it stops with the app.
 
-**Settings…** opens the Settings inside the Talos window. While that page cannot help (no server joined, signed out, or it
-cannot load) it opens the Mac's own window instead. On the Mac the agent runs on, that page has a group **This Mac**: General and Agent, which
+**Settings…** always opens in the Talos window. On the Mac the agent runs on, that page has a group **This Mac**: General and Agent, which
 the page draws, and Accounts, Permissions and Setup, which the app draws in the room the page leaves, as it does with the state, Start, Stop and
-Restart at the top of Agent. **Settings in a Separate Window…** opens the same five tabs by themselves. With VoiceOver, Voice Control or a shared
-screen it is the place to change the seven settings that need a real click or key (`press` in `packages/protocol/src/mac-settings-rows.ts`).
+Restart at the top of Agent. When the page can't show **This Mac** (no server joined, signed out, or it cannot load), the app shows these five
+tabs there itself. If they don't appear, choose **Settings…** again. With VoiceOver, Voice Control or a shared screen, the app asks you to
+confirm in a small box of its own when you change a setting that needs a real click or key (`press` in
+`packages/protocol/src/mac-settings-rows.ts`).
 
 The bridge's state is read from `$TALOS_APP_HOME/status.json`, which the live bridge rewrites about every 30 seconds and whenever
 its connection changes (see [`bridge.md`](bridge.md), "status.json"). It says healthy only if the file is under 45 seconds

@@ -1,24 +1,18 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DedicatedConfig, type RateLimitT, type WorkersFileT, workerUsagePath } from '@talos-app/protocol'
 import { governor } from '../src/router/governor.ts'
 import { UsagePool } from '../src/router/usage-pool.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 const SID = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
 const T0 = Date.parse('2026-11-12T18:00:00.000Z')
 const RESET = Date.parse('2099-11-15T00:00:00.000Z')
 const iso = (ms: number) => new Date(ms).toISOString()
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 
 function home() {
-  const d = mkdtempSync(join(tmpdir(), 'usage-pool-'))
-  dirs.push(d)
-  return d
+  return testTempDir('usage-pool-')
 }
 const workers = (threads: Record<string, string | undefined>): WorkersFileT =>
   ({

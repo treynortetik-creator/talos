@@ -24,9 +24,9 @@ struct ScreenAllowedAppsSection: View {
       let _ = tick
       SettingsSwitchRow(
         title: ScreenAllowedAppsModel.anyAppTitle,
-        isOn: Binding(get: { anyApp }, set: { setAnyApp($0) }), size: 14
+        isOn: Binding(get: { anyApp }, set: { if !SyntheticInputGuard.isScreenTool() { setAnyApp($0) } }), size: 14
       )
-      .accessibilityIdentifier("screen-any-app")
+      .accessibilityIdentifier("screen-any-app").background(PostedOK())
       .settingsRow(.screenAnyApp)
       if let switchError { SettingsCaption(switchError, color: SP.orange, size: 12) }
       SettingsCaption(ScreenAllowedAppsModel.anyAppHelp, size: 12)
@@ -38,6 +38,7 @@ struct ScreenAllowedAppsSection: View {
           load()
           tick += 1
         }
+        .buttonStyle(SettingsLinkStyle()).background(PostedOK())
       }
       .settingsRow(.allowedApps)
       if anyApp {
@@ -58,6 +59,7 @@ struct ScreenAllowedAppsSection: View {
             m.startNewList()
             tick += 1
           }
+          .buttonStyle(SettingsLinkStyle()).background(PostedOK())
         }
         if let e = m.error {
           Text(e).settingsFont(alone: .caption, page: 12).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
@@ -74,14 +76,14 @@ struct ScreenAllowedAppsSection: View {
                   .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                   .frame(maxWidth: .infinity, alignment: .leading)
               }
-              .settingsFont(alone: .caption, page: 12).accessibilityLabel("Details of \(row.name)")
+              .settingsFont(alone: .caption, page: 12).accessibilityLabel("Details of \(row.name)").background(PostedOK())
             }
             Spacer()
             Button("Remove") {
               m.remove(row.bundleID)
               tick += 1
             }
-            .accessibilityLabel("Remove \(row.name)")
+            .buttonStyle(SettingsLinkStyle()).accessibilityLabel("Remove \(row.name)").background(PostedOK())
           }
           .accessibilityElement(children: .contain)
         }

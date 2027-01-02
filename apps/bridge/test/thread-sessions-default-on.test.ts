@@ -1,16 +1,11 @@
 // The first thread turned on writes `dedicated.enabled: true` (the Mac app reads a missing switch as off), and only that thread's session starts.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { threadSessionMode } from '@talos-app/protocol'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { ConfigFile } from '../src/config-file.ts'
-
-const made: string[] = []
-afterEach(() => {
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true })
-})
+import { testTempDir } from './temp-dirs.ts'
 
 const thread = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -24,8 +19,7 @@ const thread = (id: string, extra: Record<string, unknown> = {}) => ({
 })
 
 function file(threads: unknown[], dedicated?: unknown) {
-  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'ts-default-on-'))
-  made.push(dir)
+  const dir = realpathSync(testTempDir('ts-default-on-'))
   const { dedicated: _d, ...cfg } = loadExampleConfig('default') as Record<string, unknown> & { threads: unknown[] }
   const path = join(dir, 'config.json')
   writeFileSync(

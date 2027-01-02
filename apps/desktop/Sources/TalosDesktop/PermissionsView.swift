@@ -214,7 +214,7 @@ struct PermissionsView: View {
     if showApps { screenSection }
     SettingsCard {
       SettingsMacRow(.checkPermissions) {
-        Button("Check") { lookAgain() }.buttonStyle(SettingsPillStyle()).accessibilityLabel("Check again")
+        Button("Check") { lookAgain() }.buttonStyle(SettingsPillStyle()).accessibilityLabel("Check again").background(PostedOK())
       } below: {
         SettingsCaption(PermissionsModel.reopenNote, size: 12)
       }
@@ -248,11 +248,11 @@ struct PermissionsView: View {
             retest()
           }
           .buttonStyle(SettingsPillStyle(kind: wanted ? .primary : .outline))
-          .accessibilityIdentifier("allow-screen")
+          .accessibilityIdentifier("allow-screen").background(PostedOK())
         }
         Button(MacWords.appsItMayUse(appsCount)) { showApps.toggle() }
           .buttonStyle(SettingsLinkStyle())
-          .accessibilityIdentifier("apps-it-may-use")
+          .accessibilityIdentifier("apps-it-may-use").background(PostedOK())
       }
     } else {
       switch r.button {
@@ -261,7 +261,7 @@ struct PermissionsView: View {
         RelaunchGuard.shared.arm()  // macOS may offer Quit & Reopen after an allow
         if let u = URL(string: url) { NSWorkspace.shared.open(u) }
       }
-      .buttonStyle(SettingsPillStyle(kind: wanted ? .primary : .outline))
+      .buttonStyle(SettingsPillStyle(kind: wanted ? .primary : .outline)).background(PostedOK())
     case .triggerPrompt:
       Button("Ask now") {
         RelaunchGuard.shared.arm()
@@ -272,7 +272,7 @@ struct PermissionsView: View {
         }
         tick += 1
       }
-      .buttonStyle(SettingsPillStyle())
+      .buttonStyle(SettingsPillStyle()).background(PostedOK())
     case .grant, .none:
       EmptyView()
     }
@@ -291,7 +291,7 @@ struct PermissionsView: View {
             SettingsCaption(ScreenSetupText.reopen, color: SP.orange, size: 12).accessibilityIdentifier("screen-reopen")
           }
           HStack {
-            Button("Test screen control") { retest() }.buttonStyle(SettingsPillStyle()).disabled(screen.testing)
+            Button("Test screen control") { retest() }.buttonStyle(SettingsPillStyle()).disabled(screen.testing).background(PostedOK())
             Spacer()
           }
           .settingsRow(.screenTest)

@@ -224,14 +224,30 @@ public enum StatusMenuModel {
   public static func connectPhoneTitle(setupDone: Bool) -> String? { setupDone ? MacWords.connectAPhone : nil }
 }
 
-/// Which Settings a plain "Settings" opens: the page inside the Talos window, or the Mac window when the page can't help (no server,
-/// signed out, not loaded).
+/// Where "Settings…" goes, always in the Talos window: the page where it can show This Mac, else this app's own Settings over the window
+/// (the cover). A page that is still loading gets a moment first.
 public enum SettingsDoor: Equatable, Sendable {
-  case page, window
+  case page(String), cover, waitThenCover
 
   public static let path = "/settings"
   /// A tab of "This Mac" there (apps/web settingsSections.ts): "general", "agent", "accounts", "permissions" or "setup".
   public static func path(_ tab: String) -> String { "\(path)/this-mac?section=mac-\(tab)" }
 
-  public static func choose(hasRelay: Bool, page: PageState) -> SettingsDoor { hasRelay && page == .signedIn ? .page : .window }
+  public struct Facts: Sendable {
+    public var hasRelay, servesMac, moved, partShows: Bool
+    public var sinceAsked: Double
+    public var page: PageState
+    /// `servesMac`: the page says it shows This Mac. `moved`: the agent is on another Mac. `partShows`: a native part of Settings is on
+    /// screen. `sinceAsked`: seconds since "Settings…" last went to the page.
+    public init(hasRelay: Bool, servesMac: Bool, moved: Bool, partShows: Bool, sinceAsked: Double, page: PageState) {
+      (self.hasRelay, self.servesMac, self.moved, self.partShows, self.sinceAsked, self.page) = (hasRelay, servesMac, moved, partShows, sinceAsked, page)
+    }
+  }
+
+  public static func choose(tab: String?, _ f: Facts) -> SettingsDoor {
+    // chosen again within 10 s with no part on screen: this app's own, whatever the page says
+    guard f.hasRelay, !f.moved, f.partShows || f.sinceAsked >= 10 else { return .cover }
+    if f.page == .loading { return .waitThenCover }
+    return f.page == .signedIn && f.servesMac ? .page(tab.map { path($0) } ?? path) : .cover
+  }
 }

@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
@@ -9,15 +8,14 @@ import { AgentPlugins, installEnv, type PluginDeps } from '../src/plugins/agent-
 import { PLUGIN_WORDS as W } from '../src/plugins/plugin-words.ts'
 import { enabledPluginKeys, readInstalledPlugins } from '../src/supervisor/worker-mcp.ts'
 import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 setDefaultTimeout(t(60_000))
 
 let h: Harness | undefined
-const dirs: string[] = []
 afterEach(async () => {
   await h?.stop()
   h = undefined
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
 const put = (path: string, v: unknown) => {
@@ -35,8 +33,7 @@ async function start(over: Partial<PluginDeps> = {}, threads: unknown[] = []) {
       threads: [...c.threads, ...threads],
     })) as never,
   })
-  const claudeDir = mkdtempSync(join(tmpdir(), 'cd'))
-  dirs.push(claudeDir)
+  const claudeDir = testTempDir('cd')
   addMarketplace(claudeDir, 'market')
   const calls: Calls = []
   const deps: PluginDeps = {

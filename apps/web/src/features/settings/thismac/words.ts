@@ -1,5 +1,11 @@
 // The page's own words for what the Mac app says in codes. One plain sentence each.
-import type { MAC_QUIT_SHORTCUTS, MacSettingKey, MacSettingNote } from '@talos-app/protocol'
+import {
+  type MAC_QUIT_SHORTCUTS,
+  type MacSettingKey,
+  type MacSettingNote,
+  SHELL_FEATURE_MAC_ASK,
+} from '@talos-app/protocol'
+import { shellFeatures } from '../../../lib/native/shell.ts'
 import type { MacFailure } from './store.ts'
 
 export const MAC_NOTE_WORDS: Record<MacSettingNote, string> = {
@@ -23,7 +29,7 @@ export const QUIT_WORDS: Record<QuitShortcut, string> = {
   once: 'One press quits Talos.',
 }
 
-/** Why a row is not available, in the words of the Mac's own window (MacSettingsText, KeepWorking): the code alone does not say it. */
+/** Why a row is not available, in the Mac app's own words (MacSettingsText, KeepWorking): the code alone does not say it. */
 const NOT_AVAILABLE_WORDS: Partial<Record<MacSettingKey, string>> = {
   keep_working: 'Your agent stops when you quit Talos: this Mac is missing a helper that keeps it going.',
   open_terminal_on_dialog: 'Used when your agent runs in a window.',
@@ -35,8 +41,12 @@ export const macLockWords = (key: MacSettingKey, lock: MacFailure): string =>
 
 /** A refused or unanswered change, and (for the lock codes) why a row is locked. */
 export const MAC_REASON_WORDS: Record<MacFailure, string> = {
-  needs_click:
-    'Your Mac needs your own click or key for this. With VoiceOver, use Settings in a Separate Window in the Talos menu.',
+  // read when shown; an app without `mac-ask` still has the separate window
+  get needs_click() {
+    return shellFeatures().includes(SHELL_FEATURE_MAC_ASK)
+      ? 'Your Mac didn’t take this click. Wait a moment, bring the Talos window to the front and try again.'
+      : 'Your Mac needs your own click or key for this. With VoiceOver, use Settings in a Separate Window in the Talos menu.'
+  },
   locked_while_running: 'Stop your agent to change this.',
   locked_while_threads_run: 'Stop your thread agents to change this.',
   locked_while_agent_and_threads_run: 'Stop your agent and your thread agents to change this.',

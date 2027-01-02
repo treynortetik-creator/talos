@@ -11,6 +11,12 @@ enum SyntheticInputGuard {
   /// The token Talos put on an event it posted for an agent (0: not one of ours).
   static func token(of event: NSEvent) -> Int64 { event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0 }
 
+  /// Whether the change being handled now is the screen tool's: its event carries our token, or one of ours still awaits its answer.
+  @MainActor
+  static func isScreenTool(_ event: NSEvent? = NSApp?.currentEvent, flight: SyntheticInput.Flight = SyntheticInput.flight) -> Bool {
+    flight.active || event.map { token(of: $0) != 0 } == true
+  }
+
   /// The origin of an event: its CGEvent's source and token, and whether an event of ours still awaits its answer. An event with no
   /// CGEvent is synthetic (hardware events always have one).
   static func origin(of event: NSEvent, flight: SyntheticInput.Flight = SyntheticInput.flight) -> SyntheticInput.Origin {
@@ -103,12 +109,25 @@ enum SyntheticInputGuard {
   @MainActor
   static func admit(_ event: NSEvent, flight: SyntheticInput.Flight = SyntheticInput.flight) -> Bool {
     let t = token(of: event)
-    if (isPromptWindow(event.window) || isTerminalTarget(event)) && origin(of: event, flight: flight) == .synthetic {
+    // nothing the screen tool posts reaches the window while the app's own box (`MacAskPanel`) is up in it
+    let box = MacAskPanel.shared
+    if box.isShown, box.view.window === event.window, t != 0 || flight.active {
+      flight.drop(t)
+      return false
+    }
+    if (isPromptWindow(event.window) || isTerminalTarget(event)) && origin(of: event, flight: flight) == .synthetic && !isMarkedPost(event) {
       flight.drop(t)
       return false
     }
     if t != 0, isAnswerType(event.type), !(event.window is WebNSWindow) { flight.handled(t) }
     return true
+  }
+
+  /// The window without a server takes a posted event on a control of its settings part that carries the mark (`PostedOK`).
+  @MainActor
+  private static func isMarkedPost(_ event: NSEvent) -> Bool {
+    guard let w = event.window as? LocalOwnerWindow, !isTerminalTarget(event) else { return false }
+    return PostedOK.takes(event, in: w)
   }
 
   /// The same drop, for a window's own `sendEvent` (the monitor is the first line, this is the second): a synthetic event aimed at a
@@ -133,12 +152,31 @@ enum SyntheticInputGuard {
     // AppKit calls a local monitor on the main thread; the event is handed through an unchecked box only to satisfy the checker
     monitor = NSEvent.addLocalMonitorForEvents(matching: mask) { event in
       nonisolated(unsafe) let e = event
-      let ok = MainActor.assumeIsolated {
-        // the guard first: a ⌘Q it drops never counts toward a quit
-        (e.type == .flagsChanged || admit(e, flight: SyntheticInput.flight)) && !QuitHoldController.shared.takes(e)
-      }
-      return ok ? e : nil
+      return MainActor.assumeIsolated { passes(e) } ? e : nil
     }
+  }
+
+  /// The key whose press closed Settings or the box, until it is let go.
+  @MainActor private static var spent: UInt16?
+  /// The event being handled now; a test gives its own.
+  @MainActor static var currentEvent: () -> NSEvent? = { NSApp?.currentEvent }
+
+  /// Settings or the box is closing: if a key press does it, that key's repeats are not passed on to what is under it.
+  @MainActor
+  static func spendKey() {
+    if let e = currentEvent(), e.type == .keyDown { spent = e.keyCode }
+  }
+
+  /// What the monitor does with an event; false drops it. Only repeats are dropped for a spent key, so a release that never arrives blocks nothing.
+  @MainActor
+  static func passes(_ e: NSEvent) -> Bool {
+    if e.type == .keyDown, e.isARepeat {
+      if e.keyCode == spent { return false }
+    } else if e.type == .keyDown || e.type == .keyUp && e.keyCode == spent {
+      spent = nil
+    }
+    // the guard first: a ⌘Q it drops never counts toward a quit
+    return (e.type == .flagsChanged || admit(e, flight: SyntheticInput.flight)) && !QuitHoldController.shared.takes(e)
   }
 }
 
@@ -157,7 +195,9 @@ final class DropCounter: NSObject, WKScriptMessageHandlerWithReply {
     guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any] else { return }
     func int(_ k: String) -> Int64 { (body[k] as? NSNumber)?.int64Value ?? 0 }
     let window = message.webView?.window as? WebNSWindow
-    if let key = body["setting"] as? String {
+    if let key = (body["asked"] as? String).flatMap(MacSettingKey.init(rawValue:)) {
+      if key.needsPress || key == .keepAwakeOnAC { window?.askedFor(key) }
+    } else if let key = body["setting"] as? String {
       if let k = MacSettingKey(rawValue: key), k.needsPress || k == .keepAwakeOnAC { window?.settingPressed(k) }
       if key == MacSettingsNativeRow.joinServer.rawValue { window?.joinPressed() }
       if key == "schedule_control", window?.takeScheduleControlPress() == true { WebController.shared.openScheduleControl(message) }
@@ -193,7 +233,7 @@ final class ObserverBag: @unchecked Sendable {
 /// The hook decides narrowly and returns false for everything else, which then goes the usual way.
 final class WebNSWindow: NSWindow {
   var intercept: ((NSEvent) -> Bool)?
-  /// Called with the origin, name, token and key code of every mouse press or key event, before it is delivered to the page.
+  /// Called with the origin, name, token and key code of every mouse press or key event aimed at the page, before it is delivered there.
   var stamp: ((SyntheticInput.Origin, String, Int64, UInt16) -> Void)?
   /// Called after an event of ours (it has a token) was delivered, for the events a request waits on.
   var answer: ((Int64) -> Void)?
@@ -261,6 +301,15 @@ final class WebNSWindow: NSWindow {
   func takeSettingPress(_ key: MacSettingKey) -> Bool {
     let pressed = settingsPress.take(key, now: activationClock())
     return pressed && isKeyForActivation()
+  }
+
+  /// The row of a trusted click that was no press (`asked` from the page script), for two seconds and one look.
+  private var asked: (key: MacSettingKey, at: Double)?
+  func askedFor(_ key: MacSettingKey) { asked = (key, activationClock()) }
+  func takeAsked(_ key: MacSettingKey) -> Bool {
+    defer { asked = nil }
+    guard let asked, asked.key == key, activationClock() - asked.at <= 2 else { return false }
+    return isKeyForActivation()
   }
 
   /// Only the native cover button calls this. A press cannot carry across tabs or be used for Run.
@@ -339,21 +388,26 @@ final class WebNSWindow: NSWindow {
 
   /// Whether the event is aimed at the page: for a key, the first responder is the web view (or inside it); for a mouse event, the view
   /// under the pointer is. The native terminal pane and its tab strip are laid over the web view and do not count: Return in a shell is
-  /// not a person pressing Run. Nor does the part of Settings this app draws there.
+  /// not a person pressing Run. Nor does the part of Settings this app draws there. In a `TalosContentView` the walk ends at the page: the views
+  /// beside it are this app's own, not the page.
   private func isAimedAtThePage(_ event: NSEvent) -> Bool {
     if isAimedAtTheMacsPart(event) { return false }
     guard let content = contentView else { return false }
+    let page = pageView
     var v: NSView? = [.keyDown, .keyUp].contains(event.type) ? firstResponder as? NSView : content.superview?.hitTest(event.locationInWindow)
     while let x = v {
       if x is TerminalView || x is WindowBackgroundView { return false }
-      if x === content { return true }
+      if x === page { return true }
       v = x.superview
     }
     return false
   }
 
+  /// The page: what the content view holds at the bottom, or the content view itself where the window has no container.
+  private var pageView: NSView? { (contentView as? TalosContentView)?.page ?? contentView }
+
   /// Whether the event is for the part of Settings this app draws over the page (`MacSettingsPartView`): the key goes to something in it, or the
-  /// pointer is on it. The page gets nothing of such an event, neither a person's press nor the stamp that says who made it.
+  /// pointer is on it. Such an event is no press on the page.
   private func isAimedAtTheMacsPart(_ event: NSEvent) -> Bool {
     var r: NSResponder?
     switch event.type {
@@ -411,13 +465,20 @@ final class WebNSWindow: NSWindow {
     if event.type == .keyDown, intercept?(event) == true { return }
     // The page learns who sent the event first; with no way to tell, the page is told "synthetic" (fail closed).
     let t = SyntheticInputGuard.token(of: event)
-    if let name = SyntheticInputGuard.stampName(event.type), !isAimedAtTheMacsPart(event) {
+    if let name = SyntheticInputGuard.stampName(event.type), isAimedAtThePage(event) {
       let code: UInt16 = (event.type == .keyDown || event.type == .keyUp) ? event.keyCode : 0
       stamp?(SyntheticInputGuard.origin(of: event), name, t, code)
     }
     if event.type == .keyDown, tabbed?(event) == true { return }
     super.sendEvent(event)
     if t != 0, SyntheticInputGuard.isAnswerType(event.type) { answer?(t) }
+  }
+
+  /// While the app's box (`MacAskPanel`) is up the keyboard stays in it: nothing else takes it away, the page's own asking included.
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    let box = MacAskPanel.shared
+    if box.isShown, box.view.window === self, (responder as? NSView)?.isDescendant(of: box.view) != true { return false }
+    return super.makeFirstResponder(responder)
   }
 
   // Past the page's last control, or back past its first, the page begins again: AppKit would go to the part over it, whose way in is the
@@ -427,12 +488,12 @@ final class WebNSWindow: NSWindow {
   private func keepingToThePage(_ go: () -> Void) {
     let wasInThePart = isInTheMacsPart(firstResponder)
     go()
-    if !wasInThePart, isInTheMacsPart(firstResponder) { makeFirstResponder(contentView) }
+    if !wasInThePart, isInTheMacsPart(firstResponder) { makeFirstResponder(pageView) }
   }
 }
 
 extension WebController {
-  /// Every mouse press and key event the window gets is stamped on the page first, and an event of ours is answered after it
+  /// Every mouse press and key event aimed at the page is stamped on it first, and an event of ours is answered after it
   /// (`WebNSWindow.sendEvent`).
   func wireInputStamps(_ w: WebNSWindow) {
     w.stamp = { [weak self] origin, name, token, code in SyntheticInputGuard.stamp(self?.webView, origin, name, token: token, keyCode: code) }

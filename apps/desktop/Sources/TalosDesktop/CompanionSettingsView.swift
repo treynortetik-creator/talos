@@ -17,7 +17,7 @@ struct CompanionCard: View {
         Text(MacSettingsText.companionName).settingsFont(15, .semibold).foregroundStyle(SP.ink)
           .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
         Toggle(MacSettingKey.characterShow.title, isOn: $enabled).toggleStyle(SettingsSwitchStyle()).labelsHidden()
-          .accessibilityLabel(MacSettingKey.characterShow.title)
+          .accessibilityLabel(MacSettingKey.characterShow.title).background(PostedOK())
       }
       .padding(.horizontal, 18).padding(.vertical, 12)
       Text(MacSettingsText.companionHint).font(.caption).foregroundStyle(.secondary)
@@ -35,15 +35,15 @@ struct CompanionCard: View {
         .accessibilityLabel("Talos character size")
       }
       SettingsDivider()
-      SettingsSwitchRow(title: MacSettingKey.characterWander.title, isOn: $moments)
+      SettingsSwitchRow(title: MacSettingKey.characterWander.title, isOn: $moments).background(PostedOK())
       SettingsDivider()
-      SettingsSwitchRow(title: MacSettingKey.characterReplies.title, isOn: $replyBubbles)
+      SettingsSwitchRow(title: MacSettingKey.characterReplies.title, isOn: $replyBubbles).background(PostedOK())
       SettingsDivider()
-      SettingsSwitchRow(title: MacSettingKey.characterSeasonal.title, isOn: $seasonal)
+      SettingsSwitchRow(title: MacSettingKey.characterSeasonal.title, isOn: $seasonal).background(PostedOK())
       if let until = companion.snoozedUntil {
         SettingsDivider()
         SettingsRow(title: "Snoozed until \(until.formatted(date: .omitted, time: .shortened))", size: 13) {
-          Button("End snooze") { companion.endSnooze() }.buttonStyle(SettingsPillStyle())
+          Button("End snooze") { companion.endSnooze() }.buttonStyle(SettingsPillStyle()).background(PostedOK())
         }
       }
       if let p = companion.artProblem { problem(p) }
@@ -57,7 +57,7 @@ struct CompanionCard: View {
       Text(title).settingsFont(13).foregroundStyle(on ? SP.cream : SP.ink)
         .padding(.horizontal, 14).padding(.vertical, 6).background(on ? SP.ink : SP.clear)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.plain).keyStop(radius: 13) { size = tag }.background(PostedOK())
     .accessibilityLabel(title)
     .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
   }

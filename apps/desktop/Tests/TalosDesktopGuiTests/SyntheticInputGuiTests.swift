@@ -76,12 +76,12 @@ func guiMouse(
 
 @MainActor
 func guiKey(
-  _ type: NSEvent.EventType, in w: NSWindow, chars: String = "\r", code: UInt16 = 36, pid: Int64 = 0, token: Int64 = 0
+  _ type: NSEvent.EventType, in w: NSWindow, chars: String = "\r", code: UInt16 = 36, pid: Int64 = 0, token: Int64 = 0, held: Bool = false
 ) throws -> NSEvent {
   let e = try #require(
     NSEvent.keyEvent(
       with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
-      context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code))
+      context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: held, keyCode: code))
   let cg = try #require(e.cgEvent)
   cg.setIntegerValueField(.eventSourceUnixProcessID, value: pid)
   cg.setIntegerValueField(.eventSourceStateID, value: SyntheticInput.hidSystemStateId)
@@ -211,6 +211,21 @@ struct ProtectedInputScriptGuiTests {
     let hits = try await wv.evaluateJavaScript("window.hits || 0") as? Int
     let others = try await wv.evaluateJavaScript("window.others || 0") as? Int
     #expect(hits == 0 && others == 1, "protected \(String(describing: hits)), other \(String(describing: others))")
+  }
+
+  /// A click the page makes is none a person made: it is neither a press nor `asked`.
+  @Test func aClickThePageMakesIsNeverToldAsAsked() async throws {
+    let wv = try await load(SyntheticInput.Flight(), #"<html><body><button id="b" data-talos-setting="auto_update">A</button><label id="l"><input type="checkbox" data-talos-setting="auto_update">B</label></body></html>"#)
+    let (w, done) = window(for: wv)
+    defer { done() }
+    w.setActivationKeyForTest { true }
+    // the road from the script to the window works
+    _ = try await wv.evaluateJavaScript("window.webkit.messageHandlers.talosGuard.postMessage({ asked: 'auto_update' }); 0", in: nil, contentWorld: SyntheticInputGuard.world)
+    await pump()
+    #expect(w.takeAsked(.autoUpdate))
+    _ = try await wv.evaluateJavaScript("document.getElementById('b').click(); document.getElementById('l').click(); 0")
+    await pump()
+    #expect(!w.takeAsked(.autoUpdate))
   }
 
   /// R1-7: the real chain as far as a test can take it without posting to the system: real `NSEvent`s with the fields the system puts on

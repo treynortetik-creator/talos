@@ -1,30 +1,24 @@
 // `/mcp disable <name>` survives a restart (mcp-off.ts): the list is read at Main's launch and at a thread's, and unioned with the
 // always-denied servers. A bad file never stops a launch and never denies more than its valid names.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { MCP_ALWAYS_DENIED } from '@talos-app/protocol'
 import { guardsFile, mainLaunchArgs } from '../src/guards/main-launch.ts'
 import { setMcpOff } from '../src/mcp-off.ts'
 import { fsProbe } from '../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, type WorkerInputs } from '../src/supervisor/worker-spec.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 // macOS's tmpdir folds case, so buildWorkerSpec would refuse it as the Talos home (unsafe_talos_home): as in always-allow-settings.test.ts, the spec is built here as it is on Linux
 const realProbe = fsProbe.stat
 beforeEach(() => {
   fsProbe.stat = () => null
 })
-const dirs: string[] = []
 afterEach(() => {
   fsProbe.stat = realProbe
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
-const home = () => {
-  const d = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), 'mcp-off-')))
-  dirs.push(d)
-  return d
-}
+const home = () => realpathSync(testTempDir('mcp-off-'))
 const quiet = () => undefined
 const names = (settings: Record<string, unknown>) =>
   (settings.deniedMcpServers as Array<{ serverName: string }>).map((d) => d.serverName)
@@ -41,8 +35,7 @@ function mainDenied(h: string): string[] {
 }
 
 function workerDenied(h: string): string[] {
-  const root = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), 'mcp-off-w-')))
-  dirs.push(root)
+  const root = realpathSync(testTempDir('mcp-off-w-'))
   const agentDir = join(root, 'agent')
   mkdirSync(agentDir)
   const i: WorkerInputs = {

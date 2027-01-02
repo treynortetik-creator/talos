@@ -2,7 +2,7 @@ import AppKit
 import TalosDesktopCore
 import WebKit
 
-/// The Tab key and the part of Settings this app draws inside the page. The page and the part are two worlds of controls, so AppKit's own loop
+/// The Tab key and the part of Settings this app draws over the page. The page and the part are two worlds of controls, so AppKit's own loop
 /// would reach the part only after the page's last control, in an order of its own. Instead the page has one
 /// stop where the part lies (`[data-mac-native]`): Tab onto it goes on into the part (`mac_settings_open` with `enter`), and Tab past the part's end goes back to that stop and on from there.
 extension MacSettingsPanel {
@@ -63,10 +63,10 @@ extension MacSettingsPartView {
 
   /// Space or Return that the control with the keyboard did not take itself. SwiftUI's buttons never do: they wait for the window to send
   /// `performClick`, and a key for the part ends before the window. The control hears it here, within this very key event, so the press proves
-  /// itself as it does in the Mac's own window (`notePress`). The keys that count are the ones that prove a press.
+  /// itself as any press of a button does (`notePress`). The keys that count are the ones that prove a press.
   func press(_ event: NSEvent) {
     let kind = SuperviseAgentHost.pressKind(event), click = #selector(NSButton.performClick(_:))
-    guard kind == .spaceKeyDown || kind == .returnKeyDown, event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) else { return }
+    guard admits(event), kind == .spaceKeyDown || kind == .returnKeyDown, event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) else { return }
     var r = window?.firstResponder
     while let x = r, x !== self, !(x is NSText) {
       if x.responds(to: click) {
@@ -99,6 +99,19 @@ extension MacSettingsPartView {
   /// Where it is in the drawing, from the top, before anything was scrolled: what is scrolled away does not come before the buttons above it.
   func place(of v: NSView) -> CGRect {
     v.convert(v.bounds, to: held).offsetBy(dx: 0, dy: v.enclosingScrollView?.contentView.bounds.minY ?? 0)
+  }
+}
+
+extension MacSettingsPartView {
+  /// Tab in Settings over the whole window: from control to control and round again, never to what lies under it. true: handled here.
+  func goRound(_ event: NSEvent) -> Bool {
+    guard let back = MacSettingsPanel.tabsBack(event), ShortcutRecording.shared.slot == nil else { return false }
+    let stops = self.stops
+    guard !stops.isEmpty else { return true }
+    let next = stop.flatMap(stops.firstIndex).map { back ? $0 - 1 : $0 + 1 } ?? (back ? -1 : 0)
+    let to = stops[(next + stops.count) % stops.count]
+    if window?.makeFirstResponder(to) == true { to.scrollToVisible(to.bounds) }
+    return true
   }
 }
 

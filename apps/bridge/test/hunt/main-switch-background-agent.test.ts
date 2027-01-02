@@ -1,8 +1,7 @@
 // Main's turn is over but a background agent it started still works. Moving Main to the terminal (or a changed --model) ends the SDK child
 // and everything it runs, so it waits for the agent, as the app's own pane-to-SDK switch does.
 import { afterEach, beforeEach, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fakeSdkQuery } from '@talos-app/testkit'
 import { desktopJsonPath } from '../../src/app-managed.ts'
@@ -16,23 +15,21 @@ import { macMainHost } from '../../src/supervisor/main-mac-host.ts'
 import { MainRuntime } from '../../src/supervisor/main-runtime.ts'
 import { systemIdentity } from '../../src/supervisor/proc.ts'
 import { FakeHost } from '../supervisor/fake-main-host.ts'
+import { testTempDir } from '../temp-dirs.ts'
 
 const ID = '11111111-2222-3333-4444-555555555555'
 const hostWas = superviseHost.platform
-const roots: string[] = []
 beforeEach(() => {
   superviseHost.platform = 'darwin'
 })
 afterEach(() => {
   superviseHost.platform = hostWas
-  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true })
 })
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
 
 /** The Mac app's own home with Main on the SDK, and the facts the app writes for a start. */
 function world() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'talos-bgswitch-')))
-  roots.push(root)
+  const root = realpathSync(testTempDir('talos-bgswitch-'))
   const userHome = join(root, 'user')
   const home = join(userHome, '.config', 'talos', 'app')
   const agent = join(root, 'agent')

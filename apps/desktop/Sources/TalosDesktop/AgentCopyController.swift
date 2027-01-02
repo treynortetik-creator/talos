@@ -4,7 +4,7 @@ import TalosDesktopCore
 import TalosSupervisor
 
 /// Runs the copy the card asks for: the drive the owner picks, a look for its password, then the script that ships inside the app,
-/// with its own process and no shell. One for the whole app, so closing the settings window leaves a running copy alone.
+/// with its own process and no shell. One for the whole app, so leaving Settings leaves a running copy alone.
 @MainActor
 final class AgentCopyController: ObservableObject {
   static let shared = AgentCopyController()

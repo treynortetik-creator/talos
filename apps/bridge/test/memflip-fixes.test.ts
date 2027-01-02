@@ -2,8 +2,7 @@
 
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { newUlid } from '@talos-app/protocol'
 import { fakeClock, mkFrame } from '@talos-app/testkit'
@@ -13,19 +12,14 @@ import { memoryIndexPath } from '../src/memory/config.ts'
 import { MemoryScope } from '../src/memory/scope.ts'
 import { MemoryBrowser } from '../src/memory/service.ts'
 import { openSeam } from '../src/safe-open.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 const SECRET = 'zzSECRETzz'
-const cleanup: string[] = []
 afterEach(() => {
   openSeam.beforeOpen = undefined
   openSeam.afterOpen = undefined
-  for (const d of cleanup.splice(0)) rmSync(d, { recursive: true, force: true })
 })
-const mk = () => {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), 'talos-mf-')))
-  cleanup.push(d)
-  return d
-}
+const mk = () => realpathSync(testTempDir('talos-mf-'))
 const put = (path: string, body: string) => {
   mkdirSync(join(path, '..'), { recursive: true })
   writeFileSync(path, body)

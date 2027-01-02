@@ -7,7 +7,7 @@ import Foundation
 public struct MacSettingsPlace: Sendable {
   /// The part's own heading and a row have room.
   public static let smallest = CGSize(width: 280, height: 200)
-  /// `MAC_MIN_SIZE` (apps/web thismac/NativeSpace.tsx): under `smallest`, there is still room for a button that opens the separate window.
+  /// `MAC_MIN_SIZE` (apps/web thismac/NativeSpace.tsx): under `smallest`, the page still gives the part its room, for the sentence that asks for a bigger window.
   public static let tiny = CGSize(width: 160, height: 60)
   /// `MAC_AGENT_NOW_ROOM` (packages/protocol native.ts). "My agent now" is as high as what is in it, and shows neither its state nor its
   /// buttons where they do not both fit (`MacAgentNow`).

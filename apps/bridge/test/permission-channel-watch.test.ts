@@ -1,23 +1,18 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 setDefaultTimeout(t(30_000))
 
 const SID = '9a7c1e52-0b3d-4f6a-8c21-5d4e3f2a1b00'
 const ID = 'toolu_01AAAAAAAAAAAAAAAAAAAAAA'
 const OTHER = 'toolu_01BBBBBBBBBBBBBBBBBBBBBB'
-const tmps: string[] = []
-const tmp = (p: string) => {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), p)))
-  tmps.push(d)
-  return d
-}
+const tmp = (p: string) => realpathSync(testTempDir(p))
 const transcriptIn = (root: string) => {
   const dir = join(root, 'projects', '-srv-proj')
   mkdirSync(dir, { recursive: true })
@@ -46,7 +41,6 @@ afterEach(async () => {
   for (const s of sockets.splice(0)) s.destroy()
   await h?.stop()
   h = undefined
-  for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
 async function start() {

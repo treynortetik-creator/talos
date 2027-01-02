@@ -54,9 +54,9 @@ struct ShortcutCard: View {
     HStack(spacing: 12) {
       Button(recording ? "Press the new keys\u{2026} (Esc cancels)" : (hot.spec == nil ? MacWords.setShortcut : MacWords.changeShortcut)) { recording ? stop() : start() }
         .buttonStyle(SettingsLinkStyle(size: 14))
-        .accessibilityLabel(recording ? "Press the new keys for \(row.title). Escape cancels." : "\(hot.spec == nil ? MacWords.setShortcut : MacWords.changeShortcut) for \(row.title)")
+        .accessibilityLabel(recording ? "Press the new keys for \(row.title). Escape cancels." : "\(hot.spec == nil ? MacWords.setShortcut : MacWords.changeShortcut) for \(row.title)").background(PostedOK())
       Button("Reset") { rebind(hot.fallback) }.buttonStyle(SettingsLinkStyle())
-        .accessibilityLabel("Reset shortcut for \(row.title)")
+        .accessibilityLabel("Reset shortcut for \(row.title)").background(PostedOK())
     }
     if let line = shown {
       SettingsCaption(line, color: SP.orange, size: 12)

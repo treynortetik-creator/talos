@@ -1,18 +1,16 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CARD_KIND_TABLE, type CardT, CONFIG_PROPOSE_FEATURE } from '@talos-app/protocol'
 import { threadFenceOn } from '../src/supervisor/worker-config.ts'
 import { HANDOFF_SCHEMA_SQL } from '../src/worker/handoff.ts'
 import { type Harness, row, startHarness, waitFor } from './helpers.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 let h: Harness | undefined
-const dirs: string[] = []
 afterEach(async () => {
   await h?.stop()
   h = undefined
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 const RELAY = { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] }
 const start = (extra: Record<string, unknown> = {}) =>
@@ -118,8 +116,7 @@ describe('turning the fence off', () => {
 
 describe("the supervisor's reader", () => {
   const home = (cfg: string | null) => {
-    const d = mkdtempSync(join(tmpdir(), 'fence-'))
-    dirs.push(d)
+    const d = testTempDir('fence-')
     if (cfg !== null) writeFileSync(join(d, 'config.json'), cfg)
     return d
   }

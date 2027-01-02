@@ -1,22 +1,16 @@
 // Earlier sign-ins in Claude Code's config backups (the account question's two accounts must both be among them), and the worker's own check.
-import { afterEach, describe, expect, it } from 'bun:test'
+import { describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { knownClaudeAccount } from '../src/claude-dir.ts'
 import { offerTargetOf } from '../src/worker-lifecycle/worker-offer-target.ts'
 import type { WorkerRuntime } from '../src/worker-lifecycle/worker-types.ts'
-
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
+import { testTempDir } from './temp-dirs.ts'
 
 /** A config folder under a temp home whose backups hold the given files (name -> text). */
 function home(backups: Record<string, string>, configDir?: string) {
-  const h = mkdtempSync(join(tmpdir(), 'talos-known-acct-'))
-  dirs.push(h)
+  const h = testTempDir('talos-known-acct-')
   const dir = configDir ?? join(h, '.claude')
   mkdirSync(join(dir, 'backups'), { recursive: true })
   for (const [n, t] of Object.entries(backups)) writeFileSync(join(dir, 'backups', n), t)

@@ -1,18 +1,10 @@
-import { afterEach, expect, it } from 'bun:test'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { expect, it } from 'bun:test'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { seedConfig } from '../src/config-seed.ts'
+import { testTempDir } from './temp-dirs.ts'
 
-const roots: string[] = []
-afterEach(() => {
-  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true })
-})
-const tmp = () => {
-  const d = mkdtempSync(join(tmpdir(), 'talos-seed-'))
-  roots.push(d)
-  return d
-}
+const tmp = () => testTempDir('talos-seed-')
 
 it('two seeders racing leave one intact file, and the loser does not overwrite it', () => {
   const home = tmp()

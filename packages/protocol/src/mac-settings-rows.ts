@@ -9,7 +9,7 @@
 // the Mac app; the page knows its words (to search) and may only ask to show its tab, never read or change it. `press`: the
 // Mac app accepts a change only right after a person's own press on that row (a real mouse or key press at the Mac; never page
 // script), one set per press. The page marks it `data-talos-setting="<id>"`, never `data-talos-protected`, which cancels the
-// click itself. VoiceOver, Voice Control and screen sharing get `needs_click` here and use the Mac's own settings window.
+// click itself. VoiceOver, Voice Control and screen sharing are asked in a box of the Mac app's own.
 //
 // The Mac app always draws every listed native row, on every Mac: one that does not apply there (`slack_key`,
 // `copy_join_command`, `connect_this_mac`) says in a line why it is not available. The page is never told which are.
@@ -167,7 +167,7 @@ export const MAC_SETTINGS_ROWS: readonly MacSettingsRow[] = [
     'own_check',
     'agent',
     "Protect Talos's own settings",
-    "Your agent is kept from changing Talos's switches and schedules by itself. You can still ask it to. A change here counts after your agent's next restart.",
+    "Your agent is kept from changing Talos's switches and schedules by itself. You can still ask it to. A change here restarts your agent if it is running.",
     ['safety', 'guard', 'keys', 'schedules'],
     press,
   ),

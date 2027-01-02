@@ -4,7 +4,7 @@ import TalosDesktopCore
 import TalosSupervisor
 
 /// One Settings on the Mac: this Mac's side of the page's `mac_settings_*` messages. `MacSettingsDesk` has the order of the answers and
-/// `MacSettingsGate` the rules; here is only where each value lives and how it is changed, by the same code the Mac's own window uses.
+/// `MacSettingsGate` the rules; here is only where each value lives and how it is changed, by the same code the settings this app draws use.
 @MainActor
 enum MacSettingsBridge {
   /// Whether this app offered the page these settings, as the page's user agent says it. While it did not, nothing is answered and nothing is
@@ -58,14 +58,14 @@ enum MacSettingsBridge {
     return f
   }
 
-  /// Changes one setting. `MacSettingsGate.refusal` has said it may; `then` is told once whether it was kept. `pressed` spends a person's
-  /// press on the keep-awake row: without one (an older page has no mark there) only the sleep changes, never the login item.
+  /// Changes one setting. `MacSettingsGate` has said it may; `then` is told once whether it was kept. `pressed`: the person pressed the row or
+  /// said yes in the box. Without that (an older page has no mark on the keep-awake row) only the sleep changes there, never the login item.
   static func apply(
     _ key: MacSettingKey, _ value: MacSettingValue, model: SupervisorController?, companion: CompanionController = .shared,
-    defaults: UserDefaults = .standard, pressed: () -> Bool = { false }, then: @escaping @MainActor @Sendable (Bool) -> Void
+    defaults: UserDefaults = .standard, pressed: Bool = false, then: @escaping @MainActor @Sendable (Bool) -> Void
   ) {
     guard let model else { return then(false) }
-    /// A field of desktop.json; an open Mac settings window reads it again.
+    /// A field of desktop.json; settings this app is drawing read it again.
     func save(_ edit: @escaping @Sendable (inout DesktopConfig) -> Void) {
       model.saveSetting(edit) { [weak model] kept in
         if kept { model?.configRevision += 1 }
@@ -79,7 +79,7 @@ enum MacSettingsBridge {
       }
     }
     func awake(_ mode: DesktopConfig.AwakeMode) {
-      model.setAwakeMode(mode, login: pressed()) { [weak model] kept in
+      model.setAwakeMode(mode, login: pressed) { [weak model] kept in
         if kept { model?.configRevision += 1 }
         then(kept)
       }
@@ -142,10 +142,8 @@ extension WebController {
         facts: { MacSettingsBridge.facts(changing: $0, model: .current) },
         windowIsKey: { [weak self] in self?.windowIsKey == true },
         takePress: { [weak self] in (self?.window as? WebNSWindow)?.takeSettingPress($0) == true },
-        apply: { [weak self] key, value, then in
-          let pressed = { (self?.window as? WebNSWindow)?.takeSettingPress(key) == true }
-          MacSettingsBridge.apply(key, value, model: .current, pressed: pressed, then: then)
-        },
+        apply: { MacSettingsBridge.apply($0, $1, model: .current, pressed: $2, then: $3) },
+        ask: { [weak self] in self?.askMac($0, $1, $2) ?? .noPress },
         send: { [weak self] in self?.deliver($0) },
         after: { seconds, run in
           Task { @MainActor in
@@ -154,6 +152,29 @@ extension WebController {
           }
         },
         partChanged: { [weak self] in self?.applyMacSettings() }))
+  }
+
+  /// A row that got a click which is no press (`takeAsked`): the box asks. Every word is the app's own (`MacAskWords`).
+  private func askMac(_ key: MacSettingKey, _ value: MacSettingValue, _ yes: @escaping @MainActor () -> Void) -> MacSettingsDesk.Asked {
+    guard (window as? WebNSWindow)?.takeAsked(key) == true,
+      let words = MacAskWords.of(key, value, onSdk: SupervisorController.current?.agentPlace.onSdk == true)
+    else { return .noPress }
+    return askInWindow(words, fromPage: true) { if $0 { yes() } } ? .box : .notNow
+  }
+
+  /// `MacAskPanel` over this window; false when it cannot come up now.
+  func askInWindow(_ text: MacAskText, fromPage: Bool, done: @escaping @MainActor (Bool) -> Void) -> Bool {
+    guard let container = window?.contentView as? TalosContentView else { return false }
+    return MacAskPanel.shared.ask(
+      text, over: container, overlays: overlays, fromPage: fromPage, look: macSettings.part?.look,
+      window: { [weak self] in self?.asSeenByTheBox }, done: done)
+  }
+
+  private var asSeenByTheBox: MacAskRules.Window {
+    .init(
+      signedIn: pageReady && signedIn && !shellPaneBarred, key: windowIsKey, visible: window?.isVisible == true,
+      minimised: window?.isMiniaturized == true, sheetOrModal: window?.attachedSheet != nil || NSApp.modalWindow != nil,
+      pageSheet: modalRect != nil && !modalIsComposer, coverUp: overlays.isShown)
   }
 
   /// The page opened General or Agent. The login item can be changed in System Settings, so it is read again first.

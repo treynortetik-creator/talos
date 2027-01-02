@@ -3,7 +3,7 @@ import Foundation
 /// The script that keeps an agent's click or key off the buttons that answer a card or a prompt, inside Talos's own web page. The
 /// Talos window injects it at document start into the top frame, in a content world of its own (page scripts cannot see or call it).
 ///
-/// What it does: the window tells it, before it delivers each mouse or key event, who sent the event (`__talosGuardStamp(origin,
+/// What it does: the window tells it, before it delivers a mouse or key event to the page, who sent the event (`__talosGuardStamp(origin,
 /// type, token, keyCode)`, see `SyntheticInput`). A click, an Enter or Space, a pointer or mouse press or a form submit that lands
 /// on anything inside `[data-talos-protected]` (the one attribute, the one selector `PROTECTED` below: mark more elements and they
 /// are covered) is cancelled, in the capture phase on `window` ahead of every handler of the page, unless the newest stamp is a
@@ -22,7 +22,8 @@ import Foundation
 /// ends a person's own press that BEGAN on the same marked element: a mouse press and its release, or an Enter or Space key press. A click
 /// the page makes (`click()`, a tied or wrapping label, an Enter or Space it sends itself) has no such beginning, also when it comes in the
 /// middle of a person's press somewhere else. Nor has a click with no event behind it (VoiceOver, another Accessibility press), or one from
-/// another program: those use the Mac's own settings window. Nothing is cancelled here. The window hears "aimed" as soon as a person's
+/// another program: those are no press. A trusted click of that kind on a marked row is told as `asked`, and the Mac may then ask in a box of
+/// its own (`MacAskPanel`). Nothing is cancelled here. The window hears "aimed" as soon as a person's
 /// release or key reaches a marked row or Copy file button, before any handler of the page, so that press never vouches for a Run (`SettingsPress`).
 ///
 /// The text between the `begin` and `end` markers is what the window injects, and what apps/web/test/protected-input.test.tsx runs.
@@ -108,11 +109,12 @@ public enum ProtectedInputScript {
         }
         return false;
       };
-      let began = null;
+      let began = null, down = null;
       const settingPress = (e) => {
         const row = e.target && e.target.closest ? e.target.closest(SETTING + ',' + COPY) : null;
         const s = REQUIRE_TRUSTED && !e.isTrusted ? null : human();
         const key = e.type === 'keydown' && (keyName(e) === 'Enter' || keyName(e) === ' ');
+        if (e.type === 'mousedown' || key) down = !REQUIRE_TRUSTED || e.isTrusted ? row : null;
         if (e.type === 'pointerdown' || e.type === 'mousedown') {
           began = row && s && s.type === 'leftMouseDown' ? { row, by: 'mouse', copy: copyRequest(row) } : null;
         } else if (key && !e.repeat) {
@@ -129,7 +131,12 @@ public enum ProtectedInputScript {
               if (setting.startsWith('schedule_job:')) void pressJob(row, setting);
               else tell({ setting });
             }
+          } else if (row && row === down && (!REQUIRE_TRUSTED || e.isTrusted) && !(fresh() && stamp.token) && !copyRequest(row)) {
+            // a trusted click that is no press by the rule above, and none of Talos's own screen tool: the Mac may ask in a box of its own.
+            // It began on the row too: WebKit also trusts the click it passes from a label the page clicked to its box, and that one has no begin
+            tell({ asked: String(row.getAttribute('data-talos-setting')) });
           }
+          down = null;
         }
         if (row && s && (key || e.type === 'pointerup' || e.type === 'mouseup')) tell({ aimed: true });
       };

@@ -1,20 +1,12 @@
-import { afterEach, expect, spyOn, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { expect, spyOn, test } from 'bun:test'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { MCP_ADDED_WORDING } from '@talos-app/protocol'
 import { addMcpServer, readAddedMcp, removeMcpServer } from '../src/mcp-added/store.ts'
 import { readMcpOff, setMcpOff } from '../src/mcp-off.ts'
+import { testTempDir } from './temp-dirs.ts'
 
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
-const mk = () => {
-  const d = mkdtempSync(join(tmpdir(), 'rm-off-'))
-  dirs.push(d)
-  return d
-}
+const mk = () => testTempDir('rm-off-')
 const srv = (name: string) => ({ name, type: 'http', url: 'https://example.com/mcp', headers: {} }) as never
 
 /** Makes every atomic write done from inside `fn` fail: a folder sits where its temp file would go. */

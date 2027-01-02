@@ -1,15 +1,13 @@
-import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, it } from 'bun:test'
+import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type WakeFileT, WORKER_FILES } from '@talos-app/protocol'
 import { workerDir, writeCommand, writeControl, writeStop, writeWake } from '../src/worker/files.ts'
 import { takeWake } from '../src/worker-lifecycle/workers-file.ts'
+import { testTempDir } from './temp-dirs.ts'
 
-const dirs: string[] = []
 const home = () => {
-  const d = mkdtempSync(join(tmpdir(), 'talos-wake-written-'))
-  dirs.push(d)
+  const d = testTempDir('talos-wake-written-')
   // a supervisor that reads `control`: the bridge writes a tap there (writeControl); the old-supervisor cases use bareHome
   writeFileSync(
     join(d, 'workers.json'),
@@ -21,9 +19,6 @@ const home = () => {
   )
   return d
 }
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 const AT = '2026-11-13T12:00:00.000Z'
 const wake = (action: WakeFileT['action'] = 'restart', at = AT): WakeFileT => ({
   v: 1,

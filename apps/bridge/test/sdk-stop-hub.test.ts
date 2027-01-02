@@ -1,7 +1,6 @@
 // The hub half of the owner's Stop on an SDK thread (issue 249); the runner half is sdk-thread/owner-stop.test.ts.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { newUlid, type WakeFileT } from '@talos-app/protocol'
 import { LIMIT_WAKE_NOTE } from '../src/notify.ts'
@@ -11,11 +10,8 @@ import { SessionControls } from '../src/session/controls.ts'
 import { SDK_STOP_WORDS } from '../src/session/sdk-stop.ts'
 import { WakeMe } from '../src/wake-me/service.ts'
 import { takeWake } from '../src/worker-lifecycle/index.ts'
+import { testTempDir } from './temp-dirs.ts'
 
-const homes: string[] = []
-afterEach(() => {
-  for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true })
-})
 const NOW = Date.parse('2026-12-04T12:00:00.000Z')
 const THREADS = [
   { id: 'general', name: 'general', kind: 'chat' },
@@ -38,8 +34,7 @@ const entry = (state: string) => ({
 })
 
 function setup(sdkState: 'busy' | 'live', more = {}) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-sdkstop-')))
-  homes.push(home)
+  const home = realpathSync(testTempDir('talos-sdkstop-'))
   writeFileSync(
     join(home, 'config.json'),
     JSON.stringify({ threads: THREADS, default_thread: 'general', dedicated: { enabled: true } }),

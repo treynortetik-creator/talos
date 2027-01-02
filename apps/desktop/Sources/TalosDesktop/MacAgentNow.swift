@@ -25,7 +25,7 @@ struct MacAgentNow: View {
   }
 
   /// The state and the buttons are always in sight and the rest scrolls. Where those two do not fit neither is there, so Start never
-  /// stands there without the state; a button opens them in their own window.
+  /// stands there without the state; a sentence asks for a bigger window.
   private func inThePage(_ look: MacSettingsLook) -> some View {
     let rem = 16 * look.textSize.scale
     return ViewThatFits(in: .vertical) {
@@ -73,11 +73,11 @@ struct MacAgentNow: View {
       case .start:
         Button(MacAgentNowText.start) { model.startFromAgentNow() }
           .buttonStyle(SettingsPillStyle(kind: startWaits == nil ? .primary : .outline)).disabled(startWaits != nil)
-          .accessibilityIdentifier("agent-now-start")
+          .accessibilityIdentifier("agent-now-start").background(PostedOK())
       case .stop:
         // one button for both, so the keyboard stays on it: a second press of the same finger or key stops nothing
         Button(asksToStop ? "Cancel" : MacAgentNowText.stop) { asksToStop.toggle() }
-          .buttonStyle(SettingsPillStyle()).accessibilityIdentifier(asksToStop ? "agent-now-stop-no" : "agent-now-stop")
+          .buttonStyle(SettingsPillStyle()).accessibilityIdentifier(asksToStop ? "agent-now-stop-no" : "agent-now-stop").background(PostedOK())
       case nil: EmptyView()
       }
       if asksToStop, offered == .stop {
@@ -86,13 +86,13 @@ struct MacAgentNow: View {
           model.stopFromAgentNow()
         }
         .buttonStyle(SettingsPillStyle(kind: .danger))
-        .accessibilityIdentifier("agent-now-stop-yes")
+        .accessibilityIdentifier("agent-now-stop-yes").background(PostedOK())
       } else {
         Button(MacAgentNowText.restart) { model.restartFromPress(site: .agentNow, asked: true) }
           .buttonStyle(SettingsPillStyle())
           .disabled(!mayRestart)
           .accessibilityLabel(MacWords.restartMyAgent)
-          .accessibilityIdentifier("agent-now-restart")
+          .accessibilityIdentifier("agent-now-restart").background(PostedOK())
       }
     }
     if let startWaits { SettingsCaption(startWaits, color: SP.ink).accessibilityIdentifier("agent-now-start-waits") }
@@ -110,12 +110,12 @@ struct MacAgentNow: View {
         let notices = MacAgentNotices.now(model, helper).filter { $0.text != startWaits }
         if let first = notices.first { MacAgentNotice(notice: first) }
         if notices.count > 1 {
-          Button(MacAgentNowText.more(notices.count - 1)) { MacAgentMoreWindow.show(model: model) }.buttonStyle(SettingsLinkStyle())
+          Button(MacAgentNowText.more(notices.count - 1)) { MacAgentMoreWindow.show(model: model) }.buttonStyle(SettingsLinkStyle()).background(PostedOK())
         }
         if !status.sdk.rows.isEmpty {
           Button(MacAgentNowText.threadSessions(status.sdk.rows.count)) { MacAgentMoreWindow.show(model: model) }
             .buttonStyle(SettingsLinkStyle())
-            .accessibilityIdentifier("agent-now-threads")
+            .accessibilityIdentifier("agent-now-threads").background(PostedOK())
         }
       }
     }
@@ -195,8 +195,8 @@ struct MacAgentNotice: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
       SettingsCaption(notice.text).blur(radius: notice.named && web.hidePrivateDetails ? 7 : 0)
-      if let ask = notice.forIT { CopyForIT(ask: ask).buttonStyle(SettingsLinkStyle(size: 12)) }
-      if let dismiss = notice.dismiss { Button(OnboardingCopy.dismissNotice) { dismiss() }.buttonStyle(SettingsLinkStyle(size: 12)) }
+      if let ask = notice.forIT { CopyForIT(ask: ask).buttonStyle(SettingsLinkStyle(size: 12)).background(PostedOK()) }
+      if let dismiss = notice.dismiss { Button(OnboardingCopy.dismissNotice) { dismiss() }.buttonStyle(SettingsLinkStyle(size: 12)).background(PostedOK()) }
     }
   }
 }

@@ -1,15 +1,10 @@
 // Sub-threads on the Mac: a thread gets a parent only once the Mac app reports it checks a sub-thread's folder, through either write path.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { ConfigFile } from '../src/config-file.ts'
-
-const made: string[] = []
-afterEach(() => {
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true })
-})
+import { testTempDir } from './temp-dirs.ts'
 
 const thread = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -23,8 +18,7 @@ const thread = (id: string, extra: Record<string, unknown> = {}) => ({
 })
 
 function file(supported: { on: boolean }, threads = [thread('project'), thread('docs')]) {
-  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'sub-threads-'))
-  made.push(dir)
+  const dir = realpathSync(testTempDir('sub-threads-'))
   const cfg = loadExampleConfig('default')
   const path = join(dir, 'config.json')
   writeFileSync(path, JSON.stringify({ ...cfg, threads: [...cfg.threads, ...threads] }), { mode: 0o600 })

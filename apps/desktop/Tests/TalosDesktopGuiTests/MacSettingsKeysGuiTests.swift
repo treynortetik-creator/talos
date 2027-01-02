@@ -21,7 +21,7 @@ struct MacSettingsKeysGuiTests {
       model = try SdkQuitStopGuiTests().model(sdk: true, live: live, calls: calls)
       let page = Page(frame: NSRect(x: 0, y: 0, width: 620, height: 700)), rect = CGRect(x: 40, y: 60, width: 520, height: 600)
       w.isReleasedWhenClosed = false
-      w.contentView = page
+      w.contentView = TalosContentView(page: page)
       let part = MacSettingsPart(section: section, rect: TerminalViewRect(x: 40, y: 60, width: 520, height: 600), look: Self.look)
       panel.show(part, row: nil, in: page, frame: rect, tiny: false, model: model)
       #expect(await comesToTheFront(w), "NSApp gives a key to the window in front")

@@ -183,9 +183,9 @@ struct AdvancedSetupView: View {
       Divider()
       HStack {
         Button("Check again") { ob.refresh(config: model.supervisor.currentConfig(), setupDone: model.configured) }.disabled(ob.checking)
-        Button(MacWords.takeOver) { SettingsRouter.openAdopt(model: model) { openWindow(id: $0) } }
-        Button(MacWords.privacyAndAccess) { SettingsRouter.open(.permissions) { openWindow(id: $0) } }
-        Button(MacWords.macWindowItem) { SettingsRouter.openMacWindow { openWindow(id: $0) } }
+        Button(MacWords.takeOver) { SettingsRouter.openAdopt(model: model) }
+        Button(MacWords.privacyAndAccess) { SettingsRouter.open(.permissions) }
+        Button(MacWords.settings) { SettingsRouter.open() }
         Button("Help") { HelpRouter.open(model: model) { openWindow(id: $0) } }
       }
     }

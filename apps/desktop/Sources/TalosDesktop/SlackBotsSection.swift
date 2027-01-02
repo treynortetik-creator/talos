@@ -45,10 +45,10 @@ private struct SlackBotRow: View {
           .settingsField()
           .font(.system(.body, design: .monospaced))
           .onSubmit { save() }
-          .accessibilityLabel("Bot token for \(row.name)")
-        Button("Save") { save() }.buttonStyle(SettingsPillStyle(height: 40)).disabled(busy || draft.isEmpty)
+          .accessibilityLabel("Bot token for \(row.name)").background(PostedOK())
+        Button("Save") { save() }.buttonStyle(SettingsPillStyle(height: 40)).disabled(busy || draft.isEmpty).background(PostedOK())
         Button("Remove") { confirmRemove = true }.buttonStyle(SettingsPillStyle(kind: .danger, height: 40))
-          .disabled(busy || !SlackBots.canRemove(row.status))
+          .disabled(busy || !SlackBots.canRemove(row.status)).background(PostedOK())
       }
       if !note.isEmpty {
         SettingsCaption(note, color: ok ? SP.muted : SP.danger, size: 12).accessibilityIdentifier("slack-bot-note-\(row.id)")

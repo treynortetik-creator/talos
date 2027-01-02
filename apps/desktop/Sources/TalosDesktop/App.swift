@@ -22,8 +22,8 @@ enum Entry {
   }
 }
 
-/// The menu bar item, and the windows: this Mac's settings (General, Agent, Accounts, Permissions, Setup) and the setup
-/// checklist. Help is not a window: it is a page in the Talos window (`HelpRouter`).
+/// The menu bar item, and the windows: the setup checklist, About and updates. Settings and Help are no windows of their own: both are
+/// in the Talos window (`SettingsRouter`, `HelpRouter`).
 struct TalosApp: App {
   // SwiftUI rebuilds the menu at the top of the screen each time this body runs again, and the body runs again each time
   // something the App observes publishes. So the App observes nothing (no @StateObject, no @ObservedObject): the menu bar label
@@ -102,12 +102,8 @@ struct TalosApp: App {
     } label: {
       MenuBarLabel(status: status)
         .task {
-          web.openLocalSettings = { SettingsRouter.open(.setup) { openWindow(id: $0) } }
-          web.openLocalJoin = {
-            SettingsNavigator.shared.joinRequested = true
-            SettingsNavigator.shared.selected = .setup
-            SettingsRouter.openMacWindow { openWindow(id: $0) }  // that window puts the sheet up
-          }
+          web.openLocalSettings = { SettingsRouter.open(.setup) }
+          web.openLocalJoin = { SettingsRouter.join() }
           web.signInToClaude = { model.showSignIn(startNow: true) }
           web.claudeSignedOut = { model.claudeSignInSeenGone }
           web.openSetup = { _ = SetupForward.takes(model: model, via: { openWindow(id: $0) }) }
@@ -130,7 +126,7 @@ struct TalosApp: App {
             updateDot: { UpdateController.shared.menuDot })
           SettingsRouter.openWindow = { openWindow(id: $0) }
           UpdateController.shared.openWindow = { openWindow(id: "updates") }
-          CaptureCoordinator.shared.openAccess = { SettingsRouter.open(.permissions) { openWindow(id: $0) } }
+          CaptureCoordinator.shared.openAccess = { SettingsRouter.open(.permissions) }
           AppMenu.shared.install()
           AppMenu.shared.keepInstalled()
           NewPairCodeRoute.asked = { SignInAction.restart(model: model) }
@@ -140,14 +136,14 @@ struct TalosApp: App {
             inputs: { StatusCoordinator.shared.companionInputsNow },
             host: CompanionController.Host(
               openTalos: { WebController.shared.show() },
-              openSettings: { SettingsRouter.openSettings { openWindow(id: $0) } },
+              openSettings: { SettingsRouter.open() },
               showCompose: { QuickCompose.shared.show(anchor: $0) },
               composeIsVisible: { QuickCompose.shared.isVisible },
               openPath: { path in
                 // `web.show()`, then the navigation; it waits for the page if it is still loading.
                 guard WebController.shared.hasRelay else {
                   model.notice = MacSettingsText.noRelayYet
-                  SettingsRouter.open(.setup) { openWindow(id: $0) }
+                  SettingsRouter.open(.setup)
                   return
                 }
                 WebController.shared.show()
@@ -178,7 +174,6 @@ struct TalosApp: App {
           }
         }
     }
-    Window(MacSettingsText.windowTitle, id: "settings") { SettingsView(model: model) }
     Window(OnboardingCopy.windowTitle, id: "onboarding") { OnboardingWindowView(model: model) }
       .windowStyle(.hiddenTitleBar)
       .windowResizability(.contentSize)

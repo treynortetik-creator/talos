@@ -4,7 +4,6 @@ import {
   constants,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -12,7 +11,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { sha256Hex } from '@talos-app/protocol'
 import { normaliseToolResponse } from '../src/apps/captures.ts'
@@ -20,21 +18,16 @@ import { MediaError, MediaStore } from '../src/media.ts'
 import { MemoryScope } from '../src/memory/scope.ts'
 import { openResolvedNoFollow, openSeam, strayLog } from '../src/safe-open.ts'
 import { FileIndexer } from '../src/search/files.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 const SECRET = 'zzSECRETzz'
-const cleanup: string[] = []
 afterEach(() => {
   openSeam.beforeOpen = undefined
   openSeam.afterOpen = undefined
   openSeam.afterVerified = undefined
   openSeam.betweenRechecks = undefined
-  for (const d of cleanup.splice(0)) rmSync(d, { recursive: true, force: true })
 })
-const mk = () => {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), 'talos-sh-')))
-  cleanup.push(d)
-  return d
-}
+const mk = () => realpathSync(testTempDir('talos-sh-'))
 const put = (path: string, body: string) => {
   mkdirSync(join(path, '..'), { recursive: true })
   writeFileSync(path, body)

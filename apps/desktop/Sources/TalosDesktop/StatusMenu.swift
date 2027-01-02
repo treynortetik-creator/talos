@@ -4,7 +4,7 @@ import TalosDesktopCore
 import TalosSupervisor
 
 /// The menu under the Talos head. Its own view so a test can draw it and a person can read the words: one status line, at most one
-/// fix button, then the few things most people want. Everything else is in the Mac window (`MacWords.macWindow`). No submenus.
+/// fix button, then the few things most people want. Everything else is in Settings. No submenus.
 /// Plain words only (`MacWordsGuardTests`).
 struct StatusMenuContent: View {
   @ObservedObject var model: SupervisorController
@@ -56,9 +56,8 @@ struct StatusMenuContent: View {
     if allowUpdates.pending != nil {
       Button("Allow updates\u{2026}") { allowUpdates.showAgain() }
     }
-    Button(MacWords.settings) { SettingsRouter.openSettings(web: web) { openWindow(id: $0) } }
+    Button(MacWords.settings) { SettingsRouter.open(web: web) }
       .keyboardShortcut(",")
-    Button(MacWords.macWindowItem) { SettingsRouter.openMacWindow { openWindow(id: $0) } }
     Divider()  // Quit stands apart, so nobody hits it on the way to Settings
     // one item, worded by what runs: a host that keeps the agent, or one that stops it with the app
     let keeps = model.hostKind == .tmux || model.mainOnSdk || facts.moved != nil
@@ -74,13 +73,13 @@ struct StatusMenuContent: View {
       model.setAsideIfStale()  // a file that is no longer good opens the setup screens (#1362)
       openWindow(id: "onboarding")
       NSApp.activate(ignoringOtherApps: true)
-    case .seeBlocked: SettingsRouter.open(.setup) { openWindow(id: $0) }  // its blocked panel lists every process
-    case .seeAgent: SettingsRouter.open(.agent) { openWindow(id: $0) }
+    case .seeBlocked: SettingsRouter.open(.setup)  // its blocked panel lists every process
+    case .seeAgent: SettingsRouter.open(.agent)
     case .showScreen:
       TerminalWindowController.shared.attach(model: model)
       TerminalWindowController.shared.show()
       TerminalWindowController.shared.select(SessionSwitcher.mainId, takeKeyboard: true)  // the question is the agent's, whatever thread was open there
-    case .startAgent where model.startBlock != nil: SettingsRouter.open(.agent) { openWindow(id: $0) }  // the reason stands there, beside Start
+    case .startAgent where model.startBlock != nil: SettingsRouter.open(.agent)  // the reason stands there, beside Start
     case .startAgent:
       // Only a plain Start, as the button says: the card can have changed since the menu was drawn (to "Reset and start", which
       // ends things), and then nothing happens here. On the SDK it is the background helper's own Start.

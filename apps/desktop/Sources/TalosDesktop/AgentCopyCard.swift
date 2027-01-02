@@ -2,13 +2,12 @@ import AppKit
 import SwiftUI
 import TalosDesktopCore
 
-/// A copy of the agent on a drive the owner picks, and when the last one was made. In Accounts, a tab this app draws both in its own window
-/// and inside the Talos page.
+/// A copy of the agent on a drive the owner picks, and when the last one was made. In Accounts, a tab this app draws both over the whole
+/// Talos window and inside the Talos page.
 struct AgentCopyCard: View {
   @ObservedObject var model: SupervisorController
   @ObservedObject private var web = WebController.shared
   @ObservedObject var copy = AgentCopyController.shared
-  @Environment(\.openWindow) private var openWindow
   @Environment(\.settingsLook) private var look
   private var edge: CGFloat { look == nil ? 18 : 0 }
 
@@ -46,6 +45,7 @@ struct AgentCopyCard: View {
       if !p.names.isEmpty {
         Toggle(AgentCopy.takeProjects(p), isOn: Binding(get: { copy.takesProjects }, set: { copy.takeProjects($0, config: model.configNow) }))
           .toggleStyle(.checkbox).settingsFont(14).foregroundStyle(SP.ink).tint(SP.accent)
+          .background(PostedOK())
           .padding(.horizontal, edge).padding(.bottom, 4)
           .accessibilityIdentifier("agent-copy-projects")
         caption(AgentCopy.projectNames(p)).blur(radius: web.hidePrivateDetails ? 7 : 0)
@@ -64,7 +64,7 @@ struct AgentCopyCard: View {
     Button(AgentCopy.openSystemSettings) {
       if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") { NSWorkspace.shared.open(u) }
     }
-    .buttonStyle(SettingsLinkStyle()).padding(.horizontal, edge).padding(.bottom, 10)
+    .buttonStyle(SettingsLinkStyle()).background(PostedOK()).padding(.horizontal, edge).padding(.bottom, 10)
   }
 
   @ViewBuilder private func rows(now: Date) -> some View {
@@ -72,7 +72,7 @@ struct AgentCopyCard: View {
     let lastLine = AgentCopy.lastLine(copy.last, now: now)
     switch copy.state {
     case .running(let drive, let bytes, let started, let checking):
-      row(AgentCopy.copying(to: drive)) { button(AgentCopy.stop) { copy.stop() } }
+      row(AgentCopy.copying(to: drive)) { button(AgentCopy.stop) { copy.stop() }.background(PostedOK()) }
       ProgressView().progressViewStyle(.linear).tint(SP.accent).padding(.horizontal, edge)
       caption(checking ? AgentCopy.checkingNote : AgentCopy.progress(bytes: bytes, started: started, now: now))
       if copy.takesProjects, let with = AgentCopy.withProjects(copy.projects?.names.count ?? 0) { caption(with) }
@@ -86,14 +86,14 @@ struct AgentCopyCard: View {
         Text(AgentCopy.noPasswordTitle(drive, protected: protected)).settingsFont(14, .semibold).foregroundStyle(SP.ink)
         SettingsCaption(AgentCopy.noPasswordBody, color: SP.ink, size: 14)
         FlowButtons {
-          button(AgentCopy.chooseAnother, .primary) { copy.chooseDrive(config: model.configNow) }
+          button(AgentCopy.chooseAnother, .primary) { copy.chooseDrive(config: model.configNow) }.background(PostedOK())
           button(AgentCopy.copyAnyway) { copy.start(config: model.configNow) }
-          button(AgentCopy.cancel) { copy.cancel() }
+          button(AgentCopy.cancel) { copy.cancel() }.background(PostedOK())
         }
       }
       .padding(.horizontal, edge).padding(.bottom, 14)
     case .idle, .stopped, .notThere, .failed:
-      row(lastLine, old ? SP.orange : SP.ink) { action(old: old).disabled(copy.looking) }
+      row(lastLine, old ? SP.orange : SP.ink) { action(old: old).background(PostedOK()).disabled(copy.looking) }
       projects
       notes(old: old)
       links
@@ -140,16 +140,12 @@ struct AgentCopyCard: View {
 
   private var links: some View {
     HStack(spacing: 18) {
-      Button(AgentCopy.howBack) { HelpRouter.open(model: model, via: window) }
-      if copy.last != nil { Button(AgentCopy.otherDrive) { copy.chooseDrive(config: model.configNow) } }
+      Button(AgentCopy.howBack) { HelpRouter.open(model: model) { SettingsRouter.openWindow?($0) } }
+        .background(PostedOK())
+      if copy.last != nil { Button(AgentCopy.otherDrive) { copy.chooseDrive(config: model.configNow) }.background(PostedOK()) }
     }
     .buttonStyle(SettingsLinkStyle())
     .padding(.horizontal, edge).padding(.bottom, 12)
-  }
-
-  /// Inside the page there is no scene to open a window from: the app's own way, as the other tabs.
-  private func window(_ id: String) {
-    if look != nil, let open = SettingsRouter.openWindow { open(id) } else { openWindow(id: id) }
   }
 
   /// `SettingsRow` with a colour: an old copy's line is a warning.

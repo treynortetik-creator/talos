@@ -2,7 +2,18 @@ import Foundation
 
 /// The words of Mac settings that more than one place needs (S6).
 public enum MacSettingsText {
-  public static let windowTitle = "Settings"
+  public static let title = "Settings"
+  // MARK: Settings over the whole Talos window
+
+  public static let back = "Back to Talos"
+  public static let closeWindow = "Close"
+  public static let restOfSettings = "Open the rest of Settings"
+  public static let noServerLine = "This Mac isn't connected to a Talos server."
+  public static let signedOutLine = "Sign in to Talos to see the rest of your settings."
+  public static let loadingLine = "Talos is still loading."
+  public static let unreachableLine = "Talos can't reach its server."
+  public static let thisMacLine = "These are the settings of this Mac."
+  public static let backLine = "Talos is back."
   public static let companionName = "Talos character"
   public static let companionHint = "A small Talos figure on your screen that shows what your agent is doing."
   /// Where the Talos server address, the talos-app command, importing a start-up command, taking over a running agent, a new conversation and
@@ -18,8 +29,7 @@ public enum MacSettingsText {
   /// Why "Protect Talos's own settings" cannot be changed; the page says the same (apps/web thismac/words.ts).
   public static let ownCheckNeeded = "The extra lock, or a stricter check set up on this Mac, needs this on."
   /// In a Talos window that is too small for the settings this Mac draws.
-  public static let tooSmallHere = "There is too little room for these settings here."
-  public static let openSeparately = "Open in a separate window"
+  public static let tooSmallHere = "Make the window bigger to see these settings."
   /// Under a box with something typed that is not saved.
   public static let pressReturn = "Press Return to save this."
 

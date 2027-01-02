@@ -131,6 +131,7 @@ struct SignInPanel: View {
         }
         Text(SignInHelp.how).settingsFont(alone: .caption, page: 12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
+      .background(PostedOK())
     }
     .task {
       let cfg = model.supervisor.currentConfig()

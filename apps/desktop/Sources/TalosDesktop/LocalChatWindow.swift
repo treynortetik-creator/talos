@@ -83,13 +83,15 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
       let cfg = WKWebViewConfiguration()
       cfg.websiteDataStore = .nonPersistent()
       cfg.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "localChat")
-      let page = WKWebView(frame: .zero, configuration: cfg)
+      let page = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 620), configuration: cfg)
+      let stage = TalosContentView(page: page)  // Settings is laid over it here
       page.navigationDelegate = self
       view = page
       let w = LocalOwnerWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 620),
         styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
       w.title = "Talos"
-      w.contentView = page
+      w.contentView = stage
+      w.contentMinSize = NSSize(width: 380, height: 400)
       w.isReleasedWhenClosed = false
       w.center()
       w.delegate = self
@@ -112,10 +114,10 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             guard !Task.isCancelled else { return }
             if let html {
               self.loaded = true
-              w.contentView = page
+              stage.page = page
               page.loadHTMLString(html, baseURL: nil)
-            } else if w.contentView === page, Date().timeIntervalSince(opened) > 20 {  // the background part may be starting again just now
-              w.contentView = self.recoveryView()
+            } else if stage.page === page, Date().timeIntervalSince(opened) > 20 {  // the background part may be starting again just now
+              stage.page = self.recoveryView()
             }
           }
           try? await Task.sleep(for: .seconds(2))
@@ -131,7 +133,7 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
   /// The person is in this window, or has words in its box that would be lost with it.
   func inUse() async -> Bool {
     guard let window else { return false }
-    if window.isKeyWindow { return true }
+    if window.isKeyWindow || window.attachedSheet != nil || SettingsCover.shared.view.window === window { return true }
     let words = try? await view?.evaluateJavaScript("[...document.querySelectorAll('textarea')].some((t) => t.value.trim() !== '')")
     return words as? Bool == true
   }

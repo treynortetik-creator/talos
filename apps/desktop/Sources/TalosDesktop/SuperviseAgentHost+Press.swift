@@ -149,7 +149,7 @@ extension SupervisorController {
 /// The buttons that count as the owner's press. The raw value is the log's name for it.
 enum PressSite: String, Sendable {
   case statusMenu = "menu"
-  /// "My agent now", in the Mac's own window and inside the Talos page: only an event on that very block is a proof (`PressWindows`). What
+  /// "My agent now", in the settings this app draws, over the window or in the page: only an event on that very block is a proof (`PressWindows`). What
   /// asks for the proof is the helper's Stop: Start of an agent in a window goes ahead without one.
   case agentNow = "agent-now"
   /// The three cards in Settings, Permissions, in the same two places: a choice that lets the agent ask less.

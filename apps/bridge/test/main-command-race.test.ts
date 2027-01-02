@@ -1,13 +1,8 @@
-import { afterEach, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { expect, test } from 'bun:test'
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { askMainCommand, MAIN_COMMAND_WORDS } from '../src/session/sdk-main-command.ts'
-
-const homes: string[] = []
-afterEach(() => {
-  for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true })
-})
+import { testTempDir } from './temp-dirs.ts'
 
 /** The answer, or a clear failure when none comes: these asks poll on a clock that stands still, so a wait would hang the test. */
 async function atOnce<T>(ask: Promise<T>): Promise<T> {
@@ -19,8 +14,7 @@ async function atOnce<T>(ask: Promise<T>): Promise<T> {
 }
 
 test('a second command sent while Main is still answering the first must not erase the first answer', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'hunt-mc-'))
-  homes.push(home)
+  const home = testTempDir('hunt-mc-')
   mkdirSync(join(home, 'run'), { recursive: true })
   writeFileSync(
     join(home, 'run/main-sdk-live'),

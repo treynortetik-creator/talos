@@ -231,6 +231,7 @@ struct PhoneSignInTests {
     for text in [phone.stateText, audit.all.joined(separator: "\n"), posts.all.joined(separator: "\n")] {
       #expect(!text.contains("GoodCode"), "the code is nowhere but in the login")
     }
+    #expect(!posts.all.joined().contains("https://"), "the thread line never carries the link")
     #expect(!FileManager.default.fileExists(atPath: rig.talosHome + "/signin-answer.json"))
     #expect(!FileManager.default.fileExists(atPath: rig.talosHome + "/signin-answer.json.taken"))
   }
@@ -293,5 +294,22 @@ struct PhoneSignInTests {
     #expect(FileManager.default.fileExists(atPath: r.home + "/signin-answer.json") && r.audit.count("signin_answer_ignored") == 0)
     try r.phone.send(try #require(r.phone.prompt), code: "GOODCODE")
     r.until("signed in") { r.phone.last?["outcome"] as? String == "signed_in" }
+  }
+
+  @Test func aMacWindowStartedJustBeforeTheCodeGoesInGetsNothingTyped() throws {
+    let looks = Lines()  // empty until armed
+    let r = try SignInRig(login: "swallow", tweak: {
+      $0.ownerSigningIn = {
+        guard !looks.all.isEmpty else { return false }
+        defer { looks.add("look") }
+        return looks.all.count > 1  // not yet at the top of the step; running by the time the code would go in
+      }
+    })
+    defer { r.end() }
+    r.until("a link") { r.phone.prompt != nil }
+    try r.phone.send(try #require(r.phone.prompt), code: "FIRSTCODE")
+    looks.add("armed")
+    r.signIn.tickOnce()
+    #expect(r.audit.count("signin_code_submitted ok=false why=not_waiting") == 1 && r.audit.count("signin_code_submitted ok=true") == 0, "\(r.audit.all)")
   }
 }

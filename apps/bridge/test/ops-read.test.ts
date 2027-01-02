@@ -1,23 +1,15 @@
 // m5/lead-errors-read: a thread's own session may run `errors list` and `errors show` (and nothing else under `errors`)
 // only when the owner turned `session_opts.ops_read` on for THAT thread. The flag is the owner's alone: no app patch, agent proposal or tool turns it on. Every claim in the PR text is one of these tests.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
 import { ConfigFile } from '../src/config-file.ts'
 import { problemDirs } from '../src/problems/store.ts'
+import { testTempDir } from './temp-dirs.ts'
 
-const made: string[] = []
-afterEach(() => {
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true })
-})
-const tmp = (p: string) => {
-  const d = mkdtempSync(join(realpathSync(tmpdir()), p))
-  made.push(d)
-  return d
-}
+const tmp = (p: string) => realpathSync(testTempDir(p))
 
 const FP = '34'.repeat(16)
 const SECRET_NOTE = 'owner typed this note about a private message'

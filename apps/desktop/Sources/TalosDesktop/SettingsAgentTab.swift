@@ -1,28 +1,29 @@
 import SwiftUI
 import TalosDesktopCore
 
-/// Agent in the Mac's own window: "My agent now" (`MacAgentNow`) and the settings about how it runs. Inside the Talos page those are the
+/// Agent, as this app draws it: "My agent now" (`MacAgentNow`) and the settings about how it runs. Inside the Talos page those are the
 /// page's rows (`MacSettingsBridge`), with the same shared words (`MacSettingKey`).
 extension SettingsView {
   var agentTab: some View {
     SettingsPage(title: MacWords.tabAgent, icon: OnboardingFonts.robot()) {
       if model.configured { MacAgentNow(model: model) }
       SettingsCard {
-        SettingsKeyRow(key: .startSessionOnLaunch, isOn: bind(\.startSessionOnLaunch))
+        SettingsKeyRow(key: .startSessionOnLaunch, isOn: bind(\.startSessionOnLaunch)).background(PostedOK())
         SettingsDivider()
-        SettingsKeyRow(key: .autoRestart, isOn: bind(\.autoRestart))
+        SettingsKeyRow(key: .autoRestart, isOn: bind(\.autoRestart)).background(PostedOK())
         SettingsDivider()
         SettingsKeyRow(
           key: .keepWorking, isOn: keepWorkingBinding, note: model.configured ? keepWorkingLock ?? hostPending ?? "" : "", warns: true,
           locked: keepWorkingLock != nil)
+        .background(PostedOK())
         SettingsDivider()
         problemsRow
         SettingsDivider()
-        SettingsKeyRow(key: .replyBanners, isOn: $replyBanners)
+        SettingsKeyRow(key: .replyBanners, isOn: $replyBanners).background(PostedOK())
         SettingsDivider()
-        SettingsKeyRow(key: .openTerminalOnDialog, isOn: bind(\.openTerminalOnDialog), note: windowOnly, locked: model.mainOnSdkNow)
+        SettingsKeyRow(key: .openTerminalOnDialog, isOn: bind(\.openTerminalOnDialog), note: windowOnly, locked: model.mainOnSdkNow).background(PostedOK())
         SettingsDivider()
-        SettingsKeyRow(key: .unstickMain, isOn: flips(.unstickMain, \.unstickMain), note: windowOnly, locked: model.mainOnSdkNow)
+        SettingsKeyRow(key: .unstickMain, isOn: flips(.unstickMain, \.unstickMain), note: windowOnly, locked: model.mainOnSdkNow).background(PostedOK())
         SettingsDivider()
         SettingsKeyRow(
           key: .sdkDefault,
@@ -33,8 +34,9 @@ extension SettingsView {
               sdkDefaultOn = on
               model.setSwitch(.sdkDefault, on)
             }), locked: !model.configured)  // before setup there is no desktop.json to hold it
+        .background(PostedOK())
         SettingsDivider()
-        ownCheckRow
+        ownCheckRow.background(PostedOK())
       }
     }
   }
@@ -45,7 +47,7 @@ extension SettingsView {
       key: .ownCheck,
       isOn: Binding(
         get: { row?.value == .on(true) },
-        set: { on in if loaded { model.setOwnCheck(on) } }),
+        set: { on in if loaded, !SyntheticInputGuard.isScreenTool() { model.setOwnCheck(on) } }),
       note: model.configured && row?.locked != nil ? MacSettingsText.ownCheckNeeded : "", locked: row?.locked != nil)
   }
 
@@ -85,7 +87,7 @@ extension SettingsView {
         .labelsHidden()
         .pickerStyle(.menu)
         .frame(width: 170)
-        .accessibilityLabel(MacSettingKey.notifyThread.title)
+        .accessibilityLabel(MacSettingKey.notifyThread.title).background(PostedOK())
       }
       SettingsCaption(MacSettingKey.notifyThread.line, size: 12).padding(.horizontal, 18).padding(.bottom, 10)
       if !threads.readable, model.configured {

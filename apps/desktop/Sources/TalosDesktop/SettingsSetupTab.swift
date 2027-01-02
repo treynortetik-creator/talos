@@ -23,7 +23,7 @@ extension SettingsView {
           SettingsDivider()
           SettingsMacRow(.autoConfirmRestart, line: onlyInAWindow(MacSettingsText.autoConfirmHelp)) {
             Toggle(MacSettingsNativeRow.autoConfirmRestart.title, isOn: bind(\.autoConfirmRestart)).toggleStyle(SettingsSwitchStyle()).labelsHidden()
-              .accessibilityLabel(MacSettingsNativeRow.autoConfirmRestart.title)
+              .accessibilityLabel(MacSettingsNativeRow.autoConfirmRestart.title).background(PostedOK())
           }
         }
       }
@@ -41,7 +41,7 @@ extension SettingsView {
         SettingsCard {
           SettingsMacRow(.removeTalos, line: removal.isRunning ? MacWords.removeRunning : nil) {
             Button("Remove\u{2026}") { removal.run(model: model) }.buttonStyle(SettingsPillStyle()).disabled(removal.isRunning)
-              .accessibilityLabel(MacSettingsNativeRow.removeTalos.title)
+              .accessibilityLabel(MacSettingsNativeRow.removeTalos.title).background(PostedOK())
           }
         }
       }
@@ -69,9 +69,9 @@ extension SettingsView {
             SettingsCaption(detailLines.joined(separator: "\n"), size: 12)
               .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
           }
-          .settingsFont(12).accessibilityIdentifier("setup-now-details")
+          .settingsFont(12).accessibilityIdentifier("setup-now-details").background(PostedOK())
           if SuperviseAgent.menuOffersReplace(helper.state, problem: helper.lastProblem) {
-            Button(OnboardingCopy.replaceHelperOnly) { Task { await model.retrySuperviseAgent() } }.buttonStyle(SettingsPillStyle())
+            Button(OnboardingCopy.replaceHelperOnly) { Task { await model.retrySuperviseAgent() } }.buttonStyle(SettingsPillStyle()).background(PostedOK())
           }
         }
         .padding(.horizontal, look == nil ? 18 : 0).padding(.vertical, 12)
@@ -89,32 +89,32 @@ extension SettingsView {
   @ViewBuilder private func setupBlocked(_ blockers: [TakeoverCheck.Blocker]) -> some View {
     if BlockedText.offersStopIt(blockers) {
       HStack(spacing: 8) {
-        Button(BlockedText.stopItButton) { model.stopOthersAndContinue() }
-        Button(BlockedText.cancelButton) { model.cancelBlocked() }
+        Button(BlockedText.stopItButton) { model.stopOthersAndContinue() }.background(PostedOK())
+        Button(BlockedText.cancelButton) { model.cancelBlocked() }.background(PostedOK())
       }
       .buttonStyle(SettingsPillStyle())
     }
     if BlockedText.offersStartAnyway(blockers) {
       SettingsCaption(BlockedText.startAnywayWarning(blockers), size: 12)
-      Button(BlockedText.startAnywayButton) { model.startAnyway() }.buttonStyle(SettingsPillStyle())
+      Button(BlockedText.startAnywayButton) { model.startAnyway() }.buttonStyle(SettingsPillStyle()).background(PostedOK())
     }
   }
 
   @ViewBuilder private func setupButtons(blocked: Bool) -> some View {
     FlowButtons {
       if !blocked, let card = model.notRunningCard, let action = card.action, action != .start, let title = card.button {
-        Button(title) { model.perform(action) }
+        Button(title) { model.perform(action) }.background(PostedOK())
       } else if blocked, case .blocked(let b) = model.status.phase, BlockedText.menuOffer(b) == nil, let card = model.notRunningCard,
         let action = card.action, let title = card.button
       {
-        Button(title) { model.perform(action) }
+        Button(title) { model.perform(action) }.background(PostedOK())
       }
-      if model.failedStop, model.notRunningCard?.action != .startNewConversation { Button("Start a new conversation") { model.startNewConversation() } }
+      if model.failedStop, model.notRunningCard?.action != .startNewConversation { Button("Start a new conversation") { model.startNewConversation() }.background(PostedOK()) }
       if StatusMenuModel.offersQuitAndStop(keepsAgent: model.hostKind == .tmux, onSdk: model.mainOnSdk) {
         // the menu's Quit leaves such an agent running; this ends it. A thread that runs without a window may keep running.
         Button(MacWords.quitAndStopMyAgent) { model.stopThenQuit() }
           .disabled(model.sessionIsUp && !model.supervisor.holdsSessionLock)
-          .accessibilityIdentifier("agent-quit-and-stop")
+          .accessibilityIdentifier("agent-quit-and-stop").background(PostedOK())
       }
     }
   }
@@ -158,7 +158,7 @@ extension SettingsView {
         }
         .disabled(model.sessionIsUp && !model.supervisor.holdsSessionLock)
         .buttonStyle(SettingsLinkStyle())
-        .accessibilityIdentifier("restart-to-apply")
+        .accessibilityIdentifier("restart-to-apply").background(PostedOK())
       }
     }
   }
@@ -194,7 +194,7 @@ extension SettingsView {
           .accessibilityLabel(MacSettingsNativeRow.startCommand.title)
         HStack(spacing: 8) {
           Button("Save") { saveLaunch() }.disabled(typed.launchDraft == typed.launchLoaded)
-          Button("Revert") { typed.fillLaunch(model.configNow) }.disabled(typed.launchDraft == typed.launchLoaded && typed.launchError == nil)
+          Button("Revert") { typed.fillLaunch(model.configNow) }.disabled(typed.launchDraft == typed.launchLoaded && typed.launchError == nil).background(PostedOK())
         }
         .buttonStyle(SettingsPillStyle())
         SettingsCaption(
@@ -234,7 +234,7 @@ extension SettingsView {
       Button("Look for one") { model.findSessionToAdopt() }
         .buttonStyle(SettingsPillStyle())
         .disabled(model.adoptLooking)
-        .accessibilityIdentifier("take-over")
+        .accessibilityIdentifier("take-over").background(PostedOK())
     } below: {
       if let plan = model.adopt {
         SettingsCaption("Found one (pid \(plan.pid)), folder: \(plan.agentDir)", size: 12)
@@ -250,14 +250,14 @@ extension SettingsView {
     let check = AgentFolderCheck.check(typed.drafts.dir, home: NSHomeDirectory())
     return SettingsMacRow(.agentFolder, line: check.text, warns: check.isProblem) {
       Button("Change\u{2026}") { chooseFolder() }.buttonStyle(SettingsPillStyle())
-        .accessibilityLabel("Change agent folder")
+        .accessibilityLabel("Change agent folder").background(PostedOK())
     } below: {
       // picked with the button, never typed or pasted
       Text(typed.drafts.dir).font(.system(size: 12, design: .monospaced)).foregroundStyle(SP.ink).lineLimit(1).truncationMode(.middle)
         .textSelection(.enabled)
         .accessibilityLabel("Agent folder")
         .blur(radius: web.hidePrivateDetails ? 7 : 0)
-      Button(OnboardingCopy.menuUseFolder) { openScene("advanced-setup") }.buttonStyle(SettingsLinkStyle())
+      Button(OnboardingCopy.menuUseFolder) { openScene("advanced-setup") }.buttonStyle(SettingsLinkStyle()).background(PostedOK())
     }
   }
 
@@ -273,7 +273,7 @@ extension SettingsView {
       .accessibilityLabel(MacSettingsNativeRow.agentHost.title)
       .pickerStyle(.menu)
       .frame(maxWidth: 330, alignment: .leading)
-      .disabled(!canChange)
+      .disabled(!canChange).background(PostedOK())
       if !canChange { SettingsCaption(HostChoice.lockedNote, color: SP.orange, size: 12) }
       SettingsCaption(HostChoice.runningLine(tmux: model.hostKind == .tmux, onSdk: model.mainOnSdk), size: 12)
       if let c = HostChoice.caveat(choice: cfg.host, tmuxUsable: model.tmuxUsable) { SettingsCaption(c, color: SP.orange, size: 12) }
@@ -363,7 +363,7 @@ extension SettingsView {
   /// `off`: why the button does nothing on this Mac.
   private func fileRow(_ row: MacSettingsNativeRow, _ button: String = "Show", off: String? = nil, _ press: @escaping () -> Void) -> some View {
     SettingsMacRow(row, line: off) {
-      Button(button, action: press).buttonStyle(SettingsPillStyle()).disabled(off != nil).accessibilityLabel("\(button): \(row.title)")
+      Button(button, action: press).buttonStyle(SettingsPillStyle()).disabled(off != nil).accessibilityLabel("\(button): \(row.title)").background(PostedOK())
     }
   }
   // MARK: joining, and showing a file

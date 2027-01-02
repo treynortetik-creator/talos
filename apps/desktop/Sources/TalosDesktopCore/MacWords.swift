@@ -12,7 +12,7 @@ public enum MacWords {
   public static let tabAccounts = MacSettingsSection.accounts.title
   public static let tabPermissions = MacSettingsSection.permissions.title
   public static let tabSetup = MacSettingsSection.setup.title
-  /// The name over the five tabs, in the page's Settings and in the Mac's own window.
+  /// The name over the five tabs, in the page's Settings and in this app's own.
   public static let thisMac = "This Mac"
 
   // MARK: the menu bar menu
@@ -27,12 +27,8 @@ public enum MacWords {
   public static let sendQuickMessage = "Send a quick message\u{2026}"
   public static let signInToClaude = "Sign in to Claude\u{2026}"
   public static let installUpdate = "Install update\u{2026}"
-  /// The page inside the Talos window (the Mac window when the page cannot help, `SettingsDoor`).
+  /// Settings in the Talos window: the page's, or this app's own over the window (`SettingsDoor`).
   public static let settings = "Settings\u{2026}"
-  /// The Mac's own window with the settings of this Mac. The page has the same ones, but VoiceOver, Voice Control and a shared screen can
-  /// change seven of them only here: the page says so by this name (`needs_click` in apps/web thismac/words.ts).
-  public static let macWindow = "Settings in a Separate Window"
-  public static let macWindowItem = macWindow + "\u{2026}"
   /// "Another session holds the channels": another Claude is already signed in to the channels this agent needs.
   public static let anotherAgentRunning = "Another agent is already using this account"
   public static let quitKeepsAgent = "Quit Talos"
@@ -121,7 +117,7 @@ public enum MacWords {
   public static let showAgentScreen = "Show my agent's screen\u{2026}"
   public static let takeOver = BlockedText.adoptButton + "\u{2026}"
 
-  /// A tab of this Mac's settings, as a sentence names it: true in the page's Settings and in the separate window.
+  /// A tab of this Mac's settings, as a sentence names it: true in the page's Settings and in this app's own.
   public static func path(_ tab: String) -> String { "Settings \u{2192} " + thisMac + " \u{2192} " + tab }
 
   // MARK: the status lines at the top of the menu

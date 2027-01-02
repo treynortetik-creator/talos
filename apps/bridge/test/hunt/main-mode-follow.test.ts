@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeSdkQuery } from '@talos-app/testkit'
 import { openHistory } from '../../src/history-store.ts'
@@ -11,18 +11,14 @@ import { MainSdkHost } from '../../src/supervisor/main-sdk.ts'
 import { systemIdentity } from '../../src/supervisor/proc.ts'
 import { WorkerStore } from '../../src/worker/store.ts'
 import { cleanFakeMainHosts, FakeHost } from '../supervisor/fake-main-host.ts'
+import { testTempDir } from '../temp-dirs.ts'
 
 afterEach(cleanFakeMainHosts)
-const roots: string[] = []
-afterEach(() => {
-  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true })
-})
 const flush = () => new Promise<void>((r) => setImmediate(r))
 
 function world() {
   superviseHost.platform = 'linux'
-  const home = mkdtempSync(join('/tmp', 'talos-modefollow-'))
-  roots.push(home)
+  const home = testTempDir('talos-modefollow-', '/tmp')
   const id = '11111111-2222-3333-4444-555555555555'
   const cfg = {
     agent_dir: home,

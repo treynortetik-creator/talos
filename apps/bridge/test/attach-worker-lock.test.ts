@@ -1,23 +1,21 @@
 // A lead's `attach` may send its own files, never one from the Talos home: media/ holds every thread's attachments in one flat folder, so another thread's file would leave through this thread.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { paths } from '../src/config.ts'
 import { MediaStore } from '../src/media.ts'
 import { foldsCase } from '../src/supervisor/worker-policy.ts'
 import { attach, uploadAll } from '../src/tools/send.ts'
+import { testTempDir } from './temp-dirs.ts'
 
-const made: string[] = []
 const agentDir = process.env.TALOS_AGENT_DIR
 afterEach(() => {
   if (agentDir === undefined) delete process.env.TALOS_AGENT_DIR
   else process.env.TALOS_AGENT_DIR = agentDir
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 function setup() {
-  const base = mkdtempSync(join(realpathSync(tmpdir()), 'aw-'))
-  made.push(base)
+  const base = realpathSync(testTempDir('aw-'))
   const home = join(base, 'home')
   const p = paths(home)
   mkdirSync(p.media, { recursive: true })
@@ -173,8 +171,7 @@ describe('attach from a lead: the protected roots in its marker', () => {
 // A thread's inbox (~/.talos-inbox/<thread>/, outside the Talos home) holds the files the owner sent that thread. Its own session may send them back; it may not send another thread's.
 describe('attach from a lead: the thread inbox', () => {
   function inboxes() {
-    const base = mkdtempSync(join(realpathSync(tmpdir()), 'aw-inbox-'))
-    made.push(base)
+    const base = realpathSync(testTempDir('aw-inbox-'))
     const home = join(base, 'home')
     const root = join(base, '.talos-inbox')
     const p = paths(home, root)
@@ -233,8 +230,7 @@ describe('checkUploadable: a differently spelled Talos home or inbox (platform)'
   onCaseFoldingTmp(
     'on a Mac, another case or Unicode form of the home is refused; the exact inbox spelling passes',
     () => {
-      const base = mkdtempSync(join(realpathSync(tmpdir()), 'aw-macfold-'))
-      made.push(base)
+      const base = realpathSync(testTempDir('aw-macfold-'))
       for (const [homeName, typed] of [
         ['.talos-app', '.TALOS-APP'],
         [`${NFC}-home`, `${NFD}-home`],

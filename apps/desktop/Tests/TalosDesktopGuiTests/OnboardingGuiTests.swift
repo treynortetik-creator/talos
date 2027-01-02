@@ -158,29 +158,18 @@ struct OnboardingCoordinatorGuiTests {
     return (co, pairing, c, h)
   }
 
-  @Test func offlineShowsTheScreenAndTryAgainRunsTheDownloadAgain() async throws {
+  @Test(arguments: [false, true]) func offlineShowsTheScreenAndGoesOnOnceTheNetIsBack(reopened: Bool) async throws {
     var online = false
     let (co, _, c, h) = make(provisions: [.failed(message: "x", onTools: false), .ok], signedIn: true, online: { online })
     defer { try? FileManager.default.removeItem(atPath: h) }
     co.send(.getStarted)
     #expect(await pumpUntil(3) { if case .offline = co.flow.download { return true } else { return false } })
     #expect(c.provisions == 1)
-    online = true  // the one button, pressed before the automatic check noticed
-    co.actions.tryAgain()
+    if reopened { co.windowClosed() }  // closed while offline: it goes on by itself when it opens again
+    online = true
+    if reopened { co.windowOpened() } else { co.actions.tryAgain() }  // else the one button, before the automatic check noticed
     #expect(await pumpUntil(3) { co.flow.step == .phone })
     #expect(c.provisions == 2 && co.flow.download == .done)
-  }
-
-  @Test func aWindowClosedWhileOfflineGoesOnByItselfWhenItOpensAgainAndTheNetIsBack() async throws {
-    var online = false
-    let (co, _, _, h) = make(provisions: [.failed(message: "x", onTools: false), .ok], signedIn: true, online: { online })
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { if case .offline = co.flow.download { return true } else { return false } })
-    co.windowClosed()
-    online = true
-    co.windowOpened()
-    #expect(await pumpUntil(3) { co.flow.step == .phone })
   }
 
   @Test func notEnoughSpaceHoldsBackAppleAndTryAgainChecksAgain() async throws {

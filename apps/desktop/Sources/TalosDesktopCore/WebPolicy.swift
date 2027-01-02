@@ -166,10 +166,10 @@ public enum WebPolicy {
   }
 
   /// What this Mac app can do for the page, listed in the user agent so the page never asks for something an older app drops.
-  public static let shellFeatures = ["pick-folder", "drop-folder", ShellPane.shellFeature, "new-pair-code", "modal-view", "modal-composer", "controls-view", "copy-file", "drag-file", SlackBots.feature, "awake-login"]
+  public static let shellFeatures = ["pick-folder", "drop-folder", ShellPane.shellFeature, "new-pair-code", "modal-view", "modal-composer", "controls-view", "copy-file", "drag-file", SlackBots.feature, "awake-login", "mac-ask"]
 
   /// `SHELL_FEATURE_MAC_SETTINGS`: the page's Settings has "This Mac", and this app answers it. Only for the Mac the agent runs on: any other
-  /// Mac keeps its own window for its few settings, and the page keeps its Restart there.
+  /// Mac has its few settings drawn by this app over the window, and the page keeps its Restart there.
   public static let macSettings = "mac-settings"
 
   /// The whole application name for the web view's user agent: the version mark, then `TalosFeatures/<list>`.
