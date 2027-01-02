@@ -1,11 +1,11 @@
-// Raises "Sign in to <server>" for each MCP server of Main's session that needs one, once per (epoch of Main, server). Main's host reads the
+// Raises "Sign in to <server>" for each MCP server of Main's session that needs one, once while it needs one. Main's host reads the
 // session's status after init and after a reconnect and writes the list (session/mcp-signin-needs.ts); this reads it from the bridge's
 // periodic tick. The card holds the server's name and its configured host and NO sign-in address: its button sends the owner's signed
 // `mcp_sign_in_start`, and only that signed frame makes the session ask for a page (mcp-signin-reads.ts). The agent cannot raise or
 // forge it: the row is the bridge's own (CARD_KIND_TABLE.mcp_signin is bridge-only) and the files the list travels in are denied to every
 // session (mcp-signin-files.ts).
 import { join } from 'node:path'
-import type { MessageActionT } from '@talos-app/protocol'
+import { isMcpConnector, type MessageActionT } from '@talos-app/protocol'
 import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from './context.ts'
 import { readJsonFile, writeJsonAtomic } from './fsutil.ts'
 import { sdkMainState } from './main-wake.ts'
@@ -16,10 +16,13 @@ import { readMcpNeeds, readThreadNeeds } from './session/mcp-signin-needs.ts'
 /** A card that could not be posted is tried again after this. */
 export const MCP_CARD_RETRY_MS = 30_000
 
+/** A claude.ai connector is signed in at claude.ai, not by Talos: no card and no note for it (the Tools tab shows it). */
+const asks = (name: string) => mcpNameOk(name) && !isMcpConnector(name)
+
 type Entry = { epoch: string; server: string; at: number; thread?: string; retryAt?: number }
 const raised = new WeakMap<object, Map<string, Entry>>()
 const working = new WeakSet<object>()
-/** What was already raised, kept on disk so a bridge restart (Main keeps its epoch) does not post the same cards and notes again. */
+/** What was already raised, kept on disk so a bridge restart does not post the same cards and notes again. */
 
 function loadRaised(home: string): Map<string, Entry> {
   const out = new Map<string, Entry>()
@@ -29,7 +32,7 @@ function loadRaised(home: string): Map<string, Entry> {
     const e = x as Partial<Entry> | null
     if (!e || typeof e.epoch !== 'string' || typeof e.server !== 'string' || typeof e.at !== 'number') continue
     if (e.thread !== undefined && typeof e.thread !== 'string') continue
-    const key = e.thread === undefined ? `${e.epoch}\0${e.server}` : `thread\0${e.thread}\0${e.server}`
+    const key = e.thread === undefined ? `main\0${e.server}` : `thread\0${e.thread}\0${e.server}`
     out.set(key, {
       epoch: e.epoch,
       server: e.server,
@@ -69,19 +72,18 @@ export async function raiseMcpSignInCards(ctx: BridgeContext): Promise<void> {
     const run = sdkMainState(ctx.paths.home, now)?.epoch
     const needs = run === undefined ? undefined : readMcpNeeds(ctx.paths.home)
     const current = needs && needs.epoch === run ? needs : undefined
-    const want = new Map((current?.servers ?? []).filter((s) => mcpNameOk(s.name)).map((s) => [s.name, s]))
-    // an entry goes when its run is over or its server no longer needs a sign-in (finished elsewhere, or the list was rewritten after a
-    // reconnect): a server that needs one again later (a token that ran out) leaves the list first and so gets a new card. Never by age:
-    // a server the owner leaves signed out would otherwise get a fresh card every few minutes. A card that failed to post is retried.
+    const want = new Map((current?.servers ?? []).filter((s) => asks(s.name)).map((s) => [s.name, s]))
+    // an entry goes when a list of the running Main shows its server connected or gone (finished elsewhere, or after a reconnect); one
+    // that is still connecting keeps it. Not when the epoch changes: Main gets a new one at every turn, and each message would bring the same card again. A server that needs one
+    // again later (a token that ran out) leaves the list first and so gets a new card. Never by age: a server the owner leaves signed out
+    // would otherwise get a fresh card every few minutes. A card that failed to post is retried.
+    const settled = (name: string) => current && !want.has(name) && !current.unsettled?.includes(name)
     for (const [key, e] of map)
-      if (
-        e.thread === undefined &&
-        (e.epoch !== run || !want.has(e.server) || (e.retryAt !== undefined && now >= e.retryAt))
-      )
+      if (e.thread === undefined && (settled(e.server) || (e.retryAt !== undefined && now >= e.retryAt)))
         map.delete(key)
     if (run !== undefined)
       for (const [name, need] of want) {
-        const key = `${run}\0${name}`
+        const key = `main\0${name}`
         if (map.has(key)) continue
         map.set(key, { epoch: run, server: name, at: now }) // reserved before the post: a second tick finds it
         const action: MessageActionT = { kind: 'mcp_signin', server: name, ...(need.host ? { host: need.host } : {}) }
@@ -124,7 +126,7 @@ async function raiseThreadNotes(
   for (const [key, e] of map) if (e.thread !== undefined && !reported[e.thread]?.includes(e.server)) map.delete(key)
   for (const [thread, names] of Object.entries(reported)) {
     for (const name of names) {
-      if (!mcpNameOk(name) || !mcpNameOk(thread)) continue
+      if (!asks(name) || !mcpNameOk(thread)) continue
       const key = `thread\0${thread}\0${name}`
       if (map.has(key)) continue
       map.set(key, { epoch: run ?? '', server: name, thread, at: now })

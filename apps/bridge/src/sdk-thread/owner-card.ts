@@ -50,6 +50,8 @@ export type OwnerCardDeps = {
     ): void
   }
   audit?: (event: string, fields?: Record<string, string>) => void
+  /** Is Remote Control on for the chat? Without it nobody answers in the Claude app: a hook of the person's own did (absent: unknown, as on). */
+  remote?: (thread: string) => boolean
   /** Timers for the wait after a lost socket (default: real ones, which never keep the process alive). */
   clock?: { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void }
   /** Test seam: how the socket is opened (default: node's). */
@@ -143,7 +145,7 @@ export function cardNote(a: ToolAsk): { note: string; once: string; prompt: stri
 }
 
 export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
-  const open = new Map<string, { sock: Socket; stop: () => void }>()
+  const open = new Map<string, { sock: Socket; stop: () => void; over: (why: string) => void; back: () => void }>()
   const key = (thread: string, id: string) => `${thread}\u0000${id}`
   const open_connect = d.connect ?? ((p: string) => createConnection(p))
 
@@ -241,13 +243,20 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
         trace('pending')
         return declined('no_hub')
       }
-      open.set(k, {
+      const entry = {
         sock,
         stop: () => {
           finished = true
           clearLost()
         },
-      })
+        over: (why: string) => void sock.write(`${JSON.stringify({ t: 'perm_over', id: lineId, why })}\n`),
+        back: () => {
+          entry.stop()
+          entry.over('back')
+          trace('cancel') // until the result says more
+        },
+      }
+      open.set(k, entry)
       trace('pending')
       sock.setEncoding('utf8')
       let buf = ''
@@ -320,15 +329,22 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
         ...{ requestId: toolUseID, toolUseId: toolUseID, tool, state: 'accept', reason: why, by: 'talos' },
       })
     },
-    withdrawn(thread, toolUseID) {
+    withdrawn(thread, toolUseID, end) {
       const k = key(thread, toolUseID)
       const entry = open.get(k)
       if (!entry) return
+      // the card closes now and the connection stays: the call's result, however late, may say how it was answered
+      if (end === 'unclear') return entry.back()
       open.delete(k)
       entry.stop() // the ask is over: the close that follows answers nothing
       // closing the connection closes the card on every device (the hub treats it as the hook leaving)
-      entry.sock.destroy()
-      d.trace?.approval(thread, { requestId: toolUseID, toolUseId: toolUseID, state: 'cancel' })
+      const inClaude = end !== undefined && d.remote?.(thread) !== false
+      if (inClaude) entry.over(end)
+      if (end) entry.sock.end()
+      else entry.sock.destroy()
+      const state = end === undefined ? 'cancel' : end === 'allowed' ? 'accept' : 'decline'
+      const reason = inClaude ? { reason: 'Answered in Claude.' } : {}
+      d.trace?.approval(thread, { requestId: toolUseID, toolUseId: toolUseID, state, ...reason })
     },
   }
 }

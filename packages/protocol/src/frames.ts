@@ -1057,13 +1057,15 @@ export const MemorySearchFrame = ownerFrame('memory.search', {
 /**
  * The play button on an agent message. Names the message, never carries text: the Mac reads its own stored copy. `fresh` is
  * true on the first ask of a tap (it forgets a remembered failure, so Retry really retries) and false on the follow-up asks
- * while the audio is being made. Answered by `speak.result` under the same `request_id`.
+ * while the audio is being made. `again` (only to a Mac that lists SPEAK_AHEAD_FEATURE): the app could not play what the Mac made, so
+ * that is thrown away and the message is made once more. Answered by `speak.result` under the same `request_id`.
  */
 export const SpeakRequestFrame = ownerFrame('speak.request', {
   request_id: Ulid,
   message_id: MsgId,
   thread_id: ThreadId,
   fresh: z.boolean(),
+  again: z.literal(true).optional(),
 })
 /**
  * `state` is 'ready' (`media` is the audio), 'working' (ask again), 'partial' (`parts` so far, ask again soon) or 'failed'

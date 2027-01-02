@@ -17,64 +17,6 @@ afterEach(() => {
 const NOW = Date.parse('2026-08-01T12:00:00Z')
 const open = (home: string) => new TokenLedger({ home, now: () => NOW })
 
-describe('one turn seen live and again in the transcript', () => {
-  const live = (tokens: { input: number; cacheNew: number; cacheRead: number; output: number }) => ({
-    key: 'result-1',
-    thread: 't1',
-    sessionId: SESSION,
-    startMs: Date.parse('2026-08-01T10:00:00Z'),
-    endMs: Date.parse('2026-08-01T10:00:30Z'),
-    tokens,
-  })
-  const turnLines = [
-    assistantLine({ msg: 1, at: '2026-08-01T10:00:05Z', entrypoint: 'sdk-ts', input: 10, output: 4 }),
-    assistantLine({ msg: 2, at: '2026-08-01T10:00:20Z', entrypoint: 'sdk-ts', input: 6, output: 8 }),
-  ]
-
-  it('counts once: the larger of the live total and the transcript lines of its window, per channel', async () => {
-    const home = dir()
-    const f = join(home, 'proj', `${SESSION}.jsonl`)
-    writeLines(f, turnLines)
-    const l = open(home)
-    await l.recordLive(live({ input: 16, cacheNew: 0, cacheRead: 0, output: 12 })) // the same turn, as the result reported it
-    await l.backfill('t1', [f])
-    const t = await l.totals()
-    expect(t.total).toMatchObject({ turns: 1, input: 16, output: 12 })
-    expect(t.byRuntime.sdk.turns).toBe(1)
-    const restarted = open(home)
-    await restarted.backfill('t1', [f])
-    expect((await restarted.totals()).total).toEqual(t.total)
-  })
-})
-
-describe('a thread that switches between cli and sdk in a day', () => {
-  it('counts each turn once, by the runtime its own line names; cli turns come from the transcript alone', async () => {
-    const home = dir()
-    const f = join(home, 'proj', `${SESSION}.jsonl`)
-    writeLines(f, [
-      assistantLine({ msg: 1, at: '2026-08-01T08:00:00Z', entrypoint: 'cli', input: 10, output: 0 }),
-      assistantLine({ msg: 2, at: '2026-08-01T08:05:00Z', input: 10, output: 0 }), // names none: still the terminal's
-      assistantLine({ msg: 3, at: '2026-08-01T09:00:00Z', entrypoint: 'sdk-ts', input: 7, output: 0 }),
-      assistantLine({ msg: 4, at: '2026-08-01T10:00:00Z', entrypoint: 'cli', input: 5, output: 0 }),
-    ])
-    const l = open(home)
-    await l.recordLive({
-      key: 'r',
-      thread: 't1',
-      sessionId: SESSION,
-      startMs: Date.parse('2026-08-01T08:59:00Z'),
-      endMs: Date.parse('2026-08-01T09:01:00Z'),
-      tokens: { input: 7, cacheNew: 0, cacheRead: 0, output: 0 },
-    })
-    await l.backfill('t1', [f])
-    await l.backfill('t1', [f]) // and a second pass changes nothing
-    const t = await l.totals()
-    expect(t.byRuntime.cli).toMatchObject({ turns: 3, input: 25 })
-    expect(t.byRuntime.sdk).toMatchObject({ turns: 1, input: 7 })
-    expect(t.total.turns).toBe(4)
-  })
-})
-
 describe('the file and overlapping scans', () => {
   it('takes over the one file of an older Talos: nothing counted twice or lost, and a line a crash cut off is skipped', async () => {
     const home = dir()

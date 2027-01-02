@@ -25,7 +25,7 @@ function rig(opts: { status?: string; submitThrows?: boolean; reconnectLeaves?: 
       calls.push('status')
       return [
         { name: 'docs', status: status.docs },
-        { name: 'other', status: 'connected' },
+        { name: 'claude.ai Canva', status: 'connected' },
       ]
     },
     toggleMcpServer: async () => undefined,
@@ -80,6 +80,7 @@ describe('mcp sign-in', () => {
     const a = await r.say(`/mcp ${MCP_SIGN_IN.completeVerb} docs ${CALLBACK}`)
     expect(a).toMatchObject({ ok: true, status: 'connected' })
     expect(r.sdkCalls()).toEqual(['authenticate:docs', 'submit:docs', 'reconnect:docs'])
+    expect((await r.say(`/mcp ${MCP_SIGN_IN.completeVerb} claude.ai Canva`)).ok).toBe(true) // no address: all of it is the name
     expect(r.typed).toEqual([])
   })
 

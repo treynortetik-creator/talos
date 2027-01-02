@@ -28,6 +28,7 @@ type IO = {
   err(line: string): void
   prompt?(question: string): Promise<string>
   now?: () => number
+  isTerminal?: boolean
 }
 
 /** Returns the exit code. */
@@ -94,10 +95,10 @@ async function searchReindex(env: BridgeEnv, io: IO): Promise<number> {
 const SHARE_USAGE = 'usage: talos-app share revoke <id> | share shortcut [--label <label>] [--files] [--device <id>]'
 
 /** The relay calls go through the live bridge, which signs them (cli-link.ts): this command holds no key. */
-async function relayFor(env: BridgeEnv): Promise<{ http: RelayCalls; relayUrl: string }> {
+async function relayFor(env: BridgeEnv, terminal: boolean): Promise<{ http: RelayCalls; relayUrl: string }> {
   if (!env.relayUrl) throw new Error('TALOS_APP_RELAY_URL is not set (run: talos-app init --relay-url <url>)')
   assertSecureRelayUrl(env.relayUrl)
-  return { http: new BridgeRelay(pathsOf(env.home).hubSock), relayUrl: env.relayUrl }
+  return { http: new BridgeRelay(pathsOf(env.home).hubSock, terminal ? { terminal } : {}), relayUrl: env.relayUrl }
 }
 
 /** `talos-app share revoke <id>`: the next post with that link's secret gets 401. Revoking twice is fine. */
@@ -107,7 +108,7 @@ async function shareRevoke(env: BridgeEnv, args: string[], io: IO): Promise<numb
     io.err(`talos-app share revoke: need one share link id (sh_...).\n${SHARE_USAGE}`)
     return 2
   }
-  const { http } = await relayFor(env)
+  const { http } = await relayFor(env, io.isTerminal !== false)
   if (!(await http.revokeShareToken(id))) {
     io.err(`talos-app share revoke: no share link ${id} on this relay.`)
     return 1
@@ -167,7 +168,7 @@ async function shareShortcut(env: BridgeEnv, args: string[], io: IO, deps: CliDe
     )
     return 1
   }
-  const { http, relayUrl } = await relayFor(env)
+  const { http, relayUrl } = await relayFor(env, io.isTerminal !== false)
   const day = dayOf(io.now?.() ?? Date.now())
   const label = exportLabel(values.label ?? 'iPhone', day)
   const files = values.files === true

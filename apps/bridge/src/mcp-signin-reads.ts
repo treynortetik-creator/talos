@@ -17,7 +17,12 @@ const WORDS = {
   noPage: 'The sign-in started, but the server gave no page to open. Try again.',
 }
 
-export const mcpNameOk = (s: string) => s.length > 0 && s.length <= MCP_SERVER_NAME_MAX && !/[\s\p{Cc}\p{Cf}]/u.test(s)
+/**
+ * A name Claude Code can have (`docs`, `plugin:x:y`, `claude.ai Canva`) that the typed line brings over unchanged: single plain spaces between
+ * words only, no line break, control or invisible character, and no address in it (the line's last word can be the pasted one).
+ */
+export const mcpNameOk = (s: string) =>
+  s.length > 0 && s.length <= MCP_SERVER_NAME_MAX && !/[^\S ]|[\p{Cc}\p{Cf}]|^ | $| {2}|:\/\//u.test(s)
 
 export async function answerMcpSignIn(
   ctx: BridgeContext,

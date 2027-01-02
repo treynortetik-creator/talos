@@ -2,13 +2,12 @@
 // message is made. The first piece is short (it decides how soon sound starts); each later piece may be about twice the one
 // before, up to a cap, so the next piece is usually made before the one playing ends. Cuts fall at sentence ends; a sentence
 // longer than the budget is cut at a clause mark, else at a word. Pure: no clock, no files.
-import { SPEAK_MAX_MARKS, SPEAK_MAX_PARTS, type SpeakMark } from '@talos-app/protocol'
+import { SPEAK_MAX_MARKS, type SpeakMark } from '@talos-app/protocol'
 
-/** The first piece: at most this many characters (sentences are packed while they fit). */
+/** The first piece: at most this many characters (sentences are packed while they fit). It decides how soon sound starts. */
 export const FIRST_CHUNK_MAX = 160
-/** The smallest budget of a later piece, and the largest. */
-export const NEXT_CHUNK_MIN = 120
-export const NEXT_CHUNK_MAX = 800
+/** The second piece: about fifty seconds of speech, made in about a second while the first plays. The third takes the rest. */
+export const SECOND_CHUNK_MAX = 1000
 
 const len = (s: string) => Array.from(s).length
 
@@ -56,20 +55,20 @@ function cutOnce(s: string, max: number): [string, string] {
 }
 
 /**
- * The pieces `text` is read in, in order. Joined they are the text again (minus surrounding blanks per piece). A text that fits
- * the first budget is one piece: read exactly as before chunking existed.
+ * `text` cut at sentence ends into pieces whose size `budgetFor` gives (by the place of the piece, 0 for the first). Joined
+ * they are the text again (minus surrounding blanks per piece). A text that fits the first budget is one piece.
  */
-export function speakChunks(text: string): string[] {
+function pack(text: string, budgetFor: (index: number) => number): string[] {
   const t = text.trim()
-  if (len(t) <= FIRST_CHUNK_MAX) return t ? [t] : []
+  if (len(t) <= budgetFor(0)) return t ? [t] : []
   const chunks: string[] = []
   let cur = ''
-  let budget = FIRST_CHUNK_MAX
+  let budget = budgetFor(0)
   const flush = () => {
     const c = cur.trim()
     if (c) {
       chunks.push(c)
-      budget = Math.min(NEXT_CHUNK_MAX, Math.max(NEXT_CHUNK_MIN, 2 * len(c)))
+      budget = budgetFor(chunks.length)
     }
     cur = ''
   }
@@ -94,12 +93,12 @@ export function speakChunks(text: string): string[] {
     cur = rest
   }
   flush()
-  // never more pieces than the frame carries: the tail goes into the last one
-  if (chunks.length > SPEAK_MAX_PARTS) {
-    const tail = chunks.splice(SPEAK_MAX_PARTS - 1).join(' ')
-    chunks.push(tail)
-  }
   return chunks
+}
+
+/** The pieces a tap reads a message in: at most three, a short first one and then two that grow, so a message has at most two joins. */
+export function speakChunks(text: string): string[] {
+  return pack(text, (i) => [FIRST_CHUNK_MAX, SECOND_CHUNK_MAX, Number.POSITIVE_INFINITY][Math.min(i, 2)] as number)
 }
 
 /** Letters and marks without the blanks: cutting and joining pieces changes only blanks, so this places a line in its piece. */
@@ -122,4 +121,12 @@ export function speakMarks(text: string, chunks: string[], lines: number[]): Spe
       .slice(0, SPEAK_MAX_MARKS)
       .map((r) => ({ line: r.line, at: Math.max(0, Math.round(((r.start - from) / (to - from)) * 1000) / 1000) }))
   })
+}
+
+/** The most characters of one batch a message is made ahead in: a tap that comes meanwhile waits for one batch, not for the message. */
+export const AHEAD_BATCH_MAX = 160
+
+/** The message in sentence batches for making it ahead; the batches are laid end to end as samples, so where they end is not heard. */
+export function batches(text: string, max = AHEAD_BATCH_MAX): string[] {
+  return pack(text, () => max)
 }

@@ -944,7 +944,7 @@ export const MessageView = memo(function MessageView({
       <div role="status" className="px-4 py-2 text-center text-sm text-text-2">
         <div className="flex items-center justify-center gap-2">
           {failed && <Mascot state="worried" size={24} name={agent} decorative animate={false} />}
-          <span className={said?.includes('\n') ? 'whitespace-pre-line text-left' : undefined}>{said}</span>
+          <span className={cn('min-w-0', said?.includes('\n') && 'whitespace-pre-line text-left')}>{said}</span>
           {repeat !== undefined && repeat > 1 && (
             <span data-testid="notice-repeat" className="font-semibold">
               ×{repeat}

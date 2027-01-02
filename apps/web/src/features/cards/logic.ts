@@ -11,6 +11,7 @@ import {
   type Host,
   isAgentCardKind,
   isBodyEditable,
+  PERM_IN_CLAUDE,
   payloadHash,
   editedHash as protocolEditedHash,
   ScheduleCardPayload,
@@ -237,10 +238,18 @@ export function canTryAgain(card: CardT): boolean {
   )
 }
 
+/** Closed here because Claude took it back, or it was answered in the Claude app: that is the whole line, with no reason under it. */
+export function answeredInClaude(card: Pick<CardT, 'state' | 'reason'>): string | null {
+  if (card.state !== 'expired') return null
+  if (card.reason === PERM_IN_CLAUDE.back) return "Claude took this request back, so it can't be answered here."
+  if (card.reason === PERM_IN_CLAUDE.allowed) return '✓ Answered in Claude'
+  return card.reason === PERM_IN_CLAUDE.refused ? '✕ Refused in Claude' : null
+}
+
 /** A needs-you dialog card that is no longer waiting: the words its result already carries (the bridge wrote them). */
 function dialogLine(card: CardT, expired: boolean): string | null {
   if (card.state === 'pending') return expired ? '⌛ Expired' : null
-  if (card.state === 'expired') return '⌛ Expired'
+  if (card.state === 'expired') return answeredInClaude(card) ?? '⌛ Expired'
   if (card.state === 'resolved')
     return dialogOf(card)?.dialog_kind === 'agent_question' ? '… Sending your answer' : '… Pressing the key on your Mac'
   const text = card.result?.text
@@ -319,7 +328,7 @@ function macCollapseLine(card: CardT, o: { agent: string; nowMs: number }): stri
     case 'pending':
       return isExpiredNow(card, o.nowMs) ? expired() : null
     case 'expired':
-      return expired()
+      return answeredInClaude(card) ?? expired()
     case 'superseded':
       // an agent's card is a draft; a card the bridge made (the busy-thread offer, a session error) is replaced by a card
       return isAgentCardKind(card.kind) ? '↻ Replaced by a newer draft' : '↻ Replaced by the newer card below'

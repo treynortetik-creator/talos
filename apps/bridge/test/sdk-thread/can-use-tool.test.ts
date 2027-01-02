@@ -27,24 +27,11 @@ describe('warningsFor: notes for the card, nothing refused', () => {
       'A folder this adds reaches your keys, settings or Talos data (~/.claude, ~/.ssh, ~/.config, the Talos home).'
     const rl =
       'A rule this adds reaches your keys, settings or Talos data (~/.claude, ~/.ssh, ~/.config, the Talos home).'
-    for (const d of [
-      '/Users/alex/.ssh',
-      '/Users/alex/.claude/x',
-      '~/.ssh',
-      '/Users/alex',
-      '/',
-      '../.claude',
-      '/Users/alex/proj/../.ssh/keys',
-    ])
+    const folders = '/Users/alex/.ssh, /Users/alex/.claude/x, ~/.ssh, /Users/alex, /, ../.claude'
+    for (const d of [...folders.split(', '), '/Users/alex/proj/../.ssh/keys'])
       expect(warningsFor([dirs(d)], CTX)).toEqual([dir])
-    for (const c of [
-      '//Users/alex/.config/**',
-      '//Users/alex/.talos-app/**',
-      '//Users/alex/.ssh/**',
-      '~/.claude/**',
-      '../.ssh/id_*',
-      '//Users/alex/**',
-    ])
+    const own = '//Users/alex/.config/**, //Users/alex/.talos-app/**, //Users/alex/.ssh/**, //Users/alex/**'
+    for (const c of [...own.split(', '), '~/.claude/**', '../.ssh/id_*'])
       expect(warningsFor([rule('Read', c)], CTX)).toEqual([rl])
   })
 })
@@ -91,6 +78,36 @@ it('a project reads its own thread without a card; another thread, more in the c
   const own = { thread_id: 'trip', limit: 20 }
   for (const other of [{ thread_id: 'boat' }, { ...own, older: true }, {}]) expect(asked(other)).toBe(true)
   expect([asked(own), asked(own, { matchedAskRule: {} }), asked(own, {}, false)]).toEqual([false, true, true])
+})
+
+it('a call answered in the Claude app counts as its own result says; one cut by a stop, or left out, stays unknown', async () => {
+  const ends = async (content: string, is_error: boolean, goesOn: boolean, failed = false) => {
+    const told: unknown[] = []
+    const sink = { ask() {}, withdrawn: (_t: string, _id: string, end?: string) => void told.push(end) }
+    const asks = createToolAsks(sink, 'trip', () => true, CTX)
+    const step = (id: string) =>
+      asks.noteStep({
+        type: 'assistant',
+        message: { id, content: ['a', 'reply'].map((c) => ({ type: 'tool_use', id: c })) },
+      } as never)
+    const abort = new AbortController()
+    step('m1')
+    void asks.canUseTool('Bash', {}, { signal: abort.signal, toolUseID: 'a' } as never)
+    const held = asks.refusedBefore('reply')
+    abort.abort()
+    if (failed) asks.noteFailed('a')
+    const result = { type: 'tool_result', tool_use_id: 'a', content, is_error }
+    asks.noteStep({ type: 'user', message: { content: [result] } } as never)
+    const refused = await held
+    if (goesOn) step('m2')
+    asks.withdrawTurn()
+    return [...told, refused]
+  }
+  expect(await ends('ok', false, true)).toEqual(['unclear', 'allowed', false])
+  expect(await ends('Exit code 1', true, true, true)).toEqual(['unclear', 'allowed', false])
+  expect(await ends('No.', true, true)).toEqual(['unclear', 'refused', true])
+  expect(await ends('No.', true, false)).toEqual(['unclear', undefined, true])
+  expect(await ends('<tool_use_error>Cancelled', true, true)).toEqual(['unclear', undefined, true])
 })
 
 const home = tempHome()

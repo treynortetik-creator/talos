@@ -1,6 +1,7 @@
 import {
   otherAgent,
   projectOf,
+  type ShownThreadPermissionsT,
   THREAD_PERMISSIONS_FEATURE,
   type ThreadPermissionsT,
   type ThreadT,
@@ -61,11 +62,12 @@ export function usePermissionMenu(
   /** The menu's own row is gone when the choices close: gives the focus back to what opened the menu. */
   onCloseAutoFocus?: (e: Event) => void,
 ) {
-  const [shown, setShown] = useState<{ id: string; choice: ThreadPermissionsT }>()
+  const [shown, setShown] = useState<{ id: string; choice: ShownThreadPermissionsT }>()
   const now = usePermissions(thread, !row || row.open || !!shown)
   const current = now === 'asleep' ? undefined : now
   if (shown && shown.id !== thread.id) setShown(undefined)
-  const label = current ? choices.find(([mode]) => mode === current.mode)?.[1] : 'Send a message first'
+  const named = current && (choices.find(([mode]) => mode === current.mode)?.[1] ?? 'Accept edits')
+  const label = named ?? 'Send a message first'
   const item = (className: string, menu = true, after?: ReactNode) =>
     now && (
       <button
@@ -128,8 +130,8 @@ function PermissionsDialog({
   close,
 }: {
   thread: ThreadT
-  shown: ThreadPermissionsT
-  current: ThreadPermissionsT | undefined
+  shown: ShownThreadPermissionsT
+  current: ShownThreadPermissionsT | undefined
   onCloseAutoFocus: ((e: Event) => void) | undefined
   close: (card?: boolean) => void
 }) {

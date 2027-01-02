@@ -5,18 +5,16 @@ import {
   type ThreadT,
   type WorkersStatusT,
 } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it } from 'vitest'
 import { getSessionController } from '../../src/features/session/store.ts'
 import { OwnSession } from '../../src/features/thread-sessions/OwnSession.tsx'
 import { ToolsTab } from '../../src/features/threads/overview/OtherTabs.tsx'
-import { ClientProvider, useTalos } from '../../src/lib/client.ts'
+import { useTalos } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
-import { createMemoryStorage } from '../../src/lib/storage.ts'
-import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
+import { renderApp, withOwnSessions } from '../helpers/app.tsx'
 import { trip as sharedTrip } from '../helpers/trip.ts'
 
 /** The tab reads its thread from the store, as the app does, so a saved change shows. */
@@ -64,15 +62,6 @@ describe('Thread sessions', () => {
     ...over,
   })
 
-  function mount(client: FakeClient, node: React.ReactNode) {
-    return render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <MemoryRouter>{node}</MemoryRouter>
-        </ClientProvider>
-      </StorageProvider>,
-    )
-  }
   const thread = (client: FakeClient, id: string) => client.store.getState().threads.find((t) => t.id === id) as ThreadT
   const patches = (client: FakeClient) =>
     client.sent.filter((f) => f.type === 'config.patch') as Array<{
@@ -112,7 +101,7 @@ describe('Thread sessions', () => {
       }))
       withFeature(client)
       const rev = (client.store.getState().config as AgentConfigT).rev
-      mount(client, <OwnSession thread={thread(client, 'trip')} />)
+      renderApp(client, <OwnSession thread={thread(client, 'trip')} />)
       await act(async () => client.emit('workers.status', { status: status() }))
       const sw = screen.getByTestId('own-session-switch')
       expect(sw.getAttribute('aria-checked')).toBe('true')
@@ -139,7 +128,7 @@ describe('Thread sessions', () => {
       const client = setup()
       withConfig(client, () => ({ dedicated: { enabled: true } }))
       withFeature(client)
-      mount(client, <OwnSession thread={thread(client, 'trip')} />)
+      renderApp(client, <OwnSession thread={thread(client, 'trip')} />)
       await act(async () => client.emit('workers.status', { status: status() }))
       client.failNextPatchWith('thread_session_refused')
       await click(screen.getByTestId('own-session-switch'))
@@ -187,7 +176,7 @@ describe('Thread sessions', () => {
         threads: [...c.threads, { ...trip, session: 'dedicated' }],
       }))
       withFeature(client)
-      mount(client, <OwnSession thread={thread(client, 'trip')} />)
+      renderApp(client, <OwnSession thread={thread(client, 'trip')} />)
       await act(async () =>
         client.emit('workers.status', { status: status({ threads: [{ thread_id: 'trip', state }] }) }),
       )
@@ -247,29 +236,8 @@ describe('mcp allow', () => {
 
   async function mount(session_opts?: Record<string, unknown>) {
     const client: FakeClient = setup()
-    const cur = client.store.getState().config as AgentConfigT
-    const next = AgentConfig.parse({
-      ...cur,
-      dedicated: { enabled: true },
-      threads: [...cur.threads, session_opts ? { ...trip, session_opts } : trip],
-    })
-    client.store.setState({
-      config: next,
-      threads: next.threads,
-      presence: {
-        ...client.store.getState().presence,
-        features: [...(client.store.getState().presence.features ?? []), THREAD_SESSIONS_FEATURE],
-      },
-    })
-    render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <MemoryRouter>
-            <Live />
-          </MemoryRouter>
-        </ClientProvider>
-      </StorageProvider>,
-    )
+    withOwnSessions(client, (session_opts ? { ...trip, session_opts } : trip) as ThreadT)
+    renderApp(client, <Live />)
     await act(async () => client.emit('workers.status', { status }))
     return { client, box: await screen.findByTestId('mcp-allow') }
   }
@@ -350,15 +318,7 @@ describe('subthread inherit shown', () => {
         features: [...(client.store.getState().presence.features ?? []), THREAD_SESSIONS_FEATURE],
       },
     })
-    render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <MemoryRouter>
-            <LiveSubthreadInherit />
-          </MemoryRouter>
-        </ClientProvider>
-      </StorageProvider>,
-    )
+    renderApp(client, <LiveSubthreadInherit />)
     await act(async () => client.emit('workers.status', { status }))
     return client
   }

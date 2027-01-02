@@ -230,8 +230,8 @@ Then continue to Step 7 of `SEED-WIKI.md`.
 on purpose.** Identifier scrubbers catch record numbers and structured IDs; connector text (mail,
 chat, meeting summaries) is narrative prose, where they catch nothing.
 
-**The actual controls are what the owner wrote in `CLAUDE.md` about data that must not be saved, and the `grunt` card's absolute
-rail** (it may never emit regulated data, and no task prompt can lift that). If you ever wire a
+**The actual control is what the owner wrote in `CLAUDE.md` about data that must not be saved.** Give it to every `grunt`
+word for word (`SEED-WIKI.md` Step 4): it has no such list of its own. If you ever wire a
 scrubber in, call it a formatted-identifier scrubber, never a compliance gate.
 
 ---

@@ -14,7 +14,7 @@ import { Ulid } from './ids.ts'
 // `pasted` is an address with a login code in it: the bridge refuses anything that does not go to this computer, and neither side
 // logs it. `request_id` is the read's own routing key (every signed read has one).
 export const MCP_SIGN_IN_FEATURE = 'mcp-signin/1'
-/** The most a server name may be on the wire. The bridge keeps this length and also refuses a name with a space or a control character. */
+/** The most a server name may be on the wire. The bridge keeps this length and also refuses a name its typed line could not carry (mcpNameOk). */
 export const MCP_SERVER_NAME_MAX = 120
 /**
  * The most a pasted address may be, on the wire and in the bridge alike (the bridge also holds the address to it once `http://` is added

@@ -41,7 +41,7 @@ import { markSaved, tellGone, turnEnded } from './conversation-gone.ts'
 import { settleFirstTurn, startWithMessage, tookMessage } from './first-turn.ts'
 import { debtPaid, folderReplaced, owedStart } from './folder-debt.ts'
 import { DEFAULT_BOUNDS, type GroupBounds } from './group.ts'
-import { type CancelledStart, hasConversation, noteAsk, parkHeldStart, waitsOf } from './held-start.ts'
+import { type CancelledStart, handedOver, hasConversation, noteAsk, parkHeldStart, waitsOf } from './held-start.ts'
 import { userText } from './input.ts'
 import { launchPastStall, type TryHost } from './launch-try.ts'
 import { wakesForWork, withLostWork } from './lost-work.ts'
@@ -53,6 +53,7 @@ import {
   askedEntry,
   clearTimer,
   clearTimers,
+  comesBack,
   deferPark,
   dropChild,
   enterState,
@@ -66,9 +67,11 @@ import {
   recordFailure,
   recordReportedMode,
   stampHold,
+  staysUp,
   turnStamp,
 } from './rec.ts'
 import { RegistryWaits } from './registry-read.ts'
+import { isRemoteOffLine, REMOTE_WORDS, RemoteControl } from './remote-control.ts'
 import { clearRequestWatch, noteRequestFrame, requestFire, startRequestWatch } from './request-watch.ts'
 import {
   asksOwner,
@@ -182,6 +185,9 @@ export class SdkThreadRunner {
   asksOf(threadId: string): ToolAsks | null {
     return this.recs.get(threadId)?.asks ?? null
   }
+
+  /** Is Remote Control wanted for this thread? */
+  remoteOn = (threadId: string): boolean => this.recs.get(threadId)?.remote?.wanted === true
 
   /** The state of one thread's session (`off` for one never seen). */
   stateOf = (threadId: string): SdkState => this.recs.get(threadId)?.state ?? 'off'
@@ -353,6 +359,14 @@ export class SdkThreadRunner {
     if (launchChangeSettled(rec, thread, this.p.clock.now(), this.p)) await this.parkForUpdate(rec)
   }
 
+  /** A chat kept up for Remote Control that rests after a restart of Talos, or once the plan's limit has reset: started with nothing to deliver. */
+  keepUp(threadId: string): void {
+    const [rec, thread] = [this.recs.get(threadId), this.thread(threadId)]
+    if (!rec || !thread || rec.state !== 'parked' || rec.warm) return
+    if (rec.beginning || rec.ending || rec.holdTimer !== null || rec.resumeTimer !== null) return
+    if (!this.detached && !this.draining && comesBack(rec, this.p.clock.now())) void this.begin(rec, thread)
+  }
+
   private async parkForUpdate(rec: Rec): Promise<void> {
     if (rec.state === 'running' && !rec.parkAfterTurn) this.waitToPark(rec, 'update')
     else if (rec.state === 'idle') {
@@ -374,11 +388,12 @@ export class SdkThreadRunner {
     if (rec) return rewindStoredThread(rec, this.p, request, this, () => !this.detached && this.save(rec))
   }
 
-  /** The owner's park (or the cap's): after the turn that is running, if one is. Answers with the waiting start it cancelled, if any. */
-  async park(threadId: string, why: 'owner' | 'cap' | 'idle'): Promise<CancelledStart | undefined> {
+  /** The owner's park (or the cap's, `until` the plan's limit resets): after the turn that is running, if one is. Answers with the waiting start it cancelled, if any. */
+  async park(threadId: string, why: 'owner' | 'cap' | 'idle', until?: string): Promise<CancelledStart | undefined> {
     if (this.restoring.has(threadId)) await this.restoring.get(threadId)
     const rec = this.recs.get(threadId)
     if (!rec) return
+    if (until) rec.limitUntil = Date.parse(until)
     const cancelled = parkHeldStart(rec, this.p.clock, () => this.save(rec), why === 'owner')
     if (cancelled) return cancelled
     if (rec.state === 'running') {
@@ -393,7 +408,14 @@ export class SdkThreadRunner {
   }
 
   private quiet(r: Rec): boolean {
-    return this.nap.rests(r) && !r.warm && !r.hasCrons && !holdsBackground(r) && !reportDue(r, this.p.clock.now())
+    return (
+      this.nap.rests(r) &&
+      !r.warm &&
+      !r.hasCrons &&
+      !staysUp(r) &&
+      !holdsBackground(r) &&
+      !reportDue(r, this.p.clock.now())
+    )
   }
 
   private readonly canRest = (r: Rec): boolean =>
@@ -534,7 +556,9 @@ export class SdkThreadRunner {
     const rec = this.recOf(thread)
     const h = this.takeHandoff(rec)
     if (h === null || h === 'unwritable') return
+    if (handedOver(rec, this.p)) this.go(rec, 'parked')
     if (h.owed) await this.notify(threadId)
+    else if (staysUp(rec)) void this.begin(rec, thread)
   }
 
   /** The threads this runner restored with a message still owed and no session up: started once, when the thread list is known. */
@@ -835,6 +859,7 @@ export class SdkThreadRunner {
 
   private onMessage(rec: Rec, m: SdkMessage): void {
     noteTaken(rec, m)
+    rec.remote?.message(m)
     const echo = steerEcho(rec, m, this.p.clock, this.late)
     if (echo.started) openTurn(rec, turnStamp(rec, this.p.clock.now()))
     if (echo.changed) this.save(rec)
@@ -851,7 +876,7 @@ export class SdkThreadRunner {
     noteRequestFrame(rec, m, this.p.clock, this.requestSilent) // a subagent's frames too: only the retry wait reads them
     noteSteerMoves(rec, m, this.p)
     if (m.parent_tool_use_id != null || this.nap.frame(rec, m)) return // frame: a compaction before sleep, no turn
-    if (recordReportedMode(rec, m)) this.save(rec)
+    if (recordReportedMode(rec, m, (line) => this.say(rec.id, line))) this.save(rec)
     if (m.type === 'system' && m.subtype === 'init') {
       rec.initCommands = initCommandNames(m.slash_commands)
       if (typeof m.session_id === 'string' && isSessionId(m.session_id) && m.session_id !== rec.entry.session_id) {
@@ -991,7 +1016,7 @@ export class SdkThreadRunner {
   }
 
   /** A slash command typed on the phone for this thread: run (a sleeping thread is woken for it), or answered in words (never dropped). */
-  async slash(threadId: string, text: string, from: { owner?: boolean } = {}): Promise<SlashAnswer> {
+  async slash(threadId: string, text: string, from: { owner?: boolean; at?: number } = {}): Promise<SlashAnswer> {
     const rec = this.recs.get(threadId)
     const inTime = await wakeForSlash(rec, text, {
       clock: this.p.clock,
@@ -1000,22 +1025,46 @@ export class SdkThreadRunner {
       start: () => this.notify(threadId, 'resume'),
       cancel: () => rec && void parkHeldStart(rec, this.p.clock, () => this.save(rec)),
     })
+    // the bridge saved an "off" as it arrived, whether or not the session can take the command now
+    if (from.owner && (!inTime || !rec) && isRemoteOffLine(text)) return { ok: true, text: REMOTE_WORDS.offSaved }
     if (!inTime) return { ok: false, text: SLASH_WORDS.stale }
     if (this.p.runtime(threadId) !== 'sdk') return { ok: false, text: SLASH_WORDS.moved }
-    return answerSlash(this.seat(rec), text, from)
+    if (/^\/compact(\s|$)/.test(text)) {
+      await this.adopt(threadId)
+      // never started: there is no conversation, and nothing a person could start. One the terminal still holds has its own there
+      if (
+        ['off', 'parked'].includes(this.stateOf(threadId)) &&
+        !this.hasConversation(threadId) &&
+        !this.p.paneHolds?.(threadId)
+      )
+        return { ok: false, text: SLASH_WORDS.compactTooShort }
+    }
+    const answer = await answerSlash(this.seat(rec, from.owner), text, from)
+    if (rec && rec.idleTimer === null && rec.state === 'idle' && !this.nap.active(rec)) this.armIdle(rec) // Remote Control was turned off
+    return answer
   }
 
-  private seat(rec: Rec | undefined) {
+  private seat(rec: Rec | undefined, owner?: boolean) {
+    const type = (text: string) => {
+      const typed = rec ? this.typeLine(rec, text) : false
+      if (typed && owner && rec?.q && /^\/compact(\s|$)/.test(text)) this.p.compactAsked?.(rec.id, rec.q)
+      return typed
+    }
     return slashSeat(
       rec ?? null,
       (q, ms) => bounded(this.p.clock, q, ms ?? this.bounds.initMs),
-      (text) => (rec ? this.typeLine(rec, text) : false),
+      type,
       rec?.reply,
       undefined,
       {
         keepToggle: (n, on) => setMcpOff(this.p.homePaths.home, n, !on),
         home: this.p.homePaths.home,
-        ...(rec ? { fit: (u) => fitContext(sdkContextPath(this.p.homePaths.home, rec.id), u) } : {}),
+        ...(rec
+          ? {
+              fit: (u) => fitContext(sdkContextPath(this.p.homePaths.home, rec.id), u),
+              ...(rec.agent === null && rec.remote ? { remote: rec.remote } : {}),
+            }
+          : {}),
       }, // no signIn
     )
   }
@@ -1105,6 +1154,7 @@ export class SdkThreadRunner {
     if (rec.ending && rec.steer.started) rec.owed = rec.steer.after
     releaseSteer(rec, this.p.clock)
     rec.q = null
+    rec.remote?.ended()
     rec.input = null
     p.release?.(rec.id)
     if (gone) forgetChild(rec)
@@ -1151,7 +1201,7 @@ export class SdkThreadRunner {
       return
     }
     this.go(rec, 'parked')
-    if (rec.owed || goesOn(rec))
+    if (rec.owed || goesOn(rec) || comesBack(rec, now))
       this.startAgain(rec, (WORKER_BACKOFF_S[Math.min(restarts.length, WORKER_BACKOFF_S.length) - 1] ?? 60) * 1000)
   }
 
@@ -1163,7 +1213,7 @@ export class SdkThreadRunner {
       const t = this.thread(rec.id)
       if (
         t &&
-        (rec.owed || updated || goesOn(rec)) &&
+        (rec.owed || updated || goesOn(rec) || comesBack(rec, this.p.clock.now())) &&
         !this.draining &&
         rec.state === 'parked' &&
         this.p.runtime(rec.id) === 'sdk'
@@ -1230,8 +1280,17 @@ export class SdkThreadRunner {
   }
 
   private newRec(id: string, entry: WorkerEntryT, state: SdkState, start: string | null): Rec {
-    const asks = recAsks(this.recs, id, this.p.toolAsks, this.p.homePaths.home, (r) => this.save(r), this.thread)
+    const cards = this.p.toolAsks
+    // an ask that comes in a planned stop waits without a card, which would close a moment later: the next bridge's session asks again
+    const sink = cards && {
+      ...cards,
+      ask: (a: Parameters<typeof cards.ask>[0]) => void (this.draining || cards.ask(a)),
+    }
+    const asks = recAsks(this.recs, id, sink, this.p.homePaths.home, (r) => this.save(r), this.thread)
     const rec = makeRec(id, entry, state, start, asks)
+    const { clock, audit } = this.p
+    const say = (text: string) => this.say(id, text)
+    rec.remote = new RemoteControl({ home: () => this.p.homePaths.home, chat: id, clock, audit, say })
     this.recs.set(id, rec)
     return rec
   }

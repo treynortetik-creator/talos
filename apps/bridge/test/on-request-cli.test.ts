@@ -38,7 +38,7 @@ function world(o: { lock?: boolean; said?: { thread: string; minutes: number; vi
       via: o.said.via ?? 'app',
       created_at: new Date(Date.now() + o.said.minutes * 60_000).toISOString(),
     } as never)
-  if (o.spoken) spokenAgo({ store }, 16, o.spoken) // still no ask after the 15 minutes
+  if (o.spoken) spokenAgo({ store }, 16, o.spoken) // no ask for two hours
   store.close()
   return loadEnv({ TALOS_APP_HOME: home } as Record<string, string>)
 }

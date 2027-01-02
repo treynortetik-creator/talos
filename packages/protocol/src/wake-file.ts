@@ -37,6 +37,8 @@ export const WakeFile = z
      * Decodable reads named keys only), and a value this build does not know reads as none, never a dropped wake.
      */
     by: z.enum(['owner', 'main']).optional().catch(undefined),
+    /** With the governor's park: when the plan's limit resets. A chat kept up for Remote Control is not started again by itself before. */
+    until: IsoTs.optional().catch(undefined),
   })
   .refine((w) => w.action !== 'command' || (w.text !== undefined && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(w.text)), {
     path: ['text'],

@@ -143,6 +143,7 @@ export async function applyThreadPermission(
     await q.setPermissionMode(own)
     if (rec.q !== q || rec.permission !== launch || !mine(rec)) return tell(stopped)
     rec.mode = rec.reportedMode = own
+    delete launch.own
     if (mode === 'bypassPermissions') delete launch.chosen
     else launch.chosen = mode
     return tell(`This chat will use ${mainModeLabels[mode]} until it stops or restarts.`)

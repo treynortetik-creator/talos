@@ -41,7 +41,7 @@ import { COPY, PROMPT_PREVIEW_LINES, RECENT_RUNS } from './constants.ts'
 import { HeartbeatDetailBody, HeartbeatStatus } from './heartbeat/HeartbeatDetail.tsx'
 import { isHeartbeat } from './heartbeat/logic.ts'
 import { commandHere, JobPress } from './JobPress.tsx'
-import { failedRun, onHold, permissionWords, runKeyLabel, runNowAsk, runnerWords } from './logic.ts'
+import { failedRun, onHold, permissionWords, postsWords, runKeyLabel, runNowAsk, runnerWords } from './logic.ts'
 import { ProposalSheet } from './Proposal.tsx'
 import { SchedulesScreen, useTellAgent } from './SchedulesScreen.tsx'
 import { Notice, refusal, Section, StatusText, useSchedTime } from './shared.tsx'
@@ -150,6 +150,12 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
   const t = useSchedTime(snap?.health ?? null)
   const health = snap?.health ?? null
   const [notice, setNotice] = useState<Said | null>(null)
+  // Good news goes by itself. What went wrong stays until it is dismissed.
+  useEffect(() => {
+    if (notice !== 'Started.' && notice !== 'Copied.') return
+    const timer = setTimeout(() => setNotice(null), 4000)
+    return () => clearTimeout(timer)
+  }, [notice])
   const [promptAll, setPromptAll] = useState(false)
   const [editing, setEditing] = useState(false)
   // the list's Edit button arrives here as ?edit=1: open the form once the full job (its whole prompt) is loaded
@@ -419,7 +425,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
             {here ? null : permissionWords(s)}
           </p>
           <p data-mask={thread ? true : undefined} className="m-0 text-sm text-text-2">
-            {[s.model ? `Model: ${modelLabel(s.model)}` : null, `Posts to ${thread ?? 'the default thread'}`]
+            {[s.model ? `Model: ${modelLabel(s.model)}` : null, postsWords(s, thread ?? 'the default thread')]
               .filter(Boolean)
               .join(' · ')}
           </p>

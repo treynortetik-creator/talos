@@ -20,13 +20,15 @@ import {
   writeMainLive,
 } from './main-ask-proof.ts'
 import { askRuleSettings } from './no-card.ts'
+import { changedFrom, outsideModeLine } from './outside-mode.ts'
 import { createOwnerCardSink, type OwnerCardDeps } from './owner-card.ts'
+import type { SdkMessage } from './port.ts'
 
 /** The thread id Main's asks carry (the trace's own name for Main, D5 of the plan). It is never sent to the hub. */
 export const MAIN_ASK_THREAD = 'main'
 
 /** Present: Main's asks become the owner's cards through the live bridge's hub socket. Absent: every ask is denied at once. */
-export type MainAskCards = Pick<OwnerCardDeps, 'connect'>
+export type MainAskCards = Pick<OwnerCardDeps, 'connect' | 'remote'>
 
 export class MainAsks {
   readonly asks: ToolAsks
@@ -46,15 +48,17 @@ export class MainAsks {
     asked?: (toolUseID: string) => void,
     /** A call went through without a card (no-card.ts). */
     passed?: (toolUseID: string, tool: string, why: string) => void,
+    /** Talos is leaving: an ask waits without a card, which would close a moment later. The next start asks again. */
+    leaving?: () => boolean,
   ) {
     // the sink is built at each start (the bridge's home is known then); an ask before one reads as nobody there
     const delegate: ToolAskSink = {
       ask: (a) => {
         if (!this.sink) throw new Error('no card sink')
         asked?.(a.toolUseID)
-        this.sink.ask(a)
+        if (!leaving?.()) this.sink.ask(a)
       },
-      withdrawn: (t, id) => this.sink?.withdrawn(t, id),
+      withdrawn: (t, id, end) => this.sink?.withdrawn(t, id, end),
       passed: (t, id, tool, why) => {
         passed?.(id, tool, why)
         this.sink?.passed?.(t, id, tool, why)
@@ -81,6 +85,7 @@ export class MainAsks {
     this.cwd = agentDir
     this.settings = settings
     this.mode = mode
+    delete this.plan.before
     this.home = bridgeHome
     if (!this.cards) return
     startMainLive(bridgeHome, mode)
@@ -132,6 +137,17 @@ export class MainAsks {
 
   get permissionMode(): string | undefined {
     return this.mode
+  }
+
+  private readonly plan: { before?: string } = {}
+  /** A system init or status message. `tell`: no change of Talos's own is under way, so another mode in a status came from outside. */
+  reported(m: SdkMessage, tell: false | ((line: string) => void)): void {
+    const mode = (m as { permissionMode?: unknown }).permissionMode
+    const now = m.subtype === 'status' && typeof mode === 'string' && mode !== '' ? mode : undefined
+    const from = now && changedFrom(this.plan, this.mode, now)
+    this.setMode(mode)
+    const line = now && from && tell ? outsideModeLine(now, true) : undefined
+    if (line && tell) tell(line)
   }
 
   /** The mode the CLI reports (a system init or status message carries `permissionMode`) or an accepted ask set. Anything else is ignored. */

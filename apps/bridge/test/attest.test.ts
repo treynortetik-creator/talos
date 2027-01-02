@@ -409,6 +409,7 @@ describe('a real bridge behind the fake relay', () => {
               'session-type-command/1',
               'session-type-skill/1',
               'voice-local/1',
+              'speak-ahead/1',
             ].includes(f),
         )
         .at(-1),

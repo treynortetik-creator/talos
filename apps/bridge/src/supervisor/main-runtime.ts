@@ -9,6 +9,8 @@ import { holdMainTerminalHandover, mainTerminalRequested } from '../sdk-thread/t
 import { keepMainReset } from '../wake-me/limit-reset.ts'
 import { escHintShown } from '../worker-lifecycle/index.ts'
 import { APP_PANE_WAIT_LINE, AppPaneMain, type PaneMain } from './app-pane-main.ts'
+import { offenders, procTable } from './bg-work.ts'
+import { superviseHost } from './host-platform.ts'
 import { MainSupervisor } from './main.ts'
 import { FALLBACK_REASONS } from './main-app-speaks.ts'
 import type { MainDeps } from './main-deps.ts'
@@ -20,7 +22,7 @@ import { signInRefused } from './main-sdk-limits.ts'
 import { StoppedBridgeHold } from './main-stopped-bridge.ts'
 import { StoppedMainClaim } from './main-stopped-claim.ts'
 import { NoPaneHost } from './no-pane-host.ts'
-import { claudeIsReady, draftPresent } from './screen.ts'
+import { claudeIsReady, draftPresent, stripEscapes } from './screen.ts'
 
 /**
  * A Mac: the app runs Main's pane (`cli`), and this says whether that pane is gone (app-pane-main.ts appPaneGone). `ours`: is this pid
@@ -51,6 +53,8 @@ export class MainRuntime {
   private switching = false
   private heldHome?: string
   private heldAt = 0
+  /** Only something Main started is in the way of leaving the terminal. It can run for days, so messages are not held until it has ended. */
+  private waitsForWork = false
   private fleetRefusalReported = false
   private halted = false
   /** A Mac: the SDK gave up and Main moved to the app's pane side. No SDK start comes of the config alone until an explicit start (or a config that says cli). */
@@ -113,10 +117,12 @@ export class MainRuntime {
     holdMainInbound(home, true)
     this.heldHome = home
     this.heldAt = this.d.wallMs()
+    this.waitsForWork = false
   }
   private releaseHold() {
     if (this.heldHome) holdMainInbound(this.heldHome, false)
     this.heldHome = undefined
+    this.waitsForWork = false
   }
   /** A pane this process can start: not the Mac app's (cli there runs nothing, and the app still reads runtime sdk), not a host with no tmux. */
   private canFallBack() {
@@ -532,15 +538,22 @@ export class MainRuntime {
         this.active.status().phase === 'running' &&
         !this.switchBlocked(desired)
       ) {
-        if (this.active === this.cli && !this.heldHome) {
+        const waited = this.active === this.cli && this.waitsForWork
+        if (waited) {
+          // the work has ended: messages are held again, and the next look switches
+          if (!this.cliWorkRuns()) this.writeHold(this.bridgeHome())
+        } else if (this.active === this.cli && !this.heldHome) {
           const home = this.bridgeHome()
           this.writeHold(home)
         } else if (this.heldHome && this.d.wallMs() - this.heldAt >= MAIN_SWITCH_REFRESH_MS) {
           // The bridge ignores an old hold, so one that still waits is written again.
           this.writeHold(this.heldHome)
         }
-        const idle = this.active === this.sdk ? this.sdk.restIdle() : await this.cliTurnIdle()
-        if (idle) {
+        const idle = !waited && (this.active === this.sdk ? this.sdk.restIdle() : await this.cliTurnIdle())
+        if (idle && this.active === this.cli && this.cliWorkRuns()) {
+          this.releaseHold()
+          this.waitsForWork = true
+        } else if (idle) {
           // The idle check can be slow; the stop that follows can be too. The hold must still be fresh for both.
           if (this.heldHome) this.writeHold(this.heldHome)
           if (this.active === this.sdk) holdMainTerminalHandover(this.bridgeHome(), this.d.wallMs())
@@ -597,8 +610,19 @@ export class MainRuntime {
       this.d.audit('publish_failed')
     }
   }
+  /** No turn and no draft. A screen that cannot be read counts as a turn. */
   private async cliTurnIdle() {
-    const rows = await this.d.host.visibleRows()
-    return rows !== null && claudeIsReady(rows) && draftPresent(rows) === false && !escHintShown(rows)
+    // with its colours: without them the grey hint in an empty box reads as a draft
+    const escaped = (await this.d.host.visibleRowsEscaped?.()) ?? null
+    const rows = escaped?.map(stripEscapes)
+    return !!escaped && !!rows && claudeIsReady(rows) && draftPresent(escaped) === false && !escHintShown(rows)
+  }
+  /** Something that Main started still runs. What cannot be read counts as work. */
+  private cliWorkRuns() {
+    const pid = this.d.host.childPid()
+    const table = (this.d.procTable ?? procTable)()
+    // a Mac has no /proc: a second home's supervisor there cannot look
+    if (!table) return superviseHost.platform !== 'darwin'
+    return pid === null || offenders(table, pid).length > 0
   }
 }

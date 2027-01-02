@@ -6,6 +6,7 @@ import type { CompanyRuleCheck } from '../company-rules.ts'
 import type { SaidAgent } from '../other-agents/whose.ts'
 import type { Handoff } from '../worker-lifecycle/index.ts'
 import type { ToolAskSink } from './can-use-tool.ts'
+import type { OwnTimer } from './cron-hook.ts'
 import type { FirstTurnPort } from './first-turn.ts'
 import type { GroupBounds, GroupDeps } from './group.ts'
 import type { McpSkip } from './mcp-stall.ts'
@@ -76,6 +77,8 @@ export interface SdkQuery {
   mcpServerStatus?(): Promise<SdkMcpInfo[]>
   toggleMcpServer?(serverName: string, enabled: boolean): Promise<void>
   reconnectMcpServer?(serverName: string): Promise<void>
+  /** In the SDK's code but not in its types (0.3.299): Remote Control for the process that runs (remote-control.ts). */
+  enableRemoteControl?(enabled: boolean, name?: string): Promise<unknown>
   /** In the SDK's code but not in its types (0.3.299): signs out of one server. */
   mcpClearAuth?(serverName: string): Promise<unknown>
   /** The SDK's sign-in calls (at run time only: its type files do not list them), used for Main's `/mcp signin` (mcp-signin.ts). */
@@ -111,6 +114,8 @@ export type StoredSdk = {
   /** The agent whose process and conversation the entry names, when it is not Claude (the hub reads it: hub/server.ts). */
   agent?: string
   reportedMode?: string
+  /** The mode before it was loosened outside Talos (rec.ts). */
+  ownMode?: string
   /** A message waits for a pointer (kept across a park, a stop and a restart: the next start delivers it once). */
   owed: boolean
   /** The start time (proc-identity.ts) of the process `entry.pane_pid` names: with the pid it names one process, so a recycled pid is never signalled. */
@@ -131,6 +136,10 @@ export type StoredSdk = {
   background?: string[]
   /** Start of the newest live background task (wall-clock ms). */
   backgroundStartedAt?: number
+  /** The one-shot timers the child runs (cron-hook.ts). */
+  timers?: OwnTimer[]
+  /** The park for the plan's limit: when that limit resets (ms). */
+  limitUntil?: number
   /** When the thread was last woken for lost work (ms): at most once an hour. */
   workWokeAt?: number
   /** What the session has to hear of the reply its cut turn was sending (rerun.ts). */
@@ -239,6 +248,8 @@ export interface SdkThreadPort extends SdkHostPort {
   }
   /** Every message of a thread's query, with the session id the entry holds and the query (usage/sdk-usage-recorder.ts). It never throws; none: no usage is recorded. */
   usage?(thread: string, sessionId: string, m: SdkMessage, q: SdkQuery | null, next?: NextMessage): void
+  /** The owner's `/compact` was just typed into `q`: `usage` says how it ended (compact-asked.ts). */
+  compactAsked?(thread: string, q: SdkQuery): void
   /** Did this thread's turn read an `authentication_failed` that the sign-in line tells (auth-expiry.ts)? Asked once at the result, which then posts no stop line; asking clears it. None: false. */
   signInTold?(thread: string): boolean
   /** Who shows a tool ask to the owner and takes it down again (#172). None: an ask is denied at once, as a session with no callback did. */

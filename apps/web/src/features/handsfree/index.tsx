@@ -19,6 +19,7 @@ import './screen.css'
 const reason: Record<string, string> = {
   stop: 'The microphone is off.',
   silence: 'No one spoke for five minutes.',
+  unheard: 'No one spoke for half an hour. The microphone is off.',
   cap: 'You reached your monthly limit.',
   failed: 'Couldn’t connect. Try again.',
   offline: 'Your Mac is offline.',
@@ -179,6 +180,9 @@ export function HandsfreeScreen() {
   }, [active])
   const change = (id: string) => (active ? call.current?.choose(id) : set({ ...view, thread: id }))
   const title = key ? 'Hands-free' : label[phase]
+  // the sign is up before the microphone opens, and the browser or the phone may have to ask first
+  const opening = mic ? view.opening : undefined
+  const step = opening && phase === 'listening' ? 'connecting' : phase
   return (
     <main
       className="hf"
@@ -210,7 +214,7 @@ export function HandsfreeScreen() {
         {mic && (
           <div className="hf-mic">
             <Mic />
-            Microphone on
+            {opening === 'asked' ? 'Waiting for permission' : opening ? 'Microphone starting…' : 'Microphone on'}
           </div>
         )}
         {!active ? (
@@ -265,9 +269,9 @@ export function HandsfreeScreen() {
         ) : (
           <>
             <div className="hf-glyph">
-              <SymbolFor phase={phase} />
+              <SymbolFor phase={step} />
             </div>
-            <h2 aria-live="polite">{label[phase]}</h2>
+            <h2 aria-live="polite">{label[step]}</h2>
             <div className="hf-said" data-mask="">
               {mic && problem === 'missed' ? (
                 <small>{reason.missed}</small>

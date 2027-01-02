@@ -2,7 +2,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { CONFIG_PROPOSE_FEATURE, newId } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { HANDOFF_SCHEMA_SQL } from '../src/worker/handoff.ts'
-import { type Harness, pushConfigPatchPastRelay, startHarness, waitFor } from './helpers.ts'
+import { type Harness, pushConfigPatchPastRelay, row, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
 let h: Harness | undefined
@@ -34,21 +34,6 @@ async function ownerSays(x: Harness, thread = 'general', msg = 'keep attachments
     4000,
     'owner row',
   )
-}
-/** A row as the store keeps it, `minutes` from now (negative: in the past). */
-function row(x: Harness, thread: string, extra: Record<string, unknown>, minutes = 0.02) {
-  x.bridge.ctx.store.addMessage({
-    id: newId('m'),
-    thread_id: thread,
-    author: 'owner',
-    kind: 'text',
-    text: '',
-    format: 'plain',
-    attachments: [],
-    via: 'app',
-    created_at: new Date(Date.now() + minutes * 60_000).toISOString(),
-    ...extra,
-  } as never)
 }
 /** The lead of `thread` handing main something, now (after the owner's words). */
 function leadHandsOff(x: Harness, thread: string) {

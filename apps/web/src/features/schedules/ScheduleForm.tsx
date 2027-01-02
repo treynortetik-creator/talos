@@ -81,6 +81,7 @@ const ERROR_OF: Partial<Record<keyof FormState, string>> = {
   onceDate: 'when',
   time: 'time',
   catchup: 'catchup',
+  runner: 'tools',
   permissions: 'tools',
   allowedTools: 'tools',
 }
@@ -292,7 +293,13 @@ export function ScheduleForm(p: Props) {
           : { text: pe.message, why: pe.why },
       )
       const next: Record<string, string> = {}
-      for (const fe of pe.fields) next[fieldOfPath(fe.path)] = fe.message
+      for (const fe of pe.fields) {
+        const field = fieldOfPath(fe.path)
+        // the scheduler's own words for this pair are not for a person
+        if (field === 'permissions' && f.permissions === 'restricted' && f.runner === 'session')
+          next.tools = `A job with only the tools you list can't run with your live agent. Under Runs in, choose ${BACKGROUND_RUNNER}, or choose Full permissions.`
+        else next[field] = fe.message
+      }
       showErrors(next)
     } finally {
       sending.current = false

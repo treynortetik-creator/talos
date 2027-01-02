@@ -17,7 +17,7 @@ import { limitFromEvent, rememberLimit, type UsageLimitHit } from '../router/sto
 import { withoutCanUseToolShadowedWarning } from '../sdk-thread/ask-wire.ts'
 import { type AccountProblemCode, accountProblem, accountSentence } from '../sdk-thread/checks.ts'
 import { fitContext } from '../sdk-thread/context-meter.ts'
-import { withCronWatch } from '../sdk-thread/cron-hook.ts'
+import { type OwnTimer, withCronWatch } from '../sdk-thread/cron-hook.ts'
 import { DEFAULT_BOUNDS, stopGroup } from '../sdk-thread/group.ts'
 import { APP_AWAY } from '../sdk-thread/host-gate.ts'
 import { type SdkInput, userText } from '../sdk-thread/input.ts'
@@ -25,6 +25,7 @@ import { LiveReply } from '../sdk-thread/live-reply.ts'
 import { type MainAskCards, MainAsks } from '../sdk-thread/main-asks.ts'
 import { claudeInput } from '../sdk-thread/next-message.ts'
 import type { SdkQuery, SdkQueryFn } from '../sdk-thread/port.ts'
+import { MAIN_CHAT, RemoteControl } from '../sdk-thread/remote-control.ts'
 import { withReplyHold } from '../sdk-thread/reply-hold.ts'
 import { bounded, exitOf } from '../sdk-thread/runner-util.ts'
 import { SlashReply } from '../sdk-thread/slash-reply.ts'
@@ -92,7 +93,14 @@ export class MainSdkHost {
   private input: SdkInput | null = null
   private env: Record<string, string> | null = null
   private savedAt?: { agentDir: string; configDir: string }
-  private readonly crons = { hasCrons: false }
+  private readonly crons = { hasCrons: false, timers: undefined as OwnTimer[] | undefined }
+  private readonly remote = new RemoteControl({
+    home: () => this.env?.TALOS_APP_HOME ?? this.home,
+    chat: MAIN_CHAT,
+    clock: realClock,
+    audit: (event, fields) => this.d.audit(event, fields),
+    say: (text) => this.d.tell?.({ kind: 'sdk_line', text }),
+  })
   private owed = false
   /** The running turn's own words already tell Main to read what is owed, so no second line does. */
   private toldToRead = false
@@ -259,13 +267,14 @@ export class MainSdkHost {
     const up = () => !!this.child && this.state.phase === 'running'
     const helper = (id: string) => up() && !!this.agents?.helperRuns(id)
     this.asked = new MainAsks(
-      cards,
+      cards && { remote: () => this.remote.wanted, ...cards },
       () => this.busy && up(),
       d.audit,
       helper,
       (id) => this.live?.asked(id),
       (id, tool, reason) =>
         this.trace?.approval('main', { requestId: id, toolUseId: id, tool, state: 'accept', reason, by: 'talos' }),
+      () => this.halted,
     )
   }
   status() {
@@ -531,6 +540,7 @@ export class MainSdkHost {
         if (stopHookHasWork({ agentDir: cfg.agentDir, env: options.env ?? {}, given: own, tasks })) return false
         return writeNoTasks(bridgeHome, this.state.sessionId, Math.floor(this.d.wallMs()))
       })
+      this.remote.prepare(options)
       const input = claudeInput(bridgeHome, options, () => started)
       options.spawnClaudeCodeProcess = mainSpawn({
         active: () => !this.halted && this.input === input,
@@ -642,6 +652,7 @@ export class MainSdkHost {
       }
       this.first.begin(fewer?.first === true)
       this.state.phase = 'running'
+      this.remote.started(child)
       this.newTurnState()
       this.releaseHold()
       void this.shareCommands(child, { commands: info?.commands }) // the list is there before the first turn
@@ -753,6 +764,7 @@ export class MainSdkHost {
         session: this.state.sessionId ?? undefined,
         ...(this.bridge.up ? { rewind: true } : {}),
         ...(this.state.phase === 'running' ? { epoch: this.epoch, busy: this.busy } : {}),
+        ...(this.crons.timers ? { timers: this.crons.timers } : {}),
         ...this.agents?.liveFields(), // the tasks that run, and the commands we moved (main-agents-host.ts)
         ...this.inUse.live(),
       }
@@ -845,6 +857,7 @@ export class MainSdkHost {
           void this.mcpList.publish(child)
         }
         this.mcp.onMessage(child, msg)
+        this.remote.message(msg)
         if (this.asked.asks.noting(() => this.agents?.message(msg, child))) this.writeLive() // the live file says whether a background task runs
         this.steerMove.message(msg, child)
         this.last.message(msg)
@@ -853,11 +866,11 @@ export class MainSdkHost {
         if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'commands_changed'))
           void this.shareCommands(child, msg) // the `/` list of the app's picker (session/sdk-main-inventory.ts)
         if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'status'))
-          this.asked.setMode((msg as { permissionMode?: unknown }).permissionMode)
+          this.asked.reported(msg, !this.permission.pending && ((text) => this.d.tell?.({ kind: 'sdk_line', text })))
         if (msg.type === 'assistant' && rootOutput) this.assistantUuid = msg.uuid
         if (tellAuthExpired(this.d, msg)) this.authTold = true
+        this.asked.asks.noteStep(msg) // first: how a call was answered elsewhere goes on its line in the trace
         this.trace?.append('main', msg)
-        this.asked.asks.noteStep(msg)
         this.live?.onMessage(msg, this.input?.nextMessage)
         // a background notification's result is not the end of the foreground turn: its cards, busy mark and turn file stay
         const background =
@@ -1088,7 +1101,7 @@ export class MainSdkHost {
         home,
         this.d.wallMs,
         () => (this.child === active && !this.halted && this.state.phase === 'running' ? this.epoch : undefined),
-        (text) => this.answerCommand(active, text),
+        (text, at) => this.answerCommand(active, text, at),
       )
         .catch(() => this.d.audit('main_command_failed'))
         .finally(() => {
@@ -1146,7 +1159,7 @@ export class MainSdkHost {
       this.d.audit('main_commands_share_failed')
   }
   /** A typed command for Main (main-sdk-command.ts), with this query as the seat. */
-  private answerCommand(active: SdkQuery, text: string) {
+  private answerCommand(active: SdkQuery, text: string, at: number) {
     return answerMainCommand(
       {
         state: () =>
@@ -1165,10 +1178,12 @@ export class MainSdkHost {
         mcp: this.mcp,
         mcpList: this.mcpList,
         skip: this.mcpSkip,
+        remote: this.remote,
         ...(this.contextFile ? { fit: (u) => fitContext(this.contextFile as string, u) } : {}),
       },
       active,
       text,
+      at,
     )
   }
   private close(graceMs = 0) {
@@ -1185,6 +1200,7 @@ export class MainSdkHost {
     this.child = null
     this.inventory = undefined // the next child says its own: a plugin may be gone by then (#2030)
     this.mcp.end()
+    this.remote.ended()
     this.asked.asks.withdrawAll()
     this.asked.clear()
     this.input?.end()

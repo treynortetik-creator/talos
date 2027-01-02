@@ -14,18 +14,29 @@ export const AUDIO_MIME: Record<string, string> = {
   flac: 'audio/flac',
 }
 
-export type TtsResult = { ok: true; path: string; mime: string; ext: string } | { ok: false; reason: string }
+/** `step`: which voice made it (a message keeps the voice its first piece had). */
+export type TtsResult =
+  | { ok: true; path: string; mime: string; ext: string; step?: TtsStep['kind'] }
+  | { ok: false; reason: string }
+
+/**
+ * What read aloud asks of the voice for one piece, beyond the words. `raw`: write the samples as a 16-bit WAV and leave the level
+ * alone (the pieces of a message are joined as samples and encoded once). Only a voice that writes WAV or stays running is asked for
+ * that; any other writes its own format, and the file comes back as it was written. `ahead`: made before anyone asked, so a paid backup is never
+ * used for it. Both are sent to a kept-running command as fields of
+ * its request line (docs/bridge.md "Read aloud"); a command that does not know them ignores them and writes what it always did.
+ * `began`: called when the kept-running command has loaded and is given the piece.
+ */
+export type SayOpts = { raw?: boolean; ahead?: boolean; began?: () => void }
 
 /** Something that can make one file without a new process (speak/tts-serve.ts); null means "run the command instead". */
 export type TtsWarm = {
-  say(text: string, out: string, signal?: AbortSignal): Promise<{ ok: true } | { ok: false; reason: string } | null>
-}
-
-/** Lets the caller stop a synthesis: the running command is ended (its whole group) and no other step is tried. */
-export type TtsCancel = {
-  signal: AbortSignal
-  /** Set here while the kept-warm process is making it: stopping that one costs the next piece a new start. */
-  warm: boolean
+  say(
+    text: string,
+    out: string,
+    signal?: AbortSignal,
+    o?: SayOpts,
+  ): Promise<{ ok: true } | { ok: false; reason: string } | null>
 }
 
 /** One way of making the audio: the owner's command, the downloaded local voice, or the built-in macOS `say`. */
@@ -37,6 +48,8 @@ export type TtsStep = {
   ext: string
   warm?: TtsWarm | undefined
   timeoutS: number
+  /** Using it costs nothing (a voice on this Mac): only such a voice makes a message before a tap asks for it. */
+  free?: boolean
 }
 /** The steps to try in order (src/voice/route.ts), and the macOS voice for the `say` step. */
 export type TtsRoute = {
@@ -57,9 +70,9 @@ export async function synthesize(
   id: string,
   warm?: TtsWarm,
   route?: TtsRoute,
-  /** The kinds of step that failed earlier in the same message: skipped while another step is left, each failure added. */
-  failed?: Set<TtsStep['kind']>,
-  cancel?: TtsCancel,
+  /** Ends the running command (its whole group) and tries no other step. */
+  signal?: AbortSignal,
+  o: SayOpts = {},
 ): Promise<TtsResult> {
   const said = text.startsWith('-') ? ` ${text}` : text /* never starts with '-': no flag injection */
   if (!route) {
@@ -71,19 +84,16 @@ export async function synthesize(
       id,
       { kind: 'command', cmd: env.ttsCmd, ext: env.ttsExt, warm, timeoutS: env.ttsTimeoutS },
       undefined,
-      cancel,
+      signal,
+      o,
     )
   }
   const steps = route.steps()
   if (steps.length === 0) return { ok: false, reason: 'no TTS command configured' }
   let first: TtsResult | undefined
-  // a step that failed earlier in this message is not paid for again (a dead first voice's timeout on every piece is the
-  // silence between pieces); when every step has failed, all are tried again
-  const fresh = failed ? steps.filter((s) => !failed.has(s.kind)) : steps
-  for (const step of fresh.length > 0 ? fresh : steps) {
-    const res = await runStep(env, p, said, id, step, route, cancel)
-    if (res.ok || cancel?.signal.aborted) return res // stopped: that says nothing about this voice, and no other is tried
-    failed?.add(step.kind)
+  for (const step of steps) {
+    const res = await runStep(env, p, said, id, step, route, signal, o)
+    if (res.ok || signal?.aborted) return res // stopped: that says nothing about this voice, and no other is tried
     first ??= res // the reason the owner's first choice gave
   }
   return first ?? { ok: false, reason: 'no TTS command configured' }
@@ -96,10 +106,11 @@ async function runStep(
   id: string,
   step: TtsStep,
   route: TtsRoute | undefined,
-  cancel: TtsCancel | undefined,
+  signal: AbortSignal | undefined,
+  o: SayOpts,
 ): Promise<TtsResult> {
-  const out = join(p.media, `tts-${id}.${step.ext}`)
-  const signal = cancel?.signal
+  let ext = o.raw && step.warm ? 'wav' : step.ext
+  let out = join(p.media, `tts-${id}.${ext}`)
   const fail = (reason: string): TtsResult => {
     try {
       unlinkSync(out) // a half-written file from a failed step must not be taken for audio
@@ -112,11 +123,15 @@ async function runStep(
     const r = await (route as TtsRoute).say(said, out, step.timeoutS * 1000, signal)
     if (!r.ok) return fail(r.reason)
   } else {
-    if (cancel && step.warm) cancel.warm = true
-    const viaWarm = step.warm ? await step.warm.say(said, out, signal) : null
-    if (cancel) cancel.warm = false
+    const viaWarm = step.warm ? await step.warm.say(said, out, signal, o) : null
     if (viaWarm && !viaWarm.ok) return fail(`command failed (${viaWarm.reason})`)
     if (!viaWarm) {
+      if (o.ahead) return fail('the kept-running voice was not there') // made ahead: never a plain run, which may have a paid backup
+      if (ext !== step.ext) {
+        fail('') // what the kept-running one may have left; a plain run writes the command's own format
+        ext = step.ext
+        out = join(p.media, `tts-${id}.${ext}`)
+      }
       const res = await runArgv(
         fillArgv(step.cmd ?? [], { out, text: said }),
         step.timeoutS * 1000,
@@ -128,13 +143,43 @@ async function runStep(
     }
   }
   if (!existsSync(out) || statSync(out).size === 0) return fail('command wrote no audio')
-  if (!env.ffmpeg)
-    return { ok: true, path: out, ext: step.ext, mime: AUDIO_MIME[step.ext] ?? 'application/octet-stream' }
+  // raw pieces are encoded by the caller, once the whole message is laid out; the file stays as the voice wrote it
+  if (o.raw || !env.ffmpeg)
+    return { ok: true, path: out, ext, mime: AUDIO_MIME[ext] ?? 'application/octet-stream', step: step.kind }
   const m4a = join(p.media, `tts-${id}.m4a`)
-  const tmp = `${m4a}.part.m4a`
+  if (!(await encodeAac(env.ffmpeg, out, m4a, env.ttsTimeoutS, signal)))
+    return { ok: false, reason: 'ffmpeg transcode failed' }
+  if (out !== m4a) {
+    try {
+      unlinkSync(out) // the uncompressed original is no longer needed
+    } catch {
+      // already gone
+    }
+  }
+  return { ok: true, path: m4a, ext: 'm4a', mime: 'audio/mp4', step: step.kind }
+}
+
+/** AAC in m4a, mono, 48 kbps, with the index at the front so a player can start (and seek) before the end has come. */
+export const encodeAac = (ffmpeg: string, from: string, to: string, timeoutS: number, signal?: AbortSignal) =>
+  convert(ffmpeg, from, to, 'm4a', ['-c:a', 'aac', '-b:a', '48k', '-movflags', '+faststart'], timeoutS, signal)
+
+/** Any audio as plain samples: 16-bit mono WAV. */
+export const decodeWav = (ffmpeg: string, from: string, to: string, timeoutS: number, signal?: AbortSignal) =>
+  convert(ffmpeg, from, to, 'wav', ['-c:a', 'pcm_s16le'], timeoutS, signal)
+
+async function convert(
+  ffmpeg: string,
+  from: string,
+  to: string,
+  ext: string,
+  codec: string[],
+  timeoutS: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const tmp = `${to}.part.${ext}`
   const t = await runArgv(
-    [env.ffmpeg, '-y', '-loglevel', 'error', '-i', out, '-c:a', 'aac', '-b:a', '48k', '-ac', '1', tmp],
-    env.ttsTimeoutS * 1000,
+    [ffmpeg, '-y', '-loglevel', 'error', '-i', from, ...codec, '-ac', '1', tmp],
+    timeoutS * 1000,
     undefined,
     Boolean(signal),
     signal,
@@ -145,17 +190,10 @@ async function runStep(
     } catch {
       // nothing written
     }
-    return { ok: false, reason: 'ffmpeg transcode failed' }
+    return false
   }
-  renameSync(tmp, m4a)
-  if (out !== m4a) {
-    try {
-      unlinkSync(out) // the uncompressed original is no longer needed
-    } catch {
-      // already gone
-    }
-  }
-  return { ok: true, path: m4a, ext: 'm4a', mime: 'audio/mp4' }
+  renameSync(tmp, to)
+  return true
 }
 
 /** Name prefix of the copy `MediaStore.upload` keeps in the media folder. */

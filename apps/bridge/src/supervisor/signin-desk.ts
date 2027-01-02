@@ -3,9 +3,12 @@
 // signin-answer.json; it is checked here, against devices.json and this process's own record of the link, and only then does the
 // code go into the login. The code is never written to signin.json, never logged and never put in an audit field.
 //
+// On a Mac the app runs a desk of its own on the same files (PhoneSignIn.swift, same rules): each takes only the answer for its own
+// link, and leaves a fresh signin.json about the other's login alone.
+//
 // Also here: whether a phone can take a code at all (the bridge's signin-app.json). Without it no login is started.
 import { randomBytes } from 'node:crypto'
-import { existsSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   type JwkP256T,
@@ -14,8 +17,11 @@ import {
   SIGNIN_APP_FRESH_MS,
   SIGNIN_FILE_MAX_BYTES,
   SIGNIN_FILES,
+  SIGNIN_RESULT_WAIT_MS,
+  SIGNIN_STATE_FRESH_MS,
   SignInAnswerFile,
   SignInAppFile,
+  SignInFile,
   type SignInFileT,
   type SignInOutcomeT,
   type SignInPromptT,
@@ -65,20 +71,19 @@ export class SignInDesk {
   private cur: Current | null = null
   private last: SignInFileT['last']
   private wrote = ''
+  /** The link the signin.json this process wrote last is about. */
+  private wroteId: string | undefined
+  /** A signin.json was there at the start and has not been replaced yet. */
+  private left: boolean
   private wroteAt = 0
   private busy = false
 
   constructor(private readonly d: SignInDeskDeps) {
-    // an answer for a login no supervisor is running any more is nobody's, taken or not
-    rmSync(this.path(SIGNIN_FILES.answer), { force: true })
+    // a code somebody had taken and not used is nobody's. An answer not taken may be the other desk's: the bridge takes back what stays
     rmSync(this.path(`${SIGNIN_FILES.answer}.taken`), { recursive: true, force: true })
-    // the state file is this process's own: one left behind is replaced by "nothing waits", so its card closes at once
-    if (existsSync(this.path(SIGNIN_FILES.state)))
-      writeFileAtomic(
-        this.path(SIGNIN_FILES.state),
-        JSON.stringify({ v: 1, at: new Date(this.now()).toISOString() }),
-        0o600,
-      )
+    // a state file left behind is replaced by "nothing waits", so its card closes: at once, or when it is no longer fresh
+    this.left = existsSync(this.path(SIGNIN_FILES.state))
+    this.publish()
   }
 
   private path(name: string): string {
@@ -163,7 +168,7 @@ export class SignInDesk {
   }
 
   private publish(): void {
-    if (!this.cur && !this.last) return
+    if (!this.cur && !this.last && !this.left) return
     const body: Omit<SignInFileT, 'at'> = {
       v: 1,
       ...(this.cur ? { prompt: this.cur.prompt } : {}),
@@ -172,26 +177,48 @@ export class SignInDesk {
     const text = JSON.stringify(body)
     const now = this.now()
     if (text === this.wrote && (!this.cur || now - this.wroteAt < BEAT_MS)) return
+    if (this.anothers()) return
     writeFileAtomic(this.path(SIGNIN_FILES.state), JSON.stringify({ ...body, at: new Date(now).toISOString() }), 0o600)
     this.wrote = text
     this.wroteAt = now
+    this.wroteId = this.cur?.prompt.id ?? this.last?.id
+    this.left = false
   }
 
-  /** The answer file renamed aside, read once and removed (it holds the code). */
+  /** signin.json tells of a login that is not this process's, and is fresh: written over, its card would close or never hear the end. */
+  private anothers(): boolean {
+    const f = readSmallFile(this.path(SIGNIN_FILES.state), SIGNIN_FILE_MAX_BYTES)
+    const s = f.kind === 'data' ? parseDialogFile(SignInFile, f.text) : null
+    const id = s?.prompt?.id ?? s?.last?.id
+    return !!s && !!id && id !== this.wroteId && Math.abs(this.now() - Date.parse(s.at)) <= SIGNIN_STATE_FRESH_MS
+  }
+
+  private readAnswer(path: string) {
+    const f = readSmallFile(path, SIGNIN_ANSWER_MAX_BYTES)
+    return f.kind === 'data' ? parseDialogFile(SignInAnswerFile, f.text) : null
+  }
+
+  /** The answer for this desk's own link, renamed aside and removed (it holds the code). Any other stays, for the other desk or the bridge. */
   private async takeAnswer(): Promise<void> {
     const path = this.path(SIGNIN_FILES.answer)
     const taken = `${path}.taken`
+    const there = lstatSync(path, { throwIfNoEntry: false })
+    if (!there) return
+    const cur = this.cur
+    const seen = this.readAnswer(path)
+    // one that can't be read is removed once the bridge has stopped waiting for it
+    if (seen ? seen.signin_id !== cur?.prompt.id : Math.abs(this.now() - there.mtimeMs) <= SIGNIN_RESULT_WAIT_MS) return
     try {
       renameSync(path, taken)
     } catch {
       return
     }
-    const f = readSmallFile(taken, SIGNIN_ANSWER_MAX_BYTES)
+    const a = this.readAnswer(taken)
+    // another answer came in between the look and the rename: it goes back
+    if (a && a.signin_id !== cur?.prompt.id) return renameSync(taken, path)
     rmSync(taken, { recursive: true, force: true })
-    const a = f.kind === 'data' ? parseDialogFile(SignInAnswerFile, f.text) : null
-    const cur = this.cur
-    // for a link that is not waiting any more, or a second answer for one that took a code: nothing is typed
-    if (!a || !cur || a.signin_id !== cur.prompt.id || cur.answered) {
+    // unreadable, or a second answer for a link that took a code: nothing is typed
+    if (!a || !cur || cur.answered) {
       this.d.audit('signin_answer_ignored', {})
       return
     }

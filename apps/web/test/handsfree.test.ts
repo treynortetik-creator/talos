@@ -1,8 +1,9 @@
-import { act, render, renderHook, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react'
 import { createElement as h } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { CardSlot } from '../src/features/handsfree/card-slot.tsx'
 import { handsfreeHere, phoneAudio, useMicReason } from '../src/features/handsfree/phone.ts'
+import { AnswerButton } from '../src/ui/AnswerButton.tsx'
 import { line, realPeer, talk } from './handsfree-fake.ts'
 
 vi.mock('../src/features/handsfree/peer.ts', () => import('./handsfree-fake.ts'))
@@ -20,6 +21,22 @@ test('finished words are sent: before the conversation ends, and with small talk
   a.hear('4', 'Stop listening.')
   await vi.advanceTimersByTimeAsync(5000)
   expect(a.sent).toEqual(['Move the call. Thanks.', 'To half past two.'])
+})
+
+test('cutting into an answer that is being repeated sends the new sentence only; a request or a short filler loses nothing', async () => {
+  const again = 'The call with the garden centre is on Tuesday at half past two, and they bring the'
+  for (const [first, said, lost] of [
+    ['Could you say that again, please?', again, true],
+    ['Say that again.', 'Let me check.', false],
+    ['Say that again to the garden centre.', again, false],
+  ] as const) {
+    const a = await talk()
+    a.hear('1', first)
+    a.respond('cancelled', said)
+    a.hear('2', 'And on Friday?')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(a.sent).toEqual([lost ? 'And on Friday?' : `${first} And on Friday?`])
+  }
 })
 
 test('after a lost connection a sentence is sent once, and a Mac still busy is asked again', async () => {
@@ -200,19 +217,19 @@ test('a refused microphone asks the app then whether it has confirmed the Mac; s
 
 test('on the iPhone a silenced or ended microphone pauses; it is never reopened by itself', async () => {
   const a = await realPeer()
-  await a.peer.open()
+  await a.peer.open(() => {})
   const { onmute, onended } = a.track as Record<string, () => void>
   onmute?.()
   onended?.()
   expect([a.said, a.track.onmute, a.track.onended]).toEqual([['interrupted', 'closed'], null, null])
   const b = await realPeer(true)
-  expect([await b.peer.open(), b.said, b.mic.sent]).toEqual([false, ['interrupted'], 0])
+  expect([await b.peer.open(() => {}), b.said, b.mic.sent]).toEqual([false, ['interrupted'], 0])
   vi.unstubAllGlobals()
 })
 
 test('a headset that goes pauses, also without a word from the app; one that arrives does not', async () => {
   const a = await realPeer()
-  await a.peer.open()
+  await a.peer.open(() => {})
   await a.route('phone', ['phone', 'headset'])
   await a.route('headset', ['headset', 'phone'])
   await a.route('headset', ['headset', 'phone', 'car'])
@@ -261,19 +278,28 @@ test('on the iPhone a busy microphone pauses; a refused one ends', async () => {
   }
 })
 
-test('a card that arrives takes no click, finger or key for 700 ms; each new card waits again', () => {
+test('a card that arrives takes no click, finger or key for 700 ms, and then takes one; each new card waits again', () => {
   vi.useFakeTimers()
-  const card = (id: string) => h(CardSlot, { key: id }, h('button', { type: 'button' }, 'Approve'))
+  const answered = vi.fn()
+  const card = (id: string) => h(CardSlot, { key: id }, h(AnswerButton, { onClick: answered }, 'Approve'))
   const view = render(card('a'))
   const box = () => view.container.firstElementChild as HTMLElement
-  for (const id of ['a', 'b']) {
+  const button = () => box().querySelector('button') as HTMLElement
+  const rect = { top: 100, bottom: 144, left: 0, right: 100, width: 100, height: 44 } as DOMRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect)
+  // as in a browser: a tap goes through what is inert to what it stands in
+  Object.assign(document, { elementFromPoint: () => (box().hasAttribute('inert') ? view.container : button()) })
+  for (const id of ['b', 'c']) {
     view.rerender(card(id))
     act(() => void vi.advanceTimersByTime(699))
-    view.rerender(card(id))
     expect(box().hasAttribute('inert')).toBe(true)
     act(() => void vi.advanceTimersByTime(1))
     expect([box().hasAttribute('inert'), document.activeElement === box()]).toEqual([false, true])
+    fireEvent.click(button())
   }
+  expect(answered).toHaveBeenCalledTimes(2)
+  Reflect.deleteProperty(document, 'elementFromPoint')
+  vi.restoreAllMocks()
 })
 
 test('in the Mac app a closed microphone pauses, also out of sight or without the Mac; its end only says it is off', async () => {
@@ -290,10 +316,10 @@ test('in the Mac app a closed microphone pauses, also out of sight or without th
 
 test('in the Mac app an ended microphone pauses, also one that ended while opening; silence on it does not', async () => {
   const a = await realPeer(true, { phone: false })
-  expect(await a.peer.open()).toBe(true)
+  expect(await a.peer.open(() => {})).toBe(true)
   expect([a.said, a.track.onmute, a.devices.ondevicechange]).toEqual([[], undefined, undefined])
   ;(a.track.onended as () => void)()
   const b = await realPeer(false, { phone: false, readyState: 'ended' })
-  expect([a.said, await b.peer.open(), b.said, b.mic.sent]).toEqual([['closed'], false, ['closed'], 0])
+  expect([a.said, await b.peer.open(() => {}), b.said, b.mic.sent]).toEqual([['closed'], false, ['closed'], 0])
   vi.unstubAllGlobals()
 })

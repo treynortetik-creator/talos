@@ -446,12 +446,16 @@ export const ThreadPermissionMode = z.enum(['auto', 'ask', 'bypass'])
 /** The running chat shown in the menu. A resumed chat can have the same session id and a different start. */
 export const ThreadPermissions = z.strictObject({ mode: ThreadPermissionMode, session: SessionUuid, started: IsoTs })
 export type ThreadPermissionsT = z.infer<typeof ThreadPermissions>
+/** What it runs in now. `edits` is set in the Claude app, never here: it makes and changes files without asking. */
+const ShownPermissionMode = z.enum([...ThreadPermissionMode.options, 'edits'])
+export const ShownThreadPermissions = z.strictObject({ ...ThreadPermissions.shape, mode: ShownPermissionMode })
+export type ShownThreadPermissionsT = z.infer<typeof ShownThreadPermissions>
 
 export const WorkerEntry = z.object({
   state: WorkerState,
   /** For display only. An older runner, or one without a confirmed mode, offers no menu. */
   sdk_permission: z
-    .enum([...ThreadPermissionMode.options, 'inherit'])
+    .enum([...ShownPermissionMode.options, 'inherit'])
     .optional()
     .catch(undefined),
   session_id: SessionUuid.nullable().default(null),
@@ -840,7 +844,7 @@ export type StatusNeedsYouT = z.infer<typeof StatusNeedsYou>
 
 export const WorkerStatusItem = z.object({
   runtime: ThreadRuntime.optional().catch(undefined),
-  permissions: ThreadPermissions.optional().catch(undefined),
+  permissions: ShownThreadPermissions.optional().catch(undefined),
   thread_id: ThreadId,
   state: WorkerStatusState,
   model: WorkerModel.optional().catch(undefined),

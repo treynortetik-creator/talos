@@ -45,6 +45,18 @@ export function withReplyHold(options: Options, asks: ToolAsks, live: () => bool
           ],
         },
       ],
+      PostToolUseFailure: [
+        ...(options.hooks?.PostToolUseFailure ?? []),
+        {
+          hooks: [
+            async (input) => {
+              if (live() && input.hook_event_name === 'PostToolUseFailure' && !input.is_interrupt)
+                asks.noteFailed(input.tool_use_id)
+              return {}
+            },
+          ],
+        },
+      ],
     },
   }
 }

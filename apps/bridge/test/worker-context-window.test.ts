@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { contextText, type SessionStateT, type WorkersFileT, workerContextPath } from '@talos-app/protocol'
+import { MAIN_CONTEXT_FILE, sdkMainState, withSdkMainTurn } from '../src/main-wake.ts'
+import { MAIN_LIVE_FILE } from '../src/main-wake-files.ts'
 import { keepAskedWindow, transcriptPath, WorkerContextFeed } from '../src/router/worker-context.ts'
 import { fitContext, SdkContextRecorder } from '../src/sdk-thread/context-meter.ts'
 
@@ -114,4 +116,41 @@ test('the meter and the /context card say the same percent for the measured 152k
   const own = { v: 1, session_id: SID, tokens: 1, window: 400_000, at: NOW - 120_000 }
   writeFileSync(join(s.root, 'talos', 'workers', 'trip', 'sdk-context.json'), JSON.stringify(own))
   expect(s.tick()[0]?.context?.percent).toBe(38)
+})
+
+test('an SDK chat and SDK Main say they are compacting while they do, and afterwards give the new size', async () => {
+  const s = setup(152_000)
+  const home = join(s.root, 'talos')
+  const says = (r: SdkContextRecorder, thread: string, m: object) =>
+    r.onMessage(thread, SID, { type: 'system', session_id: SID, ...m } as never)
+  const trip = s.file.threads.trip as { runtime?: string; state: string }
+  expect(s.tick()[0]?.capabilities).toEqual(['compact'])
+  Object.assign(trip, { runtime: 'sdk', state: 'busy' })
+  writeFileSync(join(home, 'workers/trip/sdk-context.json'), '{"window":400000}') // all a chat that slept has
+  const r = new SdkContextRecorder({ home, now: () => NOW })
+  says(r, 'trip', { subtype: 'status', status: 'compacting' })
+  says(r, 'trip', { subtype: 'status', status: 'requesting' }) // it may be a subagent's
+  expect(s.tick()[0]).toMatchObject({ compacting: true, capabilities: ['stop', 'compact'] })
+  says(r, 'trip', { subtype: 'compact_boundary' })
+  expect(s.tick()[0]?.context?.percent).toBe(38) // the file holds the window alone
+  const usage = async () => ({ totalTokens: 68_932, maxTokens: 1_000_000 }) as never
+  r.syncWindow('trip', SID, { type: 'result' } as never, { getContextUsage: usage })
+  await new Promise((done) => setTimeout(done, 5))
+  trip.state = 'live'
+  const after = s.tick()[0]
+  expect([after?.compacting, after?.context]).toEqual([undefined, { tokens: 68_932, window: 400_000, percent: 17 }])
+
+  mkdirSync(join(home, 'run'), { recursive: true })
+  const live = { session: SID, at: NOW, epoch: SID, busy: true }
+  writeFileSync(join(home, MAIN_LIVE_FILE), JSON.stringify(live))
+  const main = new SdkContextRecorder({ home, now: () => NOW, file: () => join(home, MAIN_CONTEXT_FILE) })
+  says(main, 'main', { subtype: 'status', status: 'compacting' })
+  const state = () => sdkMainState(home, NOW)?.state
+  const carried = withSdkMainTurn({ ...state()!, compacting: false }, state())?.compacting
+  expect([state()?.compacting, carried]).toEqual([true, true])
+  writeFileSync(join(home, MAIN_LIVE_FILE), JSON.stringify({ ...live, busy: false }))
+  expect(state()?.compacting).toBeUndefined() // stopped or restarted while compacting: the mark stayed
+  writeFileSync(join(home, MAIN_LIVE_FILE), JSON.stringify(live))
+  says(main, 'main', { subtype: 'status', status: null })
+  expect(state()?.compacting).toBeUndefined()
 })

@@ -3,6 +3,7 @@ import { realClock } from '../clock.ts'
 import { setMcpOff } from '../mcp-off.ts'
 import { inventoryFromSdkCommands } from '../sdk-thread/command-inventory.ts'
 import type { SdkContextUsage, SdkQuery } from '../sdk-thread/port.ts'
+import type { RemoteControl } from '../sdk-thread/remote-control.ts'
 import { bounded } from '../sdk-thread/runner-util.ts'
 import { answerSlash, slashSeat } from '../sdk-thread/slash.ts'
 import type { SlashReply } from '../sdk-thread/slash-reply.ts'
@@ -24,10 +25,11 @@ export type MainCommandHost = {
   skip: { read(): { names: string[] } | null; clear(): void }
   /** Fits `/context` to the window Main's context file still holds. */
   fit?: (u: SdkContextUsage) => SdkContextUsage
+  remote: RemoteControl
 }
 
 /** A slash command typed on the phone for Main: answered by the same rules as an SDK thread's (slash.ts), with this query as the seat. */
-export function answerMainCommand(h: MainCommandHost, active: SdkQuery, text: string) {
+export function answerMainCommand(h: MainCommandHost, active: SdkQuery, text: string, at?: number) {
   const rec = {
     get state() {
       return h.state()
@@ -51,10 +53,11 @@ export function answerMainCommand(h: MainCommandHost, active: SdkQuery, text: st
       keepToggle: (name, enabled) => setMcpOff(h.home(), name, !enabled),
       home: h.home(),
       signIn: h.mcp.seat(),
+      remote: h.remote,
       ...(h.fit ? { fit: h.fit } : {}),
     },
   )
-  return h.mcpList.after(active, text, h.mcp.after(active, text, answerSlash(seat, text, { owner: true })))
+  return h.mcpList.after(active, text, h.mcp.after(active, text, answerSlash(seat, text, { owner: true, at })))
 }
 
 /**

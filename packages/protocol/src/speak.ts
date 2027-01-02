@@ -6,6 +6,9 @@ import { closesFence, fenceLine, markdownToPlain, plainLines } from './markdown-
 import { stripExternalBlocks } from './untrusted.ts'
 
 export const SPEAK_FEATURE = 'speak/1'
+/** This Mac answers an ask without a tap (`fresh: false`) only with a voice that costs nothing. An older one may use a paid voice for it.
+ *  It also reads `again` on an ask. */
+export const SPEAK_AHEAD_FEATURE = 'speak-ahead/1'
 
 /** The most characters read aloud for one message. About five minutes of speech; the rest is left unread and the app says so. */
 export const SPEAK_MAX_CHARS = 4000

@@ -271,6 +271,7 @@ export const peerFrames = {
         in_reply_to: msg.in_reply_to ?? null,
         at: ctx.clock.now(),
       })
+    if (answered) ctx.handsfree?.turns.answered(answered.id, msg.id)
     if (msg.kind === 'fleet') {
       // a fleet message goes to the fleet lead's thread as trust=agent (fleet-arrival.ts), never to Main as outside text
       await landFleet(ctx, svc, { peer, msg, ts: f.received_at, replay: had !== undefined, chain })

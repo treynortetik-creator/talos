@@ -19,29 +19,20 @@ describe('palette', () => {
     act(() => usePalette.getState().close())
     cleanup()
   })
-  const open = (mode: 'palette' = 'palette') => act(() => usePalette.getState().open(mode))
-  const input = () => screen.getByRole('combobox')
-  const loc = () => screen.getByTestId('location').textContent
-
-  function mount() {
-    const client = setup()
-    renderWith(<Palette phone={false} macApp={false} />, client, '/')
-    return { client }
-  }
   it('forgets the last thread and query on sign-out', async () => {
     recordOpen('general', [{ id: 'general' }], 'private')
     expect(readOpens().has('general')).toBe(true)
     await clearLocalData(createMemoryStorage())
     expect(readOpens().size).toBe(0)
   })
-
   it('a thread name then Enter opens that thread', () => {
-    const { client } = mount()
-    open()
+    const client = setup()
+    renderWith(<Palette phone={false} macApp={false} />, client, '/')
+    act(() => usePalette.getState().open('palette'))
     const t = client.store.getState().threads.find((x) => !x.archived)
-    fireEvent.change(input(), { target: { value: (t?.name ?? '').slice(0, 4) } })
-    fireEvent.keyDown(input(), { key: 'Enter' })
-    expect(loc()).toBe(`/t/${t?.id}`)
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: (t?.name ?? '').slice(0, 4) } })
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' })
+    expect(screen.getByTestId('location').textContent).toBe(`/t/${t?.id}`)
     expect(screen.queryByRole('combobox')).toBeNull()
   })
 })

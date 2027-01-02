@@ -1,24 +1,18 @@
 import {
-  AgentConfig,
-  type AgentConfigT,
   type CardT,
   composePermissionCard,
   MAIN_TAKE_FEATURE,
-  THREAD_SESSIONS_FEATURE,
   type ThreadT,
   type WorkerStatusItemT,
   type WorkersStatusT,
 } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PhoneHeader } from '../../src/features/phone/PhoneHeader.tsx'
 import { WaitingLine } from '../../src/features/thread-sessions/WaitingLine.tsx'
-import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
-import { createMemoryStorage } from '../../src/lib/storage.ts'
-import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
+import { renderApp, withOwnSessions } from '../helpers/app.tsx'
 import { trip } from '../helpers/trip.ts'
 
 const status = (item: Partial<WorkerStatusItemT> = {}, over: Partial<WorkersStatusT> = {}): WorkersStatusT => ({
@@ -35,28 +29,7 @@ const status = (item: Partial<WorkerStatusItemT> = {}, over: Partial<WorkersStat
 describe('session status ui', () => {
   afterEach(cleanup)
 
-  function dedicated(client: FakeClient) {
-    const cur = client.store.getState().config as AgentConfigT
-    const next = AgentConfig.parse({ ...cur, threads: [...cur.threads, trip], dedicated: { enabled: true } })
-    const presence = client.store.getState().presence
-    client.store.setState({
-      config: next,
-      threads: next.threads,
-      presence: { ...presence, features: [...(presence.features ?? []), THREAD_SESSIONS_FEATURE] },
-    })
-  }
-
   const since = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
-  function mount(client: FakeClient, node: React.ReactNode) {
-    return render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <MemoryRouter>{node}</MemoryRouter>
-        </ClientProvider>
-      </StorageProvider>,
-    )
-  }
-
   describe('the phone header', () => {
     const thread = (client: FakeClient) => client.store.getState().threads.find((t) => t.id === 'trip') as ThreadT
 
@@ -77,8 +50,8 @@ describe('session status ui', () => {
     it('the phone header opens the pending permission request', async () => {
       const card = permissionCard()
       const client = setup({ cards: [card] })
-      dedicated(client)
-      mount(client, <PhoneHeader thread={thread(client)} state={undefined} />)
+      withOwnSessions(client, trip)
+      renderApp(client, <PhoneHeader thread={thread(client)} state={undefined} />)
       await act(async () =>
         client.emit('workers.status', { status: status({ state: 'busy', turn_started_at: since(4) }) }),
       )
@@ -97,15 +70,7 @@ describe('waiting line', () => {
   const waiting = { count: 2, ids_hash: 'abc123def456abcd', oldest_at: '2026-12-15T10:00:00.000Z' }
   function mount(client: FakeClient) {
     client.store.setState({ relayFeatures: [MAIN_TAKE_FEATURE] })
-    return render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <MemoryRouter>
-            <WaitingLine threadId="trip" />
-          </MemoryRouter>
-        </ClientProvider>
-      </StorageProvider>,
-    )
+    return renderApp(client, <WaitingLine threadId="trip" />)
   }
   const emit = (client: FakeClient, item?: Partial<WorkerStatusItemT>) =>
     act(async () => client.emit('workers.status', { status: status(item) }))

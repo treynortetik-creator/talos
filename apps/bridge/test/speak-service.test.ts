@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type AttachmentRefT, type MessageT, newId, wrapExternal } from '@talos-app/protocol'
@@ -7,7 +7,7 @@ import { fakeClock } from '@talos-app/testkit'
 import type { BridgeEnv, BridgePaths } from '../src/config.ts'
 import { nullLogger } from '../src/log.ts'
 import { SpeakService } from '../src/speak/service.ts'
-import { mp3, mp3Payload } from './fixtures/mp3.ts'
+import { writeWav } from '../src/speak/wav.ts'
 
 let dir: string
 beforeEach(() => {
@@ -16,6 +16,7 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
+const wordCode = (w: string): number => 200 + ([...w].reduce((n, c) => n + c.charCodeAt(0), 0) % 100)
 const THREAD = 'general'
 const msg = (text: string, over: Partial<MessageT> = {}): MessageT =>
   ({
@@ -28,10 +29,14 @@ const msg = (text: string, over: Partial<MessageT> = {}): MessageT =>
     ...over,
   }) as MessageT
 
-function rig() {
+const voices = (...steps: Array<{ kind: string; free?: boolean }>) =>
+  ({ steps: () => steps.map((st) => ({ ext: 'wav', timeoutS: 1, warm: {}, ...st })), close() {} }) as never
+
+function rig(route?: never, hold?: Promise<void>) {
   const clock = fakeClock()
   const messages = new Map<string, MessageT>()
   const synthCalls: string[] = []
+  const routes: string[][] = []
   const recordings = new Map<string, Buffer>()
   const env = { ttsExt: 'mp3', ttsCmd: ['say', '{text}'], ttsTimeoutS: 120 } as unknown as BridgeEnv
   const paths = { media: join(dir, 'media') } as unknown as BridgePaths
@@ -50,22 +55,31 @@ function rig() {
             kind: 'audio',
             mime: 'audio/mpeg',
             size: bytes.length,
-            name: 'read-aloud.mp3',
+            name: 'a.mp3',
             role: 'voice_reply',
           } as AttachmentRefT
         },
         hasKept: (id: string) => recordings.has(id),
-        rehydrate: async () => false,
+        forget: async (id: string) => void recordings.delete(id),
       },
       clock,
       log: nullLogger,
     },
     {
-      synth: async (_e, p, text) => {
+      route,
+      synth: async (_e, p, text, _id, _w, r) => {
         synthCalls.push(text)
-        const file = join(p.media, `tts-${synthCalls.length}.mp3`)
-        writeFileSync(file, mp3(`${text} `))
-        return { ok: true, path: file, ext: 'mp3', mime: 'audio/mpeg' }
+        routes.push(r?.steps().map((st) => st.kind) ?? [])
+        if (synthCalls.length === 1) await hold
+        const file = join(p.media, `tts-${synthCalls.length}.wav`)
+        writeWav(file, { rate: 24000, samples: Int16Array.from(text.split(/\s+/), (w) => wordCode(w)) })
+        return {
+          ok: true,
+          path: file,
+          ext: 'wav',
+          mime: 'audio/wav',
+          step: synthCalls.length > 1 ? 'command' : 'local',
+        }
       },
     },
   )
@@ -73,6 +87,9 @@ function rig() {
     svc,
     recordings,
     synthCalls,
+    routes,
+    clock,
+    dir: paths.media,
     add(text: string, over: Partial<MessageT> = {}) {
       const m = msg(text, over)
       messages.set(m.id, m)
@@ -115,17 +132,46 @@ describe('who and what is read (identity, hostile text)', () => {
   })
 })
 
-test('the joined audio for a long message loses or repeats no words', async () => {
-  const r = rig()
-  const text = Array.from({ length: 50 }, (_, i) => `Point ${i} of the report covers the overnight builds.`).join(' ')
-  const m = r.add(text)
-  await ask(r, m, true)
-  // The first response can list only the opening piece. Let all synchronous synth and upload jobs finish.
-  await new Promise<void>((resolve) => setImmediate(resolve))
-  const done = await ask(r, m, false)
-  expect(done.state).toBe('ready')
-  expect(done.parts?.length).toBeGreaterThan(1)
-  const joined = r.recordings.get(done.media?.media_id ?? '')
-  if (!joined) throw Error('No joined audio')
-  expect(mp3Payload(joined).trim().split(/\s+/)).toEqual(text.split(/\s+/))
+describe('who goes first, who pays, which voice, how long', () => {
+  const long = (n: number) => Array.from({ length: n }, (_, i) => `Sentence ${i} is here to be read.`).join(' ')
+  const idle = async () => {
+    for (let i = 0; i < 300; i++) await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+
+  test('a tap goes before what is made ahead, and nothing is made ahead with a voice that costs money', async () => {
+    let open: () => void = () => {}
+    const r = rig(voices({ kind: 'command', free: true }), new Promise<void>((resolve) => (open = resolve)))
+    const first = ask(r, r.add(long(2)), true) // a tap's piece is in the voice
+    const a = r.add(long(12))
+    await r.svc.request({ message_id: a.id, thread_id: a.thread_id, fresh: false }) // made ahead: waits behind it
+    const tapped = ask(r, r.add(`Tapped ${long(1)}`), true)
+    open()
+    await Promise.all([first, tapped])
+    await idle()
+    expect(r.synthCalls[1]).toContain('Tapped') // the tap that came last goes before what is made ahead
+    const paid = rig(voices({ kind: 'command' }))
+    const c = paid.add(long(3))
+    expect(await paid.svc.request({ message_id: c.id, thread_id: c.thread_id, fresh: false })).toMatchObject({
+      state: 'failed',
+    })
+    expect(paid.synthCalls).toEqual([])
+  })
+
+  test('a message keeps the voice its first piece had, and the audio goes after 12 hours', async () => {
+    const r = rig(voices({ kind: 'command' }, { kind: 'local' }))
+    const m = r.add(long(40))
+    await ask(r, m, true)
+    await idle()
+    expect(r.routes.slice(1).every((steps) => steps.join() === 'local')).toBe(true)
+    expect(r.synthCalls.join(' ')).toBe(long(40)) // no word lost or repeated across the pieces
+    const kept = [...r.recordings.keys()]
+    expect(kept.length).toBeGreaterThan(1)
+    r.clock.advance(11 * 3600_000)
+    await r.svc.sweep()
+    expect(r.recordings.size).toBe(kept.length)
+    r.clock.advance(2 * 3600_000)
+    await r.svc.sweep()
+    expect(r.recordings.size).toBe(0)
+    expect(readdirSync(r.dir).some((f) => f.startsWith('speak-'))).toBe(false)
+  })
 })

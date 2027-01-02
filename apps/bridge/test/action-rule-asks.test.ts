@@ -4,7 +4,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
-import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type CardT, CONFIG_PROPOSE_FEATURE } from '@talos-app/protocol'
@@ -21,6 +20,7 @@ import { pgidOf } from '../src/hub/server.ts'
 import { readWake } from '../src/worker/files.ts'
 import { withTrip, writeTrip } from './dedicated-trip.ts'
 import { certTap, eventually, type Harness, startHarness, waitFor } from './helpers.ts'
+import { rawCaller } from './raw-call.ts'
 
 // the waits of one test (a card, the owner's tap, the hook's reply) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
@@ -59,25 +59,7 @@ async function start(extra: Record<string, unknown> = {}) {
 }
 
 type Answer = { t: string; id: string; decision: string; reason?: string }
-function rawCall(home: string, line: Record<string, unknown>) {
-  const sock = createConnection(join(home, 'run', 'hub.sock'))
-  sockets.push(sock)
-  sock.setEncoding('utf8')
-  let buf = ''
-  let settle: (a: Answer | null) => void = () => {}
-  const result = new Promise<Answer | null>((r) => {
-    settle = r
-  })
-  sock.on('data', (d: string) => {
-    buf += d
-    const nl = buf.indexOf('\n')
-    if (nl >= 0) settle(JSON.parse(buf.slice(0, nl)) as Answer)
-  })
-  sock.on('close', () => settle(null))
-  sock.on('error', () => settle(null))
-  sock.on('connect', () => sock.write(`${JSON.stringify(line)}\n`))
-  return { result, close: () => sock.destroy() }
-}
+const rawCall = rawCaller<Answer>(sockets)
 
 let n = 0
 const askLine = (extra: Record<string, unknown> = {}, input: unknown = PUBLISH) => ({

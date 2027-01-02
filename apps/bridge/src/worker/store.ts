@@ -574,6 +574,27 @@ export class WorkerStore {
       .all(threadId, since) as Array<{ message_id: string; at: number }>
   }
 
+  /**
+   * The thread the running turn of this session answers: that of the owner's newest message which the session took since its last turn
+   * ended (`since`; a turn's first message is taken just before it begins) or which still waits for it. Undefined: nobody wrote, as with a
+   * schedule, a linked agent or a timer.
+   */
+  turnThread(lead: string, since: number): string | undefined {
+    const row = this.db
+      .query(
+        `SELECT COALESCE(NULLIF(json_extract(r.notification_json, '$.meta.thread_id'), ''), r.thread_id) AS thread
+         FROM ${ROUTES_WITH_STATE}
+         WHERE r.thread_id = ?1 AND s.retired IS NULL
+           AND ((c.claimed_by = ?2 AND c.at >= ?3)
+             OR (c.message_id IS NULL AND r.message_id NOT IN (SELECT message_id FROM route_offers)))
+           AND json_extract(r.notification_json, '$.meta.trust') = 'owner'
+           AND json_extract(r.notification_json, '$.meta.kind') IN ('text', 'file')
+         ORDER BY r.woke_at DESC, r.rowid DESC LIMIT 1`,
+      )
+      .get(lead, `worker:${lead}`, since) as { thread: string } | null
+    return row?.thread
+  }
+
   /** Worker claims not settled yet, oldest first. */
   openClaims(): OpenClaim[] {
     const rows = this.db

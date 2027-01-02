@@ -106,6 +106,7 @@ function menuMode(rec: Rec): WorkerEntryT['sdk_permission'] {
     return
   const mode = rec.reportedMode ?? rec.permission.started
   if (mode === 'bypassPermissions') return 'bypass'
+  if (mode === 'acceptEdits') return 'edits'
   if (mode !== 'default') return
   return rec.permission.chosen === 'default' ? 'ask' : (rec.permission.chosen ?? 'inherit')
 }
@@ -120,8 +121,11 @@ export function storedOf(rec: Rec): StoredSdk {
     ...(rec.mcpSkip ? { mcpSkip: rec.mcpSkip } : {}),
     ...(rec.rewindResult ? { rewindResult: rec.rewindResult } : {}),
     ...(rec.child && !rec.permission?.changing && rec.reportedMode ? { reportedMode: rec.reportedMode } : {}),
+    ...(rec.permission?.own ? { ownMode: rec.permission.own } : {}),
     ...(background.length > 0 ? { background } : {}),
     ...(rec.lostWork.length === 0 && background.length ? { backgroundStartedAt: backgroundStartedAt(rec) } : {}),
+    ...(rec.q && rec.timers ? { timers: rec.timers } : {}),
+    ...(rec.limitUntil !== null ? { limitUntil: rec.limitUntil } : {}),
     ...(rec.workWokeAt !== null ? { workWokeAt: rec.workWokeAt } : {}),
     ...(rec.replyNote ? { replyNote: rec.replyNote } : {}),
     owed: rec.owed,

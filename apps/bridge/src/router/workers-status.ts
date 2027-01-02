@@ -88,7 +88,7 @@ export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorRea
             projectOf(t)?.since !== undefined &&
             e.launched?.project !== undefined
       item.permissions = {
-        mode: e.sdk_permission === 'bypass' ? 'bypass' : auto ? 'auto' : 'ask',
+        mode: e.sdk_permission === 'bypass' || e.sdk_permission === 'edits' ? e.sdk_permission : auto ? 'auto' : 'ask',
         session: e.session_id,
         started: e.started_at,
       }

@@ -89,12 +89,12 @@ const hostOk = (text: string) =>
 describe('mcp_sign_in_start / mcp_sign_in_complete', () => {
   test('complete with an 843-character callback (Microsoft-length code) reaches the host whole', async () => {
     const r = rig(hostOk)
-    await r.start()
+    await r.start('claude.ai Canva')
     const long = `http://localhost:3118/callback?code=1.AXEA${'x'.repeat(750)}&state=s`
-    const c = (await r.complete('docs', long)) as unknown as { ok: boolean; why?: string }
+    const c = (await r.complete('claude.ai Canva', long)) as unknown as { ok: boolean; why?: string }
     expect(c.why).toBeUndefined()
     expect(c.ok).toBe(true)
-    expect(r.asked[1]).toBe(`/mcp signin-done docs ${long}`)
+    expect(r.asked).toEqual(['/mcp signin claude.ai Canva', `/mcp signin-done claude.ai Canva ${long}`])
   })
 
   test('refused: a pasted non-URL, a foreign host and an unknown server never reach the host with the address', async () => {
@@ -109,7 +109,8 @@ describe('mcp_sign_in_start / mcp_sign_in_complete', () => {
     const u = (await r.start('nope')) as unknown as { ok: boolean; why: string }
     expect(u).toMatchObject({ ok: false, why: 'The session has no MCP server called nope.' })
     expect(r.rows).toHaveLength(0)
-    expect(((await r.start('bad name')) as unknown as { ok: boolean }).ok).toBe(false)
+    for (const bad of ['bad  name', 'bad\nname', ' bad', 'bad http://localhost/'])
+      expect(((await r.start(bad)) as unknown as { ok: boolean }).ok).toBe(false)
     expect(r.asked).toEqual(['/mcp signin nope'])
   })
 

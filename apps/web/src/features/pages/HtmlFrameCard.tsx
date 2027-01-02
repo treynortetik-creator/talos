@@ -4,6 +4,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { onOwnServer } from '../../lib/ownServer.ts'
 import { cn } from '../../ui/cn.ts'
+import { FILE_BAR, FILE_BAR_BUTTONS, FileName } from '../../ui/FileName.tsx'
 import { IconArrowDown, IconExpand, IconLink } from '../../ui/icons.tsx'
 import { FrameOverlay, SandboxedFrame } from '../../ui/SandboxedFrame.tsx'
 import { PinButton, type PinTarget } from '../files/pins.tsx'
@@ -64,11 +65,9 @@ export function HtmlFrameCard({
   }, [])
   return (
     <figure className={cn('m-0 overflow-hidden rounded-card border border-line', className)}>
-      <figcaption className="flex items-center justify-between gap-2 border-b border-line bg-surface-2 py-1 pl-3 pr-1 font-mono text-xs text-text-2">
-        <span className="min-w-0 truncate" {...(ready && drag)}>
-          {name}
-        </span>
-        <div className="flex shrink-0 flex-wrap items-center justify-end">
+      <figcaption className={FILE_BAR}>
+        <FileName name={name} drag={ready ? drag : undefined} />
+        <div className={FILE_BAR_BUTTONS}>
           {ready && (
             <>
               {!onOwnServer() && ( // the browser is not signed in there and doesn't trust it

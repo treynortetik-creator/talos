@@ -47,6 +47,7 @@ import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
 import { hostedSdkWorker, liveSdkWorker } from '../sdk-thread/live-worker.ts'
 import { MAIN_ASK_KEY, readMainLive } from '../sdk-thread/main-ask-proof.ts'
 import { agentFolder } from '../secrets/files.ts'
+import { noteShareMade, noteShareRevoked } from '../share/notice.ts'
 import { stepJobsOf } from '../step-jobs/service.ts'
 import { askSecret } from '../tools/request-secret.ts'
 import { setInstructionsAs } from '../tools/thread-setup.ts'
@@ -274,7 +275,7 @@ export class HubServer {
     if (!m.success) return c.thread ? undefined : this.refuse(c, 'bad_frame', 'not a hub line')
     const msg = m.data
     if (msg.t === 'perm') return this.onPerm(c, msg)
-    if (msg.t === 'perm_over') return onPermOver(c, msg)
+    if (msg.t === 'perm_over') return onPermOver(this.hooks, c, msg)
     if (msg.t === 'perm_ack') return void (c.permId === msg.id && c.permAck?.(msg.taken))
     if (msg.t === 'ask_rule' || msg.t === 'rule_take') return onRule(this.hooks, c, msg)
     if (msg.t === 'rule_notice') return this.onRuleNotice(c, msg)
@@ -636,6 +637,8 @@ export class HubServer {
         // trust assumption: a caller with no session proof that says it is a terminal is believed (a tty can be faked, as in agent-cli.ts); a proven thread session never is
         ...(m.data.terminal === true && !caller ? { terminal: true } : {}),
         peerIsAgent: () => peerRefused(c.peer_pid),
+        shareMade: (id, label) => noteShareMade(ctx, id, label),
+        shareRevoked: (id) => noteShareRevoked(ctx, id),
         noteForAgent: (id, text) => ctx.store.kvSet(`agent_later:${id}`, text),
         threadProblem: (thread) => {
           const t = ctx.config.thread(thread)

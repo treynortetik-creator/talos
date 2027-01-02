@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fakeProgram } from '@talos-app/testkit'
 import { ACCOUNT_HOME_TEST, runTalos } from '../src/talos.ts'
+import { cliIO } from './helpers.ts'
 
 const dirs: string[] = []
 function tmp() {
@@ -15,22 +16,6 @@ afterEach(() => {
   ACCOUNT_HOME_TEST.home = null
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
-
-function cliIO() {
-  const out: string[] = []
-  const err: string[] = []
-  return {
-    out,
-    err,
-    io: {
-      out: (l: string) => out.push(l),
-      err: (l: string) => err.push(l),
-      prompt: async () => 'n',
-      sleep: async () => {},
-      now: () => Date.now(),
-    },
-  }
-}
 
 describe('talos update, rollback and restore', () => {
   const fakeKit = (marker: string) => {

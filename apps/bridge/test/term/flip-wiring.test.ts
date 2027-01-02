@@ -32,7 +32,7 @@ function rig() {
     paths: { home: talosHome },
     clock: fakeClock(),
     log: { info: () => {}, warn: () => {} },
-    transport: { sendDurable: async () => {} }, // the config.sync after each write (hunt-terminal-flip-sync.test.ts checks it)
+    transport: { sendDurable: async () => {} }, // the config.sync after each write
   } as unknown as BridgeContext
   const onDisk = () => JSON.parse(readFileSync(path, 'utf8')).threads.find((t: { id: string }) => t.id === 'trip')
   return { ctx, talosHome, onDisk }

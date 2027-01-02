@@ -3,14 +3,15 @@
 import { leadThreadFor } from '@talos-app/protocol'
 import type { LedgerRow } from './cards-ledger.ts'
 import type { BridgeContext } from './context.ts'
-import { mainActivity, workerActivity } from './session-activity.ts'
+import { cutWorkGoesOn, mainActivity, workerActivity } from './session-activity.ts'
 
-/** A plain yes, and neither Main nor the chat's own session in a turn that could still go on with the answer. A note or an edit on the card is the owner's words: told at once. */
+/** A plain yes, and neither Main nor the chat's own session in a turn that could still go on with the answer, or about to go on with one a restart cut. A note or an edit on the card is the owner's words: told at once. */
 export function doneCardWaits(ctx: BridgeContext, row: Pick<LedgerRow, 'resolution' | 'thread_id'>): boolean {
   const r = row.resolution
-  if (r?.action !== 'primary' || r.edited || r.note?.trim() || mainActivity(ctx).state === 'busy') return false
+  if (r?.action !== 'primary' || r.edited || r.note?.trim() || mainActivity(ctx).state === 'busy' || cutWorkGoesOn(ctx))
+    return false
   const own = leadThreadFor(ctx.config.config, row.thread_id)
-  return !own || workerActivity(ctx, own).state !== 'busy'
+  return !own || (workerActivity(ctx, own).state !== 'busy' && !cutWorkGoesOn(ctx, own))
 }
 
 /**

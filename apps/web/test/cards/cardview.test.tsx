@@ -2,7 +2,7 @@ import { bindingFrom, editedHash, payloadHash, verifyOwnerFrame } from '@talos-a
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isAltered } from '../../src/features/cards/logic.ts'
+import { collapseLine, expiredReasonLine, isAltered } from '../../src/features/cards/logic.ts'
 import { armed } from '../helpers/arm.ts'
 import { LiveCard, makeCard, renderWith, setup } from './helpers.tsx'
 
@@ -99,6 +99,14 @@ describe('CardView: editing', () => {
     expect(screen.getByText('Re: Saturday booking')).toBeTruthy()
     expect(screen.queryByRole('textbox')).toBeNull()
   })
+})
+
+it('a card answered in the Claude app says that, and not that it expired', () => {
+  const card = makeCard({ kind: 'permission', state: 'expired', reason: 'answered_in_claude' })
+  const line = (c: typeof card) => [collapseLine(c, { agent: 'Talos', nowMs: 0 }), expiredReasonLine(c)]
+  expect(line(card)).toEqual(['✓ Answered in Claude', null])
+  expect(line({ ...card, reason: 'refused_in_claude' })).toEqual(['✕ Refused in Claude', null])
+  expect(line({ ...card, reason: 'taken_back' })).toEqual([expect.stringMatching(/^Claude took/), null])
 })
 
 describe('CardView: tampering', () => {

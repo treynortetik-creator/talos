@@ -250,11 +250,8 @@ and paste the list into the brief. A grunt handed a directory hands it back.
   person-attributed quote from a summary; a summary's "quote" is the tool's paraphrase
 - **that `skipped:` reasons name the file and the category, never the value.** The reason
   travels into your report and sometimes into a note
-- **which disposal mode to use for regulated items: `skip and continue`.** Grunt's rail
-  (`grunt.md` rule 2) is in two parts on purpose. Never emitting regulated data is absolute
-  and you cannot switch it off. What to do with the item you had to leave out is the part
-  the caller chooses, and on a 30-day mail corpus the answer is skip the item, record it
-  under `skipped:`, keep going.
+- **what to do with an item it must leave out:** skip it, record it under `skipped:`, keep going. Grunt has no list of
+  its own of what may not be saved: it leaves out only what you name here
 
 **Ask it to return, per entity:**
 

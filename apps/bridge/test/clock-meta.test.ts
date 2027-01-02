@@ -1,7 +1,10 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import { join } from 'node:path'
 import type { MessageT } from '@talos-app/protocol'
+import { fakeClock } from '@talos-app/testkit'
 import { localTime } from '../src/clock-meta.ts'
+import { doneCardWaits } from '../src/done-note.ts'
+import { writeJsonAtomic } from '../src/fsutil.ts'
 import { HistoryStore } from '../src/history-store.ts'
 import { tempHome } from './helpers.ts'
 
@@ -69,4 +72,23 @@ test('notices start on the last owner row, even after 3,000 scheduled posts', ()
   s.db.exec("UPDATE messages SET json = '{' WHERE id = 'share'")
   expect(s.noticesBefore('general', 'next')).toEqual(['start', '2999'])
   s.close()
+})
+
+test('a card carried out while Talos restarts is told at once when the cut work goes on by itself, else later', () => {
+  const home = tempHome()
+  const clock = fakeClock()
+  const threads = [{ id: 'trip', session: 'dedicated' }]
+  const config = { threads, default_thread: 'general', dedicated: { enabled: true } }
+  const ctx = { clock, env: {}, mod: { liveState: () => undefined }, paths: { home }, config: { config } }
+  const told = (thread_id: string, state: string, goes_on: boolean, main?: object) => {
+    writeJsonAtomic(join(home, 'run', 'main-sdk-turn'), { at: clock.now(), stopped: true, ...main })
+    const entry = { state, session_id: null, tmux: 't-trip', pane_pid: 0, cwd: '/', error: null }
+    const cut_turn = { at: clock.iso(), goes_on }
+    const supervisor = { pid: 1, heartbeat_at: '2026-01-01T00:00:00.000Z' }
+    writeJsonAtomic(join(home, 'workers.json'), { v: 1, supervisor, threads: { trip: { ...entry, cut_turn } } })
+    return !doneCardWaits(ctx as never, { thread_id, resolution: { action: 'primary' } } as never)
+  }
+  expect([told('trip', 'parked', true), told('trip', 'busy', false)]).toEqual([true, true])
+  expect([told('trip', 'parked', false), told('general', 'off', false)]).toEqual([false, false])
+  expect(told('general', 'off', false, { stopped: false })).toBe(true) // Main
 })

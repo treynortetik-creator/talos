@@ -83,8 +83,8 @@ describe('config.json keeps what this build does not know', () => {
 })
 
 describe('config.json keep-unknown edge cases', () => {
-  for (const revIncrease of [0, 1]) {
-    test(`reloading an archived thread clears its session in memory and on disk with revision increase ${revIncrease}`, () => {
+  for (const [revIncrease, read] of [[0], [1], [0, 'read by a tool call first']] as const) {
+    test(`reloading an archived thread clears its session in memory and on disk with revision increase ${revIncrease}, ${read}`, () => {
       const { file, disk, cfg, path } = setup((c) => {
         c.threads.push({ ...structuredClone(firstThread(c)), id: 'side', name: 'Side', order: 9 })
       })
@@ -97,6 +97,7 @@ describe('config.json keep-unknown edge cases', () => {
       writeFileSync(path, JSON.stringify(edited))
       // Ensure the edit is observed without depending on filesystem clock resolution.
       utimesSync(path, previousMtime / 1000 + 1, previousMtime / 1000 + 1)
+      if (read) file.refresh()
       expect(file.reloadIfChanged()).toBe(true)
       expect(file.thread('side')?.archived).toBe(true)
       expect(file.thread('side')?.session).toBeUndefined()

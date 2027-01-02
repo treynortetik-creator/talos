@@ -45,7 +45,7 @@ import { dispatchMainControl, isTaskStopAnswer, mainControlResult } from './sdk-
 import { MainInventoryFeed, typedCheckInventory } from './sdk-main-inventory.ts'
 import { SDK_STOP_WORDS, sdkStop } from './sdk-stop.ts'
 import { ThreadInventoryFeed } from './sdk-thread-inventory.ts'
-import { sdkLeadFor, threadGone, typeCommand } from './typed-command.ts'
+import { offAfterRestart, sdkLeadFor, threadGone, typeCommand } from './typed-command.ts'
 
 type Of<T extends Frame['type']> = Extract<Frame, { type: T }>
 
@@ -144,16 +144,19 @@ export class SessionControls {
     // R5: dispatched before a restart and no result recorded. The mod may have run it: never hand it over again.
     if (!this.pending.has(f.control_id) && ctx.store.kvGet(`ctd:${f.control_id}`)) {
       const completed = mainControlResult(ctx.store.kvGet(`ctd:${f.control_id}`))
+      const off = completed ? undefined : offAfterRestart(ctx, f, f.thread_id)
       this.record(
         f.control_id,
-        completed ?? {
-          ok: false,
-          code: 'internal',
-          text: 'The bridge restarted while this ran, so the outcome is unknown. Check the session before trying again.',
-        },
+        completed ??
+          off?.result ?? {
+            ok: false,
+            code: 'internal',
+            text: 'The bridge restarted while this ran, so the outcome is unknown. Check the session before trying again.',
+          },
       )
       if (completed?.ok && f.action === 'stop') this.stopped(f.thread_id, 'main')
       finish()
+      void off?.after?.()
       return
     }
     if (this.pending.has(f.control_id)) {
@@ -448,15 +451,27 @@ export class SessionControls {
       }).catch((e) => ctx.log.warn('stop not told in another thread', { thread, error: (e as Error).message }))
   }
 
+  private endedAs: string | undefined
+  /** Runs `end`, which closes the cards of one prompt that is over; they say `why`. */
+  closingAs(why: string, end: () => void): void {
+    this.endedAs = why
+    try {
+      end()
+    } finally {
+      this.endedAs = undefined
+    }
+  }
+
   /**
    * Why a permission card whose prompt went away is closed, for the owner: their own Stop since it was made (in the chat, or of the whole
    * agent) is said as that. Any other reason stays as it is.
    */
   closedWhy(thread: string, madeAt: string, reason: string): string {
-    if (reason !== 'hook_gone') return reason
+    const why = reason === 'prompt_over' ? (this.endedAs ?? reason) : reason
+    if (why !== 'hook_gone' && why !== this.endedAs) return why
     const lead = leadThreadFor(this.ctx.config.config, thread)
     const stopped = (this.stops.get(lead ?? '') ?? 0) >= Date.parse(madeAt)
-    return stopped || (!lead && stopMarkerKind(this.ctx.paths.home) === 'owner') ? 'owner_stopped' : reason
+    return stopped || (!lead && stopMarkerKind(this.ctx.paths.home) === 'owner') ? 'owner_stopped' : why
   }
 
   pollMain() {

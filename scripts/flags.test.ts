@@ -23,7 +23,7 @@ const tmp = () => {
 const expected = (d: string): unknown => (d === 'off' ? false : d === 'on' ? true : d)
 
 describe('flags.json, the kill-switch registry', () => {
-  it('flag:TALOS_APP_TTS_SERVE and other bridge switches with config keys have their declared defaults', () => {
+  it('flag:TALOS_APP_TTS_SERVE, flag:TALOS_APP_TTS_FREE and other bridge switches with config keys have their declared defaults', () => {
     expect(checkFlags(root)).toEqual([])
     const home = tmp()
     const env = loadBridgeEnv({ TALOS_APP_HOME: home, HOME: home, PATH: '' }) as unknown as Record<string, unknown>

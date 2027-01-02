@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.1.109
+
+- **Listen** starts the moment you tap when the audio is ready, and then plays to the end without a break. While a chat is open, your Mac makes the audio of each new message as it arrives, and your phone or browser gets it ahead of time. That happens with the downloaded voice, or another one that costs nothing and is set up for it; a paid voice is used only when you tap. An older message starts within a moment, and a long one can have a short pause or two the first time. At most 30 MB an hour is fetched ahead, and what is already on your device plays even while your Mac is offline. Audio made for Listen is deleted after 12 hours; voice messages in a chat stay.
+- **Shorter texts for your agent:** the texts for settings, themes, hands-free, meeting prep, social posts, ideas, the council, making a repository public, its three helpers and the morning brief are together less than half as long as before, so your agent reads less each time it uses them. Your agent no longer refuses a request only because it touches sensitive data, and it can post for you after you approve a card.
+- **Your agent's browser:** its open tabs come back after it has closed itself to rest. Before, they could be lost every time once your Mac had gone off or the browser had crashed.
+- **Your agent's browser:** an open “New Tab” page no longer makes your agent's first step there fail.
+- **Schedules:** the page of a job that runs in a separate Claude session now says that, if it fails, you always hear it in the chat it posts to.
+- **Schedules:** “Only the tools I list” doesn't work together with “With my live agent”. When you save such a job, the form now says so under the list of tools, and what to choose instead.
+- **A request you answer in Claude** on another device no longer looks expired in Talos: its card closes at once, so a late tap can’t look like an answer, and then says “Answered in Claude” or “Refused in Claude”. And what your agent wrote to you together with that step now arrives at once.
+- **A chat’s permissions changed in Claude:** the chat now says in one line what its agent may do from then on and how to change it back. **Permissions** in the chat’s menu keeps working and shows “Accept edits” when that is set.
+- **How full a chat is:** right after compacting, a chat no longer shows a far too low number until the next answer.
+- **Compact** now works in a chat right after you move it out of the terminal. Before, it said “Not started” until you sent a message.
+- **/remote-control off**, typed just as Talos restarts, now says that it is off. Before, it said that the outcome was unknown.
+- **“Sign in to …”** now also comes for tools with a space in their name. Tools you connect at claude.ai get no such card.
+- **Hands-free** says “Waiting for permission” until you have allowed the microphone. Before, it already said “Microphone on” and “Listening”.
+- **Files with a very long name:** the card shows the start and the end of the name, and **Expand** is no longer cut off.
+- **Hands-free and long waits:** when your agent waits for something you asked out loud, such as a later time, your plan's limit or another agent's answer, what you always allow still needs a tap once it goes on.
+- **Signing in to Claude from a card** works the first time. Before, the code you sent could get lost on a Mac, and no new card came.
+
+## 0.1.108
+
+- **Hands-free waits for long work:** after five quiet minutes you hear “Still working.” and it goes on waiting. Before, it ended. When the work stops without an answer, it tells you. Half an hour after you last spoke, it says so and ends, so the microphone never stays open for long.
+- **Hands-free, long answers** are read a few sentences at a time. When something needs your OK, you hear it at the next break. If you cut in, “say that again” still knows the whole answer, and your agent gets only your new request.
+- **Remote Control without the terminal:** type **/remote-control** in a chat to reach its agent from Claude on your other devices. It stays on after restarts and updates, and that chat no longer goes to sleep. Anyone signed in to your Claude account can use the chat from there, allow what it asks, and make it ask less. **/remote-control off** turns it off. If Talos already starts your main agent with it, it is on after the update. If you had turned it on in the terminal, type it once more after the chat has moved.
+- **Hands-free and what you always allow:** emails, purchases and other actions you always allow now need a tap while your agent works on what you asked out loud, and for 15 minutes after you last spoke or that work ended. Cards there take your tap sooner.
+- **“is working”** now shows under every message you send in a chat with its own agent, until the agent is done.
+- **After a restart or an update**, no closed card such as “Make a file?” stays behind. Your agent asks again once it is back, if it still needs to.
+- **Long file names and addresses** now break onto the next line. Before, one could make the whole chat scroll sideways.
+- **“Sign in to …”** for a tool that needs it no longer comes again with every message you send your main agent when it runs without the terminal.
+- **Schedules:** “Started.” after **Run now** goes away by itself after a few seconds.
+- **Mac app:** Backspace no longer takes you back a page when you aren’t typing in a box.
+- **A screen that stayed on “Loading…”** until you went somewhere else now opens. This could happen when a busy device fetched its code a moment late.
+- **On Linux**, when you move your main agent out of the terminal, it now waits until the message box there is empty and nothing it started is still running. While only something it started is still running, your messages reach it as usual.
+
+## 0.1.107
+
+- **Your agent** panel: each chat shows only what its own agent is doing, and the panel is open only in the chats where you opened it.
+- The **Compact** button under “This chat” is now in every chat whose agent can compact, on your computer and your phone. It is grayed out, with the reason, when it can’t run. The chat says while it compacts and, where Talos can tell, how it ended: how full the chat is now, or that there isn’t enough in it to compact yet.
+- When a link that lets a device send to Talos is made or revoked with a command, by you or your agent, your main chat now says so.
+
 ## 0.1.106
 
 - Turn on **Hands-free (try-out)** in Voice settings to talk with a chat out loud. It needs an OpenAI key and a browser, the Mac app or the newest iPhone app.

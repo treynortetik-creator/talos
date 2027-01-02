@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- 1.2.53-cli: the reviewer and the pre-ship check are used by themselves when someone asks for a check, and the memory rule calls the search with python3.
+- 1.2.52-cli: shorter agent texts. The settings skill lists every setting with its values and leaves the rest to `config_propose`; the hands-free skill keeps Driving mode and `voice_text`; the talos-using skill is gone, because Talos's tools say the same themselves; the go-public skill keeps the leak checks by hand in one short list; the council still says what it costs and waits for a yes; the `grunt` helper follows what the caller says to leave out and has no flat ban on sensitive data; the morning brief's own text is shorter and keeps the line about notes changed overnight.
+- 1.2.51-cli: the theme, meeting prep, social post, idea, reviewer and pre-ship check texts and the morning brief's standing rules are shorter; the social skill makes a `publish` card when asked to post, and the helpers no longer refuse sensitive data outright.
 - 1.2.50-cli: the texts about schedules say that the control page opens from Talos; the self-tests look for Python once.
 - 1.2.49-cli: the hands-free skill turns on Talos's Driving mode for driving; the talos-using, recall and settings skills are shorter and match what Talos does; the reply reminder names `no_answer`.
 - 1.2.48-cli: the version is raised so an install that sealed 1.2.47-cli takes the kit changes made since.

@@ -5,8 +5,22 @@
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import type { Rec } from './rec.ts'
 
-export function withCronWatch(options: Options, rec: Pick<Rec, 'hasCrons'>, live: () => boolean): Options {
+/** A one-shot of the session's own (ScheduleWakeup) and when it fires (ms). */
+export type OwnTimer = { id: string; at: number }
+
+/** The fire time a one-shot's cron line names, minute and day; one that names none counts as due now. */
+export function timerAt(schedule: string, now: number): number {
+  const m = /^(\d+) (\d+) (\d+) (\d+) /.exec(`${schedule} `)
+  if (!m) return now
+  const [minute, hour, day, month] = m.slice(1).map(Number) as [number, number, number, number]
+  const on = (year: number) => new Date(year, month - 1, day, hour, minute).getTime()
+  const year = new Date(now).getFullYear()
+  return on(year) < now - 24 * 3600_000 ? on(year + 1) : on(year)
+}
+
+export function withCronWatch(options: Options, rec: Pick<Rec, 'hasCrons' | 'timers'>, live: () => boolean): Options {
   rec.hasCrons = false
+  rec.timers = undefined // a resumed session gets its own back, and names them at the end of its first turn
   return {
     ...options,
     hooks: {
@@ -17,8 +31,12 @@ export function withCronWatch(options: Options, rec: Pick<Rec, 'hasCrons'>, live
           hooks: [
             async (input) => {
               // a report without the field says nothing about the jobs: what was known stays
-              if (live() && input.hook_event_name === 'Stop' && input.session_crons)
+              if (live() && input.hook_event_name === 'Stop' && input.session_crons) {
                 rec.hasCrons = input.session_crons.length > 0
+                rec.timers = input.session_crons
+                  .filter((c) => c.recurring === false)
+                  .map((c) => ({ id: c.id, at: timerAt(c.schedule, Date.now()) }))
+              }
               return {}
             },
           ],

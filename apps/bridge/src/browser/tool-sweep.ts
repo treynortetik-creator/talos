@@ -6,6 +6,9 @@ import { type Cdp, connectCdp } from './cdp.ts'
 
 /** The browser's own pages that hold nothing: the empty new tab, and the viewer a PDF opens in. */
 const OWN_PAGES = /^(?:chrome:\/\/(?:newtab|new-tab-page)\/|chrome-extension:\/\/mhjfbmdgcfjbbpaeojofohoefgiehjai\/)/
+/** Google's bar on the new tab: a frame with an address of its own. Nothing else at chrome-untrusted: is let through. */
+const NEW_TAB = /^chrome:\/\/(?:newtab|new-tab-page)\//
+const NEW_TAB_BAR = /^chrome-untrusted:\/\/new-tab-page\/one-google-bar(?:\?|$)/
 const ANSWER_MS = 3000
 /** A tab with a message box open answers nothing about itself. */
 const FRAMES_MS = 1500
@@ -25,14 +28,20 @@ export function offLimits(url: string, port: string): boolean {
 }
 
 type Frame = { frame: { id: string; url: string; securityOrigin?: string }; childFrames?: Frame[] }
-const frameOffLimits = (f: Frame, port: string): boolean =>
-  offLimits(f.frame.url, port) ||
+const frameOffLimits = (f: Frame, port: string, bar = false): boolean =>
+  (!(bar && NEW_TAB_BAR.test(f.frame.url)) && offLimits(f.frame.url, port)) ||
   // an empty page opened by another keeps that one's rights
   (/^https?:/.test(f.frame.securityOrigin ?? '') && offLimits(f.frame.securityOrigin as string, port)) ||
   (f.childFrames ?? []).some((c) => frameOffLimits(c, port))
 
 type Target = { targetId: string; type: string; url: string; parentFrameId?: string }
 type Look = { target: Target; verdict: 'fine' | 'forbidden' | 'silent'; frames?: Frame }
+
+/** The bar, right inside a new tab: a page's own frame has the page's id. */
+export const isNewTabBar = (t: Target, all: Target[]): boolean =>
+  t.type === 'iframe' &&
+  NEW_TAB_BAR.test(t.url) &&
+  all.some((p) => p.type === 'page' && p.targetId === t.parentFrameId && NEW_TAB.test(p.url))
 
 const frameIds = (f: Frame): string[] => [f.frame.id, ...(f.childFrames ?? []).flatMap(frameIds)]
 
@@ -44,15 +53,15 @@ const framesOf = (cdp: Cdp, sessionId: string, ms: number): Promise<Frame | null
   )
 
 /** `silent`: it did not say which frames it holds (a message box, a crash, a script that never ends). */
-async function lookAt(cdp: Cdp, target: Target, port: string): Promise<Look> {
-  if (offLimits(target.url, port)) return { target, verdict: 'forbidden' }
+async function lookAt(cdp: Cdp, target: Target, port: string, bar: boolean): Promise<Look> {
+  if (!bar && offLimits(target.url, port)) return { target, verdict: 'forbidden' }
   try {
     const { sessionId } = await cdp.send<{ sessionId: string }>('Target.attachToTarget', {
       targetId: target.targetId,
       flatten: true,
     })
     const frames = await framesOf(cdp, sessionId, FRAMES_MS)
-    if (frames) return { target, verdict: frameOffLimits(frames, port) ? 'forbidden' : 'fine', frames }
+    if (frames) return { target, verdict: frameOffLimits(frames, port, bar) ? 'forbidden' : 'fine', frames }
   } catch {}
   return { target, verdict: 'silent' }
 }
@@ -92,7 +101,7 @@ export async function sweep(endpoint: string, free = false): Promise<'clean' | '
     try {
       const { targetInfos } = await cdp.send<{ targetInfos: Target[] }>('Target.getTargets')
       const tabs = targetInfos.filter((t) => t.type === 'page' || t.type === 'iframe')
-      const looks = await Promise.all(tabs.map((t) => lookAt(cdp, t, port)))
+      const looks = await Promise.all(tabs.map((t) => lookAt(cdp, t, port, isNewTabBar(t, tabs))))
       const forbidden = looks.filter((l) => l.verdict === 'forbidden')
       const silent = looks.filter((l) => l.verdict === 'silent')
       const shut = free ? [...forbidden, ...silent] : forbidden

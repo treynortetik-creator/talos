@@ -1,7 +1,6 @@
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BellList } from '../../src/features/bell/BellList.tsx'
-import { hintUsed, mayShow, showed, useHintsBlocked } from '../../src/features/hints/hints.ts'
 import { loadSnoozed } from '../../src/features/home/snooze.ts'
 import { makeCard, renderWith, setup } from '../cards/helpers.tsx'
 
@@ -21,7 +20,6 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
-const Blocked = () => <b>{String(useHintsBlocked())}</b>
 
 /** A client on UTC whose General thread is waiting for an answer. */
 function withThread(opts: Parameters<typeof setup>[0] = {}) {
@@ -74,13 +72,5 @@ describe('bell snoozes', () => {
     click('Snoozed (1)')
     click('Undo for Reply to venue')
     expect(loadSnoozed(NOW).size).toBe(0)
-  })
-
-  it('hints show once, one a day, never while a card waits, not for a used feature', () => {
-    renderWith(<Blocked />, setup({ cards: [makeCard()] }))
-    hintUsed('quote')
-    expect(['quote', 'draw'].map(mayShow)).toEqual([false, true]) // used; not shown
-    showed('draw')
-    expect([...['draw', 'side'].map(mayShow), !!screen.queryByText('true')]).toEqual([false, false, true]) // once; a day; card
   })
 })

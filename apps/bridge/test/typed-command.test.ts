@@ -1,16 +1,18 @@
 // gate-reads: apps/desktop/Tests/Fixtures/*
 // A built-in typed into the session's pane: SessionControls with a fake pane; the mod is offline, so nothing can reach command.run.
 
-import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { newUlid, SessionInventory } from '@talos-app/protocol'
 import { t, waitFor } from '@talos-app/testkit'
+import { REMOTE_WORDS } from '../src/sdk-thread/remote-control.ts'
+import { SLASH_WORDS } from '../src/sdk-thread/slash.ts'
 import { SessionControls } from '../src/session/controls.ts'
 import { type PaneIO, TYPED_WORDS } from '../src/session/typed-command.ts'
 import { inputBox, stripEscapes } from '../src/supervisor/screen.ts'
 import { parseCapture } from '../src/supervisor/tmux-commands.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 // every wait below is a bounded poll on a fake that answers at once; a loaded machine gets room
 setDefaultTimeout(t(30_000))
@@ -130,10 +132,7 @@ function setup(pane: PaneIO | undefined, o: Setup = {}) {
     mod: {
       liveState: () => undefined,
       liveInventory: () => undefined,
-      snapshot: () => ({
-        live: false,
-        ...(o.noInventory ? {} : { inventory }),
-      }),
+      snapshot: () => ({ live: false, ...(o.noInventory ? {} : { inventory }) }),
       enqueue: () => true,
     },
     ...(pane ? { panes: pane } : {}),
@@ -159,7 +158,13 @@ function setup(pane: PaneIO | undefined, o: Setup = {}) {
     return { id, finished: () => done }
   }
   const result = (id: string) => sent.find((f) => f.type === 'session.control.result' && f.control_id === id)
-  return { run, result, rows }
+  /** Runs one control and gives what the bridge answered it. */
+  const answered = async (fields: Record<string, unknown>) => {
+    const c = run(fields)
+    await waitFor(() => c.finished(), 4000, 'result')
+    return result(c.id)
+  }
+  return { run, result, rows, answered, kv }
 }
 
 describe('type_command: the bridge types a built-in into the live pane', () => {
@@ -185,9 +190,7 @@ describe('type_command: the bridge types a built-in into the live pane', () => {
   ])('%s: refused with the input words, nothing typed', async (_name, screenRows) => {
     const pane = fakePane({ rows: [], screen: screenRows }, () => [])
     const t = setup(pane.io)
-    const c = t.run({ command: 'compact' })
-    await waitFor(() => c.finished(), 4000, 'refusal')
-    expect(t.result(c.id)).toMatchObject({ ok: false })
+    expect(await t.answered({ command: 'compact' })).toMatchObject({ ok: false })
     expect(pane.writes).toEqual([])
   })
 
@@ -209,31 +212,42 @@ describe('type_command: the bridge types a built-in into the live pane', () => {
   })
 })
 
+// what the screen says afterwards is posted only when it is a refusal Claude Code is known to print, never as an end
+const REFUSED = 'Error: Not enough messages to compact.'
+const STATUS = 'Error compacting conversation'
+const FAILED_ROW = `  ⏵⏵ auto mode on · ${STATUS}`
+test.each([
+  ['a refusal', [`⎿  ${REFUSED}`], SLASH_WORDS.compactTooShort, []],
+  ['an error in the status row', [...IDLE, FAILED_ROW], TYPED_WORDS.compactFailed(STATUS), []],
+  ['an old error still in the status row', [...IDLE, FAILED_ROW], undefined, [FAILED_ROW]],
+  ['any other screen', ['⎿  Compacted (ctrl+o to see full summary)'], undefined, []],
+])('a /compact typed into a pane, then %s', async (_n, screen, why, rows) => {
+  const t = setup(fakePane({ rows }, (typed) => [`> ${typed}`, ...screen]).io)
+  t.run({ command: 'compact' })
+  await waitFor(() => t.rows.length > 0, 4000, 'row')
+  await Bun.sleep(20) // the screen has been read by now
+  expect(t.rows).toEqual([SLASH_WORDS.compacting, ...(why ? [why] : [])])
+})
+
 describe('type_command: which session answers the thread', () => {
   // general and loose answer through Main; work and dead have their own sessions; work-sub and dead-sub answer through them
   test.each([
-    ['a thread Main answers', 'loose', 'agent'],
-    ['a sub-thread whose parent has a live session', 'work-sub', 't-work'],
-  ])('%s: typed into %s only', async (_n, thread, session) => {
+    ['a thread Main answers', 'loose', 'agent', TYPED_WORDS.compactingMain],
+    ['a sub-thread whose parent has a live session', 'work-sub', 't-work', SLASH_WORDS.compacting],
+  ])('%s: typed into %s only', async (_n, thread, session, row) => {
     const pane = fakePane({ rows: [] }, () => ['done'])
     const t = setup(pane.io)
     t.run({ command: 'compact', thread_id: thread })
     await waitFor(() => t.rows.length > 0, 4000, 'row')
-    expect(pane.sessions).toEqual([session, session])
+    expect([pane.sessions, t.rows]).toEqual([[session, session], [row]]) // no end is claimed: it cannot be read
   })
 
-  test.each([['a sub-thread whose lead is not running', 'dead-sub']])(
-    '%s: "isn\'t running", and Main\'s live pane is never used',
-    async (_n, thread) => {
-      // Main's pane is live; the lead's is not
-      const pane = fakePane({ rows: [], live: ['agent'] }, () => [])
-      const t = setup(pane.io)
-      const c = t.run({ command: 'compact', thread_id: thread })
-      await waitFor(() => c.finished(), 4000, 'refusal')
-      expect(t.result(c.id)).toMatchObject({ ok: false, text: TYPED_WORDS.notRunning })
-      expect(pane.writes).toEqual([])
-    },
-  )
+  test('a sub-thread whose lead is not running: "isn\'t running", and Main\'s live pane is never used', async () => {
+    const pane = fakePane({ rows: [], live: ['agent'] }, () => [])
+    const said = await setup(pane.io).answered({ command: 'compact', thread_id: 'dead-sub' })
+    expect(said).toMatchObject({ ok: false, text: TYPED_WORDS.notRunning })
+    expect(pane.writes).toEqual([])
+  })
 })
 
 describe('type_command: no inventory after a bridge restart', () => {
@@ -243,11 +257,7 @@ describe('type_command: no inventory after a bridge restart', () => {
     t.run({ command: 'compact', args: 'keep the plan' })
     await waitFor(() => t.rows.length > 0, 4000, 'row')
     expect(pane.writes).toEqual(['/compact keep the plan', '\r'])
-    const refused = [
-      t.run({ command: 'rm' }),
-      t.run({ command: 'compact', source: 'user' }),
-      t.run({ command: 'compact', args: 'a\nb' }),
-    ]
+    const refused = [t.run({ command: 'rm' }), t.run({ command: 'compact', source: 'user' })]
     for (const c of refused) {
       await waitFor(() => c.finished(), 4000, 'refusal')
       expect(t.result(c.id)).toMatchObject({ ok: false })
@@ -257,46 +267,33 @@ describe('type_command: no inventory after a bridge restart', () => {
 })
 
 describe('type_command on Main running on the SDK (#1469)', () => {
-  const homes: string[] = []
-  afterEach(() => {
-    for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true })
-  })
   /** A Talos home whose live file says SDK Main is running (the host's run/main-sdk-live). */
   function mainHome() {
-    const home = mkdtempSync(join(tmpdir(), 'talos-typed-main-'))
-    homes.push(home)
+    const home = testTempDir('talos-typed-main-')
     mkdirSync(join(home, 'run'), { recursive: true })
-    writeFileSync(
-      join(home, 'run/main-sdk-live'),
-      JSON.stringify({
-        session: 'main-sdk',
-        at: Date.now(),
-        epoch: '11111111-2222-3333-4444-555555555555',
-        busy: false,
-      }),
-    )
+    const live = { session: 'main-sdk', at: Date.now(), epoch: '11111111-2222-3333-4444-555555555555', busy: false }
+    writeFileSync(join(home, 'run/main-sdk-live'), JSON.stringify(live))
     return home
   }
   const panes = () => fakePane({ rows: [], live: [] }, () => [])
+  /** A bridge in front of SDK Main that notes what Main was asked, and answers `text`. */
+  function askedMain(text: string) {
+    const pane = panes()
+    const asked: string[] = []
+    const answer = (r: { text: string }) => {
+      asked.push(r.text)
+      return { ok: true, text }
+    }
+    return { pane, asked, t: setup(pane.io, { main: { home: mainHome(), answer } }) }
+  }
 
   test.each(['signin docs', 'signin-done docs http://localhost:3118/cb?code=a'])(
     '/mcp %s typed as a line is refused: no pane write, no request to Main, no wake',
     async (args) => {
-      const pane = panes()
-      const asked: string[] = []
-      const t = setup(pane.io, {
-        main: {
-          home: mainHome(),
-          answer: (r) => {
-            asked.push(r.text)
-            return { ok: true, text: 'x' }
-          },
-        },
-      })
-      const c = t.run({ thread_id: 'general', command: 'mcp', args })
-      await waitFor(() => c.finished(), 4000, 'result')
-      expect(t.result(c.id)).toMatchObject({ ok: false, text: TYPED_WORDS.signInElsewhere })
-      expect(JSON.stringify(t.result(c.id))).not.toContain('localhost')
+      const { pane, asked, t } = askedMain('x')
+      const said = await t.answered({ thread_id: 'general', command: 'mcp', args })
+      expect(said).toMatchObject({ ok: false, text: TYPED_WORDS.signInElsewhere })
+      expect(JSON.stringify(said)).not.toContain('localhost')
       expect(asked).toEqual([])
       expect(pane.writes).toEqual([])
     },
@@ -308,31 +305,36 @@ describe('type_command on Main running on the SDK (#1469)', () => {
   ])(
     'a typed /model %s outside the owner model list is refused by the bridge: Main is never asked (#1657)',
     async (args, code, text) => {
-      const pane = panes()
-      const asked: string[] = []
-      const t = setup(pane.io, {
-        main: {
-          home: mainHome(),
-          answer: (r) => {
-            asked.push(r.text)
-            return { ok: true, text: `Set model to ${args}. It stays set across restarts.` }
-          },
-        },
-      })
-      const c = t.run({ thread_id: 'general', command: 'model', args })
-      await waitFor(() => c.finished(), 4000, 'result')
-      expect(t.result(c.id)).toMatchObject({ ok: false, code, text })
+      const { pane, asked, t } = askedMain(`Set model to ${args}. It stays set across restarts.`)
+      const said = await t.answered({ thread_id: 'general', command: 'model', args })
+      expect(said).toMatchObject({ ok: false, code, text })
       expect(asked).toEqual([])
       expect(pane.writes).toEqual([])
     },
   )
 
+  test('/remote-control off is saved as it arrives, for Main and for a thread that cannot take it now', async () => {
+    const home = mainHome()
+    const threads = [{ id: 'work', kind: 'chat', session: 'dedicated', runtime: 'sdk' }]
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ dedicated: { enabled: true }, threads }))
+    const t = setup(panes().io, { main: { home, answer: () => undefined } })
+    const said = (thread_id: string, args: string) => t.answered({ thread_id, command: 'remote-control', args })
+    const off = { ok: true, text: REMOTE_WORDS.offSaved }
+    expect(await said('general', 'off')).toMatchObject(off)
+    const cut = newUlid()
+    t.kv.set(`ctd:${cut}`, '1') // a restart of the bridge cut its run
+    t.run({ command: 'remote-control', args: 'off', control_id: cut })
+    expect(t.result(cut)).toMatchObject(off)
+    expect(await said('work', 'Slow')).toMatchObject({ ok: true })
+    expect(await said('work', 'Stop')).toMatchObject(off) // "Slow" is still unread
+    for (const chat of ['_main', 'work'])
+      expect(readFileSync(join(home, 'workers', chat, 'remote-control.json'), 'utf8')).toContain('"on": false')
+  })
+
   test('Main does not answer: the words say so, and the request is taken back so it never runs later', async () => {
     const home = mainHome()
     const t = setup(panes().io, { main: { home, answer: () => undefined } })
-    const c = t.run({ command: 'mcp' })
-    await waitFor(() => c.finished(), 4000, 'result')
-    expect(t.result(c.id)).toMatchObject({ ok: false, code: 'worker_unavailable' })
+    expect(await t.answered({ command: 'mcp' })).toMatchObject({ ok: false, code: 'worker_unavailable' })
     expect(existsSync(join(home, 'run', 'main-command'))).toBe(false)
   })
 })

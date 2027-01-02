@@ -71,6 +71,8 @@ LEGACY_PROMPT_HASHES = {
 
 # job_print() of every shipped job as earlier kits wrote it (from 2026-12-02 on; today's are worked out from jobs/).
 SHIPPED_BEFORE = frozenset((
+    "ff9ef4960565834c7ab808517af4d0b682b6a38468db13fd187e014dce014f78",  # talos-morning-brief
+    "8bab734994d660a06f71b56174a2c3f9efaef88eb02a96305bd2ac5dc2fdaa8b",  # talos-morning-brief
     "f7ca9bfe965edae2b229d9b8e5f46e27a49882846fcb31f56850106eedc11dd7",  # talos-dream-cycle
     "4f76c95ac944258481c22c1661171c68736eac9bbc928feb6b7499ed3df96afe",  # talos-morning-brief
     "dac9e8d0af86e625ef02cd9cf55b0e4a8f26f12372d6ba082cf7bbf1e5753ba1",  # talos-dream-cycle

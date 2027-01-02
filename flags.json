@@ -255,6 +255,17 @@
       "removeBy": null
     },
     {
+      "name": "TALOS_APP_TTS_FREE",
+      "surface": "bridge",
+      "default": "off",
+      "key": "ttsFree",
+      "readers": ["apps/bridge/src/config.ts"],
+      "test": "flag:TALOS_APP_TTS_FREE",
+      "owner": "bridge",
+      "added": "2027-01-01",
+      "removeBy": null
+    },
+    {
       "name": "TALOS_APP_NO_SPEND_METER",
       "surface": "bridge",
       "default": "off",

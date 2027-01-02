@@ -1,46 +1,24 @@
 import { t } from '@talos-app/testkit'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Suspense, startTransition } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/App.tsx'
-import { useBellStore } from '../../src/features/bell/store.ts'
-import { useArrival } from '../../src/features/start/arrival.ts'
-import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
+import { firstScreenDrawn, lazyScreen } from '../../src/ui/lazyPanel.tsx'
 import { makeCard, setup } from '../cards/helpers.tsx'
+import { stubPage } from '../helpers/stub-page.ts'
 
 // read once, when App is loaded: without it the sign-in gate stands in front of every route
 vi.hoisted(() => vi.stubEnv('VITE_FAKE', '1'))
 afterAll(() => vi.unstubAllEnvs())
+afterEach(() => [cleanup(), vi.unstubAllGlobals()])
 
-beforeEach(() => {
-  localStorage.clear()
-  sessionStorage.clear()
-  useBellStore.setState({ open: null, ghosts: [], opened: new Set() })
-  useArrival.setState({ bell: false })
-  vi.stubGlobal('matchMedia', (media: string) => ({
-    media,
-    matches: false,
-    addEventListener() {},
-    removeEventListener() {},
-    addListener() {},
-    removeListener() {},
-  }))
-  Element.prototype.scrollIntoView = () => {}
-})
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-  history.replaceState(null, '', '/')
-})
-
-function world(cards = [] as ReturnType<typeof makeCard>[]): FakeClient {
+function start(path: string, cards = [] as ReturnType<typeof makeCard>[]) {
   const client = setup({ cards })
   client.store.setState((s) => ({ ...s, connection: 'online', readySeq: 1 }))
-  return client
-}
-
-function start(path: string, client = world()) {
   history.replaceState(null, '', path)
+  stubPage()
   render(<App client={client} storage={createMemoryStorage()} />)
   return client
 }
@@ -55,8 +33,29 @@ describe('a card that is gone', () => {
 
   it('a card that is there opens its thread', async () => {
     const card = makeCard({ thread_id: 'general' })
-    start(`/card/${card.id}`, world([card]))
+    start(`/card/${card.id}`, [card])
     await screen.findByTestId('thread-screen', {}, { timeout: 5000 })
     expect(location.pathname).toBe(`/card/${card.id}`)
   })
+
+  // it stayed on "Loading…" for good when its code arrived after the stand-in was drawn, before that was on screen
+  it('a screen whose code lands between that draw and the commit is still shown', async () => {
+    let land = () => {}
+    const Late = lazyScreen(() => new Promise<() => string>((r) => (land = () => r(() => 'the screen'))))
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false) // React's own scheduler, as in the app
+    firstScreenDrawn()
+    const root = createRoot(document.body)
+    root.render(<Suspense />)
+    const held = performance.now() + 150 // the hold of lazyScreen: a draw after it is the stand-in's
+    const late = [<Late key="late" />, <Busy key="busy" after={held} land={() => land()} />, <i key="more" />]
+    startTransition(() => root.render(<Suspense>{late}</Suspense>))
+    await screen.findByText('the screen', {}, { timeout: t(5000) })
+  })
 })
+/** The code lands while this draws, long enough that React pauses before it commits. */
+function Busy({ after, land }: { after: number; land: () => void }) {
+  const now = performance.now()
+  if (now > after) land()
+  while (performance.now() - now < 20);
+  return null
+}

@@ -332,6 +332,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
       NSApp.activate(ignoringOtherApps: true)
       window?.makeKeyAndOrderFront(nil)
     }
+    displayHold.look()  // the page lived on while the window was hidden
     applyTerminal()
     applyShellPane()
     applyModal()  // the page keeps its DOM while hidden: a sheet still open there is still in the way
@@ -389,6 +390,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     }
     observeAppVisibilityForModal()
     watchSleep()
+    displayHold.isActive = { [weak self] in self?.webView?.microphoneCaptureState == .active }
   }
 
   private func watchSleep() {

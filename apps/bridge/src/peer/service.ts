@@ -276,6 +276,7 @@ export class PeerService {
       JSON.stringify(message),
       cfg.url, // the address it is written for: if the link is replaced before it goes, it is held and the owner is asked
     )
+    this.ctx.handsfree?.turns.carry(id, this.ctx.config.config.default_thread)
     await this.row(
       `Sent to ${peer}${a.label ? ` (${a.label})` : ''}: ${glimpse(redacted)}`,
       a.label,
@@ -317,6 +318,7 @@ export class PeerService {
   private async showFleetSend(row: NonNullable<ReturnType<PeerLedger['outbox']>>): Promise<void> {
     if (row.attempts > 0 || row.job === null || this.ledger.get(row.id)?.emitted) return
     this.ledger.markEmitted(row.id)
+    if (row.thread) this.ctx.handsfree?.turns.carry(row.id, row.thread)
     try {
       const body = JSON.parse(row.body) as { text?: string; label?: PeerLabelT }
       const job = this.ledger.job(row.job, 'out') ?? this.ledger.job(row.job, 'in')

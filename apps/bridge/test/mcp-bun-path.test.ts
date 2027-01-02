@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runCli } from '../src/cli.ts'
 import { mcpEntry, mergeMcpConfig } from '../src/mcp-config.ts'
-import { type Harness, startHarness } from './helpers.ts'
+import { cliIO, type Harness, startHarness } from './helpers.ts'
 
 const BRIDGE_DIR = resolve(import.meta.dir, '..')
 let h: Harness | undefined
@@ -16,21 +16,6 @@ afterEach(async () => {
   h = undefined
 })
 
-function cliIO() {
-  const out: string[] = []
-  const err: string[] = []
-  return {
-    out,
-    err,
-    io: {
-      out: (l: string) => out.push(l),
-      err: (l: string) => err.push(l),
-      prompt: async () => 'n',
-      sleep: async () => {},
-      now: () => Date.now(),
-    },
-  }
-}
 const env = (hh: Harness) => ({ TALOS_APP_HOME: hh.home, TALOS_APP_RELAY_URL: hh.relay.httpUrl })
 
 describe('the entry written for the talos-app MCP server', () => {

@@ -177,6 +177,7 @@ export class ThreadRouter {
     this.contextFeed = new WorkerContextFeed({
       talosHome: ctx.paths.home,
       claudeDir: () => safeClaudeDir(ctx.env.userHome, ctx.env.claudeConfigDir),
+      turnThread: (thread, lastTurnEnd) => this.store.turnThread(thread, lastTurnEnd),
     })
   }
 
@@ -234,6 +235,7 @@ export class ThreadRouter {
       row.dir === 'linked' ? leadThreadFor(ctx.config.config, row.lead) : row.dir === 'to_lead' ? row.lead : undefined
     const into = lead ? { worker: workerFolder(ctx, this.workers.read(), lead) } : 'main'
     handOver(ctx, into)
+    ctx.handsfree?.turns.passedOn(row)
     if (lead) {
       const decision = this.reach(lead)
       const cold = decision.to === 'worker' ? decision.cold : true
@@ -264,6 +266,11 @@ export class ThreadRouter {
       const d = this.reach(row.thread_id)
       // a reason only when the router knows one; a warm lead gets no guess
       const why = d.to === 'fallback' ? (REASON_TEXT[d.reason] ?? d.reason) : 'not picked up within 15 minutes'
+      // the work asked aloud comes back to whoever sent it
+      ctx.handsfree?.turns.handed(
+        row.message_id,
+        this.handoffs.sourceOf(row.message_id) ?? ctx.config.config.default_thread,
+      )
       const what = `"${firstWords(row.notification.content.split('\n\n').slice(1).join(' '), 12)}"`
       // a linked task: the thread that sent it is told, not Main (unless Main answers that thread)
       if (returnLinked(this.linkedDeps(), this.handoffs, row, why)) continue
@@ -401,6 +408,7 @@ export class ThreadRouter {
       if (messageId && this.store.route(messageId) !== undefined)
         return parkable(n) ? this.replaySeen(n, messageId) : this.mainLate(n, messageId, n.meta.thread_id ?? '')
       handOver(this.ctx, 'main')
+      this.ctx.handsfree?.turns.handed(messageId, this.ctx.config.config.default_thread)
       return this.mainEmit(n)
     }
     if (d.to === 'fallback' && tryHold(this, n, d, messageId, supersedes)) return // a minute's wait first (hold.ts)
@@ -508,6 +516,8 @@ export class ThreadRouter {
   /** Writes the thread's wake file naming every message its worker has not claimed yet. */
   wake(thread: string, reason: 'message' | 'card_action') {
     writeThreadWake(this.ctx, this.store, thread, reason)
+    // the session now reads everything that waits for it, a message kept for the owner's choice included
+    for (const row of this.store.unclaimed(thread)) this.ctx.handsfree?.turns.handed(row.message_id, thread)
   }
 
   arm(row: RouteRow, afterMs?: number) {
@@ -598,6 +608,7 @@ export class ThreadRouter {
    */
   private handOverLate(messageId: string) {
     handOver(this.ctx, 'main')
+    this.ctx.handsfree?.turns.handed(messageId, this.ctx.config.config.default_thread)
     this.claiming.delete(messageId)
   }
 

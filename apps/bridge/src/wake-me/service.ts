@@ -29,7 +29,7 @@ import {
   WakeId,
 } from '@talos-app/protocol'
 import { postSystemNotice, threadRef } from '../context.ts'
-import { LIMIT_WAKE_NOTE, wakeNotification } from '../notify.ts'
+import { LIMIT_WAKE_NOTE, wakeMessageId, wakeNotification } from '../notify.ts'
 import type { ClosedAdapter } from '../schedules/closed-adapter.ts'
 import type { ScheduleService } from '../schedules/service.ts'
 import { fail, type ToolOut, yes } from '../schedules/service-shared.ts'
@@ -120,8 +120,8 @@ export class WakeMe {
 
   // ---- set -------------------------------------------------------------------------------------------------------
 
-  /** The agent's `wake_me`: set a one-shot wake for `lane`. Limits past the soft ceilings are warnings, not refusals. */
-  async set(lane: WakeLane, args: Record<string, unknown>): Promise<ToolOut> {
+  /** The agent's `wake_me`: set a one-shot wake for `lane`. Limits past the soft ceilings are warnings, not refusals. `spoken`: for something asked aloud, whatever the session does now. */
+  async set(lane: WakeLane, args: Record<string, unknown>, spoken = false): Promise<ToolOut> {
     const note = cleanNote(args.note)
     if (!note.ok) return fail(note.error)
     if (lane.kind === 'thread' && !this.ctx.config.thread(lane.thread))
@@ -160,6 +160,7 @@ export class WakeMe {
         return fail(
           `There are already ${WAKE_MAX_PENDING} wakes pending across all sessions, the most there can be. Cancel some of yours (wake_me with \`cancel\`) first. Nothing was set.`,
         )
+      this.ctx.handsfree?.turns.carry(wakeMessageId(id), thread, spoken) // before the job: a crash from here on leaves a wake that is kept
       const written = await this.writeJob(id, lane, ms, zone)
       if (!written.ok) {
         this.store.remove(id, ['creating'])

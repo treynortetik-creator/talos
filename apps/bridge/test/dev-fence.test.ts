@@ -2,10 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CARD_KIND_TABLE, type CardT, CONFIG_PROPOSE_FEATURE, newId } from '@talos-app/protocol'
+import { CARD_KIND_TABLE, type CardT, CONFIG_PROPOSE_FEATURE } from '@talos-app/protocol'
 import { threadFenceOn } from '../src/supervisor/worker-config.ts'
 import { HANDOFF_SCHEMA_SQL } from '../src/worker/handoff.ts'
-import { type Harness, startHarness, waitFor } from './helpers.ts'
+import { type Harness, row, startHarness, waitFor } from './helpers.ts'
 
 let h: Harness | undefined
 const dirs: string[] = []
@@ -43,20 +43,6 @@ async function ownerSays(x: Harness, thread = 'general', msg = 'turn the thread 
     4000,
     'owner row',
   )
-}
-function row(x: Harness, thread: string, extra: Record<string, unknown>, minutes = 0.02) {
-  x.bridge.ctx.store.addMessage({
-    id: newId('m'),
-    thread_id: thread,
-    author: 'owner',
-    kind: 'text',
-    text: '',
-    format: 'plain',
-    attachments: [],
-    via: 'app',
-    created_at: new Date(Date.now() + minutes * 60_000).toISOString(),
-    ...extra,
-  } as never)
 }
 const stillOnWithACard = async (x: Harness, r: Awaited<ReturnType<typeof propose>>) => {
   expect(text(r)).toMatch(/card c_\S+ pending/)

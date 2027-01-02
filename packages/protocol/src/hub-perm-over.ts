@@ -13,6 +13,17 @@ export const HubPermOver = z.looseObject({
   id: z.string().min(1).max(64),
   why: z.string().max(20).optional(),
 })
+export type HubPermOverT = z.infer<typeof HubPermOver>
+
+/**
+ * `why` from the SDK runner, and the reason the card then gives. `back`: Claude Code took the ask back, so the card closes at once. The
+ * other two can follow on the same connection, when the call's own result says how it was answered in the Claude app.
+ */
+export const PERM_IN_CLAUDE = {
+  back: 'taken_back',
+  allowed: 'answered_in_claude',
+  refused: 'refused_in_claude',
+} as const
 
 /**
  * What a `perm` line may say about the call it is for, when the hook could tie it to exactly one PreToolUse record of its own session:

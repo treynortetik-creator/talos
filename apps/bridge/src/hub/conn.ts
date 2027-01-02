@@ -14,6 +14,8 @@ export type Conn = {
   /** The hook's request id and whether it said (`perm_over`) that its prompt has ended: its close then aborts with the reason `prompt_over`. */
   permId?: string
   permOver?: boolean
+  /** The cards that closed when Claude Code took the sdk runner's ask back: the runner may still learn how it was answered. */
+  permBack?: string[]
   /** An sdk request's connection: the runner's `perm_ack` settles this (false when the connection closes first or no ack comes in time). */
   permAck?: (taken: boolean) => void
   /** A Notification hook's connection: one `notify` line per connection (a second is ignored). */

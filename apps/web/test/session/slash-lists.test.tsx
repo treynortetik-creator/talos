@@ -1,10 +1,4 @@
-import {
-  AgentConfig,
-  type AgentConfigT,
-  type SessionInventoryT,
-  THREAD_SESSIONS_FEATURE,
-  type ThreadT,
-} from '@talos-app/protocol'
+import type { SessionInventoryT, ThreadT } from '@talos-app/protocol'
 import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -13,6 +7,7 @@ import { getSessionController } from '../../src/features/session/store.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
+import { withOwnSessions } from '../helpers/app.tsx'
 import { trip as sharedTrip } from '../helpers/trip.ts'
 
 afterEach(cleanup)
@@ -121,14 +116,7 @@ describe('sdk thread slash', () => {
   /** A composer for thread "trip", which has its own session. */
   function mount() {
     const client = setup({ mod: 'absent' })
-    const cur = client.store.getState().config as AgentConfigT
-    const next = AgentConfig.parse({ ...cur, threads: [...cur.threads, trip], dedicated: { enabled: true } })
-    const presence = client.store.getState().presence
-    client.store.setState({
-      config: next,
-      threads: next.threads,
-      presence: { ...presence, features: [...(presence.features ?? []), THREAD_SESSIONS_FEATURE] },
-    })
+    withOwnSessions(client, trip)
     getSessionController(client).start()
     showComposer(client, 'trip')
     const emit = async (inv: SessionInventoryT, thread = 'trip') => {

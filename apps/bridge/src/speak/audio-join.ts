@@ -1,18 +1,7 @@
-// The audio files of one read-aloud message: what format a file really is (its first bytes, not its name), how long a piece
-// plays (so the app can show the whole length and seek before it has loaded a piece) and the pieces joined into one file (for
-// an app that predates pieces: it must still get one file with every word). Joining needs ffmpeg, or pieces the bridge can
-// join itself (WAV with one format, MPEG layer III); otherwise the message is read in one piece as before (`canJoin`,
-// `joinable`).
-import { readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import type { BridgeEnv } from '../config.ts'
-import { runArgv } from '../exec.ts'
-
-/** Formats the bridge joins without ffmpeg. */
-const NATIVE_JOIN = new Set(['wav', 'mp3'])
-
-/** Whether pieces made with this setup may be joined into one file: with ffmpeg every piece is AAC (m4a). */
-export const canJoin = (env: Pick<BridgeEnv, 'ffmpeg' | 'ttsExt'>): boolean =>
-  Boolean(env.ffmpeg) || NATIVE_JOIN.has(env.ttsExt ?? 'mp3')
+// The audio files of one read-aloud message: what format a file really is (its first bytes, not its name) and how long it plays
+// (so the app can show the whole length and seek before it has loaded a piece). Joining pieces is wav.ts, on samples; only MP3 pieces on
+// a computer without ffmpeg are joined here, frame by frame.
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
 
 export type AudioKind = 'wav' | 'mp3' | 'm4a'
 
@@ -22,14 +11,6 @@ export function sniffAudio(b: Buffer): AudioKind | null {
   if (b.length >= 12 && b.toString('latin1', 4, 8) === 'ftyp') return 'm4a'
   if (mp3Frames(b)) return 'mp3'
   return null
-}
-
-/** Whether a made piece can be joined with the ones after it (the command's file, sniffed; ffmpeg's AAC is trusted). */
-export function joinable(env: Pick<BridgeEnv, 'ffmpeg'>, path: string, ext: string): boolean {
-  if (env.ffmpeg && ext === 'm4a') return true
-  const b = read(path)
-  const k = b ? sniffAudio(b) : null
-  return k === 'wav' || k === 'mp3'
 }
 
 /** Never read more than this into memory to read a length or join (a piece is seconds of speech, far under it). */
@@ -172,31 +153,14 @@ export function audioDurationMs(path: string): number | undefined {
   return undefined
 }
 
-function joinWav(files: string[], out: string): boolean {
-  const parts = files.map((f) => {
-    const b = read(f)
-    return b ? wavParts(b) : null
-  })
-  const first = parts[0]
-  if (!first || parts.some((p) => !p?.fmt.equals(first.fmt))) return false
-  const data = Buffer.concat(parts.map((p) => (p as { data: Buffer }).data))
-  const fmtLen = first.fmt.length
-  const head = Buffer.alloc(12 + 8 + fmtLen + (fmtLen % 2) + 8)
-  head.write('RIFF', 0, 'latin1')
-  head.writeUInt32LE(head.length - 8 + data.length, 4)
-  head.write('WAVE', 8, 'latin1')
-  head.write('fmt ', 12, 'latin1')
-  head.writeUInt32LE(fmtLen, 16)
-  first.fmt.copy(head, 20)
-  const d = 20 + fmtLen + (fmtLen % 2)
-  head.write('data', d, 'latin1')
-  head.writeUInt32LE(data.length, d + 4)
-  writeFileSync(out, Buffer.concat([head, data]), { mode: 0o600 })
-  return true
+/** The format the file at `path` really holds. */
+export function audioKindOf(path: string): AudioKind | null {
+  const b = read(path)
+  return b && sniffAudio(b)
 }
 
-/** Keep the first file's tag and every audio frame. A piece's duration header cannot describe the joined file. */
-function joinMp3(files: string[], out: string): boolean {
+/** MP3 pieces as one file: the first one's tag and every audio frame. A piece's duration header cannot describe the joined file. */
+export function joinMp3(files: string[], out: string): boolean {
   const bufs: Buffer[] = []
   for (const [i, f] of files.entries()) {
     const b = read(f)
@@ -207,41 +171,4 @@ function joinMp3(files: string[], out: string): boolean {
   }
   writeFileSync(out, Buffer.concat(bufs), { mode: 0o600 })
   return true
-}
-
-/**
- * Writes `files` (same format, in order) as one file at `out`. With ffmpeg the pieces are AAC and are joined without
- * re-encoding (re-encoded only if that fails). Returns whether `out` now holds the whole message.
- */
-export async function joinAudio(env: BridgeEnv, files: string[], ext: string, out: string): Promise<boolean> {
-  if (files.length === 0) return false
-  try {
-    if (env.ffmpeg && ext === 'm4a') {
-      const list = `${out}.list.txt`
-      writeFileSync(list, files.map((f) => `file '${f.replace(/'/g, "'\\''")}'\n`).join(''), { mode: 0o600 })
-      try {
-        const base = [env.ffmpeg, '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list]
-        const limit = env.ttsTimeoutS * 1000
-        let r = await runArgv([...base, '-c', 'copy', out], limit)
-        if (!r.ok) r = await runArgv([...base, '-c:a', 'aac', '-b:a', '48k', '-ac', '1', out], limit)
-        return r.ok && statSync(out).size > 0
-      } finally {
-        try {
-          unlinkSync(list)
-        } catch {
-          // already gone
-        }
-      }
-    }
-    // by what the files hold, not their name (a command may write WAV under .mp3)
-    const kinds = files.map((f) => {
-      const b = read(f)
-      return b ? sniffAudio(b) : null
-    })
-    if (kinds.every((k) => k === 'wav')) return joinWav(files, out)
-    if (kinds.every((k) => k === 'mp3')) return joinMp3(files, out)
-  } catch {
-    return false
-  }
-  return false
 }

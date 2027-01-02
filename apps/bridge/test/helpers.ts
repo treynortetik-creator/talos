@@ -9,6 +9,7 @@ import {
   createPhoneKeys,
   type FrameType,
   type JwkP256T,
+  newId,
   newUlid,
   shownHash,
   signActDeviceCert,
@@ -461,4 +462,36 @@ export async function certTap(h: Harness, card: CardT, subtitle: string) {
   })
   h.relay.sendToBridge({ ...f, relay: { seq: 1, received_at: new Date(nowMs).toISOString() } }, { durable: true })
   return f
+}
+
+export function cliIO() {
+  const out: string[] = []
+  const err: string[] = []
+  return {
+    out,
+    err,
+    io: {
+      out: (l: string) => out.push(l),
+      err: (l: string) => err.push(l),
+      prompt: async () => 'n',
+      sleep: async () => {},
+      now: () => Date.now(),
+    },
+  }
+}
+
+/** A row as the store keeps it, `minutes` from now (negative: in the past). */
+export function row(x: Harness, thread: string, extra: Record<string, unknown>, minutes = 0.02) {
+  x.bridge.ctx.store.addMessage({
+    id: newId('m'),
+    thread_id: thread,
+    author: 'owner',
+    kind: 'text',
+    text: '',
+    format: 'plain',
+    attachments: [],
+    via: 'app',
+    created_at: new Date(Date.now() + minutes * 60_000).toISOString(),
+    ...extra,
+  } as never)
 }

@@ -6,11 +6,14 @@ import { existsSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { supervisorFresh, ThreadSessionOpts, type WorkerEntryT } from '@talos-app/protocol'
 import type { BridgeContext } from './context.ts'
+import { readJsonFile } from './fsutil.ts'
 import { agentDirFromEnv } from './last-good.ts'
-import { MAIN_LIVE_FILE, sdkMainState, withSdkMainTurn } from './main-wake.ts'
+import { MAIN_LIVE_FILE, MAIN_TURN_FILE, sdkMainState, withSdkMainTurn } from './main-wake.ts'
 import { keptForSession } from './notify.ts'
+import type { OwnTimer } from './sdk-thread/cron-hook.ts'
 import { readSdkWorkersRaw } from './sdk-thread/store.ts'
 import { refuseWhenStopping } from './stopping.ts'
+import { cutMarkerFresh } from './supervisor/main-continuation.ts'
 import { WorkersReader } from './worker/files.ts'
 import { WorkerStore } from './worker/store.ts'
 
@@ -121,6 +124,30 @@ export function sessionWorks(ctx: BridgeContext, lead: string | null): boolean {
   if (lead === null) return mainWorks(ctx)
   if (workerActivity(ctx, lead).state !== 'idle') return true
   return worksBeside(ctx.paths.home, lead, new WorkersReader(ctx.paths.home).read()?.threads[lead])
+}
+
+/** A restart cut the turn of Main, or of the thread `lead`, and the session is to go on with it once it is up. */
+export function cutWorkGoesOn(ctx: BridgeContext, lead?: string): boolean {
+  const { home } = ctx.paths
+  if (lead === undefined) {
+    const cut = readJsonFile<{ stopped?: boolean; at?: unknown }>(join(home, MAIN_TURN_FILE))
+    return !!cut && !cut.stopped && cutMarkerFresh(cut.at, ctx.clock.now())
+  }
+  const file = new WorkersReader(home).read()
+  const entry = file?.threads[lead]
+  if (!file || !entry) return false
+  // while the supervisor is away its file still has the turn as running
+  return entry.cut_turn?.goes_on === true || (WORKER_BUSY.has(entry.state) && !supervisorFresh(file, ctx.clock.now()))
+}
+
+/** The one-shot timers a session on the SDK set itself (ScheduleWakeup), as its process last wrote them down. Undefined: it has not named them yet, or is not up. */
+export function ownTimers(ctx: BridgeContext, lead?: string): OwnTimer[] | undefined {
+  const { home } = ctx.paths
+  const timers =
+    lead === undefined
+      ? readJsonFile<{ timers?: unknown }>(join(home, MAIN_LIVE_FILE))?.timers
+      : readSdkWorkersRaw(home).threads?.[lead]?.sdk_timers
+  return Array.isArray(timers) ? timers.filter((t) => typeof t?.id === 'string' && Number.isFinite(t.at)) : undefined
 }
 
 /** The same for every session: none works. */

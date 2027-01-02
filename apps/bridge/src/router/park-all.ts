@@ -70,16 +70,18 @@ export class ParkAll {
       this.owed = false
       return
     }
+    const reset = Date.parse(g.resets_at ?? '')
+    const until = inReach(reset, now) ? reset : now + PARK_ALL_UNKNOWN_RESET_MS
     if (file && supervisorFresh(file, now))
       for (const [id, e] of Object.entries(file.threads)) {
         if (!WORKER_LIVE_STATES.includes(e.state)) this.sentAt.delete(id)
-        else if (this.park(id, now) && !waitsAtLimit(e, now)) this.owed = true
+        else if (this.park(id, now, until) && !waitsAtLimit(e, now)) this.owed = true
       }
     this.tell(g, now)
   }
 
   /** Writes the thread's park wake when one is due. True: written now. */
-  private park(id: string, now: number): boolean {
+  private park(id: string, now: number, until: number): boolean {
     const { ctx } = this
     const sent = this.sentAt.get(id)
     if (sent !== undefined && sent <= now && now - sent < GOVERNOR_PARK_RETRY_MS) return false
@@ -93,6 +95,7 @@ export class ParkAll {
           at: new Date(now).toISOString(),
           reason: 'governor',
           action: 'park',
+          until: new Date(until).toISOString(),
         },
         (msg, f) => ctx.log.warn(msg, f),
       )

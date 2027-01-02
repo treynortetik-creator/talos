@@ -6,19 +6,17 @@ import {
   THREAD_SESSIONS_FEATURE,
   type ThreadT,
 } from '@talos-app/protocol'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { attachShell } from '../../src/features/native/attach.ts'
 import { OwnSession } from '../../src/features/thread-sessions/OwnSession.tsx'
-import { ClientProvider, useTalos } from '../../src/lib/client.ts'
+import { useTalos } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { DESKTOP_UA_MARK } from '../../src/lib/native/detect.ts'
 import { getShell, installShell } from '../../src/lib/native/shell.ts'
-import { createMemoryStorage } from '../../src/lib/storage.ts'
-import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
+import { renderApp } from '../helpers/app.tsx'
 import { trip } from '../helpers/trip.ts'
 
 const HOME = '/Users/alex'
@@ -60,15 +58,7 @@ async function mount() {
   const shell = getShell()
   if (!shell) throw new Error('no shell')
   attachShell(shell, client)
-  render(
-    <StorageProvider storage={createMemoryStorage()}>
-      <ClientProvider client={client}>
-        <MemoryRouter>
-          <Live />
-        </MemoryRouter>
-      </ClientProvider>
-    </StorageProvider>,
-  )
+  renderApp(client, <Live />)
   await act(async () =>
     client.emit('workers.status', {
       status: {

@@ -12,22 +12,14 @@ import {
   type WorkerPlanRequest,
   type WorkerThread,
 } from '@talos-app/protocol'
-import {
-  askCanUseTool,
-  expectAllow,
-  expectDeny,
-  FAKE_THREAD,
-  fakeClock,
-  loadExampleConfig,
-  startCanUseTool,
-} from '@talos-app/testkit'
+import { expectAllow, expectDeny, FAKE_THREAD, fakeClock, loadExampleConfig, startCanUseTool } from '@talos-app/testkit'
 import { companyRuleSentence, type ManagedRules } from '../../src/company-rules.ts'
 import { writeJsonAtomic } from '../../src/fsutil.ts'
 import { openHistory as debtHistory } from '../../src/history-store.ts'
 import { PeerLedger } from '../../src/peer/ledger.ts'
 import { processStartTime } from '../../src/proc-identity.ts'
 import { withDebt } from '../../src/reply-debt.ts'
-import { CANCELLED_MESSAGE, NO_TURN_MESSAGE, type ToolAsk } from '../../src/sdk-thread/can-use-tool.ts'
+import { CANCELLED_MESSAGE, type ToolAsk } from '../../src/sdk-thread/can-use-tool.ts'
 import { makeDescendantWatch } from '../../src/sdk-thread/descendants.ts'
 import { writeMainLive } from '../../src/sdk-thread/main-ask-proof.ts'
 import { threadPermissionPath } from '../../src/sdk-thread/permission-change.ts'
@@ -40,7 +32,6 @@ import { testTempDir } from '../temp-dirs.ts'
 import { hostPart } from './host-part.ts'
 import { flush, MemStore, rigPort, SID } from './rig.ts'
 
-const WORK: WorkerThread = { ...FAKE_THREAD, id: 'work', cwd: '/nohome/alex/work' }
 type Rig = ReturnType<typeof rig>
 function rig(
   o: {
@@ -552,19 +543,9 @@ describe('canUseTool on every query', () => {
     return { r, c, f }
   }
 
-  it('denies a callback from a child that was replaced (an old start never asks for the new one)', async () => {
+  it('refuses an answer with the wrong nonce or for an ask that was replaced; another chat’s ask stays', async () => {
     const t = seen()
-    const { r, f: old } = await running({ toolAsks: t })
-    await r.runner.restart('trip', false)
-    await flush()
-    expect(r.sdk.children.length).toBe(2)
-    expectDeny(await askCanUseTool(old, 'Bash', {}), { message: NO_TURN_MESSAGE })
-    expect(t.asked).toEqual([])
-  })
-
-  it('refuses an answer with the wrong nonce, and one meant for an ask that was replaced', async () => {
-    const t = seen()
-    const { r, f } = await running({ toolAsks: t })
+    const { r, f } = await running({ toolAsks: t, threads: [FAKE_THREAD, { ...FAKE_THREAD, id: 'work', cwd: '/w' }] })
     const first = startCanUseTool(f, 'Bash', { command: 'a' }, { toolUseID: 'toolu_a' })
     const oldNonce = t.asked[0]?.nonce ?? ''
     expect(r.runner.asksOf('trip')?.answer('toolu_a', 'not-the-nonce', 'accept')).toBe(false)
@@ -576,6 +557,11 @@ describe('canUseTool on every query', () => {
     expect(r.runner.asksOf('trip')?.pending()).toEqual(['toolu_a'])
     expect(r.runner.asksOf('trip')?.answer('toolu_a', newNonce, 'accept')).toBe(true)
     expectAllow(await second.answer, { command: 'b' })
+    await r.runner.notify('work')
+    await flush()
+    for (const c of r.sdk.children) startCanUseTool(c.canUseTool as never, 'Bash', {}, { toolUseID: 'same' })
+    r.runner.asksOf('trip')?.withdrawAll()
+    expect(['trip', 'work'].map((id) => r.runner.asksOf(id)?.pending())).toEqual([[], ['same']])
   })
 
   // the kit's drivers do not carry a decisionReason, so these call the start's canUseTool as the SDK does
@@ -662,15 +648,8 @@ describe('canUseTool on every query', () => {
     const { r, c, f } = await running({ toolAsks: t }) // the message is in, and the job's turn runs before it
     const job = startCanUseTool(f, 'Bash', {}, { toolUseID: 'toolu_job' })
     expect(r.runner.asksOf('trip')?.pending()).toEqual(['toolu_job'])
-    c.say({
-      type: 'result',
-      subtype: 'success',
-      is_error: false,
-      result: 'The build finished.',
-      num_turns: 1,
-      session_id: r.runner.entryOf('trip')?.session_id ?? '',
-      origin: { kind: 'task-notification' },
-    } as never)
+    const session_id = r.runner.entryOf('trip')?.session_id ?? ''
+    c.say({ type: 'result', subtype: 'success', session_id, origin: { kind: 'task-notification' } } as never)
     await flush()
     expect(r.runner.stateOf('trip')).toBe('running')
     expect(t.withdrawn).toEqual(['toolu_job'])
@@ -698,20 +677,32 @@ describe('canUseTool on every query', () => {
     }
   })
 
-  it('keeps asks of one thread apart from another thread', async () => {
+  it('a file it wants to make while Talos shuts down gets no card, and the next start goes on by itself', async () => {
     const t = seen()
-    const r = rig({ threads: [FAKE_THREAD, WORK], toolAsks: t })
-    await r.runner.notify('trip')
-    await r.runner.notify('work')
+    const { r, c, f } = await running({ toolAsks: t })
+    const input = { file_path: '/x.txt', content: 'x' }
+    const use = { type: 'tool_use', id: 't1', name: 'Write', input }
+    c.say({ type: 'assistant', parent_tool_use_id: null, message: { content: [use] } } as never)
     await flush()
-    const [c1, c2] = r.sdk.children
-    const a = startCanUseTool(c1?.canUseTool as never, 'Bash', {}, { toolUseID: 'same' })
-    const b = startCanUseTool(c2?.canUseTool as never, 'Bash', {}, { toolUseID: 'same' })
-    r.runner.asksOf('trip')?.withdrawAll()
-    expectDeny(await a.answer, { message: CANCELLED_MESSAGE })
-    expect(r.runner.asksOf('work')?.pending()).toEqual(['same'])
-    ans(r, 'same', 'accept', 'work')
-    expectAllow(await b.answer)
+    void r.runner.drain()
+    startCanUseTool(f, 'Write', input, { toolUseID: 't1' })
+    const next = rig()
+    ;(next.store as MemStore).map.set('trip', { ...(structuredClone(stored(r)) as StoredSdk), start: null })
+    await next.runner.restore()
+    expect([t.asked, stored(next)?.entry.cut_turn?.goes_on]).toEqual([[], true])
+  })
+
+  it('a mode set in the Claude app is told once and keeps its menu; a job elsewhere is given no more than before', async () => {
+    const { r, c } = await running()
+    const status = async (permissionMode: string) => {
+      c.say({ type: 'system', subtype: 'status', permissionMode } as never)
+      await flush()
+      return [r.posts.length, stored(r)?.entry.sdk_permission, stored(r)?.ownMode]
+    }
+    expect(await status('default')).toEqual([0, 'inherit', undefined])
+    expect(await status('acceptEdits')).toEqual([1, 'edits', 'default'])
+    expect(await status('acceptEdits')).toEqual([1, 'edits', 'default'])
+    expect(await status('default')).toEqual([2, 'ask', 'default'])
   })
 })
 

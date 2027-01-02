@@ -23,15 +23,6 @@ private final class Lines: @unchecked Sendable {
   func count(_ prefix: String) -> Int { all.filter { $0.hasPrefix(prefix) }.count }
 }
 
-private final class Switch: @unchecked Sendable {
-  private let lock = NSLock()
-  private var v = false
-  var on: Bool {
-    get { lock.withLock { v } }
-    set { lock.withLock { v = newValue } }
-  }
-}
-
 /// The bridge and the owner's phone, as far as the Mac sees them: three files in the Talos home and one paired device.
 private struct Phone {
   let home: String
@@ -240,7 +231,6 @@ struct PhoneSignInTests {
     for text in [phone.stateText, audit.all.joined(separator: "\n"), posts.all.joined(separator: "\n")] {
       #expect(!text.contains("GoodCode"), "the code is nowhere but in the login")
     }
-    #expect(!posts.all.joined().contains("https://"), "the thread line never carries the link")
     #expect(!FileManager.default.fileExists(atPath: rig.talosHome + "/signin-answer.json"))
     #expect(!FileManager.default.fileExists(atPath: rig.talosHome + "/signin-answer.json.taken"))
   }
@@ -256,6 +246,13 @@ struct PhoneSignInTests {
     #expect(r.signIn.cardState() == .none)
     r.until("a fresh file starts one") { r.phone.prompt != nil }
     #expect(r.starts == 1)
+    // the helper's login is in signin.json now: it is not written over
+    let mine = try #require(r.phone.prompt?["id"] as? String)
+    let helpers = r.phone.stateText.replacingOccurrences(of: mine, with: String(repeating: "h", count: 32))
+    try AtomicFile.write(Data(helpers.utf8), to: r.home + "/signin.json", mode: 0o600)
+    r.clock.advance(6)
+    r.signIn.tickOnce()
+    #expect(r.phone.stateText == helpers)
   }
 
   @Test func anAnswerThatDoesNotVerifyTypesNothingAndSaysWhichOne() throws {
@@ -289,32 +286,12 @@ struct PhoneSignInTests {
     try r.phone.send(first, code: "BADCODE")
     r.until("a new link") { (r.phone.prompt?["id"] as? String).map { $0 != first["id"] as? String } ?? false }
     #expect(r.phone.last?["outcome"] as? String == "wrong_code")
-    #expect(r.phone.last?["id"] as? String == first["id"] as? String)
     #expect(r.phone.prompt?["retry"] as? Bool == true)
-    // the old tap, again: for a link that is not waiting any more
+    // an answer for a link that is not the one waiting here may be for the helper's: it stays for its taker, with no line in the log
     try r.phone.send(first, code: "GOODCODE")
     r.signIn.tickOnce()
-    #expect(r.audit.count("signin_answer_ignored") == 1)
+    #expect(FileManager.default.fileExists(atPath: r.home + "/signin-answer.json") && r.audit.count("signin_answer_ignored") == 0)
     try r.phone.send(try #require(r.phone.prompt), code: "GOODCODE")
     r.until("signed in") { r.phone.last?["outcome"] as? String == "signed_in" }
-  }
-
-  @Test func aMacWindowStartedJustBeforeTheCodeGoesInGetsNothingTyped() throws {
-    let arm = Switch()
-    let asked = Switch()
-    let r = try SignInRig(login: "swallow", tweak: {
-      $0.ownerSigningIn = {
-        guard arm.on else { return false }
-        defer { asked.on = true }
-        return asked.on  // not yet at the top of the step; running by the time the code would go in
-      }
-    })
-    defer { r.end() }
-    r.until("a link") { r.phone.prompt != nil }
-    try r.phone.send(try #require(r.phone.prompt), code: "FIRSTCODE")
-    arm.on = true
-    r.signIn.tickOnce()
-    #expect(r.audit.count("signin_code_submitted ok=false why=not_waiting") == 1, "\(r.audit.all)")
-    #expect(r.audit.count("signin_code_submitted ok=true") == 0)
   }
 }

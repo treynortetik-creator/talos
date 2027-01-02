@@ -4,6 +4,7 @@ import type { MainLaunchConfig, MainStatus, PtyHost } from '@talos-app/protocol'
 import type { CompanyRuleCheck } from '../company-rules.ts'
 import type { ExpiryLine } from '../sdk-thread/auth-expiry.ts'
 import type { ConnectFn } from './api-reach.ts'
+import type { Proc } from './bg-work.ts'
 import type { MacMainHost } from './main-mac-host.ts'
 import type { MainSignInNeed } from './main-sign-in-need.ts'
 import type { MainStateExtras } from './main-state.ts'
@@ -17,6 +18,8 @@ export type MainDeps = {
   /** The pane's session id moved (/clear, /resume): the owner's saved permission mode moves with it. */
   paneModeFollow?: (agentDir: string, env: Record<string, string>, from: string, to: string) => void
   host: PtyHost
+  /** The running processes, for the look at what Main started (bg-work.ts reads /proc when none is given). */
+  procTable?: () => Proc[] | null
   identity: ProcIdentity
   session: string
   /** Read at every start: the owner's settings (supervisor.json), or why they could not be read. */

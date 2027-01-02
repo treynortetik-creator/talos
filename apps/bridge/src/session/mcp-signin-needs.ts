@@ -1,13 +1,14 @@
 // Which MCP servers of one run of Main need a sign-in. Main's host reads the session's status after init and after a reconnect and writes
-// this file (mcp-signin-files.ts, a file no session can read); the bridge reads it to raise one "Sign in to <name>" card per (epoch, server).
-// `epoch` is the one in Main's live file: a restart of Main is a new epoch.
+// this file (mcp-signin-files.ts, a file no session can read); the bridge reads it to raise one "Sign in to <name>" card per server.
+// `epoch` is the one in Main's live file: each turn and each restart of Main is a new one.
 // A name and the server's configured host only: never a sign-in address.
 import { join } from 'node:path'
 import { readJsonFile, snapshotWriter, writeFileAtomic, writeJsonAtomic } from '../fsutil.ts'
 import { MCP_SIGNIN_NEEDS_FILE, MCP_SIGNIN_THREAD_NEEDS_FILE } from '../mcp-signin-files.ts'
 
 export type McpNeed = { name: string; host?: string }
-export type McpNeeds = { epoch: string; at: number; servers: McpNeed[] }
+/** `unsettled`: servers that neither need a sign-in nor are connected (still connecting, failed): nothing is known of them yet. */
+export type McpNeeds = { epoch: string; at: number; servers: McpNeed[]; unsettled?: string[] }
 
 const save = snapshotWriter()
 const MAX_SERVERS = 50
@@ -37,6 +38,12 @@ export function needsOf(list: { name: string; status: string; config?: unknown }
     })
 }
 
+export const unsettledOf = (list: { name: string; status: string }[]): string[] =>
+  list
+    .filter((m) => m.status !== 'needs-auth' && m.status !== 'connected' && typeof m.name === 'string')
+    .slice(0, MAX_SERVERS)
+    .map((m) => m.name)
+
 export function writeMcpNeeds(home: string, needs: McpNeeds): void {
   save(
     join(home, MCP_SIGNIN_NEEDS_FILE),
@@ -59,7 +66,8 @@ export function readMcpNeeds(home: string): McpNeeds | undefined {
       ...(typeof x.host === 'string' && x.host.length <= HOST_MAX ? { host: x.host } : {}),
     })
   }
-  return { epoch: f.epoch, at: f.at, servers }
+  const held = Array.isArray(f.unsettled) ? f.unsettled.slice(0, MAX_SERVERS) : []
+  return { epoch: f.epoch, at: f.at, servers, unsettled: held.filter((n): n is string => typeof n === 'string') }
 }
 
 /** What the threads' sessions reported: thread id -> the names of the servers that need a sign-in. Names only, never an address. */

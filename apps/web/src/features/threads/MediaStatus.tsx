@@ -43,7 +43,7 @@ export function MediaStatus({
   if (state === 'gone')
     return (
       <span role="status" data-testid="media-gone" className="flex flex-wrap items-center gap-x-3">
-        <span>{what} is only on your Mac now.</span>
+        <span className="min-w-0 break-words">{what} is only on your Mac now.</span>
         <button type="button" onClick={onLoad} className="min-h-11 text-accent-text underline">
           Load from your Mac
         </button>
@@ -52,7 +52,9 @@ export function MediaStatus({
   // unopened: the Mac was not asked, so the line says nothing about it
   return (
     <span role="alert" data-testid={`media-${state}`} className="flex flex-wrap items-center gap-x-3">
-      <span>{state === 'unopened' ? unopenedText(what) : relayFull ? relayFullText(what) : failedText(what)}</span>
+      <span className="min-w-0 break-words">
+        {state === 'unopened' ? unopenedText(what) : relayFull ? relayFullText(what) : failedText(what)}
+      </span>
       <button type="button" onClick={onRetry} className="min-h-11 text-accent-text underline">
         Retry
       </button>

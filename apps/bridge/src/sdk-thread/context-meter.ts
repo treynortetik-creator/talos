@@ -18,6 +18,14 @@ export const sdkContextPath = (home: string, thread: string) => `${workerDir(hom
 /** What the file holds: the session it is for, the last reply's tokens, the window when a result has named it, and when it was taken (ms). */
 export type SdkContextFile = { v: 1; session_id: string; tokens: number; window?: number; at: number }
 
+/** Beside the reading: there while the session compacts, which the app's panel says. Given up on after COMPACTING_MAX_MS. */
+const compactingPath = (file: string) => `${file}.compacting`
+const COMPACTING_MAX_MS = 30 * 60_000
+export function isCompacting(file: string, sessionId: string, now: number): boolean {
+  const mark = readJsonFile<{ session_id?: unknown; at?: unknown } | null>(compactingPath(file))
+  return mark?.session_id === sessionId && typeof mark.at === 'number' && now - mark.at < COMPACTING_MAX_MS
+}
+
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
 
@@ -81,6 +89,46 @@ export class SdkContextRecorder {
   private readonly windows = new Map<string, number>()
   /** The window the session itself reports (`getContextUsage`, the figure `/context` shows): it wins over a result's model window (#1533). */
   private readonly reported = new Map<string, number>()
+  /** Compacted and no reply since: the session is asked for its new size after the turn. */
+  private readonly cut = new Set<string>()
+  /** A real reply since the last start, turn or compaction: before one the session can name the model's full 1M as its window. */
+  private readonly replied = new Set<string>()
+
+  private noteCompacting(thread: string, sessionId: string, m: SdkMessage): void {
+    if (m.type === 'system' && m.subtype === 'status' && m.status === 'compacting')
+      writeJsonAtomic(compactingPath(this.pathOf(thread)), { session_id: sessionId, at: this.d.now() })
+    else if (
+      m.type === 'result' ||
+      // another status says nothing about the compaction: `requesting` carries no parent id and could be a subagent's
+      (m.type === 'system' &&
+        (m.subtype === 'status' ? m.status === null : ['init', 'compact_boundary'].includes(m.subtype ?? '')))
+    )
+      removeFile(compactingPath(this.pathOf(thread)))
+  }
+
+  /** How full `tokens` leaves the thread's window, in whole percent; undefined when either is not known. */
+  percentOf(thread: string, tokens: number | undefined): number | undefined {
+    const window = this.windowOf(thread)
+    return window && tokens && tokens > 0 ? Math.min(100, Math.round((tokens / window) * 100)) : undefined
+  }
+
+  /** The session's own count after a compaction: the meter need not wait for the next reply. */
+  private afterCut(thread: string, sessionId: string, u: SdkContextUsage | undefined): number | undefined {
+    const tokens = u?.totalTokens
+    if (!this.cut.has(thread) || typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= 0) return
+    this.cut.delete(thread)
+    const window = this.windowOf(thread)
+    const next: SdkContextFile = {
+      v: 1,
+      session_id: sessionId,
+      tokens: Math.round(tokens),
+      ...(window !== undefined ? { window } : {}),
+      at: this.d.now(),
+    }
+    this.last.set(thread, next)
+    writeJsonAtomic(this.pathOf(thread), next)
+    return this.percentOf(thread, next.tokens)
+  }
 
   private pathOf(thread: string): string {
     return this.d.file?.(thread) ?? sdkContextPath(this.d.home, thread)
@@ -111,31 +159,41 @@ export class SdkContextRecorder {
     }
   }
 
-  /** After a result: asks the session its window (when the query can say) and records it. Never throws, never waits for the caller. */
+  /**
+   * After a result: asks the session its window (when the query can say) and records it. Never throws, never waits for the caller.
+   * Resolves to the size a compaction left, in percent, when the session said it.
+   */
   syncWindow(
     thread: string,
     sessionId: string,
     m: SdkMessage,
     q: { getContextUsage?(o?: { detail?: 'summary' | 'full' }): Promise<SdkContextUsage> } | null | undefined,
-  ): void {
-    if (m.type !== 'result' || typeof q?.getContextUsage !== 'function') return
+  ): Promise<number | undefined> {
+    if (m.type !== 'result' || typeof q?.getContextUsage !== 'function') return Promise.resolve(undefined)
     const sid = typeof m.session_id === 'string' && m.session_id ? m.session_id : sessionId
-    try {
+    const replied = this.replied.has(thread)
+    return new Promise((done) => {
       let late = false
       const timer = setTimeout(() => {
         late = true // a call that hangs is given up on: its answer, if it ever comes, is not used
+        done(undefined)
       }, this.d.askMs ?? CONTEXT_ASK_MS)
       timer.unref?.()
       Promise.resolve()
         .then(() => q.getContextUsage?.({ detail: 'summary' }))
         .then((u) => {
           clearTimeout(timer)
-          if (!late) this.setWindow(thread, sid, u?.maxTokens)
+          if (late) return
+          const kept = this.windowOf(thread)
+          // without a reply a larger window than the kept one, or one with nothing to check it by, is not believed
+          if (replied || (kept !== undefined && Number(u?.maxTokens) <= kept)) this.setWindow(thread, sid, u?.maxTokens)
+          done(this.afterCut(thread, sid, u))
         })
-        .catch(() => clearTimeout(timer))
-    } catch {
-      // a query that throws at once leaves the result's window
-    }
+        .catch(() => {
+          clearTimeout(timer)
+          done(undefined) // the result's window stays
+        })
+    })
   }
 
   constructor(
@@ -158,20 +216,35 @@ export class SdkContextRecorder {
       if (!ThreadId.safeParse(thread).success) return
       const sid = typeof m.session_id === 'string' && m.session_id ? m.session_id : sessionId
       if (!sid) return
-      if (m.type === 'system' && m.subtype === 'init') named.delete(this.pathOf(thread)) // a new start has named nothing yet
+      this.noteCompacting(thread, sid, m)
+      if (m.type === 'system' && m.subtype === 'init') {
+        named.delete(this.pathOf(thread)) // a new start has named nothing yet
+        this.replied.delete(thread)
+      }
       if (m.type === 'system' && m.subtype === 'compact_boundary') {
         // The history was replaced: the old figure is wrong and the summarising call's own reply is not the new size. Nothing stands until the
-        // next reply, whose usage is the post-compact figure.
+        // next reply, whose usage is the post-compact figure. The window stays, alone in the file (no reader takes that for a figure): a
+        // park and a restart before the session has answered would lose one kept only in memory.
+        if (this.windowOf(thread) === undefined) this.recall(thread)
+        const window = this.windowOf(thread)
+        this.replied.delete(thread)
         this.last.delete(thread)
-        removeFile(this.pathOf(thread))
+        if (window === undefined) removeFile(this.pathOf(thread))
+        else writeJsonAtomic(this.pathOf(thread), { window })
+        this.cut.add(thread)
         return
       }
       const tokens = replyTokens(m)
       const window = resultWindow(m)
+      if (tokens !== undefined) {
+        this.cut.delete(thread)
+        this.replied.add(thread)
+      }
       if (tokens === undefined && window === undefined) return
       if (this.windowOf(thread) === undefined && !this.last.has(thread)) this.recall(thread)
       // a result's model window is the larger one: it never lifts what the file or the session already says (no flicker before the session answers)
-      if (window !== undefined) this.windows.set(thread, Math.min(window, this.windows.get(thread) ?? window))
+      if (window !== undefined && (this.replied.has(thread) || this.windowOf(thread) !== undefined))
+        this.windows.set(thread, Math.min(window, this.windows.get(thread) ?? window))
       const prev = this.last.get(thread)
       const kept = prev && prev.session_id === sid ? prev : undefined
       if (!kept && tokens === undefined) return // a window with no reply to go with it says nothing yet

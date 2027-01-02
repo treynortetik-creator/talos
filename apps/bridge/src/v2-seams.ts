@@ -86,6 +86,10 @@ export interface SpeakServiceSeam {
   request(f: FrameOf<'speak.request'>): Promise<SpeakBody>
   /** A reply's `voice_text` audio, under the read-aloud parallel limit (waits for a slot). */
   synthesizeForReply(text: string, id: string): Promise<import('./tts.ts').TtsResult>
+  /** A new agent message is final: made ahead of any tap when the voice costs nothing and a device looked at the thread lately. */
+  madeAhead?(m: import('@talos-app/protocol').MessageT): void
+  /** Puts away the read-aloud audio that is 12 hours old, on this Mac and on the relay. */
+  sweep?(): Promise<void>
   /** Shutdown: stops a voice command kept running between pieces. */
   stop?(): void
   /** The voice read aloud uses now: the first step in line ('command', 'local' or 'say'); null when there is none (not a Mac, no command). */

@@ -11,6 +11,10 @@ public enum SignInRules {
   public static let appFile = "signin-app.json"
   /// The bridge rewrites signin-app.json every few seconds; older than this, nobody can take the code on a phone.
   public static let appFreshMs: Double = 30_000
+  /// A signin.json older than this proves nothing (`SIGNIN_STATE_FRESH_MS`).
+  public static let stateFreshMs: Double = 15_000
+  /// How long the bridge waits to hear what came of a code (`SIGNIN_RESULT_WAIT_MS`).
+  public static let resultWaitMs: Double = 120_000
   public static let fileMaxBytes = 8192
   public static let answerMaxBytes = 32 * 1024
   public static let codeField = "code"
@@ -188,6 +192,15 @@ public struct SignInStateFile: Equatable, Sendable {
     self.last = last
   }
 
+  /// The link the signin.json under `home` is about, while it is fresh; nil when it tells of none, is old or can't be read.
+  public static func freshId(home: String, nowMs: Double) -> String? {
+    guard case .data(let d) = SmallFile.read(path: home + "/" + SignInRules.stateFile, maxBytes: SignInRules.fileMaxBytes),
+      let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let at = (o["at"] as? String).flatMap(ISOTime.parse),
+      abs(nowMs - at * 1000) <= SignInRules.stateFreshMs
+    else { return nil }
+    return ((o["prompt"] ?? o["last"]) as? [String: Any])?["id"] as? String
+  }
+
   public func encoded() throws -> Data {
     var o: [String: Any] = ["v": 1, "at": at]
     if let p = prompt {
@@ -258,15 +271,28 @@ public struct SignInAnswer: Equatable, Sendable, CustomStringConvertible {
     return SignInAnswer(signinId: id, proof: DialogProof(signed: signed, osig: osig, deviceId: device, binding: binding))
   }
 
-  /// The answer file renamed aside, read once and removed (it holds the code). `found` is false when there is none.
-  public static func take(home: String) -> (found: Bool, answer: SignInAnswer?) {
+  /// The answer for the link `id`, renamed aside and removed (it holds the code). Any other stays, for the helper's desk or the bridge,
+  /// and `found` is false. One that can't be read is removed once the bridge has stopped waiting for it.
+  public static func take(home: String, id: String?, nowMs: Double) -> (found: Bool, answer: SignInAnswer?) {
     let path = home + "/" + SignInRules.answerFile
     let taken = path + ".taken"
-    guard rename(path, taken) == 0 else { return (false, nil) }
-    let f = SmallFile.read(path: taken, maxBytes: SignInRules.answerMaxBytes)
+    func read(_ p: String) -> SignInAnswer? {
+      guard case .data(let d) = SmallFile.read(path: p, maxBytes: SignInRules.answerMaxBytes) else { return nil }
+      return parse(d)
+    }
+    func mine(_ a: SignInAnswer) -> Bool { id.map { ExactText.equal(a.signinId, $0) } ?? false }
+    var st = stat()
+    guard lstat(path, &st) == 0 else { return (false, nil) }
+    let written = Double(st.st_mtimespec.tv_sec) * 1000
+    guard read(path).map(mine) ?? (abs(nowMs - written) > SignInRules.resultWaitMs), rename(path, taken) == 0 else { return (false, nil) }
+    let answer = read(taken)
+    // another answer came in between the look and the rename: it goes back
+    if let answer, !mine(answer) {
+      _ = rename(taken, path)
+      return (false, nil)
+    }
     try? FileManager.default.removeItem(atPath: taken)
-    guard case .data(let d) = f else { return (true, nil) }
-    return (true, parse(d))
+    return (true, answer)
   }
 }
 

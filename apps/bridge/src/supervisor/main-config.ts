@@ -12,6 +12,7 @@ import { desktopJsonPath, readDesktopSettings } from '../app-managed.ts'
 import { readJsonFile, readJsonKept } from '../fsutil.ts'
 import { mainNeedsFleetPane } from '../peer/fleet-lead.ts'
 import { readSdkDefault } from '../sdk-thread/default-runtime.ts'
+import { remoteFlag } from '../sdk-thread/remote-control.ts'
 import { withFlagValue } from './flag-value.ts'
 import { carriedModeFlags, isMacAppHome, sameAgentDir } from './mac-main.ts'
 import { isSessionId } from './session-id.ts'
@@ -147,7 +148,7 @@ export function readSupervisorConfig(
     'server:talos-app',
   ]
   // The Mac owns its launch settings in desktop.json. An independent supervisor with its own
-  // launch arguments or agent folder keeps that choice. Only the explicit permission mode crosses over.
+  // launch arguments or agent folder keeps that choice. Only the explicit permission mode and Remote Control cross over.
   if (
     runtime === 'sdk' &&
     !needsPane &&
@@ -155,7 +156,7 @@ export function readSupervisorConfig(
     mac?.args &&
     sameAgentDir(mac.agentDir, agentDir, userHome)
   )
-    args.unshift(...carriedModeFlags(mac.args))
+    args.unshift(...carriedModeFlags(mac.args), ...remoteFlag(mac.args))
   // what the owner set from the phone (`/model x`, `/effort x`) rides on top of the arguments, after the carry-over above; a stored
   // value that does not pass the same checks the phone's command does is ignored
   const phone =

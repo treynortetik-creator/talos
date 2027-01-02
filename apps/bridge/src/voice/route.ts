@@ -14,7 +14,7 @@ export interface LocalLike {
 }
 
 export type VoiceRouteDeps = {
-  env: Pick<BridgeEnv, 'ttsCmd' | 'ttsExt' | 'ttsTimeoutS' | 'ttsServe' | 'ffmpeg'>
+  env: Pick<BridgeEnv, 'ttsCmd' | 'ttsExt' | 'ttsTimeoutS' | 'ttsServe' | 'ttsFree' | 'ffmpeg'>
   local: LocalLike
   say: TtsRoute['say']
   mac: boolean
@@ -35,7 +35,16 @@ export class VoiceRoute implements TtsRoute {
     const steps: TtsStep[] = []
     const command = (): TtsStep[] =>
       env.ttsCmd
-        ? [{ kind: 'command', cmd: env.ttsCmd, ext: env.ttsExt, warm: this.d.warmCommand, timeoutS: env.ttsTimeoutS }]
+        ? [
+            {
+              kind: 'command',
+              cmd: env.ttsCmd,
+              ext: env.ttsExt,
+              warm: this.d.warmCommand,
+              timeoutS: env.ttsTimeoutS,
+              free: env.ttsFree,
+            },
+          ]
         : []
     const localStep = (): TtsStep[] => {
       const base = local.ready() ? local.rendererCmd() : undefined
@@ -47,6 +56,7 @@ export class VoiceRoute implements TtsRoute {
               ext: 'wav',
               warm: this.d.warmLocal,
               timeoutS: local.timeoutS,
+              free: true,
             },
           ]
         : []

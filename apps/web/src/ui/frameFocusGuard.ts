@@ -47,7 +47,7 @@ const HOST_INPUT = [
   'compositionend',
 ] as const
 
-const isEditable = (el: Element | null): el is HTMLElement =>
+export const isEditable = (el: Element | null): el is HTMLElement =>
   el instanceof HTMLElement &&
   el.isConnected &&
   (el.isContentEditable ||

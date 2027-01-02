@@ -7,7 +7,7 @@ export const SDK_STATES = ['off', 'starting', 'running', 'idle', 'parked', 'stop
 export type SdkState = (typeof SDK_STATES)[number]
 
 export const SDK_TRANSITIONS: Readonly<Record<SdkState, readonly SdkState[]>> = {
-  off: ['starting'],
+  off: ['starting', 'parked'], // parked: a conversation the terminal handed over (held-start.ts `handedOver`)
   starting: ['running', 'idle', 'failed', 'stopping'],
   running: ['idle', 'stopping', 'parked', 'failed'],
   idle: ['running', 'stopping', 'parked', 'failed'],

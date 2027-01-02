@@ -8,7 +8,7 @@ import { createDeviceKey, MCP_ADDED_WORDING, type McpAddedServerT, newUlid, sign
 import { mkFrame, t } from '@talos-app/testkit'
 import { connectedByHand } from '../src/browser/tool.ts'
 import { holdBrowser, lockedAnswer, lockedRequest } from '../src/browser/tool-server.ts'
-import { offLimits, sweep } from '../src/browser/tool-sweep.ts'
+import { isNewTabBar, offLimits, sweep } from '../src/browser/tool-sweep.ts'
 import { parseClaudeJson } from '../src/mcp-added/import.ts'
 import { toSdkMcpServers } from '../src/mcp-added/sdk-shape.ts'
 import { McpAdded } from '../src/mcp-added/service.ts'
@@ -78,6 +78,12 @@ describe('the browser tools', () => {
     for (const url of ['file:///etc/hosts', 'chrome://settings/', 'http://localhost:9333/json', 'ws://[::1]:9333/x'])
       expect(off(url)).toBe(true)
     for (const url of ['https://example.com/', 'http://127.0.0.1:3000/', 'about:blank']) expect(off(url)).toBe(false)
+    const tab = { targetId: 'p', type: 'page', url: 'chrome://newtab/' }
+    const inTab = (url: string, page = tab.url) =>
+      isNewTabBar({ ...tab, type: 'iframe', url, parentFrameId: 'p' }, [{ ...tab, url: page }])
+    const bar = 'chrome-untrusted://new-tab-page/one-google-bar'
+    expect([inTab(`${bar}?paramsencoded=`), inTab(bar, 'https://example.com/'), off(bar)]).toEqual([true, false, true])
+    for (const url of ['file:///x', 'chrome://settings/', `${bar}s`, `${bar}/../x`]) expect(inTab(url)).toBe(false)
     const upload = (args: Record<string, unknown>) => {
       const params = { name: 'browser_file_upload', arguments: args }
       return lockedRequest({ id: 1, method: 'tools/call', params }, '/home/alex/out')
@@ -123,10 +129,9 @@ describe('the list', () => {
   })
 
   test('a key in the path or a password holding an @ never shows', () => {
-    const [inPath] = addedMcpRows([{ ...notes, url: 'https://tools.example.test/api/s/path-key-not-real-9/mcp' }])
-    expect(inPath?.target).toBe('https://tools.example.test')
-    const [atInPass] = addedMcpRows([{ ...notes, url: ['https://u:pa', 'ss', 'tools.example.test/'].join('@') }])
-    expect(atInPass?.target).toBe('https://tools.example.test')
+    const atInPass = ['https://u:pa', 'ss', 'tools.example.test/'].join('@')
+    for (const url of ['https://tools.example.test/api/s/path-key-not-real-9/mcp', atInPass])
+      expect(addedMcpRows([{ ...notes, url }])[0]?.target).toBe('https://tools.example.test')
   })
 })
 
@@ -139,8 +144,7 @@ describe('Use servers you already set up in Claude', () => {
       }),
     )
     expect(p.found[0]?.server).toMatchObject({ env: { A: '', B: variable, C: '' } })
-    expect(JSON.stringify(p)).not.toContain(SECRET)
-    expect(JSON.stringify(p)).not.toContain('hidden-default')
+    for (const s of [SECRET, 'hidden-default']) expect(JSON.stringify(p)).not.toContain(s)
   })
   describe('a tool with a pre-registered sign-in client (#2121)', () => {
     const WRITTEN = `${SECRET}-written-in-claude`

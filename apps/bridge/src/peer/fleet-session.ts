@@ -8,10 +8,11 @@ import { processGroup, processStartTime, sameStart } from '../proc-identity.ts'
 import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
 import { hostedSdkWorker } from '../sdk-thread/live-worker.ts'
 import { readMainLive } from '../sdk-thread/main-ask-proof.ts'
+import { readSdkWorkersRaw } from '../sdk-thread/store.ts'
 import { boxAtColumn0, strangeRowUnder } from '../supervisor/box-frame.ts'
 import { inputBox, stripEscapes } from '../supervisor/screen.ts'
 import { readNonce, WorkersReader, workerAwaitingLaunch } from '../worker/files.ts'
-import { parseFleetMode } from './fleet-mode.ts'
+import { narrower, parseFleetMode } from './fleet-mode.ts'
 
 const FOOTER_MODES: Record<string, FleetModeT> = {
   '⏸ manual mode on': 'default',
@@ -118,7 +119,9 @@ export async function senderFleetMode(
     const mode = await activeFleetMode(ctx, lead, (step) => {
       missed = step
     })
-    if (mode || !missed || look === LOOKS) return { mode, missed }
+    // loosened in the Claude app: that is for this chat, not for a job on another computer
+    const own = mode && parseFleetMode(readSdkWorkersRaw(ctx.paths.home).threads?.[lead]?.sdk_own_mode)
+    if (mode || !missed || look === LOOKS) return { mode: mode && own ? narrower(mode, own) : mode, missed }
     await new Promise<void>((done) => {
       ctx.clock.setTimeout(done, LOOK_AGAIN_MS)
     })

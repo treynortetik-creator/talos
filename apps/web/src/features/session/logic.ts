@@ -11,6 +11,7 @@ import {
   LISTS_HELD_FRESH_MS,
   leadThreadFor,
   type PalettePlan,
+  SDK_ONLY_COMMAND,
   type SessionInventoryT,
   type SessionStateT,
   sdkCommandHint,
@@ -208,7 +209,8 @@ export function typedPick(text: string, inv: SessionInventoryT | undefined, sdk:
   const only = sdk && same.length === 1 ? same[0] : undefined
   const builtin =
     (same.some((c) => c.source === 'builtin') && !same.some((c) => c.source !== 'builtin')) ||
-    (same.length === 0 && ((inv !== undefined && isKnownBuiltin(name)) || (sdk && sdkCommandHint(name))))
+    (same.length === 0 &&
+      ((inv !== undefined && isKnownBuiltin(name)) || (sdk && (name === SDK_ONLY_COMMAND || sdkCommandHint(name)))))
   if (!only && !builtin) return null
   return { source: only?.source ?? 'builtin', name, args: (m[2] ?? '').trim() }
 }

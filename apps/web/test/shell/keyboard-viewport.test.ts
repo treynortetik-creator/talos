@@ -55,36 +55,28 @@ describe('installKeyboardLayout', () => {
   })
 })
 
-describe('revealFocused', () => {
-  // A scroller (500 px tall at y 0..500, 900 px of content) holding a field at the given rect.
-  const rig = (tag: string, top: number, height: number, attrs: Record<string, string> = {}, margin = '0px') => {
+it('scrolls the scroller (not the page) so a field below the fold ends above the keyboard', () => {
+  for (const tag of ['input', 'textarea', 'select', 'div']) {
     const wrap = document.createElement('div')
     wrap.style.overflowY = 'auto'
-    Object.defineProperty(wrap, 'scrollHeight', { value: 900, configurable: true })
-    Object.defineProperty(wrap, 'clientHeight', { value: 500, configurable: true })
+    Object.defineProperties(wrap, { scrollHeight: { value: 900 }, clientHeight: { value: 500 } })
     wrap.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500 }) as DOMRect
     const el = document.createElement(tag)
-    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v)
-    el.style.scrollMarginBottom = margin
-    el.getBoundingClientRect = () => ({ top, bottom: top + height, height }) as DOMRect
+    if (tag === 'div')
+      for (const [k, v] of [
+        ['contenteditable', 'true'],
+        ['tabindex', '0'],
+      ] as const)
+        el.setAttribute(k, v)
+    el.style.scrollMarginBottom = '0px'
+    el.getBoundingClientRect = () => ({ top: 600, bottom: 644, height: 44 }) as DOMRect
+    el.scrollIntoView = vi.fn()
     wrap.append(el)
     document.body.append(wrap)
     el.focus()
-    return { wrap, el }
+    revealFocused()
+    expect(wrap.scrollTop, tag).toBe(144) // 644 - 500
+    expect(el.scrollIntoView, tag).not.toHaveBeenCalled()
+    wrap.remove()
   }
-  it('scrolls the scroller (not the page) so a field below the fold ends above the bottom edge', () => {
-    for (const [tag, attrs] of [
-      ['input', {}],
-      ['textarea', {}],
-      ['select', {}],
-      ['div', { contenteditable: 'true', tabindex: '0' }],
-    ] as const) {
-      const { wrap, el } = rig(tag, 600, 44, attrs)
-      el.scrollIntoView = vi.fn()
-      revealFocused()
-      expect(wrap.scrollTop, tag).toBe(144) // 644 - 500
-      expect(el.scrollIntoView, tag).not.toHaveBeenCalled()
-      wrap.remove()
-    }
-  })
 })

@@ -71,7 +71,7 @@ export function Shell() {
   // the thread on screen (ThreadView publishes it): the Session chip and panel follow it, on /t/:id and /card/:id alike
   const sessionThread = usePhonePanel((s) => s.thread)
   const sessionSupported = useAgentPanel(sessionThread ?? undefined)
-  const dockOpen = useSessionDockOpen()
+  const dockOpen = useSessionDockOpen(sessionThread ?? undefined)
   const terminalOver = useTerminalOver() !== null && !desktop
   const folded = useSidebarCollapsed()
   const hidden = usePrivateDetailsHidden()
@@ -165,7 +165,7 @@ export function Shell() {
       // The docked panel on a desktop, the drawer on a phone; with no Session on screen the chord is left to the browser.
       toggleSession: () => {
         if (!hasSession) return false
-        if (desktop) toggleSessionDock()
+        if (desktop) toggleSessionDock(sessionThread as string)
         else {
           const { open, set } = usePhonePanel.getState()
           set(open === 'session' ? null : 'session')
@@ -191,7 +191,7 @@ export function Shell() {
         setDetail(null)
       },
     }),
-    [nav, threads, viewing, awaiting, desktop, hasSession],
+    [nav, threads, viewing, awaiting, desktop, hasSession, sessionThread],
   )
   // The boxes this opens stay out of an open dialog (a New thread editor must not be wiped by Cmd+K).
   const handlers = useMemo(

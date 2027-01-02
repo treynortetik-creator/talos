@@ -3,11 +3,12 @@ export type PeerEvent = {
   type: string
   item_id?: string
   transcript?: string
+  delta?: string
   response_id?: string
   item?: { type: string }
   response?: {
     id?: string
-    metadata?: { delivery?: string }
+    metadata?: { delivery?: string; more?: string }
     status?: string
     output?: { type: string }[]
   }
@@ -68,7 +69,8 @@ export class Peer {
     await this.pc.setRemoteDescription({ type: 'answer', sdp: await r.text() })
     return id
   }
-  async open() {
+  /** `granted`: the person allowed the microphone; called before anything it hears is sent. */
+  async open(granted: () => void) {
     if (document.hidden || this.muted) return false
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -91,6 +93,7 @@ export class Peer {
     }
     if (this.muted) return false
     if (hold && this.phone) this.watchMic(track, hold)
+    granted()
     await this.sender.replaceTrack(track)
     await this.player.play()
     return !this.muted

@@ -69,5 +69,9 @@ import TalosDesktopCore
     }
     display.pageGone()  // the window closed, the view replaced or its process ended
     #expect(held == 0)
+    display.isActive = { true }  // the window is shown again, the page still listening
+    display.look()
+    display.look()
+    #expect(held == 1)
   }
 }

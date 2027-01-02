@@ -2237,7 +2237,7 @@ def event_settings(cfg, job):
 # with the agent folder as {{TALOS_HOME}}. Changed one of those files? Put the new hash here, or the job asks Claude every time again.
 # A job whose words the owner changed, or one of an older kit, does not match and goes to Claude as it always did.
 LOCAL_JOBS = {
-    "talos-morning-brief": ("brief", (), "af142224ea328323139735e731b4f100193c84c28c6b1605dbd9618b12c0dda3"),
+    "talos-morning-brief": ("brief", (), "2694d26f7e55967ef935a8670f40b602f1a83ac23783a0d9d81ed9cde384263c"),
     "talos-state-sweep": ("sweep", ("state-sweep",), "a14e00d702eb3c5b82537e4e78cc0a7ef573eb13650332d1dfc145794707ee06"),
     "talos-dream-cycle": ("dream", ("dream/collect", "dream/digest"), "2830784bc970ee1418b2c71cccf3d9b228807de7cd1b9535388b9289ac84f886"),
 }

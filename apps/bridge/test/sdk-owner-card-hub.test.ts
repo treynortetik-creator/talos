@@ -284,13 +284,12 @@ test('Permissions in the menu: Bypass all waits for its card, Ask me goes at onc
   expect(JSON.parse(readFileSync(threadPermissionPath(x.home), 'utf8')).mode).toBe('ask')
 })
 
-describe("the ack: an allow counts only when the thread's ask took it", () => {
-  const cardUpdates = (x: Harness, id: string) =>
-    x.relay.frames.filter(
-      (f) => f.direction === 'from_bridge' && f.frame.type === 'card.update' && f.frame.card_id === id,
-    ) as Array<{ frame: { state: string; result?: { text: string }; reason?: string } }>
-  const states = (x: Harness, id: string) => cardUpdates(x, id).map((u) => u.frame.state)
+const states = (x: Harness, id: string) =>
+  x.relay.frames.flatMap(({ direction, frame: f }) =>
+    direction === 'from_bridge' && f.type === 'card.update' && f.card_id === id ? [f.state] : [],
+  )
 
+describe("the ack: an allow counts only when the thread's ask took it", () => {
   test('not taken (the ask was withdrawn or replaced): the card says it is no longer waiting, never done', async () => {
     const x = await start()
     const c = rawCall(x.home, sdkLine())
@@ -329,17 +328,7 @@ describe('the real sink, the real asks and the real hub', () => {
     const a = (await p.answer) as { updatedPermissions?: unknown }
     expectAllow(a)
     expect(a.updatedPermissions).toEqual([{ ...RULE_UPDATE, destination: 'session' }])
-    await eventually(() =>
-      expect(
-        x.relay.frames.some(
-          (f) =>
-            f.direction === 'from_bridge' &&
-            f.frame.type === 'card.update' &&
-            f.frame.card_id === card.id &&
-            f.frame.state === 'done',
-        ),
-      ).toBe(true),
-    )
+    await eventually(() => expect(states(x, card.id)).toContain('done'))
   })
 
   test('the turn ends with the card open: the card is taken down on the phone and nothing is allowed', async () => {
@@ -348,17 +337,7 @@ describe('the real sink, the real asks and the real hub', () => {
     const card = await nextCard(x)
     expect(asks.withdrawAll()).toBe(1)
     expectDeny(await p.answer, { message: 'User cancelled tool execution.' })
-    await eventually(() =>
-      expect(
-        x.relay.frames.some(
-          (f) =>
-            f.direction === 'from_bridge' &&
-            f.frame.type === 'card.update' &&
-            f.frame.card_id === card.id &&
-            f.frame.state === 'expired',
-        ),
-      ).toBe(true),
-    )
+    await eventually(() => expect(states(x, card.id)).toContain('expired'))
     const late = await pushCardResolvePastRelay(x, card, card.payload_hash)
     const err = await x.relay.expectFrame('error', (f) => f.ref === late.id, { direction: 'from_bridge' })
     expect(err.code).toBe('permission_closed')

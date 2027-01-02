@@ -10,7 +10,7 @@ import {
   type SessionInventoryT,
   type SessionStateT,
 } from '@talos-app/protocol'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useLocation } from 'react-router'
 import { useStore } from 'zustand'
 import { useTalos } from '../../lib/client.ts'
@@ -35,6 +35,7 @@ import {
   CTX_LAST_KNOWN_TEXT,
   commandRun,
   groupCommands,
+  isSdkMain,
   NO_CONTROLS_TEXT,
   RESTART_THREAD_AGENT,
   resetsAt,
@@ -44,9 +45,10 @@ import {
 } from './logic.ts'
 import { McpTab } from './McpTab.tsx'
 import { ModelRow } from './ModelRow.tsx'
+import { useCompact, usePanelSession } from './panelSession.ts'
 import { PLUGIN_WEB_WORDS } from './pluginWords.ts'
 import { spendAsOf, spendOf, spendWords } from './spend.ts'
-import { type Outcome, useSession, useSessionController, useStopInFlight, visibleAgents } from './store.ts'
+import { type Outcome, sessionKey, useSession, useSessionController, useStopInFlight, visibleAgents } from './store.ts'
 import { useThreadContext } from './threadContext.ts'
 import { usageAge } from './usageAge.ts'
 
@@ -115,25 +117,15 @@ function SectionTitle({ id, children }: { id: string; children: React.ReactNode 
 /** Fuller than this, the button also says what it does. */
 const ROOM_NOTE_PCT = 60
 
-function Context({
-  state,
-  threadId,
-  live,
-  onDone,
-}: {
-  state: SessionStateT | undefined
-  threadId: string
-  live: boolean
-  onDone?: (() => void) | undefined
-}) {
+function Context({ threadId, onDone }: { threadId: string; onDone?: (() => void) | undefined }) {
   const ctl = useSessionController()
   // a control can't be sent while this device is not connected or the Mac is offline: greyed (settings/offline.ts)
   const blocked = useWriteBlock() !== null
   const busyCtl = useStore(ctl.store, (s) => Object.keys(s.pending).length > 0) || blocked
   // The thread's own session's context when it has one, never main's (docs/OPTION-C.md 9.3)
   const { kind, ctx } = useThreadContext(threadId)
-  // Compact runs on main, so it is offered only where main is what the numbers describe
-  const canCompact = kind === 'main' && live && state?.capabilities.includes('compact') === true
+  const compact = useCompact(threadId)
+  const why = useId()
   const text = kind === 'off' ? 'not running' : ctx === undefined ? 'no reading yet' : `${ctx.used}% full`
   const line = ctx === undefined || kind === 'off' ? `This chat: ${text}` : `This chat is ${text}`
   return (
@@ -164,20 +156,27 @@ function Context({
           See what's in it
         </button>
       )}
-      {canCompact && (
+      {compact && (
         <div className="flex flex-col gap-1">
           <Button
             variant="outline"
             className="self-start"
-            disabled={busyCtl}
-            onClick={() => void ctl.compact(threadId)}
+            disabled={compact.disabled}
+            aria-describedby={compact.note || compact.reason || compact.after ? why : undefined}
+            onClick={compact.run}
           >
             Compact
           </Button>
           {ctx !== undefined && ctx.used > ROOM_NOTE_PCT && (
             <p className="m-0 text-xs text-text-2">Your agent keeps a summary and gets room again.</p>
           )}
-          {state?.busy && <p className="m-0 text-xs text-text-2">Starts after this answer.</p>}
+          {(compact.note || compact.reason || compact.after) && (
+            <div id={why} className="flex flex-col gap-1 text-xs text-text-2">
+              {compact.after && <p className="m-0">Starts after this answer.</p>}
+              {compact.note && <p className="m-0">{compact.note}</p>}
+              {compact.reason && <p className="m-0">{compact.reason}</p>}
+            </div>
+          )}
         </div>
       )}
     </section>
@@ -225,7 +224,7 @@ function Usage({ state, now }: { state: SessionStateT | undefined; now: number }
 
 // ---- busy word ----------------------------------------------------------------------------------------------------
 
-function BusyWord({ state }: { state: SessionStateT }) {
+function BusyWord({ state }: { state: { busy?: boolean | undefined; compacting?: boolean } }) {
   const word = state.compacting ? 'Compacting' : state.busy ? 'Working' : 'Idle'
   return (
     <span
@@ -249,6 +248,7 @@ const roomWords = (text: string): string =>
     .replace(/^Compacts after this turn\.?$/, 'Starts after this answer.')
     .replace(/^Compacting\.$/, 'Compacting…')
     .replace(/^Compacted\..*$/, 'Done. This chat has room again.')
+    .replace(/^Typed \/compact into the session\.$/, 'Asked your agent to compact.')
 
 function OutcomeLine({ outcome, waiting }: { outcome: Outcome | undefined; waiting: boolean }) {
   const host = useHost()
@@ -276,26 +276,27 @@ function OutcomeLine({ outcome, waiting }: { outcome: Outcome | undefined; waiti
 
 // ---- controls -----------------------------------------------------------------------------------------------------
 
-function Controls({ state, threadId }: { state: SessionStateT; threadId: string }) {
+/** `state`: main's while its controls are live; a thread with its own session needs none for its Stop. */
+function Controls({ state, threadId }: { state: SessionStateT | undefined; threadId: string }) {
   const ctl = useSessionController()
   // a control can't be sent while this device is not connected or the Mac is offline: greyed (settings/offline.ts)
   const blocked = useWriteBlock() !== null
-  const busyCtl = useStore(ctl.store, (s) => Object.keys(s.pending).length > 0) || blocked
+  const config = useTalos((s) => s.config)
+  const session = sessionKey(config, threadId)
+  const busyCtl = useStore(ctl.store, (s) => Object.values(s.pending).some((p) => p.session === session)) || blocked
   // Stop waits only for its own session's Stop, never for another control (#1648)
   const stopping = useStopInFlight(threadId)
   const [confirmClear, setConfirmClear] = useState(false)
-  const caps = state.capabilities
-  const can = (c: (typeof caps)[number]) => caps.includes(c)
+  const can = (c: SessionStateT['capabilities'][number]) => state?.capabilities.includes(c) === true
   // Stop is scoped to the session answering this thread: Main's, or its worker's own live turn; never a parked one
   const { kind } = useThreadContext(threadId)
-  const config = useTalos((s) => s.config)
   const lead = config ? leadThreadFor(config, threadId) : undefined
   const workerState = useStore(ctl.store, (s) => (lead ? s.threadStates[lead] : undefined))
-  const showStop = can('stop') && state.busy === true && Boolean(state.turn_id) && kind === 'main'
+  const showStop = can('stop') && state?.busy === true && Boolean(state.turn_id) && kind === 'main'
   // idle Main with live background tasks (counted from the agents snapshot already held): one Stop for all of them
   const agents = useStore(ctl.store, visibleAgents)
   const bgTasks = backgroundStopCount(agents, state)
-  const showBgStop = can('stop') && state.busy !== true && bgTasks > 0 && kind === 'main'
+  const showBgStop = can('stop') && state?.busy !== true && bgTasks > 0 && kind === 'main'
   // decided from the scoped state alone: workers.status can lag a resume
   const workerStop =
     lead !== undefined &&
@@ -447,7 +448,10 @@ function HelpersAtWork({ threadId }: { threadId: string }) {
   const view = useAgentsView()
   const status = useWorkersStatus()
   const threads = useTalos((s) => s.threads)
-  const here = view.snap?.rows.some((a) => isLiveAgentStatus(a.status)) === true
+  const config = useTalos((s) => s.config)
+  // the snapshot is main's: a thread with its own session never lists main's helpers as its own
+  const own = config !== null && leadThreadFor(config, threadId) !== undefined
+  const here = !own && view.snap?.rows.some((a) => isLiveAgentStatus(a.status)) === true
   const others = (status?.threads ?? []).filter((w) => w.state === 'busy' && w.thread_id !== threadId)
   if (!here && others.length === 0) return null
   return (
@@ -570,9 +574,13 @@ export function SessionPanel({
   const inventory = useStore(ctl.store, (s) => s.inventory)
   const phase = useStore(ctl.store, (s) => s.phase)
   const now = useNow(5000)
-  const last = useStore(ctl.store, (s) => s.last)
+  // only what was asked from this thread
+  const last = useStore(ctl.store, (s) => (s.last?.threadId === threadId ? s.last : undefined))
   // An agent Stop is announced by its own row (docs/SUBAGENTS.md 6.2), never here as well.
-  const waiting = useStore(ctl.store, (s) => Object.values(s.pending).some((p) => !p.agentId))
+  const waiting = useStore(ctl.store, (s) =>
+    Object.values(s.pending).some((p) => !p.agentId && p.threadId === threadId),
+  )
+  const here = usePanelSession(threadId)
 
   // Calm results fade; an error stays until the next action.
   useEffect(() => {
@@ -593,6 +601,8 @@ export function SessionPanel({
       </div>
     )
   const surfaces = state?.surfaces ?? []
+  // main's lapsed controls stop a thread's own session only where the same program hosts both (main on the SDK)
+  const offline = phase === 'offline' && (!here.lead || isSdkMain(state))
   return (
     <div className="flex flex-col gap-5" data-testid="session-panel" data-phase={phase}>
       <div className="flex flex-col gap-2">
@@ -600,19 +610,19 @@ export function SessionPanel({
         {!inline && <StaysWith threadId={threadId} />}
       </div>
 
-      {state && (phase === 'offline' || state.busy || state.compacting || (inline && state.busy !== undefined)) && (
+      {(offline || here.busy || here.compacting || (inline && here.busy !== undefined)) && (
         <div className="flex justify-end">
-          {phase === 'offline' ? (
+          {offline ? (
             <Badge tone="neutral" data-testid="mod-offline">
               Controls offline
             </Badge>
           ) : (
-            <BusyWord state={state} />
+            <BusyWord state={here} />
           )}
         </div>
       )}
 
-      {phase !== 'live' && (
+      {phase !== 'live' && !here.lead && (
         <p
           data-testid="mod-hint"
           className="m-0 rounded-button border border-line bg-surface-2 px-3 py-2 text-sm text-text-2"
@@ -622,7 +632,7 @@ export function SessionPanel({
         </p>
       )}
 
-      <Context state={state} threadId={threadId} live={phase === 'live'} onDone={onDone} />
+      <Context threadId={threadId} onDone={onDone} />
 
       <Usage state={state} now={now} />
 
@@ -638,7 +648,9 @@ export function SessionPanel({
         </p>
       )}
 
-      {phase === 'live' && state && <Controls key={threadId} state={state} threadId={threadId} />}
+      {((phase === 'live' && state) || here.lead) && (
+        <Controls key={threadId} state={phase === 'live' ? state : undefined} threadId={threadId} />
+      )}
       <OutcomeLine outcome={last} waiting={waiting} />
 
       {inline && (

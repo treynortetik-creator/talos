@@ -4,6 +4,7 @@
 
 import type { AttachmentRefT } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { FILE_BAR, FILE_BAR_BUTTONS, FileName } from '../../ui/FileName.tsx'
 import { IconArrowDown, IconClose, IconCopy, IconExpand } from '../../ui/icons.tsx'
 import { OVERLAY_BOX_CLASS, useFrameOverlay } from '../../ui/SandboxedFrame.tsx'
 import { fileTarget, PinButton } from '../files/pins.tsx'
@@ -203,11 +204,9 @@ export function TextFileCard({ att, fallback }: { att: AttachmentRefT; fallback:
   if (p.phase === 'binary') return fallback
   return (
     <figure className="m-0 overflow-hidden rounded-card border border-line" data-testid="text-card">
-      <figcaption className="flex items-center justify-between gap-2 border-b border-line bg-surface-2 py-1 pl-3 pr-1 font-mono text-xs text-text-2">
-        <span className="min-w-0 truncate" {...(state === 'ready' && fileDrag(att))}>
-          {att.name}
-        </span>
-        <div className="flex shrink-0 flex-wrap items-center justify-end">
+      <figcaption className={FILE_BAR}>
+        <FileName name={att.name} drag={state === 'ready' ? fileDrag(att) : undefined} />
+        <div className={FILE_BAR_BUTTONS}>
           <span role="status" className="px-1">
             {copy === 'copied' ? TEXT.copied : copy === 'failed' ? TEXT.copyFailed : ''}
           </span>

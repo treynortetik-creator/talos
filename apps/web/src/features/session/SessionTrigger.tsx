@@ -96,7 +96,7 @@ export const DOCK_QUERY = '(min-width: 1024px)'
 export function SessionTrigger({ threadId }: { threadId: string }) {
   const supported = useAgentPanel(threadId)
   const docked = useMediaQuery(DOCK_QUERY)
-  const dockOpen = useSessionDockOpen()
+  const dockOpen = useSessionDockOpen(threadId)
   const ctl = useSessionController()
   const state = useStore(ctl.store, (s) => s.state)
   const phase = useStore(ctl.store, (s) => s.phase)
@@ -150,7 +150,7 @@ export function SessionTrigger({ threadId }: { threadId: string }) {
         {...(docked ? { 'aria-expanded': dockOpen, 'aria-controls': 'session-dock' } : { 'aria-haspopup': 'dialog' })}
         data-testid="session-trigger"
         onClick={() => {
-          if (docked) return toggleSessionDock()
+          if (docked) return toggleSessionDock(threadId)
           setSeen(true)
           setSheet(true)
         }}

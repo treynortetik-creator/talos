@@ -5,7 +5,7 @@ import type { WorkerEntryT, WorkerThread } from '@talos-app/protocol'
 import { BRIDGE_VERSION } from '../version.ts'
 import { markSaved } from './conversation-gone.ts'
 import { type GroupBounds, stopGroup } from './group.ts'
-import { owesStart } from './held-start.ts'
+import { handedOver, owesStart } from './held-start.ts'
 import { lostWork, wakesForWork, wakeWaitMs } from './lost-work.ts'
 import type { SdkThreadPort, StoredSdk } from './port.ts'
 import { type Rec, restoreRec } from './rec.ts'
@@ -82,6 +82,7 @@ export async function restoreThread(h: RestoreHost, id: string, s: StoredSdk): P
     if (rec.state === 'starting') h.go(rec, 'stopping')
     h.go(rec, 'parked')
   }
+  if (handedOver(rec, p)) h.go(rec, 'parked')
   // handed over before the mark was kept: a transcript still on disk is marked now, so that losing it later is told
   const marked = rec.entry.turn_session
   if (markSaved(rec, p).entry.turn_session !== marked) h.save(rec)

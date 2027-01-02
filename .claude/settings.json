@@ -18,7 +18,6 @@
     "talos-settings": "off",
     "talos-social": "off",
     "talos-theme": "off",
-    "talos-transcript-ingest": "off",
-    "talos-using": "off"
+    "talos-transcript-ingest": "off"
   }
 }

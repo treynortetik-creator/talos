@@ -40,7 +40,7 @@ export function agentCliRefusal(
   },
 ): string | undefined {
   const name = agentUnlessLocked(argv)
-  if (!name) return undefined
+  if (!name) return shareRefusal(env, argv, opts.terminal, opts.now ?? Date.now())
   const raw = opts.raw ?? process.env
   const caller = threadOfCaller(raw, opts.cwd)
   const session = caller === null ? 'main' : (caller ?? 'unknown')
@@ -119,6 +119,23 @@ function judge(
     if (outside.warning) warn(name === 'peer link' ? outside.warning : `talos-app ${name}: ${outside.warning}`)
     if (name !== 'devices revoke') return undefined
     return revokeRefusal(p.devicesJson, argv[2], store)
+  } catch (e) {
+    return `talos-app ${name}: the message history can't be read (${(e as Error).message}), so it is not run for the agent.`
+  } finally {
+    store?.close()
+  }
+}
+
+/** `share shortcut|revoke`: no lock and no outside-text rule. From the agent they only wait like every ask (always-allow.ts). */
+function shareRefusal(env: BridgeEnv, argv: readonly string[], terminal: boolean, now: number): string | undefined {
+  const name = `${argv[0]} ${argv[1]}`
+  if (terminal || (name !== 'share shortcut' && name !== 'share revoke')) return undefined
+  const { historyDb } = paths(env.home)
+  if (!existsSync(historyDb)) return undefined // nothing was ever said here
+  let store: HistoryStore | undefined
+  try {
+    store = openHistory(historyDb)
+    return spokenBlocksAsk({ store, clock: { now: () => now } as Clock }) ? spokenRefusal(name) : undefined
   } catch (e) {
     return `talos-app ${name}: the message history can't be read (${(e as Error).message}), so it is not run for the agent.`
   } finally {

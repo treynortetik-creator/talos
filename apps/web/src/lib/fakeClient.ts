@@ -195,6 +195,7 @@ export function seedState(): ClientState {
         'threads/2',
         PROJECTS_FEATURE, // the fake Mac starts projects, and makes their folders
         'speak/1',
+        'speak-ahead/1',
         'folders/1',
         'files/1',
         'agents-md/1',

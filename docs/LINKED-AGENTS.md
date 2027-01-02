@@ -95,6 +95,10 @@ terminal; this keeps a careless agent out, not a determined program running as y
 any other thread, and the main session, are refused with a plain line. `machine` is the name of the link. It queues at once and goes
 over the same signed route as `peer_send`, with the same outbox, retries, 8 KB limit, redaction and daily cap.
 
+Claude's own messages between sessions on two machines (Remote Control) are a different way and need no link. In a chat without a terminal the
+owner turns that on by typing `/remote-control` there, once; it stays on over restarts, and that chat then does not sleep. A linked agent
+cannot turn it on ([OPTION-C.md](OPTION-C.md), "Remote Control on the SDK").
+
 - A TASK gets a job id (`fj_...`), made on the sender, kept in the outbox row, signed into the message and the same on every retry.
   A RESULT or BLOCK carries the id of the job it answers (`task`; left out, the oldest open job from that machine).
 - More work after a RESULT is a new TASK with a job id of its own: leave `task` out and name the earlier job in the text.

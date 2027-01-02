@@ -318,6 +318,27 @@ The `thread_session` tool (`apps/bridge/src/tools/sessions.ts`) lets the main se
 - The reader keeps `workers/<thread>/wake-state.json` (the restarts and fresh starts it carried out). The bridge checks the same rules before it writes such a wake and answers in the reader's words (`rate_limited`); `workers/<thread>/wake-written.json` is its own record. Both files are on the guards' deny list.
 - Governor park-all writes a `park` wake for each live thread, again 30 s later if it is still live. The whole event gets one pushed notice in Inbox (`router/park-all.ts`) per plan window.
 
+## Remote Control on the SDK
+
+Claude Code's `/remote-control` and its start flag do nothing in an SDK session; only the SDK's own call does, and only for the process that
+runs. So Talos answers the command and makes the call (`apps/bridge/src/sdk-thread/remote-control.ts`), for Main and for a thread alike.
+
+- **On:** the owner types `/remote-control` or `/remote-control <name>` in the chat. Typed with another name, it is turned off and on again under that one. Typed again, it says that it is on, under which name, and the
+  link. Without a name it is `talos-<thread>`, as in the pane (`talos-main on <computer>` for Main, unless its start has `--name`). A start with
+  `--remote-control` or `--rc` counts the same. Only the owner's own signed command counts, never an agent's or a linked agent's words.
+- **Off:** `/remote-control off` (also `stop`, `end` or `disable`), at once and at every later start, also with the start flag. The bridge saves it as it arrives, so it holds when the session is busy, stopped or slow to start; a call that fails is tried again until it works. Everyone else: off.
+- **Kept** in `workers/<thread>/remote-control.json` (`workers/_main/` for Main), which no session can write, and used at every start: after a crash, an
+  update, a restart of Talos. It goes with a deleted thread and stays over a visit to the terminal.
+- **When it fails** the session goes on without it. It is tried again after 10 seconds, 1, 5 and 30 minutes, then every 30 minutes. The reason is in
+  the supervisor's log (`remote_control_failed`).
+- **Such a thread does not sleep.** A message from outside cannot reach a session that is not running, and nothing wakes it. So it is not parked
+  when idle or for room, takes no place under `max_live` while it rests, and starts by itself after a restart of Talos. The cost is one
+  Claude process more in memory (about 160 MB with nothing loaded; its tool servers come on top). The owner's own park or stop stands until the next message.
+  Parked because the plan's limit is close, it stays parked until that limit resets (the park wake says when, `until`; five hours when no reset is known), then starts by itself.
+- **From the other devices:** a permission question can be answered there too, and the chat's permission mode can change with it; the mode stays until
+  the chat restarts or it is changed back. The answer to `/remote-control` says so. The card in Talos then closes as "Expired".
+- **Moving off the terminal:** Remote Control typed in a terminal is known to that terminal only. Type it once more in the chat after the move.
+
 ## Leads
 
 A lead is a dedicated thread session given a role, a memory and a boot file in its own folder, outside the main agent
@@ -852,6 +873,9 @@ card is the "Open on the Mac" card of "Needs-you prompts".
   says to sign in on the computer. The line never carries the sign-in link.
 - **Files** in `$TALOS_APP_HOME` (0600): `signin.json` (supervisor writes: the waiting link, and what came of the last one),
   `signin-answer.json` (bridge writes, supervisor takes by rename and removes), `signin-app.json` (bridge writes).
+  On a Mac the app and its helper can each have a login waiting. Each takes only the answer for its own link and leaves a fresh
+  `signin.json` about the other's login alone, so the second card comes after the first is over. The bridge takes back an answer
+  nobody took and says on the card that the code was not used.
 - **The code is signed.** Send is an edited `card.resolve` (`edited.fields` is the one `code` field, with `edited_hash`), so the code is
   inside what the owner's key signs. The bridge and then the supervisor check the signature against `devices.json`, that the card
   carries the link and the id waiting now, and that the tap is at most 15 minutes old. Each link takes one code. An answer that fails

@@ -302,7 +302,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   {
     name: 'share',
     args: 'revoke <id> | shortcut [--label <label>] [--files] [--device <id>]',
-    summary: 'Share links; the subcommands below are owner only',
+    summary: 'Links that let a device send to Talos; you can make them, or ask your agent to',
   },
   { name: 'share revoke', args: '<id>', summary: 'Revoke a share link' },
   {

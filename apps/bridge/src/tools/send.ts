@@ -19,7 +19,7 @@ import {
   VOICE_FOLLOW_UP_FAILED_TEXT,
   wantVoiceReply,
 } from '@talos-app/protocol'
-import { spokenId } from '../always-allow.ts'
+import { spokenThere } from '../always-allow.ts'
 import { detachedCall } from '../call-note.ts'
 import type { BridgeContext } from '../context.ts'
 import { replyFrame } from '../frames-out.ts'
@@ -216,6 +216,7 @@ export async function deliverAgentFrame(
   // nothing of the live text follows the real message (#1720); a voice follow-up may arrive while the next reply is being written
   if (settles) ctx.session?.noteReplySent(message.thread_id)
   const r = await sendRecorded(ctx, frame, undefined, queuedAfterMs)
+  ctx.speak?.madeAhead?.(message) // the audio for Listen, before anyone asks (speak/service.ts; only a voice that costs nothing)
   // D39: only a post in the thread settles what the owner sent; a read or a status line does not. A voice follow-up settles nothing: its
   // text went out first and settled what came before it; whatever the owner sent since is still waiting for an answer.
   // The post is on its way: a full disk that keeps this from being saved must not read as a failed send, or it is posted twice.
@@ -289,7 +290,8 @@ export const reply: ToolRecord = {
         type: 'array',
         items: { type: 'string' },
         maxItems: MAX_FILES,
-        description: 'Absolute paths, 50 MB each at most. An .html file shows as a page card the owner can open.',
+        description:
+          'Absolute paths, 50 MB each at most. An .html file shows as a page card the owner can open. When a web search finds pictures that help, save up to three of the best and send them with the answer, with links to their sources in the text.',
       },
       format: { type: 'string', enum: ['markdown', 'plain'], description: 'Default markdown.' },
       voice_text: {
@@ -328,8 +330,7 @@ export const reply: ToolRecord = {
       // `voice_text` always makes audio when a TTS command is set up; the owner's setting (or driving mode) only adds voice to a
       // reply that carries none. When no audio can be made, say so in the result, so the agent can send an audio file instead of
       // thinking it spoke.
-      const handsfree = spokenId(ctx, threadId)
-      const wantVoice = (Boolean(voiceText) || wantVoiceReply(cfg, now)) && !(handsfree && settles.has(handsfree))
+      const wantVoice = (Boolean(voiceText) || wantVoiceReply(cfg, now)) && !spokenThere(ctx, threadId)
       const spoken = wantVoice ? (spokenText(text, voiceText) ?? DETAILS_IN_THREAD) : ''
       const files = filesFrom(args.files)
       noFilesHere(ctx, files)

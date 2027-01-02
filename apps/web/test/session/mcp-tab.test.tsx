@@ -1,8 +1,7 @@
 // The Tools tab on an SDK Main: the SDK's server list in two groups, with words, Sign in, the on/off switch and the claude.ai link; and the tmux Main's inventory view, which stays as it was.
 import type { McpServerEntryT } from '@talos-app/protocol'
 import { SESSION_TYPE_COMMAND_FEATURE } from '@talos-app/protocol'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const openExternal = vi.fn((_url: string) => true)
@@ -17,10 +16,8 @@ vi.mock('../../src/features/mcp-signin', () => ({ startMcpSignIn: (s: string) =>
 
 import { McpTab } from '../../src/features/session/McpTab.tsx'
 import { getSessionController } from '../../src/features/session/store.ts'
-import { ClientProvider } from '../../src/lib/client.ts'
-import { createMemoryStorage } from '../../src/lib/storage.ts'
-import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
+import { renderApp } from '../helpers/app.tsx'
 
 afterEach(cleanup)
 beforeEach(() => {
@@ -36,15 +33,7 @@ function mount(opts: { servers?: McpServerEntryT[] } = {}) {
   }))
   const ctl = getSessionController(client)
   if (opts.servers) ctl.store.setState({ mcpServers: opts.servers })
-  render(
-    <StorageProvider storage={createMemoryStorage()}>
-      <ClientProvider client={client}>
-        <MemoryRouter>
-          <McpTab inventory={undefined} threadId="general" />
-        </MemoryRouter>
-      </ClientProvider>
-    </StorageProvider>,
-  )
+  renderApp(client, <McpTab inventory={undefined} threadId="general" />)
   return { client, ctl }
 }
 

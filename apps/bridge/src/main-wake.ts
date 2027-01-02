@@ -5,7 +5,7 @@ import { movedTurnId, type SessionStateT } from '@talos-app/protocol'
 import { readJsonFile, removeFile, writeFileAtomic } from './fsutil.ts'
 import { MAIN_APP_PANE_FILE, MAIN_LIVE_FILE, MAIN_SWITCH_FIRST_FILE, MAIN_WAKE_FILE } from './main-wake-files.ts'
 import { windowFor } from './router/worker-context.ts'
-import type { SdkContextFile } from './sdk-thread/context-meter.ts'
+import { isCompacting, type SdkContextFile } from './sdk-thread/context-meter.ts'
 import { readSmallFile } from './small-file.ts'
 
 export * from './main-wake-files.ts'
@@ -345,6 +345,8 @@ export function sdkMainState(
       source: 'hooks',
       capabilities: epoch ? (busy ? ['stop'] : bg ? ['compact', 'stop'] : ['compact']) : [],
       busy,
+      // only in a turn: a stop or restart while compacting leaves the mark behind
+      ...(busy && isCompacting(join(home, MAIN_CONTEXT_FILE), live.session, now) ? { compacting: true } : {}),
       ...(turnId ? { turn_id: turnId } : {}),
       ...(turnThread ? { turn_thread_id: turnThread } : {}),
       // what Main runs now, for the app's model and effort button; an older host writes neither
@@ -391,6 +393,7 @@ export function withSdkMainTurn(mod: SessionStateT | undefined, sdk: SessionStat
     ...(sdk.turn_id ? { turn_id: sdk.turn_id } : {}),
     ...(sdk.turn_thread_id ? { turn_thread_id: sdk.turn_thread_id } : {}),
     busy: sdk.busy === true,
+    ...(sdk.compacting ? { compacting: true } : {}),
     capabilities: [...mod.capabilities.filter((c) => c !== 'stop' && c !== 'compact'), ...sdk.capabilities],
   }
 }

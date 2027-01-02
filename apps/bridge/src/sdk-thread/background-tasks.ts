@@ -15,7 +15,7 @@
 
 import { oneLine } from '@talos-app/protocol'
 import type { Clock, SdkMessage } from './port.ts'
-import { clearTimer, type Rec } from './rec.ts'
+import { clearTimer, type Rec, staysUp } from './rec.ts'
 
 /** The longest the idle park is put off for a task, counted from the start of the hold (ms). */
 export const BACKGROUND_TASK_CEILING_MS = 6 * 3_600_000
@@ -200,7 +200,7 @@ export function armIdleTimer(rec: Rec, clock: Clock, ms: number, park: () => voi
   clearTimer(rec, clock, 'idleTimer')
   rec.idleTimer = clock.setTimeout(() => {
     rec.idleTimer = null
-    if (rec.state !== 'idle' || rec.owed || rec.hasCrons) return
+    if (rec.state !== 'idle' || rec.owed || rec.hasCrons || staysUp(rec)) return
     const wait = backgroundWaitMs(rec, clock.now())
     if (wait > 0) armIdleTimer(rec, clock, wait, park)
     else park()

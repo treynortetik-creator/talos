@@ -1,32 +1,24 @@
-// `wake_me` time and note handling (docs/OPTION-C.md "Wake me"): the asked time across midnight and both DST changes, rounding
-// up to the minute (never early), and a hostile note made one visible line.
+// `wake_me` time and note handling (docs/OPTION-C.md "Wake me"): the asked time, rounded up to the minute (never early).
 import { Database } from 'bun:sqlite'
-import { describe, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { noteLimit } from '../src/router/stop-reason-words.ts'
 import { withSessionId } from '../src/sdk-thread/runner-util.ts'
 import { limitWakeAt } from '../src/wake-me/limit-reset.ts'
 import { WakeMe } from '../src/wake-me/service.ts'
-import { askedInstant, wallOf } from '../src/wake-me/time.ts'
+import { askedInstant } from '../src/wake-me/time.ts'
 
 const NY = 'America/New_York'
-const TOKYO = 'Asia/Tokyo'
 const at = (iso: string) => Date.parse(iso)
 
-describe('the asked instant', () => {
-  test('in_minutes counts from now and rounds up to the next minute, across midnight', () => {
-    const now = at('2026-10-05T03:59:30Z') // 23:59:30 EDT on the 4th
-    const r = askedInstant({ inMinutes: 1 }, now, NY)
-    expect(r).toEqual({ ok: true, ms: at('2026-10-05T04:01:00Z') })
-    if (r.ok) expect(wallOf(r.ms, NY)).toBe('2026-10-05T00:01')
-  })
-
-  test('a local time is read in the scheduler zone; an offset or Z is an instant', () => {
-    expect(askedInstant({ at: '2026-10-05T08:00' }, 0, NY)).toEqual({ ok: true, ms: at('2026-10-05T12:00:00Z') })
-    expect(askedInstant({ at: '2026-10-05T08:00' }, 0, TOKYO)).toEqual({ ok: true, ms: at('2026-10-04T23:00:00Z') })
-    expect(askedInstant({ at: '2026-10-05T08:00-07:00' }, 0, NY)).toEqual({ ok: true, ms: at('2026-10-05T15:00:00Z') })
-    expect(askedInstant({ at: '2026-10-05T15:00:20Z' }, 0, NY)).toEqual({ ok: true, ms: at('2026-10-05T15:01:00Z') })
-    expect(askedInstant({ at: '2026-10-05T08:00:01' }, 0, NY)).toEqual({ ok: true, ms: at('2026-10-05T12:01:00Z') })
-  })
+test('the asked instant: a local time is read in the scheduler zone; an offset or Z is an instant; rounded up', () => {
+  const table = [
+    [{ at: '2026-10-05T08:00' }, 0, NY, '2026-10-05T12:00:00Z'],
+    [{ at: '2026-10-05T08:00' }, 0, 'Asia/Tokyo', '2026-10-04T23:00:00Z'],
+    [{ at: '2026-10-05T08:00-07:00' }, 0, NY, '2026-10-05T15:00:00Z'],
+    [{ at: '2026-10-05T15:00:20Z' }, 0, NY, '2026-10-05T15:01:00Z'],
+    [{ inMinutes: 1 }, at('2026-10-05T03:59:30Z'), NY, '2026-10-05T04:01:00Z'],
+  ] as const
+  for (const [asked, now, tz, want] of table) expect(askedInstant(asked, now, tz)).toEqual({ ok: true, ms: at(want) })
 })
 
 test("a wake at the plan's limit: a minute after a reset still ahead, within a day, when wanted", () => {

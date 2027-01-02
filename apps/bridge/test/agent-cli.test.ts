@@ -236,7 +236,7 @@ describe('(A) one rule for every agent session: nothing outside reached any thre
     store.close()
   })
   test('for two hours after speech only a link code may be asked for', () => {
-    const more = ['peer add', 'peer rotate', 'relay update', 'relay auto', 'relay disconnect', 'sandbox off']
+    const more = 'peer add,peer rotate,relay update,relay auto,relay disconnect,sandbox off,share shortcut,share revoke'
     for (const minutes of [1, 121]) {
       const w = world({
         owner: [{ thread: 'general', minutes: -10 }],
@@ -246,9 +246,10 @@ describe('(A) one rule for every agent session: nothing outside reached any thre
       const store = new HistoryStore(join(w.home, 'history.sqlite'))
       spokenAgo({ store }, minutes)
       store.close()
-      for (const a of [...SENSITIVE, ...more.map((m) => m.split(' '))])
+      for (const a of [...SENSITIVE, ...more.split(',').map((m) => m.split(' '))])
         expect(/spoke aloud/.test(gate(w, a) ?? ''), a.join(' ')).toBe(minutes === 1)
       expect(gate(w, ['peer', 'link'])).toBeUndefined()
+      expect(gate(world({ lock: true }), ['share', 'shortcut'])).toBeUndefined() // the lock is not about these
       if (minutes === 121) runs(w, MAIN)
     }
   })

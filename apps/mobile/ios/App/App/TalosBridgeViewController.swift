@@ -143,7 +143,6 @@ final class TalosBridgeViewController: CAPBridgeViewController {
 
     deinit { stopWatching() }
 
-    /// Observers, the network monitor and the launch timer. Also run when this controller is replaced, so a stale one cannot act.
     /// Written only when this controller's own answer changes.
     private func holdScreen(_ on: Bool) {
         guard on != holdsScreen else { return }
@@ -151,6 +150,7 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         keepScreenOn(on)
     }
 
+    /// Observers, the network monitor and the launch timer. Also run when this controller is replaced, so a stale one cannot act.
     private func stopWatching() {
         captureWatch = nil
         holdScreen(false)

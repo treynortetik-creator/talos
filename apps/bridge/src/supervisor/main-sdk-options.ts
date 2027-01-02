@@ -11,6 +11,7 @@ import { mcpEntry } from '../mcp-config.ts'
 import { NYX_MAIN_FILE } from '../nyx-agents/entry.ts'
 import { billingSettingLine, loadedBillingSettings, SDK_SETTINGS_MAX_BYTES } from '../sdk-thread/checks.ts'
 import { buildSdkThreadOptions } from '../sdk-thread/options.ts'
+import { remoteFlag } from '../sdk-thread/remote-control.ts'
 import { settingsEnvReader } from './api-reach-settings.ts'
 import type { buildMainEnv } from './launch-env.ts'
 import { claimOnce } from './launch-notes.ts'
@@ -58,13 +59,8 @@ export function mainSdkOptions(
   const args = guarded.args
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!
-    if (
-      a.startsWith('--remote-control=') ||
-      a.startsWith('--rc=') ||
-      a.startsWith('--dangerously-load-development-channels=') ||
-      a.startsWith('--channels=')
-    )
-      continue
+    if (/^--(remote-control|rc)=/.test(a)) continue
+    if (a.startsWith('--dangerously-load-development-channels=') || a.startsWith('--channels=')) continue
     if (
       a === '--remote-control' ||
       a === '--rc' ||
@@ -88,6 +84,7 @@ export function mainSdkOptions(
     else if (a.startsWith('--mcp-config=')) argv.push(`--mcp-config=${resolve(cfg.agentDir, a.slice(13))}`)
     else argv.push(a)
   }
+  argv.push(...remoteFlag(args)) // the host makes the SDK's call for it at each start (sdk-thread/remote-control.ts)
   argv.push(`--setting-sources=${sources.join(',')}`, resume ? '--resume' : '--session-id', id)
   const model = lastFlagValue(args, '--model')
   if (model) argv.push(`--model=${model}`)

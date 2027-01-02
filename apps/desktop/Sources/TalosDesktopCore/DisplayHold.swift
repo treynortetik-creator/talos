@@ -18,6 +18,12 @@ public final class DisplayHold {
     }
   }
 
+  /// Reads the capture's state now.
+  public var isActive: () -> Bool = { false }
+
+  /// The window is on screen again: a page that lived on may still hold the microphone, with no change to report.
+  public func look() { microphone(active: isActive()) }
+
   /// The window closed, its view was replaced or its web process ended.
   public func pageGone() { microphone(active: false) }
 }

@@ -572,6 +572,25 @@ export class MediaStore {
     return got
   }
 
+  /** Puts away an upload this Mac made (read aloud, after its 12 hours): its file, its index and the relay's copy. Each step alone may fail. */
+  async forget(mediaId: string): Promise<void> {
+    if (!/^md_[0-9A-HJKMNP-TV-Z]{26}$/.test(mediaId)) return
+    const meta = join(this.p.media, `${mediaId}.json`)
+    const raw = readRegularFile(meta, 64 * 1024)
+    try {
+      const { path } = JSON.parse(raw?.toString('utf8') ?? '{}') as { path?: unknown }
+      const dir = existsSync(this.p.media) ? realpathSync(this.p.media) : this.p.media
+      // only a file in the media folder: the index of an upload made from elsewhere names the owner's own file
+      if (typeof path === 'string' && dirname(path) === dir) removeFile(path)
+    } catch {
+      // not ours to remove
+    }
+    removeFile(meta)
+    await this.http
+      .deleteMedia(mediaId)
+      .catch((e) => this.log?.warn('relay copy not removed', { error: (e as Error).message }))
+  }
+
   /**
    * True when this Mac still holds the bytes of an upload it made (the sidecar is there and the file it names is not empty).
    * Kept audio is pruned after a week, so a cached answer must check before it is trusted.

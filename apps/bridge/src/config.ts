@@ -20,6 +20,8 @@ export type BridgeEnv = {
   ttsTimeoutS: number
   /** TALOS_APP_TTS_SERVE=1: the voice command can stay running (`--serve`), so read aloud keeps one copy warm (speak/tts-serve.ts). */
   ttsServe: boolean
+  /** TALOS_APP_TTS_FREE=1: the voice command costs nothing per use (a voice on this Mac), so read aloud may make a message with it before anyone taps Listen. */
+  ttsFree: boolean
   ffmpeg: string | undefined
   logLevel: string
   // ---- Schedules (docs/SCHEDULES.md S1.4) ----
@@ -166,6 +168,7 @@ export function loadEnv(processEnv: Record<string, string | undefined> = process
     ttsExt: (merged.TALOS_APP_TTS_EXT || 'mp3').replace(/^\./, '').replace(/[^A-Za-z0-9]/g, '') || 'mp3',
     ttsTimeoutS: num(merged.TALOS_APP_TTS_TIMEOUT_S, 120),
     ttsServe: flag('TALOS_APP_TTS_SERVE', [merged]),
+    ttsFree: flag('TALOS_APP_TTS_FREE', [merged]),
     ffmpeg: merged.TALOS_APP_FFMPEG || undefined,
     logLevel: merged.TALOS_APP_LOG || 'info',
     scheduler:

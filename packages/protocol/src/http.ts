@@ -307,6 +307,13 @@ export const routes = {
     note: 'raw bytes + X-Talos-Sha256; optional X-Talos-App-Csp (base64url JCS AppCsp, html only, AP2) marks an MCP app page',
     res: z.object({ ok: z.literal(true), media_id: MediaId }),
   },
+  bridgeMediaDelete: {
+    method: 'DELETE',
+    path: '/bridge/media/:id',
+    auth: 'bridge-sig',
+    res: z.object({ ok: z.literal(true) }),
+    note: 'the Mac puts away a file it made for read aloud once it is 12 hours old; an id the relay no longer holds is answered the same, any other file is a 404',
+  },
   bridgeMediaGet: {
     method: 'GET',
     path: '/bridge/media/:id',

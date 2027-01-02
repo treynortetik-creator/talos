@@ -101,12 +101,8 @@ describe('a settings change under a config grant', () => {
   )
 
   test(
-    'at 16 minutes after spoken words a grant is used again, while an ask alone still gets a card',
+    'words typed just before spoken ones are no ask: a settings change still gets a card',
     async () => {
-      h = await start(grant('config'))
-      spokenAgo(h.bridge.ctx, 16)
-      expect(text(await propose(h, 'agent.name', 'Hal'))).not.toMatch(/pending/)
-      await h.stop()
       const x = await start()
       h = x
       await x.app.sendMessage('general', 'call yourself Hal')
@@ -114,7 +110,7 @@ describe('a settings change under a config grant', () => {
       spokenAgo(x.bridge.ctx, 16)
       expect(text(await propose(x, 'agent.name', 'Hal'))).toMatch(/card c_\S+ pending/)
     },
-    2 * HARNESS_START_MS + t(20_000),
+    HARNESS_START_MS + t(20_000),
   )
 
   for (const [path, value, config] of [

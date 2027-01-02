@@ -973,6 +973,20 @@ routes.put('/bridge/media/:id', ...bridgeMediaBodyGuard, async (c) => {
   return c.json({ ok: true as const, media_id: id })
 })
 
+routes.delete('/bridge/media/:id', async (c) => {
+  const auth = await bridgeAuth(c, 0)
+  if (auth instanceof Response) return auth
+  const id = c.req.param('id')
+  if (!BridgeMediaId.safeParse(id).success) return c.json({ error: 'bad_request' }, 400)
+  // only what the Mac sent for Listen (speak/service.ts names it so): no other file can go this way
+  const r = rt(c)
+  const row = r.store.getMediaRow(id)
+  if (row && !(row.origin === 'bridge' && row.kind === 'audio' && /^read-aloud(-\d+)?\.[a-z0-9]+$/.test(row.name)))
+    return c.json({ error: 'not_found' }, 404)
+  await r.media.remove(id)
+  return c.json({ ok: true as const })
+})
+
 routes.get('/bridge/media/:id', async (c) => {
   const auth = await bridgeAuth(c, 0)
   if (auth instanceof Response) return auth

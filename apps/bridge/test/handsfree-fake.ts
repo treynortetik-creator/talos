@@ -1,9 +1,30 @@
+import { Database } from 'bun:sqlite'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import type { FrameOf, HandsfreeRequest, MessageT } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
+import { alwaysAllowedNow } from '../src/always-allow.ts'
 import type { BridgeContext } from '../src/context.ts'
 import type { LiveEvent } from '../src/handsfree/realtime.ts'
 import { Handsfree } from '../src/handsfree/service.ts'
 import { noteOwnerDevice } from '../src/inbound-messages.ts'
+import { withTrip } from './dedicated-trip.ts'
+import { startHarness, tempHome } from './helpers.ts'
+
+/** A real bridge for SDK Main with hands-free on it, where every stored message reads as spoken. Its stop ends both. */
+export async function voiceHarness() {
+  const h = await startHarness()
+  const { ctx } = h.bridge
+  ctx.env.mainSdk = true
+  ctx.handsfree = new Handsfree(ctx)
+  ctx.store.getMessage = (() => ({ via: 'voice' })) as never
+  const stop = h.stop.bind(h)
+  h.stop = async () => {
+    ctx.env.mainSdk = false
+    await stop()
+  }
+  return { h, ctx }
+}
 
 export function fakeCall() {
   const clock = fakeClock()
@@ -11,23 +32,35 @@ export function fakeCall() {
   const sent: string[] = []
   const hungUp: number[] = []
   const messages: MessageT[] = []
+  const cards = new Map<string, { state: string; created_at?: string }>([['c_1', { state: 'pending' }]])
+  const state = { busy: false }
+  const always_allow = [{ kind: 'email', destination: null }]
   const socket = { send: (s: string) => sent.push(s), close: () => {} } as unknown as WebSocket
   const ctx = {
     clock,
-    paths: { home: process.env.TALOS_APP_HOME },
+    env: {},
+    log: console,
+    mod: { liveState: () => state, turnStarts: () => 0 },
+    paths: { home: '/nowhere' },
     config: {
       thread: (id: string) => ({ id, name: 'Trip' }),
-      config: { threads: [], timezone: 'UTC', always_allow: [{ kind: 'email', destination: null }] },
+      config: { threads: [], default_thread: 'general', timezone: 'UTC', always_allow },
       refresh() {},
     },
-    ledger: { get: () => undefined },
+    ledger: {
+      get: (id: string) => cards.get(id),
+      list: (state: string) =>
+        [...cards].filter(([, c]) => c.state === state).map(([id, c]) => ({ id, thread_id: 'general', ...c })),
+    },
     seen: { unansweredIds: () => new Set() },
     store: {
+      db: new Database(':memory:'),
       kvSet: (k: string, v: string) => kv.set(k, v),
       kvGet: (k: string) => kv.get(k),
       kvKeys: (prefix: string) => [...kv.keys()].filter((k) => k.startsWith(prefix)),
       kvDelete: (k: string) => kv.delete(k),
       page: () => ({ messages }),
+      getMessage: () => undefined,
     },
   } as unknown as BridgeContext
   const voice = new Handsfree(
@@ -46,6 +79,9 @@ export function fakeCall() {
     return r
   }
   const event = (data: LiveEvent) => socket.onmessage?.({ data: JSON.stringify(data) } as MessageEvent)
+  /** Words the voice service wrote down. */
+  const words = (transcript: string) =>
+    event({ type: 'conversation.item.input_audio_transcription.completed', transcript })
   const start = async () => {
     session_id = undefined
     await ask({ action: 'set', enabled: true })
@@ -74,14 +110,17 @@ export function fakeCall() {
     messages.push({ thread_id: 'general', id: frame.client_msg_id, author: 'owner' } as MessageT)
     event({ type: 'response.output_item.done', item: { type: 'function_call', name: 'ask_agent', call_id: 'request' } })
   }
-  const reply = () => {
-    event({ type: 'output_audio_buffer.stopped' })
+  const reply = (text = 'Two lemons.', kind = 'text') => {
+    if (kind === 'text') event({ type: 'output_audio_buffer.stopped' })
+    const first = !messages.some((m) => m.id === 'm_answer')
+    const id = `m_${kind !== 'text' ? kind : first ? 'answer' : `answer${messages.length}`}`
     messages.push({
       thread_id: 'general',
-      id: 'm_answer',
-      kind: 'text',
+      id,
+      kind,
       author: 'agent',
-      text: 'Two lemons.',
+      text,
+      ...(kind === 'card' ? { card_id: 'c_1' } : {}),
     } as MessageT)
     advance(500)
   }
@@ -92,5 +131,36 @@ export function fakeCall() {
     event({ type: 'session.updated' })
     return sent.filter((s) => s.includes('"delivery":"m_answer"')).length
   }
-  return { voice, clock, ctx, sent, hungUp, event, start, advance, ask, spoken, reply, reconnect }
+  /** Moves the clock on, then asks. */
+  const allowed = (ms = 0) => {
+    clock.advance(ms)
+    return alwaysAllowedNow(ctx, 'email')
+  }
+  /** A real folder for what other processes write, and a chat with its own session. */
+  const useHome = () => {
+    const home = tempHome('talos-spoken-')
+    mkdirSync(join(home, 'run'))
+    ctx.paths.home = home
+    Object.assign(ctx.config.config, withTrip(ctx.config.config as never))
+    return home
+  }
+  return {
+    allowed,
+    useHome,
+    state,
+    cards,
+    voice,
+    clock,
+    ctx,
+    sent,
+    hungUp,
+    event,
+    words,
+    start,
+    advance,
+    ask,
+    spoken,
+    reply,
+    reconnect,
+  }
 }

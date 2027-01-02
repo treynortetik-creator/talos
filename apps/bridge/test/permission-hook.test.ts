@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type CardT, newUlid, permissionCardAllowsPrimary, WORKER_POINTER_TEXT } from '@talos-app/protocol'
@@ -12,6 +11,7 @@ import { WorkerStore } from '../src/worker/store.ts'
 import { writeTrip } from './dedicated-trip.ts'
 import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 import { realPython } from './python.ts'
+import { rawCaller } from './raw-call.ts'
 
 // the waits of one test (the harness's start, an owner answer, the hook's reply) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
@@ -79,25 +79,7 @@ async function start() {
 
 type Answer = { t: string; id: string; decision: string; reason?: string }
 /** A raw hub client: sends one line, resolves with the first reply line (or null when the hub closed without one). */
-function rawCall(home: string, line: Record<string, unknown> | string) {
-  const sock = createConnection(join(home, 'run', 'hub.sock'))
-  sockets.push(sock)
-  sock.setEncoding('utf8')
-  let buf = ''
-  let settle: (a: Answer | null) => void = () => {}
-  const result = new Promise<Answer | null>((r) => {
-    settle = r
-  })
-  sock.on('data', (d: string) => {
-    buf += d
-    const nl = buf.indexOf('\n')
-    if (nl >= 0) settle(JSON.parse(buf.slice(0, nl)) as Answer)
-  })
-  sock.on('close', () => settle(null))
-  sock.on('error', () => settle(null))
-  sock.on('connect', () => sock.write(`${typeof line === 'string' ? line : JSON.stringify(line)}\n`))
-  return { result, close: () => sock.destroy() }
-}
+const rawCall = rawCaller<Answer>(sockets)
 
 const permLine = (extra: Record<string, unknown> = {}, input: unknown = DANGEROUS_RM) => ({
   t: 'perm',

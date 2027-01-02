@@ -16,10 +16,11 @@ export class Peer {
     line.hold = hold
   }
   connect = async () => 'rtc_fake'
-  open = async () => {
+  open = async (granted: () => void) => {
     const no = line.refuses
     line.refuses = undefined
     if (no) throw no
+    granted()
     line.open = true
     return true
   }
@@ -72,8 +73,9 @@ export async function talk(on: boolean | 'mac' = false) {
     write(item_id, transcript)
   }
   /** The voice's own response to the last sentence, cut off or finished. */
-  const respond = (status: string) => {
+  const respond = (status: string, delta = '') => {
     line.event({ type: 'response.created', response: {} })
+    line.event({ type: 'response.output_audio_transcript.delta', item_id: 'voice', delta })
     line.event({ type: 'response.done', response: { status, output: [{ type: 'message' }] } })
   }
   const tell = async (type: string, thread_id?: string, why?: string) => {

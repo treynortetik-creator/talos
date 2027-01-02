@@ -398,11 +398,9 @@ test/unanswered.test.ts	12.2
 test/update-cli.test.ts	67.4
 test/updater-trust.test.ts	32.2
 test/usage-pool.test.ts	0.2
-test/usage/claude-turn-token-usage.test.ts	0.0
 test/usage/claude-usage-limits.test.ts	0.0
 test/usage/sdk-usage-recorder.test.ts	0.5
 test/usage/token-ledger.test.ts	0.1
-test/usage/transcript-reader.test.ts	0.2
 test/usage/turn-usage.test.ts	0.0
 test/usage/usage-limits.test.ts	0.0
 test/v2-search.test.ts	4.1

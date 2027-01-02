@@ -1,23 +1,14 @@
-import {
-  AgentConfig,
-  type AgentConfigT,
-  type SessionInventoryT,
-  type SessionStateT,
-  THREAD_SESSIONS_FEATURE,
-  type ThreadT,
-} from '@talos-app/protocol'
+import type { SessionInventoryT, SessionStateT, ThreadT } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ModelRow } from '../../src/features/session/ModelRow.tsx'
 import { PLUGIN_WEB_WORDS as W } from '../../src/features/session/pluginWords.ts'
 import { PluginsTab, SessionPanel } from '../../src/features/session/SessionPanel.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
-import { createMemoryStorage } from '../../src/lib/storage.ts'
-import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
+import { renderApp, withOwnSessions } from '../helpers/app.tsx'
 import { trip as sharedTrip } from '../helpers/trip.ts'
 
 // The one place for a chat's model, the first row of the Session panel: it names what is in use, a tap opens the list, a pick goes to the session that answers this chat (Main's command, or the chat's own agent settings), and where nothing could be changed the row only says it.
@@ -54,18 +45,7 @@ describe('model row', () => {
   /** A chat with its own agent, set to `opts`, on a Mac that can host it. */
   async function onOwnAgent(opts: ThreadT['session_opts']) {
     const client = setup({ mod: 'absent' })
-    const cur = client.store.getState().config as AgentConfigT
-    const next = AgentConfig.parse({
-      ...cur,
-      threads: [...cur.threads, { ...trip, ...(opts ? { session_opts: opts } : {}) }],
-      dedicated: { enabled: true },
-    })
-    const presence = client.store.getState().presence
-    client.store.setState({
-      config: next,
-      threads: next.threads,
-      presence: { ...presence, features: [...(presence.features ?? []), THREAD_SESSIONS_FEATURE] },
-    })
+    withOwnSessions(client, { ...trip, ...(opts ? { session_opts: opts } : {}) })
     await draw(client, 'trip')
     await act(async () =>
       client.emit('workers.status', {
@@ -121,15 +101,7 @@ describe('plugins tab', () => {
 
   function mount(inventory: SessionInventoryT | undefined) {
     const client = setup({})
-    render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <MemoryRouter>
-            <PluginsTab inventory={inventory} />
-          </MemoryRouter>
-        </ClientProvider>
-      </StorageProvider>,
-    )
+    renderApp(client, <PluginsTab inventory={inventory} />)
     return client
   }
 
@@ -192,13 +164,7 @@ describe('spend meter', () => {
 
   function mount(ui: React.ReactElement) {
     const client = setup({})
-    render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <MemoryRouter>{ui}</MemoryRouter>
-        </ClientProvider>
-      </StorageProvider>,
-    )
+    renderApp(client, ui)
     return client
   }
   const iso = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString()

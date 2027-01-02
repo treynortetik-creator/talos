@@ -65,6 +65,7 @@ export const readsFrames = {
           it.frame.type === 'mcp_sign_in_complete' ||
           it.frame.type === 'nyx.read' ||
           it.frame.type === 'agent.signin' || // a sign-out tells OpenAI, and one sign-in runs at a time (src/other-agents/signin.ts)
+          it.frame.type === 'speak.request' || // waits up to a few seconds for the voice (src/speak/service.ts): search and history go on
           (it.frame.type === 'voice.local' && it.frame.action === 'sample')
         )
           void this.answerRead(it.frame)

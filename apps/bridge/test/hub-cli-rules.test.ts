@@ -32,6 +32,29 @@ const refusal = async (p: Promise<unknown>) => {
   }
   throw new Error('expected a refusal')
 }
+/** A command run's in and out, collected, with or without a terminal. */
+const cliRun = (out: string[], isTerminal: boolean) => ({
+  out: (l: string) => out.push(l),
+  err: (l: string) => out.push(l),
+  prompt: async () => 'n',
+  sleep: async () => {},
+  now: () => Date.now(),
+  isTerminal,
+})
+
+/** A share link's id: `n` tells them apart. */
+const shareId = (n: number) => `sh_${String(n).padStart(26, '0')}`
+
+/** The server's part, which the fake relay has none of: link 9 is unknown to it, and the label `boom` makes it fail. */
+function fakeShareLinks(h: Harness) {
+  let made = 0
+  h.bridge.ctx.http.createShareToken = async (a) => {
+    if (a.label === 'boom') throw new Error('no server')
+    return { token: { id: shareId(++made), label: a.label }, secret: 's' } as never
+  }
+  h.bridge.ctx.http.revokeShareToken = async (id) => id !== shareId(9)
+}
+
 const peerCalls = (x: Harness) => x.relay.http.filter((r) => r.path.startsWith('/bridge/peers'))
 const revokeCalls = (x: Harness) => x.relay.http.filter((r) => /\/bridge\/devices\/.*\/revoke$/.test(r.path))
 
@@ -249,22 +272,48 @@ describe('R4: the lock and the outside-text and latest-device rules hold on the 
       if (r instanceof Error) expect(r, op).not.toBeInstanceOf(BridgeRefusedError)
     }
   }) // above its two waits as the timing lint counts them (9 s)
-  test('for two hours after speech three requests are not taken from here; a terminal and a link code are', async () => {
+  test('for two hours after speech these requests are not taken from here; a terminal and a link code are', async () => {
     const two = await twoDevices()
     h = two.h
     const said = (op: string, args: object, terminal = false) =>
       callBridge(sock((h as Harness).home), op, args as never, { terminal }).then(String, (e: Error) => e.message)
     for (const minutes of [1, 121]) {
       spokenAgo(h.bridge.ctx, minutes)
-      for (const [op, args] of accessAsks(two.first)) {
+      const links = [
+        ['share_mint', { label: 'x', device_id: two.first, files: false }],
+        ['share_revoke', { id: shareId(1) }],
+      ] as const
+      for (const [op, args] of [...accessAsks(two.first), ...links]) {
         expect((await said(op, args)).includes('spoke aloud'), op).toBe(minutes === 1)
         expect(await said(op, args, true), op).not.toContain('spoke aloud')
       }
       const told = () => systemNotices(h as Harness).filter((n) => n.includes('ran from a terminal')).length
-      await waitFor(() => told() === 3) // one per request at 1 minute; none is added after two hours
+      const removal =
+        "A device removal was started within two hours of you speaking in Hands-free. If that wasn't you, check Settings, under Account & devices." // prettier-ignore
+      const removals = () => systemNotices(h as Harness).filter((n) => n === removal).length
+      await waitFor(() => told() === 2 && removals() === 1) // one per request at 1 minute; none is added after two hours
       expect(await said('peer_create', { name: `work${minutes}`, for_link: true })).not.toContain('spoke aloud')
       expect(await said('peer_link_mint', { name: `work${minutes}` })).not.toContain('spoke aloud')
+      fakeShareLinks(h)
+      const env = { TALOS_APP_HOME: h.home, TALOS_APP_RELAY_URL: h.relay.httpUrl }
+      expect(await runCli(['share', 'revoke', shareId(1)], cliRun([], true), env)).toBe(0)
     }
+  })
+  test('a link that lets a device send to Talos is told to the owner when it is made or revoked, once', async () => {
+    h = await startHarness()
+    fakeShareLinks(h)
+    const device_id = Object.keys(h.pinned)[0] as string
+    const call = (op: string, args: object, terminal = false) =>
+      callBridge(sock((h as Harness).home), op, args as never, { terminal }).catch(() => {})
+    await call('share_mint', { label: 'boom', device_id, files: false })
+    await call('share_mint', { label: 'My "phone"\n2026', device_id, files: false }, true)
+    for (const n of [1, 1, 9, 2]) await call('share_revoke', { id: shareId(n) })
+    await waitFor(() => systemNotices(h as Harness).length >= 3)
+    expect(systemNotices(h)).toEqual([
+      `A link that lets a device send to Talos was made: "My 'phone' 2026". If that wasn't you, revoke it in Settings, under Share from other apps.`,
+      `The link "My 'phone' 2026" that let a device send to Talos was revoked.`,
+      'A link that let a device send to Talos was revoked.',
+    ])
   })
   test('(1429) the command sends the terminal flag only from a terminal: runCli peer create', async () => {
     h = await startHarness()
@@ -273,15 +322,8 @@ describe('R4: the lock and the outside-text and latest-device rules hold on the 
     const hy = h
     const run = async (isTerminal: boolean) => {
       const out: string[] = []
-      const io = {
-        out: (l: string) => out.push(l),
-        err: (l: string) => out.push(l),
-        prompt: async () => 'n',
-        sleep: async () => {},
-        now: () => Date.now(),
-        isTerminal,
-      }
-      await runCli(['peer', 'create', 'alice'], io, { TALOS_APP_HOME: hy.home, TALOS_APP_RELAY_URL: hy.relay.httpUrl })
+      const env = { TALOS_APP_HOME: hy.home, TALOS_APP_RELAY_URL: hy.relay.httpUrl }
+      await runCli(['peer', 'create', 'alice'], cliRun(out, isTerminal), env)
       return out.join('\n')
     }
     expect(await run(false)).toMatch(/outside text/)

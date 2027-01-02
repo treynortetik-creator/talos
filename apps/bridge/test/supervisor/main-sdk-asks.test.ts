@@ -9,12 +9,13 @@ import { expectAllow, expectDeny, fakeSdkQuery, t } from '@talos-app/testkit'
 import { openHistory } from '../../src/history-store.ts'
 import { raiseMainWake } from '../../src/main-wake.ts'
 import { withDebt } from '../../src/reply-debt.ts'
+import { changedFrom, outsideModeLine } from '../../src/sdk-thread/outside-mode.ts'
 import { readSupervisorConfig } from '../../src/supervisor/main-config.ts'
 import type { MainDeps } from '../../src/supervisor/main-deps.ts'
 import { MainSdkHost } from '../../src/supervisor/main-sdk.ts'
 import { systemIdentity } from '../../src/supervisor/proc.ts'
 import { WorkerStore } from '../../src/worker/store.ts'
-import { eventually, type Harness, startHarness } from '../helpers.ts'
+import { eventually, type Harness, pushCardResolvePastRelay, startHarness } from '../helpers.ts'
 import { cleanFakeMainHosts, FakeHost } from './fake-main-host.ts'
 
 setDefaultTimeout(t(30_000))
@@ -38,7 +39,7 @@ async function world(o: { cards?: boolean; mode?: string } = {}) {
       agent_dir: home,
       claude_path: process.execPath,
       main: { runtime: 'sdk' },
-      ...(o.mode ? { args: [`--permission-mode=${o.mode}`] } : {}),
+      ...(o.mode ? { args: [`--permission-mode=${o.mode}`, '--remote-control'] } : {}),
       session: { id: SESSION_ID, conversation_seen: false },
     }),
   )
@@ -87,23 +88,15 @@ async function world(o: { cards?: boolean; mode?: string } = {}) {
   return { x: h, host, child, opts, deps }
 }
 
-const permCards = (x: Harness) =>
-  x.relay.frames
-    .filter(
-      (f) => f.direction === 'from_bridge' && f.frame.type === 'card.create' && f.frame.card.kind === 'permission',
-    )
-    .map((f) => (f.frame as { card: CardT }).card)
-const dialogCards = (x: Harness) =>
-  x.relay.frames
-    .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'card.create' && f.frame.card.kind === 'dialog')
-    .map((f) => (f.frame as { card: CardT }).card)
-const expired = (x: Harness, id: string) =>
-  x.relay.frames.some(
-    (f) =>
-      f.direction === 'from_bridge' &&
-      f.frame.type === 'card.update' &&
-      f.frame.card_id === id &&
-      f.frame.state === 'expired',
+const cards = (x: Harness, kind: string) =>
+  x.relay.frames.flatMap(({ direction: d, frame: f }) =>
+    d === 'from_bridge' && f.type === 'card.create' && f.card.kind === kind ? [f.card as CardT] : [],
+  )
+const permCards = (x: Harness) => cards(x, 'permission')
+const dialogCards = (x: Harness) => cards(x, 'dialog')
+const closed = (x: Harness, id: string) =>
+  x.relay.frames.flatMap((f) =>
+    f.direction === 'from_bridge' && f.frame.type === 'card.update' && f.frame.card_id === id ? [f.frame.reason] : [],
   )
 const ask = (can: Can, tool = 'Bash', input: Record<string, unknown> = { command: 'git status' }, id = 'toolu_1') => {
   const ac = new AbortController()
@@ -130,7 +123,27 @@ describe("Main's asks through canUseTool", () => {
     const card = permCards(w.x)[0] as CardT
     await w.host.stop({ quiet: true })
     expectDeny(await p.answer)
-    await eventually(() => expect(expired(w.x, card.id)).toBe(true))
+    await eventually(() => expect(closed(w.x, card.id)).toEqual(['hook_gone']))
+  })
+
+  test('answered in the Claude app: the card takes no tap from then on and says so; a wider mode set there gets one line', async () => {
+    const w = await world({ mode: 'default' })
+    const lines: unknown[] = []
+    w.deps.tell = (n) => void lines.push((n as { text?: string }).text)
+    const p = ask(w.opts.canUseTool)
+    await eventually(() => expect(permCards(w.x)).toHaveLength(1))
+    const card = permCards(w.x)[0] as CardT
+    p.abort()
+    await eventually(() => expect(closed(w.x, card.id)).toEqual(['taken_back']))
+    const late = await pushCardResolvePastRelay(w.x, card, card.payload_hash, 'kill')
+    const err = await w.x.relay.expectFrame('error', (f) => f.ref === late.id, { direction: 'from_bridge' })
+    expect(err.code).toBe('permission_closed')
+    for (const permissionMode of ['acceptEdits', 'plan', 'acceptEdits'])
+      w.child.say({ type: 'system', subtype: 'status', permissionMode })
+    w.child.say({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1' }] } })
+    await eventually(() => expect(closed(w.x, card.id).at(-1)).toBe('answered_in_claude'))
+    expect(lines).toEqual([outsideModeLine('acceptEdits', true)])
+    expect(changedFrom({}, 'plan', 'default')).toBeUndefined() // a plan approved in a chat that began in plan
   })
 
   test('no card service (no hub wired): denied at once, never allowed', async () => {
@@ -148,23 +161,16 @@ describe("Main's asks through canUseTool", () => {
     expect(permCards(w.x)).toHaveLength(0)
   })
 })
-const RM = { command: 'rm -rf /nohome/alex/project/build' }
-const askRm = (can: Can) => {
-  const ac = new AbortController()
-  return can('Bash', RM, {
-    signal: ac.signal,
-    toolUseID: 'toolu_rm',
-    requestId: 'toolu_rm',
-    decisionReason: 'Dangerous rm operation detected',
-  }) as Promise<unknown>
-}
 
-describe("Main's permission mode reaches its asks", () => {
-  test('under bypass, a dangerous rm gets the removal-check refusal a thread gets, and no card', async () => {
-    const w = await world({ mode: 'bypassPermissions' })
-    expectDeny(await askRm(w.opts.canUseTool))
-    expect(permCards(w.x)).toHaveLength(0)
-  })
+test('under bypass, a dangerous rm gets the removal-check refusal a thread gets, and no card', async () => {
+  const w = await world({ mode: 'bypassPermissions' })
+  const why = {
+    signal: new AbortController().signal,
+    toolUseID: 'rm',
+    decisionReason: 'Dangerous rm operation detected',
+  }
+  expectDeny(await w.opts.canUseTool('Bash', { command: 'rm -rf /nohome/alex/project/build' }, why))
+  expect(permCards(w.x)).toHaveLength(0)
 })
 
 describe("Main's questions", () => {

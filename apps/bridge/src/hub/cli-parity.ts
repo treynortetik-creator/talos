@@ -33,6 +33,10 @@ export function cliParityRefusal(
   // peers are locked by the operation table; removing a device is locked here, with the settings line the CLI prints
   if (op === 'devices_revoke' && ctx.config.config.settings_lock === true)
     return { code: 'settings_locked', message: SETTINGS_LOCKED }
+  // a link that lets a device send to Talos meets no lock and no outside-text rule: it only waits like every ask
+  const link = op === 'share_mint' ? 'share shortcut' : op === 'share_revoke' ? 'share revoke' : undefined
+  if (link)
+    return !o.terminal && spokenBlocksAsk(ctx) ? { code: 'spoken_words', message: spokenRefusal(link) } : undefined
   const preparing = op === 'peer_create' && args.for_link === true
   const name = preparing ? 'peer link' : GATED[op]
   if (!name) return undefined
@@ -55,10 +59,14 @@ export function cliParityRefusal(
         outside.refusal || outside.warning
           ? `while outside text${outside.overridden ? ` in thread ${outside.overridden}` : ''} had come in since you last spoke`
           : 'within two hours of you speaking in Hands-free'
-      void postSystemNotice(
-        ctx,
-        `"${name}"${who} ran from a terminal ${why}. If that was not you at your own terminal, check what it did.`,
-      ).catch((e) => ctx.log.warn('outside-text notice not posted', { error: (e as Error).message }))
+      // the Mac app's own Remove is a terminal run too, and nothing here tells the two apart: this line has to be right for both
+      const line =
+        op === 'devices_revoke'
+          ? `A device removal was started ${why}. If that wasn't you, check Settings, under Account & devices.`
+          : `"${name}"${who} ran from a terminal ${why}. If that was not you at your own terminal, check what it did.`
+      void postSystemNotice(ctx, line).catch((e) =>
+        ctx.log.warn('outside-text notice not posted', { error: (e as Error).message }),
+      )
     }
   } else {
     if (outside.refusal) return { code: 'outside_text', message: `talos-app ${name}: ${outside.refusal}` }

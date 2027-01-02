@@ -70,8 +70,12 @@ export type Outcome = {
 export type Pending = {
   /** agent_stop: the row being stopped. */
   agentId?: string
-  /** stop: the session being stopped, as `stopKey` names it. */
+  /** stop: the session being stopped, as `sessionKey` names it. */
   stopOf?: string
+  /** The thread it was asked from: only that thread's panel waits for it. */
+  threadId: string
+  /** The session it was sent to, as `sessionKey` names it: its other controls wait for this one. */
+  session: string
 }
 
 export type SessionStoreState = {
@@ -90,7 +94,8 @@ export type SessionStoreState = {
   modOnline: boolean
   phase: Phase
   pending: Record<string, Pending>
-  last: (Outcome & { at: number }) | undefined
+  /** `threadId`: the thread it was asked from, the only one that shows it. */
+  last: (Outcome & { at: number; threadId: string }) | undefined
   /** Agent Stop outcomes by agent id, apart from `last`: they outlive the row's detail and are announced by that row only. */
   agentOutcomes: Record<string, Outcome & { at: number }>
 }
@@ -118,8 +123,8 @@ export function buildControlFrame(threadId: string, controlId: string, f: Contro
   }
 }
 
-/** The session a thread's Stop goes to: its own session's lead thread, or '' for Main. */
-const stopKey = (config: AgentConfigT | null | undefined, threadId: string): string =>
+/** The session a thread's controls go to: its own session's lead thread, or '' for Main. */
+export const sessionKey = (config: AgentConfigT | null | undefined, threadId: string): string =>
   (config ? leadThreadFor(config, threadId) : undefined) ?? ''
 
 /** The snapshot the panel draws: never a leftover of another session (docs/SUBAGENTS.md 6.1). */
@@ -266,12 +271,18 @@ function stopTarget(
 }
 
 /** Forget the oldest timed-out control id (and its agent link), so the sets stay bounded. */
-function dropOldest(timedOut: Set<string>, agentOf: Map<string, string>, agentOwner: Map<string, string>) {
+function dropOldest(
+  timedOut: Set<string>,
+  agentOf: Map<string, string>,
+  agentOwner: Map<string, string>,
+  threadOf: Map<string, string>,
+) {
   for (const k of timedOut) {
     timedOut.delete(k)
     const a = agentOf.get(k)
     if (a !== undefined && agentOwner.get(a) === k) agentOwner.delete(a)
     agentOf.delete(k)
+    threadOf.delete(k)
     return
   }
 }
@@ -315,6 +326,8 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
   /** control id -> agent id for agent_stop, so its answer lands on that row, never on the panel's `last`. */
   const agentOf = new Map<string, string>()
   const agentOwner = new Map<string, string>() // agent id -> the control owning its row: an older Stop's late answer is ignored
+  /** control id -> the thread it was asked from, kept like `agentOf`. */
+  const threadOf = new Map<string, string>()
 
   const withPhase = (n: SessionStoreState): SessionStoreState => {
     // Heartbeats use relay time; n.now is on the device clock.
@@ -328,7 +341,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     const agentId = agentOf.get(controlId)
     if (!agentId) {
       lastOwner = controlId
-      return { last: { ...o, at: now() } }
+      return { last: { ...o, at: now(), threadId: threadOf.get(controlId) as string } }
     }
     agentOwner.set(agentId, controlId)
     return { agentOutcomes: { ...store.getState().agentOutcomes, [agentId]: { ...o, at: now() } } }
@@ -343,11 +356,12 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
         if (ownsRow(controlId, agentOf, agentOwner, lastOwner)) patch(outcomeFor(controlId, o))
       }
       agentOf.delete(controlId)
+      threadOf.delete(controlId)
       return
     }
     if (ambiguous || (o.kind === 'error' && o.text === NO_ANSWER_TEXT)) {
       timedOut.add(controlId)
-      if (timedOut.size > 50) dropOldest(timedOut, agentOf, agentOwner)
+      if (timedOut.size > 50) dropOldest(timedOut, agentOf, agentOwner, threadOf)
     }
     const t = timers.get(controlId)
     if (t) clearTimeout(t)
@@ -355,14 +369,18 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     waiters.delete(controlId)
     const { [controlId]: _gone, ...rest } = store.getState().pending
     patch({ pending: rest, ...outcomeFor(controlId, o) })
-    if (!timedOut.has(controlId)) agentOf.delete(controlId) // a timed-out stop keeps it for a late answer
+    // a timed-out control keeps them for a late answer
+    if (!timedOut.has(controlId)) {
+      agentOf.delete(controlId)
+      threadOf.delete(controlId)
+    }
     w?.(o)
   }
 
-  const local = (text: string, code?: ErrorCodeT): Outcome => {
+  const local = (threadId: string, text: string, code?: ErrorCodeT): Outcome => {
     const o: Outcome = { kind: 'error', text, local: true, ...(code ? { code } : {}) }
     lastOwner = undefined
-    patch({ last: { ...o, at: now() } })
+    patch({ last: { ...o, at: now(), threadId } })
     return o
   }
 
@@ -395,19 +413,23 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
                 inventory: listFor(threadId, f),
                 allowedModels: allowedModels(),
               })
-    if (!pre.ok) return local(pre.message, pre.code)
+    if (!pre.ok) return local(threadId, pre.message, pre.code)
     const send_ = client.sendOwnerFrame
-    if (!send_) return local('This version can’t control your agent. Update Talos.')
+    if (!send_) return local(threadId, 'This version can’t control your agent. Update Talos.')
     const controlId = newUlid()
     const answered = new Promise<Outcome>((res) => waiters.set(controlId, res))
     timers.set(
       controlId,
       setTimeout(() => settle(controlId, { kind: 'error', text: NO_ANSWER_TEXT }), timeoutFor(f.action)),
     )
+    const session = sessionKey(client.store.getState().config, threadId)
     const pend: Pending = {
+      threadId,
+      session,
       ...(f.action === 'agent_stop' ? { agentId: f.agent_id } : {}),
-      ...(f.action === 'stop' ? { stopOf: stopKey(client.store.getState().config, threadId) } : {}),
+      ...(f.action === 'stop' ? { stopOf: session } : {}),
     }
+    threadOf.set(controlId, threadId)
     if (f.action === 'agent_stop') {
       agentOf.set(controlId, f.agent_id)
       agentOwner.set(f.agent_id, controlId)
@@ -472,19 +494,19 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
       allowedModels: allowedModels(),
       modOnline: (s.modOnline || (pick.name === 'compact' && isSdkMainState(s.state))) && !ownSession(threadId),
     })
-    if (!plan.ok) return local(plan.message, plan.code)
+    if (!plan.ok) return local(threadId, plan.message, plan.code)
     const listed = (f: string) => client.store.getState().presence.features?.includes(f) === true
     const skillSource = plan.kind === 'message' && typesIntoSession(threadId) ? skillSourceOf(pick) : undefined
     if (plan.kind === 'message' && typesIntoSession(threadId)) plan = typedPlan(pick) // typed in, not inbox text
     // an older bridge reads type_command as a forged frame: sent only when the Mac lists it
     if (plan.kind === 'control' && plan.action === 'type_command' && !listed(SESSION_TYPE_COMMAND_FEATURE))
-      return local(NEEDS_UPDATE_TEXT)
+      return local(threadId, NEEDS_UPDATE_TEXT)
     if (plan.kind === 'message') {
       try {
         const res = await client.sendMessage({ threadId, text: plan.text })
         return { kind: 'ok', text: res.state === 'sent' ? 'Sent.' : 'Queued, will send when back online.' }
       } catch {
-        return local('Couldn’t send. Check your connection and try again.')
+        return local(threadId, 'Couldn’t send. Check your connection and try again.')
       }
     }
     if (plan.action === 'compact')
@@ -576,7 +598,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     allowedModels,
     stopTurn(threadId, background = false) {
       const turn = stopTarget(client.store.getState().config, store.getState(), threadId, background)
-      if (!turn) return Promise.resolve(local(background ? BG_GONE_TEXT : TURN_GONE_TEXT, 'turn_mismatch'))
+      if (!turn) return Promise.resolve(local(threadId, background ? BG_GONE_TEXT : TURN_GONE_TEXT, 'turn_mismatch'))
       return send(threadId, { action: 'stop', turn_id: turn })
     },
     stopAgent(threadId, agentId) {
@@ -634,7 +656,7 @@ export function useSessionController(): SessionController {
 
 /** A Stop for the session answering this thread is in flight. Other controls and other sessions' Stops don't count. */
 export function useStopInFlight(threadId: string): boolean {
-  const key = useTalos((s) => stopKey(s.config, threadId))
+  const key = useTalos((s) => sessionKey(s.config, threadId))
   return useStore(useSessionController().store, (s) => Object.values(s.pending).some((p) => p.stopOf === key))
 }
 

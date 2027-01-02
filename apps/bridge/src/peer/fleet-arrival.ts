@@ -82,6 +82,7 @@ export async function landFleet(
       if (a.replay) return false
       return drop(`job ${job} already has an answer`)
     }
+    ctx.handsfree?.turns.answered(mine.msg_id, msg.id)
   }
   // another session's words reached this machine: recorded as a lead's hand-off to Main is (worker/handoff.ts), before it is handed
   // over, so the owner-asked gates see it whatever happens next; the emit also sets the outside-text mark (trust.ts noteOutsideText)

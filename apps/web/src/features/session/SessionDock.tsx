@@ -20,7 +20,7 @@ export function SessionDock({ threadId }: { threadId: string }) {
           type="button"
           aria-label="Close agent panel"
           onClick={() => {
-            setSessionDockOpen(false)
+            setSessionDockOpen(threadId, false)
             // the cross is about to leave the page: focus goes back to the chip that opens this panel
             document.querySelector<HTMLElement>('[data-testid="session-trigger"]')?.focus()
           }}

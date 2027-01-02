@@ -426,11 +426,10 @@ export function createFakeSession(deps: {
             return
           }
           setState({ compacting: true })
-          setTimeout(
-            () => setState({ compacting: false, context: { tokens: 90_000, window: 1_000_000, percent: 9 } }),
-            400,
-          )
-          result(id, true, 'Compacted. Context is down to 9%.')
+          setTimeout(() => {
+            setState({ compacting: false, context: { tokens: 90_000, window: 1_000_000, percent: 9 } })
+            result(id, true, 'Compacted.')
+          }, 400)
           return
         case 'clear':
           setState({ context: { tokens: 0, window: 1_000_000, percent: 0 } })
@@ -440,6 +439,12 @@ export function createFakeSession(deps: {
           // the Mac typed the line into the session's pane, then posts what the pane printed as one row
           const line = args ? `/${String(frame.command)} ${args}` : `/${String(frame.command)}`
           result(id, true, `Typed ${line} into the session.`)
+          if (frame.command === 'compact') {
+            const say = (text: string) => deps.say(String(frame.thread_id), text)
+            setTimeout(() => say('Compacting this chat…'), 0)
+            setTimeout(() => say('Compacted. This chat is 9% full now.'), 2000)
+            return
+          }
           const said =
             frame.command === 'context'
               ? contextAnswer()

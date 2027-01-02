@@ -40,6 +40,7 @@ import {
 import { type ExpiryLine, watchAuthExpiry } from './auth-expiry.ts'
 import { childConfigDir } from './checks.ts'
 import { shareCommandsOf } from './command-share.ts'
+import { CompactAsked, compactEndWords } from './compact-asked.ts'
 import { SdkContextRecorder } from './context-meter.ts'
 import { carryOutControl } from './control-notice.ts'
 import { workerRuntime } from './default-runtime.ts'
@@ -48,6 +49,7 @@ import { ThreadLiveReplies } from './live-reply.ts'
 import { createOwnerCardSink, type OwnerCardDeps } from './owner-card.ts'
 import { ownerStopTurn } from './owner-stop.ts'
 import type { Clock, SdkMessage, SdkQueryFn, SdkThreadPort } from './port.ts'
+import { isRemoteOffLine, REMOTE_WORDS } from './remote-control.ts'
 import { DRAIN_MS, SdkThreadRunner } from './runner.ts'
 import { SLASH_WORDS } from './slash.ts'
 import { fileSdkStore } from './store.ts'
@@ -125,6 +127,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
     ? watchAuthExpiry(p.authExpired, (t, text) => void p.post(t, text).catch(() => {}))
     : null
   const usage = new SdkUsageRecorder({ home: p.home, clock: p.clock, audit: p.audit })
+  const compactions = new CompactAsked()
   const context = new SdkContextRecorder({ home: p.home, now: () => p.clock.now() })
   const ledger = p.ledger ?? new TokenLedger({ home: p.home, now: () => p.clock.now(), audit: p.audit })
   const ownerCard = p.hubSock
@@ -133,6 +136,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
         nonce: (t) => readNonce(p.home, t) ?? null,
         // the hub goes before this host does: a card it takes along is no answer, and the agent is told none. The turn is cut as it waits
         asks: (t) => (stopping ? null : runner.asksOf(t)),
+        remote: (t) => runner.remoteOn(t),
         trace,
         audit: p.audit,
         ...p.ownerCard,
@@ -173,7 +177,10 @@ export function createSdkRunner(p: SdkWiringPieces) {
     liveElsewhere: p.liveElsewhere,
     ...(p.paneHolds ? { paneHolds: p.paneHolds } : {}),
     messageWaits: (id, since) => messageWaits(p.home, id, p.clock.now(), since),
-    endStoppedTurn: (id, since, pointer) => endStoppedTurn(p.home, id, since, p.clock.now(), pointer),
+    endStoppedTurn: (id, since, pointer) => {
+      compactions.stopped(id)
+      endStoppedTurn(p.home, id, since, p.clock.now(), pointer)
+    },
     goneOn: (id, at) => goneOn(p.home, id, at),
     replySent: (id, reply) => replySent(p.home, id, reply),
     holdsOpen: (id) => p.threads() === null || holdsOpen(p.home, id), // null: config.json cannot be read now
@@ -201,8 +208,14 @@ export function createSdkRunner(p: SdkWiringPieces) {
       usage.onMessage(t, s, m, q)
       shareCommandsOf(p.home, p.clock, t, m, q, s) // the thread's own `/` list, for the app's picker (command-share.ts)
       context.onMessage(t, s, m) // the thread's context meter (context-meter.ts)
-      context.syncWindow(t, s, m, q) // its window is the session's own, as /context says it (#1533)
+      const size = context.syncWindow(t, s, m, q) // its window is the session's own, as /context says it (#1533)
+      const end = compactions.hear(t, q, m) // the end of a compaction the owner asked for (compact-asked.ts): said quietly
+      if (end)
+        void size
+          .then((pc) => p.post?.(t, compactEndWords(end, pc ?? context.percentOf(t, end.postTokens)), true))
+          .catch(() => undefined)
     },
+    compactAsked: (t, q) => compactions.ask(t, q),
     turnUsage: createTurnUsageHook({
       ledger,
       now: () => p.clock.now(),
@@ -262,7 +275,8 @@ export function createSdkRunner(p: SdkWiringPieces) {
       return
     }
     if (!fresh) {
-      await p.post?.(id, SLASH_WORDS.stale)?.catch(() => undefined)
+      const saved = wake.by === 'owner' && isRemoteOffLine(wake.text ?? '')
+      await p.post?.(id, saved ? REMOTE_WORDS.offSaved : SLASH_WORDS.stale)?.catch(() => undefined)
       return
     }
     // the thread left the SDK with the command unread: said now, so it can never run in a later SDK session
@@ -272,7 +286,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
     }
     // a command can wait for the CLI's answer (up to 12 s): it runs apart from the wake loop, so a Stop for this thread is not held behind it
     void runner
-      .slash(id, wake.text ?? '', { owner: wake.by === 'owner' })
+      .slash(id, wake.text ?? '', { owner: wake.by === 'owner', at: Date.parse(wake.at) })
       .then((a) => p.post?.(id, a.text)?.catch(() => undefined))
       .catch(() => p.audit('sdk_slash_failed', { thread: id }))
   }
@@ -376,6 +390,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
               if (!stop) break
             } else await carryOutControl(runner, notices, p.audit, { ...wake, action: wake.action })
           }
+          runner.keepUp(id)
           // before an update on a Mac short of memory; a slash command on its way in goes first
           if (takeRest(p.home, id, p.clock.now()) && p.clock.now() - (typedAt.get(id) ?? 0) >= TYPING_MS)
             await runner.rest(id)

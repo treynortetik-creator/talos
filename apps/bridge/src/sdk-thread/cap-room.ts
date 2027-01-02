@@ -9,7 +9,7 @@ import { CAP_HOLD_MS, DEFAULT_MAX_LIVE, WORKER_TIMING } from '@talos-app/protoco
 import { busyLine } from '../supervisor/bg-work.ts'
 import { BACKGROUND_TASK_CEILING_MS, holdsBackground, reportDue } from './background-tasks.ts'
 import type { SdkThreadPort } from './port.ts'
-import type { Rec } from './rec.ts'
+import { type Rec, staysUp } from './rec.ts'
 import { idleVictim } from './runner-util.ts'
 import { SDK_SLOT_STATES } from './states.ts'
 import { capLoopLine } from './stop-reason.ts'
@@ -38,7 +38,7 @@ export function excessIdle(recs: Iterable<Rec>, p: SdkThreadPort, canRest: (r: R
   const keep = p.keepLive?.() ?? DEFAULT_MAX_LIVE
   if (keep >= DEFAULT_MAX_LIVE) return []
   const quiet = [...recs].filter(
-    (r) => r.agent === null && r.state === 'idle' && !r.warm && !r.hasCrons && !holdsBackground(r),
+    (r) => r.agent === null && r.state === 'idle' && !r.warm && !r.hasCrons && !holdsBackground(r) && !staysUp(r),
   )
   if (quiet.length <= keep) return []
   const now = p.clock.now()
@@ -56,7 +56,8 @@ export function excessIdle(recs: Iterable<Rec>, p: SdkThreadPort, canRest: (r: R
 const unused = (r: Rec, now: number): boolean =>
   !r.hasCrons && !(now - Date.parse(r.entry.last_active_at ?? '') < IN_USE_MS)
 
-const holdsSlot = (r: Rec): boolean => SDK_SLOT_STATES.includes(r.state)
+/** A chat kept up for Remote Control takes no slot while it rests: it is never parked, so the other threads would wait for it for ever. */
+const holdsSlot = (r: Rec): boolean => SDK_SLOT_STATES.includes(r.state) && !(r.state === 'idle' && staysUp(r))
 
 /** How many sessions hold a slot. */
 export const slotsHeld = (recs: Iterable<Rec>): number => [...recs].filter(holdsSlot).length
@@ -80,7 +81,7 @@ export function roomFor(
   if (max === null || held < max) return 'free'
   const warmed = all.find((r) => r.warm && r.state !== 'stopping') // nothing was ever sent into it: it goes first
   if (warmed) return warmed
-  const quiet = all.filter((r) => r.state === 'idle')
+  const quiet = all.filter((r) => r.state === 'idle' && !staysUp(r))
   const free = quiet.filter((r) => (keep !== null && keep < DEFAULT_MAX_LIVE ? canRest(r) : !works(r, now)))
   if (held - free.length >= max) return free.length < quiet.length ? 'over' : 'hold'
   const old = free.filter((r) => unused(r, now))

@@ -53,7 +53,7 @@ export const DEVICE_PREFS: readonly DevicePref[] = [
   },
   { key: 'talos-seasonal-looks', label: 'Seasonal looks', isDefault: (r) => r !== 'off' },
   { key: 'talos-sidebar-collapsed', label: 'Slim sidebar', isDefault: (r) => r !== '1' },
-  { key: 'talos-session-dock', label: 'Session panel docked', isDefault: (r) => r !== '1' },
+  { key: 'talos-session-docks', label: 'Session panel docked', isDefault: emptyJson },
   { key: PRIVATE_DETAILS_KEY, label: 'Hide private details', isDefault: (r) => r !== 'on' },
   { key: 'talos-original-photos', label: 'Photos at original size', isDefault: (r) => r !== 'on' },
   { key: 'talos-chat-sounds', label: 'Chat sounds', isDefault: (r) => r !== 'on' },

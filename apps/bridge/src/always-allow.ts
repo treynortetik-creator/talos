@@ -75,33 +75,67 @@ export const sentWithoutCardText = (kind: AlwaysKind, title: string): string =>
   `Allowed without a card (you always allow ${kindPlural(kind)}): ${title.slice(0, 200)}. ${STOP}`
 
 const SPOKEN = (thread: string) => `spoken:${thread}`
-const HEARD = 'handsfree.word' // when the owner was last heard
-const OPEN = 'handsfree.open' // renewed while a hands-free conversation is open
-/** How long after the last spoken word an always-allowed action still needs a tap. */
+const TURN = (thread: string) => `handsfree.turn:${thread}` // stands while what was asked aloud there is worked on: since when
+const OPEN = 'handsfree.open' // renewed every 10 seconds while a hands-free conversation is open
+const HEARD = 'handsfree.word' // when the owner was last heard, or what was asked aloud was last seen to rest
+/** How long after that an always-allowed action still needs a tap. */
 const ALWAYS_WAITS_MS = 15 * 60_000
+const ALOUD = (thread: string) => `handsfree.aloud:${thread}` // stands while the open conversation speaks the replies there
+/** One that was not renewed for this long is over: the bridge stopped in the middle of it. */
+const OPEN_MS = 60_000
 
 type Spoken = Pick<BridgeContext, 'store' | 'clock'>
 
 export function noteHeard(ctx: Spoken): void {
   ctx.store.kvSet(HEARD, String(ctx.clock.now()))
 }
-export function noteConversation(ctx: Spoken, open: boolean): void {
-  if (open) ctx.store.kvSet(OPEN, String(ctx.clock.now()))
-  else ctx.store.kvDelete(OPEN)
-}
 /** One left open by a bridge that stopped: keep its time, so the next conversation cannot take it away. */
 export function keepLeftOpen(ctx: Spoken): void {
   const left = Number(ctx.store.kvGet(OPEN))
   if (left > Number(ctx.store.kvGet(HEARD) ?? 0)) ctx.store.kvSet(HEARD, String(left))
 }
+export function noteConversation(ctx: Spoken, open: boolean): void {
+  if (open) ctx.store.kvSet(OPEN, String(ctx.clock.now()))
+  else ctx.store.kvDelete(OPEN)
+  if (!open) for (const key of ctx.store.kvKeys(ALOUD(''))) ctx.store.kvDelete(key)
+}
+/** Is the time under `key` at most `ms` old? A time ahead of the clock (it was set back) counts from now on. */
+function within(ctx: Spoken, key: string, ms: number): boolean {
+  const now = ctx.clock.now()
+  const at = Number(ctx.store.kvGet(key) ?? Number.NaN)
+  if (at > now) ctx.store.kvSet(key, String(now))
+  return now - at <= ms
+}
+/** The open conversation speaks every reply in this chat from now on (handsfree/call.ts). */
+export const noteAloud = (ctx: Spoken, thread: string): void => ctx.store.kvSet(ALOUD(thread), '1')
+/** Does it? Then no reply there is made into audio as well. Once it has ended, they are again. */
+export const spokenThere = (ctx: Spoken, thread: string): boolean =>
+  ctx.store.kvGet(ALOUD(thread)) !== undefined && within(ctx, OPEN, OPEN_MS)
+/** A session works on what was asked aloud in `thread`, until the live bridge sees it rest (handsfree/spoken-turns.ts). */
+export function markSpokenTurn(ctx: Spoken, thread: string, on: boolean, since = ctx.clock.now()): void {
+  if (!on) ctx.store.kvDelete(TURN(thread))
+  else if (ctx.store.kvGet(TURN(thread)) === undefined) ctx.store.kvSet(TURN(thread), String(since))
+}
+/** Since when the mark stands. A time ahead of the clock (it was set back) says nothing: 0. */
+export function spokenSince(ctx: Spoken, thread: string): number {
+  const at = Number(ctx.store.kvGet(TURN(thread)))
+  return at <= ctx.clock.now() ? at : 0
+}
+export const spokenTurns = (ctx: Pick<BridgeContext, 'store'>): string[] =>
+  ctx.store.kvKeys(TURN('')).map((key) => key.slice(TURN('').length))
 
 /** The owner's last words in this chat were spoken (inbound-messages.ts noteOwnerDevice). */
 export function noteSpoken(ctx: Spoken, thread: string, id: string): void {
   ctx.store.kvSet(SPOKEN(thread), `${id} ${ctx.clock.now()}`)
   noteHeard(ctx)
 }
-export const spokenId = (ctx: Pick<BridgeContext, 'store'>, thread: string): string | undefined =>
-  ctx.store.kvGet(SPOKEN(thread))?.split(' ')[0]
+/** At start: a chat spoken in less than 15 minutes ago is marked, so work that runs on through an update keeps its tap. */
+export function markHeardLately(ctx: Spoken): void {
+  for (const key of ctx.store.kvKeys(SPOKEN(''))) {
+    const at = Number(ctx.store.kvGet(key)?.split(' ')[1])
+    if (ctx.clock.now() - at <= ALWAYS_WAITS_MS) markSpokenTurn(ctx, key.slice(SPOKEN('').length), true, at)
+  }
+}
 
 /**
  * For what counts as the owner ASKING (trust.ts): words spoken aloud are no ask, and this lasts as long as his words count as one, two
@@ -118,17 +152,13 @@ export const spokenRefusal = (name: string): string =>
   `talos-app ${name}: the owner spoke aloud, and spoken words do not ask for this. He can type it in a terminal.`
 
 /**
- * For always-allowed actions: they wait for a tap while a hands-free conversation is open and for 15 minutes after the last spoken
- * word, for every caller. A time ahead of the clock (it was set back) counts from now on: neither over early nor for ever.
+ * For always-allowed actions: they wait for a tap while a hands-free conversation is open, while anything asked aloud is worked on,
+ * however long that takes, and for 15 minutes after the last spoken word or after that work was seen to rest, for every caller.
  */
 export function spokenBlocksAlways(ctx: Spoken): boolean {
-  const now = ctx.clock.now()
-  const recent = [OPEN, HEARD].map((key) => {
-    const at = Number(ctx.store.kvGet(key) ?? Number.NaN)
-    if (at > now) ctx.store.kvSet(key, String(now))
-    return now - at <= ALWAYS_WAITS_MS
-  })
-  return recent.includes(true)
+  // an open conversation renews its time every 10 seconds, so the 15 minutes cover it
+  const recent = [OPEN, HEARD].map((key) => within(ctx, key, ALWAYS_WAITS_MS))
+  return recent.includes(true) || spokenTurns(ctx).length > 0
 }
 
 /** Is this kind always allowed right now? Reads the config file as it is now, never a copy. */

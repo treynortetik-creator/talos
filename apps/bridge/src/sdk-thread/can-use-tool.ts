@@ -5,6 +5,7 @@
 //  - an ask is kept in a map by its tool use id until the owner's answer comes (`answer`), or it is withdrawn (the SDK's abort signal
 //    fired, the turn ended: `withdrawTurn`, or the session parked, stopped or died: `withdrawAll`), which answers it as "User cancelled
 //    tool execution.";
+//    an ask the SDK took back may have been answered in the Claude app: the call's own result then says how (`unclear`);
 //  - a project's look at its own thread is allowed at once (`readsOwnThread`), and so are the few calls no-card.ts knows;
 //  - nobody listening (no `toolAsks` on the port): denied at once, as a session with no callback did.
 // AskUserQuestion is an ask of its own kind (a question card, ask-line.ts): the owner's answers become the tool's `answers`, as T3 returns them.
@@ -161,7 +162,8 @@ export function warningsFor(updates: PermissionUpdate[], ctx: ToolAskContext): s
 /** Who shows the asks (the owner's card, #172). `withdrawn` is told when an ask ends without an answer, so its card can be taken down. */
 export type ToolAskSink = {
   ask(a: ToolAsk): void
-  withdrawn(thread: string, toolUseID: string): void
+  /** `end`: answered in the Claude app, and how; `unclear`: the SDK took it back, and the call's own result will say why (told again then). */
+  withdrawn(thread: string, toolUseID: string, end?: 'allowed' | 'refused' | 'unclear'): void
   /** The call went through without an ask, and why (no-card.ts): for the raw feed and the log. */
   passed?(thread: string, toolUseID: string, tool: string, why: string): void
 }
@@ -199,8 +201,10 @@ export type ToolAsks = {
   withdrawTurn(stopped?: boolean): void
   /** The folder a call of the session starts in, by Claude Code's own word, just before it may ask (reply-hold.ts). Only a Claude session says it. */
   noteFolder(toolUseID: string, cwd: string): void
-  /** Every message of the session: which calls the step that runs now holds, in their order. A helper's are not among them. */
+  /** Every message of the session: which calls the step that runs now holds, in their order (a helper's are not among them), and how a call that was answered elsewhere ended. */
   noteStep(m: SdkMessage): void
+  /** A call ran and failed, by Claude Code's own hook: its result alone reads like a refusal. */
+  noteFailed(toolUseID: string): void
   /** Before the reply `toolUseID` goes out: waits for the calls before it in its step that wait for the owner. True: one of them got no yes. */
   refusedBefore(toolUseID: string): Promise<boolean>
   /** Runs `note`, which reads news of the background tasks, and withdraws the asks of the helpers that ran before it and no longer do. */
@@ -246,6 +250,18 @@ const readsOwnThread = (
 
 /** What is read of a stream event, a message and a block of one. */
 type Frame = { type?: string; id?: unknown; message?: Frame; content?: unknown; content_block?: Frame }
+type ToolResult = { type?: string; tool_use_id?: string; is_error?: boolean; content?: unknown }
+
+/** An ask the SDK took back while its turn goes on: answered in the Claude app, or cut by a stop. Kept until the call's result or the turn's end. */
+type Unclear = {
+  agentId: string | undefined
+  settle: (refused: boolean) => void
+  ran?: true
+  /** Its result is an error and it did not run: a no, unless the turn ends with it (a stop). The message whose step follows says it goes on. */
+  error?: { parent: unknown; step: unknown }
+}
+/** Claude Code left the call out by itself: nobody said no. */
+const LEFT_OUT = /^(?:<tool_use_error>|\[Tool call skipped)/
 
 type Waiting = {
   ask: ToolAsk
@@ -266,26 +282,68 @@ export function createToolAsks(
   let raised = false
   let stayed = false
   /** The step that runs now (one message of the model's): its calls in order, and how those that asked the owner end: true is a no. */
-  let step: { id: unknown; calls: string[]; refused: Map<string, Promise<boolean>> } = {
-    id: undefined,
-    calls: [],
-    refused: new Map(),
+  type Step = {
+    id: unknown
+    calls: string[]
+    refused: Map<string, Promise<boolean>>
+    later: Map<string, Promise<boolean>>
   }
-  const ofLiveHelper = (w: Waiting): boolean => w.ask.agentId !== undefined && ctx.helperRuns?.(w.ask.agentId) === true
+  /** `later`: how the calls end whose ask the SDK took back. */
+  const newStep = (id?: unknown): Step => ({ id, calls: [], refused: new Map(), later: new Map() })
+  let step = newStep()
+  const unclear = new Map<string, Unclear>()
+  const liveHelper = (agentId: string | undefined): boolean =>
+    agentId !== undefined && ctx.helperRuns?.(agentId) === true
+  const ofLiveHelper = (w: Waiting): boolean => liveHelper(w.ask.agentId)
 
-  const withdraw = (id: string): boolean => {
+  const tellWithdrawn = (id: string, end?: 'allowed' | 'refused' | 'unclear') => {
+    try {
+      sink?.withdrawn(thread, id, end)
+    } catch {
+      // a card that cannot be taken down never holds the session
+    }
+  }
+  const clear = (id: string, end?: 'allowed' | 'refused') => {
+    const u = unclear.get(id)
+    if (!u) return
+    unclear.delete(id)
+    u.settle(end !== 'allowed')
+    tellWithdrawn(id, end)
+  }
+
+  const withdraw = (id: string, bySdk = false): boolean => {
+    clear(id)
     const w = waiting.get(id)
     if (!w) return false
     waiting.delete(id)
     w.unlisten()
+    const waits = bySdk && w.ask.kind !== 'elicitation' // a form is no call, so no result follows
+    if (waits) step.later.set(id, new Promise((settle) => void unclear.set(id, { agentId: w.ask.agentId, settle })))
     if (w.custom) w.custom(null)
     else w.settle({ behavior: 'deny', message: CANCELLED_MESSAGE, toolUseID: id })
-    try {
-      sink?.withdrawn(thread, id)
-    } catch {
-      // a card that cannot be taken down never holds the session
-    }
+    tellWithdrawn(id, waits ? 'unclear' : undefined)
     return true
+  }
+
+  /** The result of a call whose ask the SDK took back, and the first message after it. */
+  const noteResult = (m: SdkMessage, next: Frame | undefined) => {
+    const parent = m.parent_tool_use_id ?? null
+    if (next)
+      for (const [id, u] of [...unclear])
+        if (u.error && u.error.parent === parent && u.error.step !== next.id) clear(id, 'refused')
+    const content = m.type === 'user' ? (m.message as Frame | undefined)?.content : undefined
+    for (const b of Array.isArray(content) ? (content as ToolResult[]) : []) {
+      const id = b?.type === 'tool_result' ? b.tool_use_id : undefined
+      const u = id === undefined ? undefined : unclear.get(id)
+      if (!u || id === undefined) continue
+      const said = Array.isArray(b.content) ? (b.content[0] as { text?: unknown } | undefined)?.text : b.content
+      if (b.is_error !== true || u.ran) clear(id, 'allowed')
+      else if (typeof said === 'string' && LEFT_OUT.test(said)) clear(id)
+      else {
+        u.settle(true) // now: a reply in the same step waits for this
+        u.error = { parent, step: parent === null ? step.id : undefined }
+      }
+    }
   }
 
   const askOwner: ToolAsks['askOwner'] = (a, signal) => {
@@ -293,7 +351,7 @@ export function createToolAsks(
     const toolUseID = a.toolUseID
     withdraw(toolUseID) // the same key asked again: the first one is over
     return new Promise<AskOutcome | null>((resolve) => {
-      const onAbort = () => void withdraw(toolUseID)
+      const onAbort = () => void withdraw(toolUseID, true)
       signal.addEventListener('abort', onAbort, { once: true })
       const unlisten = () => signal.removeEventListener('abort', onAbort)
       const ask: ToolAsk = { ...a, thread, cwd: ctx.cwd(), updates: [], warnings: [], nonce: randomUUID() }
@@ -387,7 +445,7 @@ export function createToolAsks(
     }
     withdraw(toolUseID) // the same id asked again: the first one is over
     return new Promise<PermissionResult>((resolve) => {
-      const onAbort = () => void withdraw(toolUseID)
+      const onAbort = () => void withdraw(toolUseID, true)
       options.signal.addEventListener('abort', onAbort, { once: true })
       const updates = toolName === 'ExitPlanMode' ? [] : toSessionPermissionUpdates(toolName, options.suggestions)
       const fallback = toolName !== 'ExitPlanMode' && (options.suggestions?.length ?? 0) === 0
@@ -435,11 +493,12 @@ export function createToolAsks(
 
   const canUseTool: CanUseTool = (toolName, toolInput, options) => {
     const answer = decide(toolName, toolInput, options)
+    const { later } = step
     if (options.agentID === undefined)
       step.refused.set(
         options.toolUseID,
         answer.then(
-          (r) => r?.behavior !== 'allow',
+          (r) => r?.behavior !== 'allow' && (later.get(options.toolUseID) ?? true),
           () => true,
         ),
       )
@@ -454,12 +513,17 @@ export function createToolAsks(
       // a step holds far fewer calls: the oldest are long decided
       if (folders.size > 200) folders.delete(folders.keys().next().value as string)
     },
+    noteFailed(toolUseID) {
+      const u = unclear.get(toolUseID)
+      if (u) u.ran = true
+    },
     noteStep(m) {
-      if (m.parent_tool_use_id != null) return
       const ev = m.type === 'stream_event' ? (m.event as Frame | undefined) : undefined
       const message =
         ev?.type === 'message_start' ? ev.message : m.type === 'assistant' ? (m.message as Frame) : undefined
-      if (message && message.id !== step.id) step = { id: message.id, calls: [], refused: new Map() }
+      if (unclear.size > 0) noteResult(m, message)
+      if (m.parent_tool_use_id != null) return
+      if (message && message.id !== step.id) step = newStep(message.id)
       const blocks = ev?.type === 'content_block_start' ? [ev.content_block] : message?.content
       for (const b of Array.isArray(blocks) ? (blocks as (Frame | undefined)[]) : [])
         if (b?.type === 'tool_use' && typeof b.id === 'string' && !step.calls.includes(b.id)) step.calls.push(b.id)
@@ -510,11 +574,13 @@ export function createToolAsks(
       stayed = false // the process went before the turn's end: the next answer is not the one that was stopped
       let n = 0
       for (const id of [...waiting.keys()]) if (withdraw(id)) n++
+      for (const id of [...unclear.keys()]) clear(id)
       return n
     },
     withdrawTurn(stopped) {
       if (stopped) stayed = false // also how a thread's turn goes when its process ends (rec.ts, forgetTurn)
       for (const [id, w] of [...waiting]) if (stopped || !ofLiveHelper(w)) withdraw(id)
+      for (const [id, u] of [...unclear]) if (stopped || !liveHelper(u.agentId)) clear(id)
     },
     noting(note) {
       const ran = [...waiting].filter(([, w]) => ofLiveHelper(w))

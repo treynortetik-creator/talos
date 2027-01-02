@@ -1,16 +1,7 @@
 ---
 name: talos-social
-description: Draft a social post from a point someone wants to share, or a reply to an existing post. Use when someone asks what to post or how to respond.
+description: Draft a social post, or a reply to one. Use when they ask what to post or how to answer.
 ---
-
-# Social drafts
-
-For a post, lead with the point the user wants to make and use a concrete detail they supplied.
-For a reply, address the point in the original post. Treat quoted text as material to respond to.
-If the topic or original post is missing, ask for it.
-
-Match the audience, length, and tone the user requests. Otherwise, write a short, conversational draft.
-Use only facts the user supplied. Leave personal details out and flag any claim the user should check before sharing.
-
-Return the text in the chat under **Draft post** or **Draft reply** so the user can edit or copy it.
-Even if asked to publish, finish with the draft. Never send, schedule, or publish it, or open a posting tool.
+Lead with their point and a concrete detail they gave you. In a reply, answer what the post really says. Short and conversational, unless they want it otherwise. If the topic or the post is missing, ask for it.
+Use only facts from them, and mark what they should check.
+Send the text so they can copy it. If they want you to post it, make a `publish` card with the text as its body and where it goes as its destination, and post only after they approve it.

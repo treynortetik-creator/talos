@@ -117,6 +117,7 @@ function storedFrom(raw: Record<string, unknown>): StoredSdk | null {
     ...(typeof raw.sdk_background_started_at === 'number'
       ? { backgroundStartedAt: raw.sdk_background_started_at }
       : {}),
+    ...(typeof raw.sdk_limit_until === 'number' ? { limitUntil: raw.sdk_limit_until } : {}),
     ...(typeof raw.sdk_work_woke_at === 'number' ? { workWokeAt: raw.sdk_work_woke_at } : {}),
     ...(raw.sdk_reply_note === 'sent' || raw.sdk_reply_note === 'unsent' ? { replyNote: raw.sdk_reply_note } : {}),
     ...(raw.sdk_retryable === true ? { retryable: true as const } : {}),
@@ -168,6 +169,7 @@ export function fileSdkStore(home: string): SdkStore {
           ...(s.agent ? { sdk_agent: s.agent } : {}),
           ...(s.rewindResult ? { sdk_rewind_result: s.rewindResult } : {}),
           ...(s.reportedMode ? { sdk_reported_mode: s.reportedMode } : {}),
+          ...(s.ownMode ? { sdk_own_mode: s.ownMode } : {}),
           ...(s.replyNote ? { sdk_reply_note: s.replyNote } : {}),
           ...(s.holdSince !== undefined ? { sdk_hold_since: s.holdSince } : {}),
           ...(s.messageAt !== undefined ? { sdk_message_at: s.messageAt } : {}),
@@ -178,6 +180,8 @@ export function fileSdkStore(home: string): SdkStore {
           ...(s.rerunOf ? { sdk_rerun_of: s.rerunOf } : {}),
           ...(s.background?.length ? { sdk_background: s.background } : {}),
           ...(s.backgroundStartedAt !== undefined ? { sdk_background_started_at: s.backgroundStartedAt } : {}),
+          ...(s.timers ? { sdk_timers: s.timers } : {}),
+          ...(s.limitUntil !== undefined ? { sdk_limit_until: s.limitUntil } : {}),
           ...(s.workWokeAt !== undefined ? { sdk_work_woke_at: s.workWokeAt } : {}),
           ...(s.retryable ? { sdk_retryable: true } : {}),
           ...(s.failedIn ? { sdk_failed_in: s.failedIn } : {}),

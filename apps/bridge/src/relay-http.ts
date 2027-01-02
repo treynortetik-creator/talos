@@ -261,6 +261,13 @@ export class RelayHttp {
     }
   }
 
+  /** DELETE /bridge/media/:id: the relay drops its copy (an older relay answers 404 or 405, which is no failure: it drops it after a week). */
+  async deleteMedia(mediaId: string): Promise<void> {
+    const res = await this.request('DELETE', `/bridge/media/${mediaId}`)
+    if (!res.ok && res.status !== 404 && res.status !== 405)
+      throw new RelayHttpError(res.status, `media delete failed: ${res.status}`)
+  }
+
   /**
    * F4/F8: streams the body with a running byte cap (`maxBytes` = the signed size) and aborts the moment it is passed,
    * and uses an idle timeout (no bytes for `timeoutMs`) instead of a total one, so slow links finish a 50 MB file.

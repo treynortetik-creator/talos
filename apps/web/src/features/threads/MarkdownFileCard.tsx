@@ -8,6 +8,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { type MdImages, parseMarkdown } from '../../lib/markdown.ts'
 import { markdownDefinitions, withMarkdownDefinitions } from '../../lib/markdownChunks.ts'
 import { cn } from '../../ui/cn.ts'
+import { FILE_BAR, FILE_BAR_BUTTONS, FileName } from '../../ui/FileName.tsx'
 import { IconClose, IconExpand } from '../../ui/icons.tsx'
 import { PopoverBox } from '../../ui/popover.tsx'
 import { OVERLAY_BOX_CLASS, useFrameOverlay } from '../../ui/SandboxedFrame.tsx'
@@ -467,11 +468,9 @@ export function MarkdownFileCard({
   const ready = state === 'ready' && doc.text !== null
   return (
     <figure className="m-0 overflow-hidden rounded-card border border-line" data-testid="md-card">
-      <figcaption className="flex items-center justify-between gap-2 border-b border-line bg-surface-2 py-1 pl-3 pr-1 font-mono text-xs text-text-2">
-        <span className="min-w-0 truncate" {...(state === 'ready' && fileDrag(att))}>
-          {att.name}
-        </span>
-        <div className="flex shrink-0 flex-wrap items-center justify-end">
+      <figcaption className={FILE_BAR}>
+        <FileName name={att.name} drag={state === 'ready' ? fileDrag(att) : undefined} />
+        <div className={FILE_BAR_BUTTONS}>
           <PinButton target={fileTarget(att)} />
           <button
             ref={expandRef}

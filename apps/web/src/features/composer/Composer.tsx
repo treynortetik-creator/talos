@@ -4,6 +4,7 @@ import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react
 import { useTalosClient } from '../../lib/client.ts'
 import { startTyping } from '../../lib/keyboardViewport.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
+import { useCompactNote } from '../session/panelSession.ts'
 import { SlashPicker, useSlashPicker } from '../session/SlashPicker.tsx'
 import { useSessionController } from '../session/store.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
@@ -232,6 +233,7 @@ export function Composer({
   useEffect(() => {
     if (!picking) setNote((n) => (n?.text.startsWith(PICK_WAIT) ? null : n))
   }, [picking])
+  useCompactNote(threadId, note, () => setNote(null))
   const suggestion = useNextMessage(
     threadId,
     taRef,

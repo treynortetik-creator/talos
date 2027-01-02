@@ -10,7 +10,7 @@ import { companyRuleSentence, type ManagedRules } from '../../src/company-rules.
 import type { BridgeContext } from '../../src/context.ts'
 import { writeJsonAtomic } from '../../src/fsutil.ts'
 import { openHistory } from '../../src/history-store.ts'
-import { claimFirst, claimMainInbound, markLanded, queueMainInbound } from '../../src/main-inbound.ts'
+import { claimFirst, claimMainInbound, mainEmitter, markLanded, queueMainInbound } from '../../src/main-inbound.ts'
 import { MAIN_POINTER, raiseMainWake } from '../../src/main-wake.ts'
 import { withDebt } from '../../src/reply-debt.ts'
 import { askMainCommand } from '../../src/session/sdk-main-command.ts'
@@ -38,7 +38,10 @@ afterEach(() => {
   superviseHost.platform = hostWas
 })
 
-const roots: string[] = []
+const [roots, hosts] = [[] as string[], [] as { stop: (o: { quiet: boolean }) => unknown }[]]
+afterEach(async () => {
+  for (const host of hosts.splice(0)) await host.stop({ quiet: true })
+})
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
@@ -95,6 +98,7 @@ function world(signedIn: boolean | Record<string, unknown> = true, sdkOptions: R
     publish: () => {},
   }
   const host = new MainSdkHost(deps, home, sdk.queryFn)
+  hosts.push(host)
   return {
     host,
     deps,
@@ -125,6 +129,35 @@ it('reads the owner runtime and refuses agent changes', () => {
   w.cfg.main.runtime = 'bad'
   w.save()
   expect(readSupervisorConfig(w.home, w.home)).toHaveProperty('error')
+})
+
+it('Main leaves its terminal once its box is empty and its jobs are over; only a draft or a turn holds its messages', async () => {
+  const w = world()
+  Object.assign(w.cfg, { main: { runtime: 'cli' }, args: [] })
+  w.save()
+  const rule = '─'.repeat(40)
+  let [box, job, at] = ['❯ half a thought', true, 100]
+  Object.assign(w.pane, { visibleRowsEscaped: async () => ['Welcome back', rule, box, rule, '  ? for shortcuts'] })
+  const proc = (pid: number | null, ppid: number | null, name: string) => ({ pid: pid ?? 0, ppid: ppid ?? 0, name })
+  w.deps.procTable = () => [proc(w.pane.pid, 1, 'claude'), proc(7, job ? w.pane.pid : 1, 'bash')]
+  const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn)
+  const store = openHistory(join(w.home, 'history.sqlite'))
+  const ctx = { mode: 'live', env: {}, store, paths: { home: w.home }, clock: realClock } as unknown as BridgeContext
+  const looks = async (times: number) => {
+    for (let i = 0; i < times; i++, at += 31, w.advanceTo(at)) await main.tick().then(flush)
+    return [main.status().phase, await mainEmitter(ctx, async () => {})({ content: 'hi', meta: {} } as never)]
+  }
+  await main.attachOrStart(true)
+  expect(await looks(4)).toEqual(['running', true])
+  w.cfg.main.runtime = 'sdk'
+  w.save()
+  expect(await looks(4)).toEqual(['running', false]) // a draft
+  box = '❯ \x1b[7mT\x1b[0m\x1b[2mry "fix the door"\x1b[0m'
+  for (let i = 0; i < 4; i++) expect(await looks(1)).toEqual(['running', true]) // a job
+  job = false
+  expect(await looks(1)).toEqual(['running', false]) // held again, then the switch
+  for (let i = 0; i < 20 && !w.sdk.children.length; i++) await looks(1)
+  expect(w.sdk.children).not.toHaveLength(0)
 })
 
 // Main's pane had the owner's user-scope servers and claude.ai connectors; the SDK child skips both under --strict-mcp-config.
@@ -173,10 +206,7 @@ it('Main takes approvals from the config in CLAUDE_CONFIG_DIR, not from ~/.claud
   const w = mcpScopeWorld({ approved: ['stranger'] }) // ~/.claude.json approves "stranger" only
   const dir = join(w.home, 'cfg')
   mkdirSync(dir)
-  writeFileSync(
-    join(dir, '.claude.json'),
-    JSON.stringify({ projects: { [w.home]: { enabledMcpjsonServers: ['approved'] } } }),
-  )
+  writeJsonAtomic(join(dir, '.claude.json'), { projects: { [w.home]: { enabledMcpjsonServers: ['approved'] } } })
   ;(w.cfg as Record<string, unknown>).env = { CLAUDE_CONFIG_DIR: dir }
   w.save()
   await w.host.attachOrStart(true)
@@ -224,14 +254,12 @@ it('starts the SDK with Main settings, coalesces wakes and resumes the saved ses
   expect(JSON.stringify(child.options)).not.toContain('development-channels')
   expect(JSON.stringify(child.options)).not.toContain('"rc"')
   raiseMainWake(w.home)
-  await w.host.tick()
-  await flush()
+  await w.host.tick().then(flush)
   expect(child.inputs).toHaveLength(1)
   expect(JSON.stringify(child.inputs)).toContain(MAIN_POINTER)
   raiseMainWake(w.home)
   raiseMainWake(w.home)
-  await w.host.tick()
-  await flush()
+  await w.host.tick().then(flush)
   expect(child.inputs).toHaveLength(2)
   // Once the SDK has read that pointer, another wake must survive the current result.
   raiseMainWake(w.home)
@@ -242,7 +270,6 @@ it('starts the SDK with Main settings, coalesces wakes and resumes the saved ses
   await w.host.stop({ quiet: true })
   await w.host.start()
   expect(w.sdk.last().options.resume).toBe(w.id)
-  await w.host.stop()
 })
 
 it('refuses Main before querying when its selected managed settings configure a custom endpoint', async () => {
@@ -268,7 +295,6 @@ it('a company rule that turns off the protection hooks holds Main until the rest
   await w.advance(61)
   expect(w.sdk.children).toHaveLength(1)
   expect(w.host.status().phase).toBe('running')
-  await w.host.stop()
 })
 
 it('a start goes on with a cut turn, wakes Main once for what waits, and not for what a finished or stopped turn had read', async () => {
@@ -329,22 +355,31 @@ it('a start goes on with a cut turn, wakes Main once for what waits, and not for
   db.close()
 })
 
-it('keeps a narrower live permission mode across a relaunch and a model change, and a new conversation starts without it', async () => {
+/** A Main that runs with every permission, and the app's request to change that while it is live. */
+function bypassWorld() {
   const w = world()
   w.cfg.args = ['--dangerously-skip-permissions']
   w.cfg.session.conversation_seen = true
   w.save()
   writeJsonAtomic(join(w.home, 'config.json'), loadExampleConfig('default'))
+  const request = (mode: string) => {
+    const ts = w.deps.wallMs()
+    writeJsonAtomic(join(w.home, 'sdk-host-requests/.main-permission'), {
+      v: 1,
+      action: 'set_permission_mode',
+      ts,
+      mode,
+    })
+  }
+  return { w, request }
+}
+
+it('keeps a narrower live permission mode across a relaunch and a model change, and a new conversation starts without it', async () => {
+  const { w, request } = bypassWorld()
   await w.host.start()
   expect(w.sdk.last().options.permissionMode).toBe('bypassPermissions')
-  writeJsonAtomic(join(w.home, 'sdk-host-requests/.main-permission'), {
-    v: 1,
-    action: 'set_permission_mode',
-    ts: w.deps.wallMs(),
-    mode: 'ask',
-  })
-  await w.host.tick()
-  await flush()
+  request('ask')
+  await w.host.tick().then(flush)
   expect(w.sdk.last().permissionModes).toEqual(['default'])
   await w.host.stop()
   const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn)
@@ -364,24 +399,12 @@ it('keeps a narrower live permission mode across a relaunch and a model change, 
 
 for (const narrowing of [true, false]) {
   it(`handles a pending live ${narrowing ? 'narrowing' : 'widening'} before the replacement child starts`, async () => {
-    const w = world()
-    w.cfg.args = ['--dangerously-skip-permissions']
-    w.cfg.session.conversation_seen = true
-    w.save()
-    writeJsonAtomic(join(w.home, 'config.json'), loadExampleConfig('default'))
-    const request = (mode: string) =>
-      writeJsonAtomic(join(w.home, 'sdk-host-requests/.main-permission'), {
-        v: 1,
-        action: 'set_permission_mode',
-        ts: w.deps.wallMs(),
-        mode,
-      })
+    const { w, request } = bypassWorld()
     await w.host.start()
     const child = w.sdk.last()
     if (!narrowing) {
       request('ask')
-      await w.host.tick()
-      await flush()
+      await w.host.tick().then(flush)
       expect(child.permissionModes).toEqual(['default'])
     }
     const pending = Promise.withResolvers<void>()
@@ -413,20 +436,15 @@ const SIGNED_IN = {
 
 it('SDK Main never retries a refused sign-in on its own across long waits', async () => {
   const w = world(false)
-  try {
-    await w.host.start()
-    expect([w.host.status().phase, w.host.signedOut()]).toEqual(['stopped', false]) // no account report
-    w.sdkOpts.account = SIGNED_IN
-    for (let i = 1; i <= 5; i++) {
-      w.advanceTo(100 + i * 86_400)
-      await w.host.tick()
-      await flush()
-    }
-    expect(w.sdk.children).toHaveLength(1)
-    expect(w.host.status().phase).toBe('stopped')
-  } finally {
-    await w.host.stop({ quiet: true })
+  await w.host.start()
+  expect([w.host.status().phase, w.host.signedOut()]).toEqual(['stopped', false]) // no account report
+  w.sdkOpts.account = SIGNED_IN
+  for (let i = 1; i <= 5; i++) {
+    w.advanceTo(100 + i * 86_400)
+    await w.host.tick().then(flush)
   }
+  expect(w.sdk.children).toHaveLength(1)
+  expect(w.host.status().phase).toBe('stopped')
 })
 
 it('reaps the previous supervisor’s recorded child before checking the channels', async () => {
@@ -443,26 +461,21 @@ it('reaps the previous supervisor’s recorded child before checking the channel
     order.push('takeover')
     return []
   }
-  try {
-    await replacement.start()
-    expect(order).toEqual([child])
-    expect(replacement.status().phase).toBe('blocked')
-    gone = true
-    await w.advance(60)
-    await replacement.tick()
-    expect(order).toEqual([child, child, 'takeover'])
-    expect(replacement.status().phase).toBe('running')
-  } finally {
-    await replacement.stop({ quiet: true })
-  }
+  hosts.push(replacement)
+  await replacement.start()
+  expect(order).toEqual([child])
+  expect(replacement.status().phase).toBe('blocked')
+  gone = true
+  await w.advance(60)
+  await replacement.tick()
+  expect(order).toEqual([child, child, 'takeover'])
+  expect(replacement.status().phase).toBe('running')
 })
 
 it('owner Stop interrupts SDK initialization', async () => {
   const w = world()
   const phases: string[] = []
-  w.deps.publish = (status) => {
-    phases.push(status.phase)
-  }
+  w.deps.publish = (status) => void phases.push(status.phase)
   const entered = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   const main = new MainRuntime(w.home, w.deps, (opts) => {
@@ -529,11 +542,9 @@ async function mainCommand(w: ReturnType<typeof world>, line: string) {
 }
 
 // /model x and /effort x on Main: the live session and the saved value (supervisor.json `main_flags`, never `args`) change together
+type Saved = { args?: string[]; main_flags?: { model?: string; effort?: string } }
 const fileOf = (w: ReturnType<typeof world>) =>
-  JSON.parse(readFileSync(join(w.home, 'supervisor.json'), 'utf8')) as {
-    args?: string[]
-    main_flags?: { model?: string; effort?: string }
-  }
+  JSON.parse(readFileSync(join(w.home, 'supervisor.json'), 'utf8')) as Saved
 
 it('on a Mac-style home a saved /model never pins desktop.json’s permission mode into supervisor.json', async () => {
   const w = world(true)
@@ -558,7 +569,6 @@ it('on a Mac-style home a saved /model never pins desktop.json’s permission mo
   expect(args).toContain('--permission-mode=acceptEdits')
   expect(args).not.toContain('--permission-mode=plan')
   expect(lastFlagValue(args, '--model')).toBe('sonnet')
-  await w.host.stop({ quiet: true })
 })
 
 // MCP sign-in through the real host path: the request goes through a file no session can read, the host's tick() takes it, and the
@@ -566,17 +576,13 @@ it('on a Mac-style home a saved /model never pins desktop.json’s permission mo
 const SIGNIN_PAGE = `https://auth.example.com/authorize?client_id=x&redirect_uri=${encodeURIComponent('http://localhost:3118/callback')}&state=st4te`
 
 it('a paste that is not the redirect of the started sign-in never reaches the SDK (R1-6 at the host)', async () => {
-  const w = world(true, {
-    mcp: [{ name: 'docs', status: 'needs-auth' }],
-    signIn: { authUrl: SIGNIN_PAGE },
-  })
+  const w = world(true, { mcp: [{ name: 'docs', status: 'needs-auth' }], signIn: { authUrl: SIGNIN_PAGE } })
   await w.host.attachOrStart(true)
   const child = w.sdk.last()
   await mainCommand(w, '/mcp signin docs')
   const wrong = await mainCommand(w, '/mcp signin-done docs http://localhost:9999/callback?code=c0de&state=st4te')
   expect(wrong.ok).toBe(false)
   expect(child.signInCalls).toEqual(['authenticate:docs'])
-  await w.host.stop({ quiet: true })
 })
 
 it('Main starts without the added tools (their keys would show in the command line) and gets them from setMcpServers once it is up', async () => {
@@ -600,13 +606,11 @@ it('Main starts without the added tools (their keys would show in the command li
   expect(JSON.stringify({ ...o, mcpServers: undefined })).not.toContain(SECRET)
   expect(JSON.stringify(Object.keys(o.mcpServers ?? {}))).not.toContain('example-notes')
   expect(o.strictMcpConfig).toBe(false)
-  await w.advance(1)
-  await flush()
+  await w.advance(1).then(flush)
   await w.advance(1)
   expect(child.mcpSets).toHaveLength(1)
   expect(Object.keys(child.mcpSets[0] ?? {}).sort()).toEqual(['example-notes', 'talos-app'])
   expect(child.mcpSets[0]?.['example-notes']).toMatchObject({ headers: { Authorization: `Bearer ${SECRET}` } })
-  await w.host.stop({ quiet: true })
 })
 
 // ---- the reply debt at the end of Main's turn (#2058) ----
@@ -635,8 +639,7 @@ async function endTurn(w: ReturnType<typeof world>, over: Record<string, unknown
     usage: { input_tokens: 9, output_tokens: 3 },
     ...over,
   } as never)
-  await flush()
-  await flush()
+  await flush().then(flush)
 }
 
 it('a turn that read an owner message and ended without answering is given one more pass, then one row (#2058)', async () => {
@@ -650,7 +653,6 @@ it('a turn that read an owner message and ended without answering is given one m
   await endTurn(w) // the extra pass also ended without an answer
   expect(debtState(w, 'm_one')).toBe('due')
   expect(w.sdk.last().inputs.length).toBe(typed) // never a second nudge
-  await w.host.stop({ quiet: true })
 })
 
 it('fewer requests: the message opens the turn unless Claude can’t answer since before the start, the reply marked last ends it only when nothing waits or hangs on its end, and off changes nothing', async () => {
@@ -670,8 +672,7 @@ it('fewer requests: the message opens the turn unless Claude can’t answer sinc
     try {
       say('m_one') // it waits when Main starts
       await w.host.start()
-      await w.host.tick()
-      await flush()
+      await w.host.tick().then(flush)
       const child = w.sdk.last()
       expect(JSON.stringify(child.inputs)).toContain(on && !wait ? 'words of m_one' : MAIN_POINTER)
       const hook = (child.options as Options).hooks?.PostToolBatch?.[0]?.hooks[0]
@@ -739,12 +740,20 @@ it('fewer requests: the message opens the turn unless Claude can’t answer sinc
 it('a chat command cannot change the signed-in account', async () => {
   const w = world(true, { commands: [{ name: 'logout' }, { name: 'login' }] })
   await w.host.attachOrStart(true)
-  try {
-    for (const command of ['/Logout', '/login']) expect((await mainCommand(w, command)).ok).toBe(false)
-    expect(w.sdk.last().inputs).toEqual([])
-  } finally {
-    await w.host.stop({ quiet: true })
-  }
+  for (const command of ['/Logout', '/login']) expect((await mainCommand(w, command)).ok).toBe(false)
+  expect(w.sdk.last().inputs).toEqual([])
+})
+
+it('Main’s start flag turns Remote Control on at each start, until the owner types off', async () => {
+  const [w, calls] = [world(), [] as unknown[][]]
+  const enableRemoteControl = async (...args: unknown[]) => void calls.push(args)
+  Object.assign(w.host, { queryFn: (p: never) => Object.assign(w.sdk.queryFn(p), { enableRemoteControl }) })
+  await w.host.attachOrStart(true)
+  expect((await mainCommand(w, '/remote-control off')).ok).toBe(true)
+  await w.host.stop({ quiet: true })
+  await w.host.start()
+  await w.host.stop()
+  expect(calls).toEqual([[true, expect.stringMatching(/^talos-main on ./)], [false]])
 })
 
 it('Main answers /context before its first message with the window its context file holds', async () => {
@@ -756,11 +765,7 @@ it('Main answers /context before its first message with the window its context f
     JSON.stringify({ v: 1, session_id: w.id, tokens: 152_000, window: 400_000, at: 1 }),
   )
   Object.assign(w.sdk.last(), { getContextUsage: async () => ({ totalTokens: 152_000, maxTokens: 1_000_000 }) })
-  try {
-    expect((await mainCommand(w, '/context')).text).toContain('152k of 400k')
-  } finally {
-    await w.host.stop({ quiet: true })
-  }
+  expect((await mainCommand(w, '/context')).text).toContain('152k of 400k')
 })
 
 it('a billing key is refused without starting an account sign-in', async () => {
@@ -768,7 +773,6 @@ it('a billing key is refused without starting an account sign-in', async () => {
   await w.host.start()
   expect(w.host.signedOut()).toBe(false)
   expect(w.host.status()).toMatchObject({ phase: 'stopped', stopReason: 'start_failed' })
-  await w.host.stop()
 })
 
 for (const mac of [false, true])

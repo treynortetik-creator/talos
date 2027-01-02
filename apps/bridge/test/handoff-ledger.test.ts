@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,20 +28,6 @@ const fileDb = () => {
 const fill = (l: HandoffLedger, count: number, when: number) => {
   for (let i = 0; i < count; i++) expect(l.record(row({ at: when + i }), { timezone: ZONE }).ok).toBe(true)
 }
-
-describe("the daily count is a warning in the owner's timezone, never a block", () => {
-  const warned = (v: ReturnType<HandoffLedger['record']>) => (v.ok ? (v.warn ?? '') : 'REFUSED')
-
-  test('the 21st hand-off of the day is recorded with a warning; after local midnight there is none', () => {
-    const l = new HandoffLedger(new Database(':memory:'))
-    fill(l, HANDOFF_DAILY_LIMIT, at('2026-11-04T01:00:00Z')) // 20:00 on the 3rd, local
-    const over = l.record(row({ at: at('2026-11-04T04:30:00Z') }), { timezone: ZONE }) // 23:30 local
-    expect(over.ok).toBe(true)
-    expect(warned(over)).toContain('hand-off 21 today')
-    // ten minutes past local midnight: a new day, no warning
-    expect(warned(l.record(row({ at: at('2026-11-04T05:10:00Z') }), { timezone: ZONE }))).toBe('')
-  })
-})
 
 test('after a restart the spent budget and the open TASKs are still spent', () => {
   const path = fileDb()

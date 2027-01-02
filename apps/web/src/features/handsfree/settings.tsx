@@ -93,8 +93,9 @@ export function HandsfreeSettings({ readOnly }: { readOnly: boolean }) {
         <>
           <p className="m-0 text-sm text-text-2">
             Open Hands-free from the More menu. OpenAI gets your voice, chat names, recent messages and your agent’s
-            answers. While you talk, and for 15 minutes after, emails, purchases and other actions you always allow need
-            a tap. Commands and tools you always allow don’t.
+            answers. While you talk, while your agent works on what you asked, and for 15 minutes after you last spoke
+            or that work ended, emails, purchases and other actions you always allow need a tap. Commands and tools you
+            always allow don’t.
           </p>
           <p className="m-0 text-sm">
             This month · {Math.round(status.minutes)} min · about ${status.usd.toFixed(2)}

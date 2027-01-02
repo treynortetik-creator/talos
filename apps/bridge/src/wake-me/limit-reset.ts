@@ -3,9 +3,9 @@
 // below) and take it away when a turn runs again; the bridge's schedule tick looks here. Claude Code in a terminal waits by itself.
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { postSystemNotice, threadRef } from '../context.ts'
+import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { writeFileAtomic } from '../fsutil.ts'
-import { LIMIT_WAKE_NOTE } from '../notify.ts'
+import { LIMIT_WAKE_NOTE, wakeMessageId } from '../notify.ts'
 import type { ScheduleService } from '../schedules/service.ts'
 import { fileSdkStore, sdkThreadIds } from '../sdk-thread/store.ts'
 import { MAIN_LANE } from '../session-lane.ts'
@@ -94,6 +94,13 @@ export function stopLimitWake(svc: ScheduleService, lane: WakeLane): boolean {
   return dropped || (coming && !pending.length)
 }
 
+/** A session was cut off by the limit and its wake is not set yet: the next look sets it. */
+export function limitWakeComing(ctx: BridgeContext, lane: WakeLane): boolean {
+  const s = ctx.schedules ? seen(ctx.paths.home, lane) : null
+  const due = s ? limitWakeAt(s.reset, ctx.clock.now(), ctx.config.config.auto_continue_at_limit, s.stopped) : null
+  return due !== null && ctx.store.kvGet(noted(lane)) !== String(due)
+}
+
 const looking = new WeakSet<ScheduleService>()
 
 /**
@@ -116,23 +123,31 @@ export async function lookAtLimits(svc: ScheduleService): Promise<void> {
       const s = seen(home, lane)
       if (!s) continue
       const key = noted(lane)
+      const turns = ctx.handsfree?.turns
+      const thread = lane.kind === 'thread' ? lane.thread : ctx.config.config.default_thread
       const target = s.reset ? wakeAt(Date.parse(s.reset)) : null
       let waiting = false
       for (const w of ours(svc, lane)) {
         if (on && !s.stopped && w.at === target) waiting = true
         // a turn ran again (or the setting went off): the wake is not needed, and the same reset may set one again
-        else if ((await wakeMe.cancel(w.id, lane)).ok && ctx.store.kvGet(key) === String(w.at)) ctx.store.kvSet(key, '')
+        else if ((await wakeMe.cancel(w.id, lane)).ok) {
+          // the wake for a reset that moved carries on what this one did, also when setting it takes more than one try
+          if (target !== null && turns?.carried(wakeMessageId(w.id))) turns.carry(key, thread, true)
+          if (ctx.store.kvGet(key) === String(w.at)) ctx.store.kvSet(key, '')
+        }
       }
       const due = limitWakeAt(s.reset, svc.now(), on, s.stopped)
+      if (due === null) turns?.drop(key)
       if (due === null || ctx.store.kvGet(key) === String(due)) continue
       // `waiting` with nothing noted: Talos stopped between setting the wake and noting it
-      if (!waiting && !(await wakeMe.set(lane, { at: new Date(due).toISOString(), note: LIMIT_WAKE_NOTE })).ok) continue
+      const args = { at: new Date(due).toISOString(), note: LIMIT_WAKE_NOTE }
+      if (!waiting && !(await wakeMe.set(lane, args, turns?.carried(key))).ok) continue
+      turns?.drop(key)
       if (ctx.store.kvGet(key) === String(due)) {
         for (const w of ours(svc, lane)) wakeMe.drop(w.id) // Stop came while it was being set
         continue
       }
       ctx.store.kvSet(key, String(due))
-      const thread = lane.kind === 'thread' ? lane.thread : ctx.config.config.default_thread
       await postSystemNotice(ctx, LIMIT_WAKE_LINE, { thread: threadRef(ctx, thread) })
     }
   } catch (e) {

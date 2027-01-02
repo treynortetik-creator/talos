@@ -6,6 +6,7 @@
 // Center, media keys) can stop it; otherwise it waits for the next Listen. Nothing here plays out loud without a tap that asked for it.
 import {
   type AttachmentRefT,
+  SPEAK_AHEAD_FEATURE,
   SPEAK_FEATURE,
   SPEAK_FIRST_POLL_MS,
   SPEAK_FIRST_POLL_WINDOW_MS,
@@ -18,7 +19,8 @@ import { type TalosClient, TalosClientError } from '../../lib/client.ts'
 import { macWords } from '../../lib/hostWords.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
 import { type AudioPart, audioPlayer, mediaControlsAvailable, screenOf, subscribeAudio } from './audioPlayer.ts'
-import { mediaUrl } from './media.ts'
+import { mediaUrl, onMediaFetchFailed } from './media.ts'
+import { dropPrepared, forgetPrepared, type Prepared, prepare, preparedFor, stopPreparing } from './speakAhead.ts'
 
 export type SpeakView = {
   /** 'loading' from the tap until the audio is ready; 'failed' keeps `message` on screen until the next tap. */
@@ -135,10 +137,27 @@ export function resetSpeak(): void {
   runs.clear()
   views.clear()
   marks = null
+  spoiled.clear()
+  forgetPrepared()
   for (const off of registered.values()) off()
   registered.clear()
   for (const l of [...listeners]) l()
 }
+
+/** Messages whose audio is bad or gone: the next tap has the Mac make it again. Playing takes the name off. */
+const spoiled = new Set<string>()
+function spoil(key: string): void {
+  const id = key.slice('speak:'.length)
+  spoiled.add(id)
+  dropPrepared(id)
+}
+
+/** The Mac sent the file again and it still does not play: the file is bad, unless it was the connection that failed. */
+const MEDIA_ERR_NETWORK = 2
+const isBad = (client: TalosClient): boolean =>
+  client.store.getState().connection === 'online' && audioPlayer.element().error?.code !== MEDIA_ERR_NETWORK
+/** The Mac says that it has the file no more (any other refusal is about the connection or the relay). */
+const isGone = (code: string): boolean => code === 'bad_frame' || code === 'media_removed'
 
 // A player item for this message that fails to load gets one ask to the Mac for the file (the relay keeps media about a week).
 const registered = new Map<string, () => void>()
@@ -153,6 +172,7 @@ function watchPlayer() {
     // Playing now: a "ready" hint for this message is out of date.
     if (st.playing && cur?.startsWith('speak:')) {
       const id = cur.slice('speak:'.length)
+      spoiled.delete(id)
       const v = views.get(id)
       if (v?.hint)
         setView(id, {
@@ -185,6 +205,7 @@ function keepFileReachable(client: TalosClient, key: string, mediaId: string, on
     src = `${mediaUrl(mediaId)}?c=2&r=1`
     audioPlayer.rowSrcChanged(key, src)
   })
+  const offGone = onMediaFetchFailed(client, mediaId, (_removed, code) => void (asked && isGone(code) && spoil(key)))
   // Once the owner has been told it failed, a file that turns up later must not start playing by itself.
   const gaveUp = () => {
     offReady()
@@ -195,11 +216,13 @@ function keepFileReachable(client: TalosClient, key: string, mediaId: string, on
     onError: () => {
       if (asked) {
         if (!back) return // the wait for the Mac goes on
+        if (isBad(client)) spoil(key)
         clearTimeout(timer)
         gaveUp()
         return
       }
       asked = true
+      if (audioPlayer.state().src.startsWith('blob:')) dropPrepared(key.slice('speak:'.length)) // the copy held here is no good
       if ('fetchMedia' in client) (client as SocketClient).fetchMedia(mediaId)
       timer = setTimeout(gaveUp, REHYDRATE_MS)
     },
@@ -207,6 +230,7 @@ function keepFileReachable(client: TalosClient, key: string, mediaId: string, on
   registered.set(key, () => {
     clearTimeout(timer)
     offReady()
+    offGone()
     unregister()
   })
 }
@@ -216,6 +240,7 @@ function keepPiecesReachable(client: TalosClient, key: string, onFailed: (msg: s
   watchPlayer()
   registered.get(key)?.()
   let asking: string | null = null
+  let offGone: () => void = () => {}
   const back = new Set<string>()
   let timer: ReturnType<typeof setTimeout> | undefined
   const offReady = client.onFrame('media.ready', (f) => {
@@ -235,11 +260,14 @@ function keepPiecesReachable(client: TalosClient, key: string, onFailed: (msg: s
       const id = audioPlayer.currentPartId()
       if (!id || asking === id) return // the wait for the Mac goes on
       if (back.has(id)) {
+        if (isBad(client)) spoil(key)
         clearTimeout(timer)
         gaveUp()
         return
       }
       asking = id
+      offGone()
+      offGone = onMediaFetchFailed(client, id, (_removed, code) => void (isGone(code) && spoil(key)))
       if ('fetchMedia' in client) (client as SocketClient).fetchMedia(id)
       clearTimeout(timer)
       timer = setTimeout(gaveUp, REHYDRATE_MS)
@@ -248,6 +276,7 @@ function keepPiecesReachable(client: TalosClient, key: string, onFailed: (msg: s
   registered.set(key, () => {
     clearTimeout(timer)
     offReady()
+    offGone()
     unregister()
   })
 }
@@ -270,6 +299,30 @@ function nextAskMs(state: string, heard: boolean, tapAt: number): number {
   return SPEAK_POLL_MS
 }
 
+/** The Mac says that it uses no paid voice for an ask without a tap, and that it can make a message again. */
+const macMakesAhead = (client: TalosClient): boolean =>
+  client.store.getState().presence.features?.includes(SPEAK_AHEAD_FEATURE) === true
+
+/** A message has been on screen a moment: the audio is fetched now so that a tap plays at once (speakAhead.ts). Quiet; nothing shows. */
+export function prepareSpeak(client: TalosClient, m: { id: string; thread_id: string }): void {
+  if (macMakesAhead(client) && refusal(client) === null && !runs.has(m.id)) void prepare(client, m)
+}
+
+/** The audio was fetched before the tap: it is opened in the tap itself, with no ask to the Mac (speakAhead.ts). */
+function playPrepared(client: TalosClient, m: { id: string }, p: Prepared, key: string): void {
+  const note = countNote(p.note.chars, p.note.total, p.note.truncated)
+  setView(m.id, { status: 'idle', ...(note ? { note } : {}) })
+  marks = { id: m.id, lists: p.marks }
+  audioPlayer.open(
+    { key, mediaId: p.ref.media_id, title: NOW_PLAYING_TITLE, mime: p.ref.mime, size: p.ref.size },
+    p.url,
+    [],
+    { play: true },
+  )
+  // after open: a player that still says "failed" would call this row's onError at once
+  keepFileReachable(client, key, p.ref.media_id, (msg) => setView(m.id, { status: 'failed', message: msg }))
+}
+
 /**
  * The tap. Asks the Mac, follows its answers until 'ready' or 'failed', then hands the audio to the player. A long message
  * comes in pieces ('partial'): the first plays at once and the rest are added to the same player item as they come. A second tap while
@@ -281,7 +334,9 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
   const pausesAtTap = audioPlayer.pauseRequestCount()
   const screenAtTap = currentScreen()
   const why = refusal(client)
-  if (why) {
+  // what is on this device plays without the Mac
+  const ready = preparedFor(m.id, why !== null)
+  if (why && !ready) {
     setView(m.id, { status: 'failed', message: why })
     return
   }
@@ -290,11 +345,25 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
   const mine = ++epoch
   runs.set(m.id, mine)
   audioPlayer.unlock() // now, inside the tap: the clip may come many seconds later
+  stopPreparing(m.id)
+  if (ready && !speakerTaken(pausesAtTap, speakKey(m.id), screenAtTap)) {
+    runs.delete(m.id)
+    playPrepared(client, m, ready, speakKey(m.id)) // play() runs inside this tap
+    return
+  }
+  if (why) {
+    runs.delete(m.id)
+    setView(m.id, { ...speakView(m.id), hint: READY_HINT }) // something else is playing, and the Mac can't be asked
+    return
+  }
   const live = () => runs.get(m.id) === mine
   const prior = speakView(m.id).note
   setView(m.id, { status: 'loading', ...(prior ? { note: prior } : {}) })
   const key = speakKey(m.id)
   const tapAt = Date.now()
+  const remake = spoiled.has(m.id) && macMakesAhead(client)
+  registered.get(key)?.() // a file that failed is not waited for any more
+  registered.delete(key)
   void (async () => {
     let fresh = true
     let deadline = 0
@@ -305,7 +374,12 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
     for (;;) {
       let a: Awaited<ReturnType<typeof speak.request>>
       try {
-        a = await speak.request({ messageId: m.id, threadId: m.thread_id, fresh })
+        a = await speak.request({
+          messageId: m.id,
+          threadId: m.thread_id,
+          fresh,
+          ...(remake && fresh ? { again: true } : {}),
+        })
       } catch (e) {
         if (!live()) return
         // with pieces playing, a lost ask (offline for a moment, the rate limit) is asked again; before that it is the failure
@@ -322,6 +396,7 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
       }
       if (!live()) return
       misses = 0
+      if (fresh) spoiled.delete(m.id)
       fresh = false
       if (a.state === 'failed') {
         runs.delete(m.id)
@@ -358,7 +433,6 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
           }
           opened = true
           const first = pieces[0] as AttachmentRefT
-          keepPiecesReachable(client, key, (msg) => setView(m.id, { status: 'failed', message: msg }))
           setView(m.id, base)
           marks = { id: m.id, lists: a.marks }
           audioPlayer.open(
@@ -375,6 +449,7 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
             [],
             { play: true },
           )
+          keepPiecesReachable(client, key, (msg) => setView(m.id, { status: 'failed', message: msg })) // after open, as above
         }
         if (done || a.state !== 'partial') return
         if (!deadline) deadline = Date.now() + (a.waitS ?? DEFAULT_WAIT_S) * 1000 + SLACK_MS
@@ -407,7 +482,6 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
           setView(m.id, { ...base, hint: READY_HINT })
           return
         }
-        keepFileReachable(client, key, a.media.media_id, (msg) => setView(m.id, { status: 'failed', message: msg }))
         setView(m.id, base)
         marks = { id: m.id, lists: a.marks }
         audioPlayer.open(
@@ -416,6 +490,7 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
           [],
           { play: true },
         )
+        keepFileReachable(client, key, a.media.media_id, (msg) => setView(m.id, { status: 'failed', message: msg })) // after open, as above
         return
       }
       if (!deadline) deadline = Date.now() + (a.waitS ?? DEFAULT_WAIT_S) * 1000 + SLACK_MS

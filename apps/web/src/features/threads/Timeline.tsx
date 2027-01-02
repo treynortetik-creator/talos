@@ -1092,7 +1092,8 @@ export function Timeline({
             data-testid="timeline"
             data-pictures=""
           >
-            <div ref={content} onLoadCapture={browserMoves.loaded}>
+            {/* a long word breaks: one that sticks out makes the whole chat scroll sideways */}
+            <div ref={content} onLoadCapture={browserMoves.loaded} className="break-words">
               {hasMore && !olderNeedsMac && (
                 <div className="flex justify-center py-2">
                   <Button

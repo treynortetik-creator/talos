@@ -197,6 +197,7 @@ export async function launchTry(
     await boundary
     if (rec.gen !== gen || rec.state !== 'starting' || h.detached()) return { result: 'unavailable' }
   }
+  rec.remote?.prepare(options)
   const input = claudeInput(p.homePaths.home, options, () => rec.q, rec.id, server?.env?.TALOS_AGENT_DIR)
   rec.input = input
   rec.steer = noSteer()
@@ -293,5 +294,6 @@ export async function launchTry(
       )
     return { result: 'failed' }
   }
+  rec.remote?.started(q)
   return { up: gen, mode }
 }

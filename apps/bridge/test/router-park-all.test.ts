@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { existsSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock, loadExampleConfig, t } from '@talos-app/testkit'
 import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
@@ -99,7 +99,8 @@ test(
     x.workers({ trip: 'live', garden: 'busy', books: 'live' })
     x.limits([five(96, inMs(3 * H))])
     await x.tick()
-    for (const id of ['trip', 'garden', 'books']) expect(existsSync(x.control(id))).toBe(true)
+    for (const id of ['trip', 'garden', 'books'])
+      expect(JSON.parse(readFileSync(x.control(id), 'utf8')).until).toBe(inMs(3 * H))
     await waitFor(() => x.told().length > 0, 3000, 'the one notice')
     await x.tick()
     expect(x.told()).toHaveLength(1)

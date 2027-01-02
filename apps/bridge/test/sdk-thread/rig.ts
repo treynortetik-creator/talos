@@ -100,8 +100,9 @@ export function rigPort(
 export function wired(
   sdk: { queryFn: unknown },
   thread: () => WorkerThread = () => ({ ...FAKE_THREAD, id: 'trip', runtime: 'sdk' }),
+  more: Partial<SdkThreadPort> = {},
 ) {
-  const { port, clock, posts } = rigPort({}, thread)
+  const { port, clock, posts } = rigPort({}, thread, {}, more)
   const home = realpathSync(testTempDir('talos-wired-'))
   const queryFn = sdk.queryFn as SdkQueryFn
   const w = createSdkRunner({ ...port, home, queryFn, maxLive: () => null, liveElsewhere: () => 0 })

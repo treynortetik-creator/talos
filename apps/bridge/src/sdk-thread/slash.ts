@@ -7,6 +7,7 @@ import {
   contextText,
   ModelValue,
   modelDisplayName,
+  SDK_ONLY_COMMAND,
   sdkCommandHint,
   typedCommandLine,
   WORKER_MCP_APP,
@@ -28,6 +29,7 @@ import {
   needsSignIn,
 } from './mcp-signin.ts'
 import type { SdkContextUsage, SdkQuery } from './port.ts'
+import { REMOTE_WORDS, type RemoteControl } from './remote-control.ts'
 import { SLASH_REPLY_MS, type SlashReplyPort, type SlashReplyWait } from './slash-reply.ts'
 import { answerModelNow, answerSetting, type SlashSettings } from './slash-setting.ts'
 import type { SdkState } from './states.ts'
@@ -68,6 +70,8 @@ export interface SlashSeat {
   reply?: { arm(): SlashReplyWait }
   /** `/model x` and `/effort x`, kept in the host's saved settings as well (slash-setting.ts); absent: they are typed in as any command. */
   settings?: SlashSettings
+  /** `/remote-control`, which the SDK has as a call only (remote-control.ts). */
+  remote?: Pick<RemoteControl, 'command'>
 }
 
 export const SLASH_WORDS = {
@@ -75,7 +79,8 @@ export const SLASH_WORDS = {
   busy: 'A turn is running in the session. Send this again when the turn ends.',
   unknown: (name: string) => `The session has no /${name} command.`,
   notCommand: "That isn't a slash command.",
-  compacting: 'Compacting the conversation. The trace shows where it was cut.',
+  compacting: 'Compacting this chat…',
+  compactTooShort: "There isn't enough in this chat to compact yet.",
   stale: 'That command was too old to run. Send it again.',
   moved: 'This thread moved to the terminal before that command ran, so it was not run. Send it again.',
   sent: (name: string) => `Sent /${name} to the session.`,
@@ -149,8 +154,9 @@ async function answerSignIn(seat: SlashSeat, verb: string, rest: string[], owner
   const signIn = seat.mcp?.signIn
   if (!signIn) return { ok: false, text: MCP_SIGN_IN_WORDS.cantAsk }
   const done = verb === MCP_SIGN_IN.completeVerb
-  // `done <name> [<address>]`: the address is the last word when there is more than the name
-  const pasted = done && rest.length > 1 ? rest[rest.length - 1] : undefined
+  // `done <name> [<address>]`: a name can have spaces, so the last word is the address only when it is one (the bridge sends it whole)
+  const last = rest.at(-1)
+  const pasted = done && rest.length > 1 && last?.includes('://') ? last : undefined
   const name = (done && pasted !== undefined ? rest.slice(0, -1) : rest).join(' ')
   if (!name) return { ok: false, text: MCP_SIGN_IN_WORDS.usage(verb) }
   try {
@@ -208,7 +214,7 @@ export async function answerSlash(
   text: string,
   /** `owner`: the line came from the owner's own signed control (a wake the hub wrote with `by: owner`, or the bridge's request to
    * Main). Only that may sign in to a server. */
-  opts: { owner?: boolean } = {},
+  opts: { owner?: boolean; at?: number } = {},
 ): Promise<SlashAnswer> {
   const started = Date.now()
   if (!isSlashCommand(text)) return { ok: false, text: SLASH_WORDS.notCommand }
@@ -224,6 +230,8 @@ export async function answerSlash(
     const ctx = await answerContext(seat, args)
     if (ctx) return ctx
   }
+  if (name === SDK_ONLY_COMMAND && seat.remote)
+    return opts.owner ? seat.remote.command(args, opts.at) : { ok: false, text: REMOTE_WORDS.ownerOnly }
   // Sign-in and sign-out never reach the stream, even when the session lists a command by that name.
   const hint = sdkCommandHint(name)
   if (isSignInOrOut(name)) return { ok: false, text: hint ?? SLASH_WORDS.unknown(name) }
@@ -294,9 +302,11 @@ export function slashSeat(
     home?: string
     /** Fits a `/context` reading to the window the thread's file still holds (context-meter.ts `fitContext`). */
     fit?: (u: SdkContextUsage) => SdkContextUsage
+    remote?: SlashSeat['remote']
   } = {},
 ): SlashSeat {
   return {
+    ...(extra.remote ? { remote: extra.remote } : {}),
     ...(settings ? { settings } : {}),
     reply: replies && { arm: () => replies.arm(within) },
     get state() {

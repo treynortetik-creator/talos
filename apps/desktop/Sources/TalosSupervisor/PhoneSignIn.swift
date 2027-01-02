@@ -10,6 +10,8 @@ public enum SignInCardState: Equatable, Sendable { case posted, coming, none }
 /// signed Send comes back in `signin-answer.json`; it is checked here (`SignInRules.verify`, against devices.json and this
 /// object's own record of the link) and only then does the code go into the login. The code is never written, logged or audited.
 /// When `claude auth status` says signed in, the sessions that waited restart.
+/// The helper's desk (signin-desk.ts) works on the same files: each takes only the answer for its own link, and leaves a fresh
+/// signin.json about the other's login alone.
 ///
 /// Everything happens on its own queue, one `step` at a time. It never waits for the workers' queue (it reads what they last
 /// published, and asks for restarts without waiting), so the workers may stop it from theirs.
@@ -131,6 +133,8 @@ public final class PhoneSignIn: @unchecked Sendable {
   private var cur: Current?
   private var last: SignInStateFile.Last?
   private var wrote: SignInStateFile?
+  /// A signin.json was there at the first look and has not been replaced yet.
+  private var left = false
   private var wroteAt: Double = 0
 
   /// Read from other threads: the running login (so a stop can end it at once), whether a stop is asked, the published link's id, and
@@ -233,13 +237,13 @@ public final class PhoneSignIn: @unchecked Sendable {
     lock.withLock { loginComing = coming }
   }
 
-  /// The first look of a copy that runs the workers: what an earlier one left is nobody's.
+  /// The first look of a copy that runs the workers. A code somebody had taken and not used is nobody's. An answer not taken may be the
+  /// helper's: the bridge takes back what stays.
   private func open() {
     opened = true
-    unlink(path(SignInRules.answerFile))
     try? FileManager.default.removeItem(atPath: path(SignInRules.answerFile + ".taken"))
-    // a state file left behind is replaced by "nothing waits", so its card closes at once
-    if FileManager.default.fileExists(atPath: path(SignInRules.stateFile)) { write(SignInStateFile(at: ISOTime.string(d.now()))) }
+    // a state file left behind is replaced by "nothing waits", so its card closes: at once, or when it is no longer fresh
+    left = FileManager.default.fileExists(atPath: path(SignInRules.stateFile))
   }
 
   private func close() {
@@ -475,14 +479,17 @@ public final class PhoneSignIn: @unchecked Sendable {
   }
 
   private func publish() {
-    if cur == nil && last == nil { return }
+    if cur == nil && last == nil && !left { return }
     var file = SignInStateFile(at: "", prompt: cur?.prompt, last: last)
     if file == wrote && (cur == nil || d.awake() - wroteAt < timings.beat) { return }
+    // a fresh file about another's login: written over, its card would close or never hear the end
+    if let id = SignInStateFile.freshId(home: d.home, nowMs: d.now() * 1000), id != wrote?.prompt?.id ?? wrote?.last?.id { return }
     let same = file
     file.at = ISOTime.string(d.now())
     guard write(file) else { return }
     wrote = same
     wroteAt = d.awake()
+    left = false
   }
 
   @discardableResult
@@ -497,10 +504,10 @@ public final class PhoneSignIn: @unchecked Sendable {
   }
 
   private func takeAnswer() {
-    let (found, answer) = SignInAnswer.take(home: d.home)
+    let (found, answer) = SignInAnswer.take(home: d.home, id: cur?.prompt.id, nowMs: d.now() * 1000)
     guard found else { return }
-    // for a link that is not waiting any more, or a second answer for one that took a code: nothing is typed
-    guard let a = answer, var c = cur, ExactText.equal(a.signinId, c.prompt.id), !c.answered else {
+    // unreadable, or a second answer for a link that took a code: nothing is typed
+    guard let a = answer, var c = cur, !c.answered else {
       return d.audit("signin_answer_ignored")
     }
     let devices = d.home + "/devices.json"

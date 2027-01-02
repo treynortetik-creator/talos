@@ -42,7 +42,7 @@ import {
 import { claudeConfigDir } from '../claude-dir.ts'
 import { readJsonFile, regularText, removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { realFileSync } from '../real-file.ts'
-import { SDK_CONTEXT_FILE, type SdkContextFile } from '../sdk-thread/context-meter.ts'
+import { isCompacting, SDK_CONTEXT_FILE, type SdkContextFile, sdkContextPath } from '../sdk-thread/context-meter.ts'
 import { workerDir } from '../worker/files.ts'
 
 /** Read this much of the end of a transcript first, then this much if no reply was in it (one tool result can be huge). */
@@ -211,6 +211,8 @@ type Cached = { key: string; reading: ContextReading | undefined }
 type Found = { session: string; path: string | undefined; at: number }
 /** What one context.json said for the session workers.json named when it was read: a window, or that it names another session. */
 type KeptWindow = { session_id: string; window: number; at: unknown; mtimeMs: number }
+/** sdk-context.json: the figures for this session, and the window, which stands alone between a compaction and the next reply. */
+type OwnReading = { file?: SdkContextFile; window?: number }
 type CachedWindow = { checkedAt: number; key: string; window: number | undefined; other: boolean }
 
 export class WorkerContextFeed {
@@ -218,7 +220,7 @@ export class WorkerContextFeed {
   private cache = new Map<string, Cached>()
   private found = new Map<string, Found>()
   private windows = new Map<string, CachedWindow>()
-  private own = new Map<string, { key: string; file: SdkContextFile | undefined }>()
+  private own = new Map<string, { key: string } & OwnReading>()
   /** The last good window per thread, for the session id it was reported for (see the KNOWN LIMITATION above). */
   private kept = new Map<string, KeptWindow>()
 
@@ -229,6 +231,8 @@ export class WorkerContextFeed {
       /** The Talos home, where `workers/<thread>/context.json` lives. */
       talosHome: string
       now?: () => number
+      /** The thread a session's running turn answers, when the owner's message started it (WorkerStore.turnThread). */
+      turnThread?: (thread: string, lastTurnEnd: number) => string | undefined
     },
   ) {}
 
@@ -249,7 +253,7 @@ export class WorkerContextFeed {
       const path = this.pathOf(thread, claudeDir, e.cwd, e.session_id)
       const fromTranscript = path ? this.read(thread, path) : undefined
       // an SDK thread's own messages (sdk-thread/context-meter.ts) count too: the newer of the two wins, the messages on a tie
-      const own = e.runtime === 'sdk' ? this.readOwn(thread, e.session_id) : undefined
+      const { file: own, window: ownWindow } = e.runtime === 'sdk' ? this.readOwn(thread, e.session_id) : {}
       const useOwn = own !== undefined && (!fromTranscript?.at || Date.parse(fromTranscript.at) <= own.at)
       const reading: ContextReading | undefined = useOwn
         ? { tokens: own.tokens, at: new Date(own.at).toISOString() }
@@ -258,8 +262,8 @@ export class WorkerContextFeed {
         session_id: e.session_id,
         scope: { thread_id: thread },
         source: 'hooks',
-        // an SDK thread's session is the runner's: the owner's Stop reaches it (session/sdk-stop.ts), so it says so; a pane's has none
-        capabilities: e.runtime === 'sdk' ? ['stop'] : [],
+        // `compact`: a typed /compact reaches this session. `stop`: only the SDK runner's, which the owner's Stop reaches (session/sdk-stop.ts)
+        capabilities: e.runtime === 'sdk' ? ['stop', 'compact'] : ['compact'],
         rate_limits: [], // the plan's limits are one pool: main's state carries the newest reading of any session (usage-pool.ts)
         surfaces: [],
         at: reading?.at ?? e.started_at ?? e.last_turn_at ?? new Date(0).toISOString(),
@@ -267,10 +271,14 @@ export class WorkerContextFeed {
       if (e.runtime === 'sdk' && e.state === 'busy') {
         state.busy = true
         if (e.turn_started_at) state.turn_id = e.turn_started_at // the turn a Stop names
+        const answers = this.o.turnThread?.(thread, Date.parse(e.last_turn_at ?? '') || 0)
+        if (answers) state.turn_thread_id = answers
+        const now = (this.o.now ?? Date.now)()
+        if (isCompacting(sdkContextPath(this.o.talosHome, thread), e.session_id, now)) state.compacting = true
       }
       if (reading) {
         const status = this.reportedWindow(thread, e.session_id)
-        const reported = askedWindow(this.o.talosHome, thread, e, status) ?? own?.window ?? status
+        const reported = askedWindow(this.o.talosHome, thread, e, status) ?? ownWindow ?? status
         // the guess comes last: tokens above the kept window try the status line's before it
         const window =
           [reported, status].find((w) => w !== undefined && reading.tokens <= w) ??
@@ -386,18 +394,21 @@ export class WorkerContextFeed {
     return out
   }
 
-  /** The numbers the SDK runner took from its own messages for this session (sdk-context.json), or undefined: none, another session's, not a plain small file, a bad shape. */
-  private readOwn(thread: string, sessionId: string): SdkContextFile | undefined {
+  /** The numbers the SDK runner took from its own messages for this session (sdk-context.json); no `file`: none, another session's, not a plain small file, a bad shape. */
+  private readOwn(thread: string, sessionId: string): OwnReading {
     const path = join(this.o.talosHome, 'workers', thread, SDK_CONTEXT_FILE)
     const key = `${sessionId}:${statKey(path)}`
     const hit = this.own.get(thread)
-    if (hit && hit.key === key) return hit.file
-    let file: SdkContextFile | undefined
+    if (hit && hit.key === key) return hit
+    const own: { key: string } & OwnReading = { key }
     try {
       const st = lstatSync(path)
       if (st.isFile() && st.size <= USAGE_FILE_MAX_BYTES) {
         const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<SdkContextFile> | null
         const now = (this.o.now ?? Date.now)()
+        const w = raw?.window
+        const fits = Number.isInteger(w) && Number(w) >= CONTEXT_WINDOW_MIN && Number(w) <= CONTEXT_WINDOW_MAX
+        if (fits) own.window = w as number
         if (
           raw?.v === 1 &&
           raw.session_id === sessionId &&
@@ -407,16 +418,15 @@ export class WorkerContextFeed {
           typeof raw.at === 'number' &&
           Number.isFinite(raw.at) &&
           raw.at <= now + USAGE_FUTURE_SKEW_MS &&
-          (raw.window === undefined ||
-            (Number.isInteger(raw.window) && raw.window >= CONTEXT_WINDOW_MIN && raw.window <= CONTEXT_WINDOW_MAX))
+          (w === undefined || fits)
         )
-          file = raw as SdkContextFile
+          own.file = raw as SdkContextFile
       }
     } catch {
       // missing or not JSON: the transcript's reading stands
     }
-    this.own.set(thread, { key, file })
-    return file
+    this.own.set(thread, own)
+    return own
   }
 
   private read(thread: string, path: string): ContextReading | undefined {

@@ -12,6 +12,7 @@ import { keyFileExists, keyPath } from '../secrets/files.ts'
 import { readSmallFile } from '../small-file.ts'
 import { Call } from './call.ts'
 import { type Provider, realtime } from './realtime.ts'
+import { SpokenTurns } from './spoken-turns.ts'
 
 const KEY = 'OPENAI_API_KEY'
 type Request = FrameOf<'handsfree'>
@@ -24,6 +25,7 @@ const monthNumber = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5
 
 // One conversation per Mac, bound to the paired device which started it. Replacing a peer preserves this conversation.
 export class Handsfree {
+  readonly turns: SpokenTurns
   private call?: Call
   private starting = false
   private enabled: boolean
@@ -39,6 +41,7 @@ export class Handsfree {
       return r.kind === 'data' ? r.text.trim() : ''
     },
   ) {
+    this.turns = new SpokenTurns(ctx)
     this.enabled = ctx.store.kvGet('handsfree.enabled') === 'yes'
     this.cap = Number(ctx.store.kvGet('handsfree.cap')) || HANDSFREE_CAP_DEFAULT_USD
     this.usage = { month: '', ms: 0, usd: 0 }
@@ -88,6 +91,7 @@ export class Handsfree {
   }
 
   stop(why = 'stop') {
+    if (why === 'shutdown') this.turns.stop()
     const c = this.call
     if (!c) return
     this.call = undefined
@@ -97,6 +101,7 @@ export class Handsfree {
   }
 
   asked(f: FrameOf<'message'>) {
+    this.turns.mark(f.thread_id)
     const c = this.call
     if (c && f.device_id === c.device && f.handsfree === c.id) c.asked(f)
   }

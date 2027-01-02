@@ -37,7 +37,6 @@ function box(over: Partial<ChromeKeeperDeps> = {}) {
     listeners: [] as number[],
     closes: [] as string[],
   }
-
   const deps: ChromeKeeperDeps = {
     clock,
     log: createLogger(null, 'debug', () => {}),
@@ -92,12 +91,9 @@ describe('launching', () => {
     const b = box()
     await b.up()
     const l = b.launches[0] as (typeof b.launches)[number]
-    expect(l.bin).toBe('/opt/chrome/Chrome')
-    expect(l.args).toContain('--remote-debugging-address=127.0.0.1')
-    expect(l.args).toContain('--remote-debugging-port=9333')
-    expect(l.args).toContain(`--user-data-dir=${b.profileDir}`)
-    expect(l.args).toContain('--deny-permission-prompts')
-    expect(l.env).toEqual({ HOME: '/home/alex', PATH: '/usr/bin' })
+    const flags = ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=9333', '--deny-permission-prompts']
+    expect(l.args).toEqual(expect.arrayContaining([...flags, `--user-data-dir=${b.profileDir}`]))
+    expect([l.bin, l.env]).toEqual(['/opt/chrome/Chrome', { HOME: '/home/alex', PATH: '/usr/bin' }])
     expect(b.keeper.wsUrl).toBe(URL_A)
     const closing = b.keeper.close(true)
     l.proc.exit()

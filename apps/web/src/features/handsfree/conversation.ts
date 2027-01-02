@@ -7,6 +7,8 @@ export type Display = {
   phase: 'start' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'signal' | 'paused' | 'ended' | 'limit'
   thread: string
   mic: boolean
+  /** The sign is up but the microphone is not open yet; `asked`: that takes long enough to be a question to the person. */
+  opening?: 'soon' | 'asked' | undefined
   words: string
   offer?: string
   /** The chat whose accepted answer is a card: shown here, while the open chat stays. */
@@ -21,6 +23,8 @@ type Turn = {
   /** What the voice made of it: a question for the agent, or small talk it answered itself. */
   asked?: boolean
   handled?: boolean
+  /** The voice was well into its own answer: a sentence that only asks for a repeat got what it asked for, also when it is cut off. */
+  answered?: boolean
   /** Said over Talos while it spoke: "stop" then means the talking, not the conversation. */
   over: boolean
 }
@@ -30,6 +34,10 @@ const HOLD_MS = 1000
 const DECIDE_MS = 3500
 /** It is still talking: a long answer of its own ("say that again") is only known as one at its end. */
 const TALKING_MS = 15000
+/** More than it says while the agent works ("Let me check."): this is an answer of its own. */
+const OWN_ANSWER_CHARS = 60
+/** An allowed microphone opens sooner than this. */
+const ASKED_MS = 500
 /** A pause nothing ends: the conversation does, like one nobody speaks in. */
 const PAUSE_MS = 5 * 60_000
 
@@ -40,7 +48,17 @@ const WAIT = /^(?:wait|hold on|one moment|one second|just a (?:moment|second|min
 const YES =
   /^(?:yes|yeah|yep|yup|sure|ok|okay|of course|absolutely|definitely|go ahead|read it|please do|i do|lets hear it)(?: (?:yes|please|sure|thanks|go ahead|read it|tell me|i do|i would|do that|lets hear it))*$/
 const NO = /^(?:no|nope|not now|later)(?: (?:thanks|thank you|not now|later))*$/
+const AGAIN =
+  /^(?:(?:sorry|pardon|excuse me|what|wait) )*(?:again|once more|one more time|come again|pardon(?: me)?|sorry|what|what was that|what did you (?:just )?say|(?:i )?(?:didnt|did not) (?:catch|hear|get) (?:that|it|you)|repeat(?: (?:that|it|this|the answer|what you (?:just )?said))?(?: for me)?|(?:say|repeat|read|tell me)(?: (?:that|it|this|the answer|what you (?:just )?said))?(?: for me)?(?: (?:again|once more|one more time|slowly|slower|more slowly))+)$/
 const SWITCH = /^(?:(switch|change|go|move|take me)(?: back)?(?: over)? to (.+)|open (.+ (?:chat|thread)))$/
+
+const plain = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+const bare = (said: string) => said.replace(FIRST, '').replace(/ (?:please|thanks)$/, '')
 
 // The peer supplies the transcript. Never sign a tool argument, chat text from the relay, a partial transcript or a card action.
 export class Conversation {
@@ -58,8 +76,11 @@ export class Conversation {
   private turns = new Map<string, Turn>()
   private cutTurn?: Turn
   private responseTurn?: Turn
+  private speech = ''
   private heard: string[] = []
   private playback?: { id: string; response?: string }
+  /** What is spoken now is a part of a long answer, and the next one follows at once. */
+  private more = false
   private completed = new Set<string>()
   private pending = new Set<string>()
   private tones = new Tones()
@@ -111,7 +132,7 @@ export class Conversation {
       const resumed = this.resumed
       this.resumed = false
       // The Mac gives up on a conversation that was quiet for long: going on after a pause then starts a new one.
-      if (resumed && this.session && (r.problem === 'ended' || r.problem === 'silence')) {
+      if (resumed && this.session && ['ended', 'silence', 'unheard'].includes(r.problem ?? '')) {
         this.session = undefined
         this.seq = 0
         // The new session knows no question and no offer of the old one; an answer still comes to the chat as text.
@@ -165,7 +186,11 @@ export class Conversation {
           switch (item.type) {
             case 'ready':
               clearTimeout(this.watch)
-              this.set({ phase: this.pending.has(this.state.thread) ? 'thinking' : 'listening', mic: true })
+              this.set({
+                phase: this.pending.has(this.state.thread) ? 'thinking' : 'listening',
+                mic: true,
+                opening: 'soon',
+              })
               if (this.missed) this.miss()
               break
             case 'offer':
@@ -198,8 +223,11 @@ export class Conversation {
   async openMic() {
     const peer = this.peer
     if (!peer || !this.state.mic) return
+    const asked = setTimeout(() => {
+      if (peer === this.peer && this.state.opening) this.set({ opening: 'asked' })
+    }, ASKED_MS)
     try {
-      if ((await peer.open()) && peer === this.peer && this.state.mic) {
+      if ((await peer.open(() => this.set({ opening: undefined }))) && peer === this.peer && this.state.mic) {
         this.tones.play(760)
         this.retries = 0
       }
@@ -209,6 +237,8 @@ export class Conversation {
       // tries again.
       if (this.shell && (error as Error).name !== 'NotAllowedError') this.hold('closed')
       else this.stop('mic')
+    } finally {
+      clearTimeout(asked)
     }
   }
   private mute() {
@@ -378,12 +408,8 @@ export class Conversation {
     this.control({ action: 'offer', yes })
   }
   private command(id: string, text: string, over: boolean) {
-    const said = text
-      .toLowerCase()
-      .replace(/['’]/g, '')
-      .replace(/[^\p{L}\p{N}]+/gu, ' ')
-      .trim()
-    const words = said.replace(FIRST, '').replace(/ (?:please|thanks)$/, '')
+    const said = plain(text)
+    const words = bare(said)
     if ((END.test(words) && words.split(' ').length < 7) || (STOP.test(words) && !over)) {
       this.turns.delete(id) // the command itself is no missing sentence
       this.stop()
@@ -434,11 +460,15 @@ export class Conversation {
         if (this.heard.length > 24) this.heard.shift()
         this.playback = undefined
       }
-      this.set({ phase: this.pending.has(this.state.thread) ? 'thinking' : 'listening' })
+      if (!this.more || e.type === 'output_audio_buffer.cleared')
+        this.set({ phase: this.pending.has(this.state.thread) ? 'thinking' : 'listening' })
     }
     if (e.type === 'response.created') {
       const delivery = e.response?.metadata?.delivery
+      this.more = !!e.response?.metadata?.more
+      if (this.more) this.pending.delete(this.state.thread)
       this.responseTurn = delivery ? undefined : this.cutTurn
+      this.speech = ''
       if (delivery?.startsWith('m_')) {
         this.playback = { id: delivery, response: e.response?.id }
         this.pending.delete(this.state.thread)
@@ -450,7 +480,9 @@ export class Conversation {
       this.responseTurn.asked = true
       this.schedule()
     }
+    if (e.type === 'response.output_audio_transcript.delta') this.speech += e.delta ?? ''
     if (this.responseTurn && e.type === 'response.done') {
+      this.responseTurn.answered = !this.responseTurn.asked && this.speech.length > OWN_ANSWER_CHARS
       this.responseTurn.handled =
         e.response?.status === 'completed' && !this.responseTurn.asked && !!e.response.output?.length
       this.responseTurn = undefined
@@ -521,7 +553,7 @@ export class Conversation {
   }
   private deliver() {
     clearTimeout(this.turnTimer)
-    const turns = [...this.turns.values()].filter((t) => t.text)
+    const turns = [...this.turns.values()].filter((t) => t.text && !(t.answered && AGAIN.test(bare(plain(t.text)))))
     this.turns.clear()
     if (turns.every((t) => t.handled)) return
     const combined: Turn[] = []

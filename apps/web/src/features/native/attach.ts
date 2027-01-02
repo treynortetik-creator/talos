@@ -18,6 +18,7 @@ import type { Shell } from '../../lib/native/shell.ts'
 import { openPath } from '../../lib/openPath.ts'
 import { usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import type { Storage } from '../../lib/storage.ts'
+import { isEditable } from '../../ui/frameFocusGuard.ts'
 import { useSession } from '../auth/session.ts'
 import { keepCarried } from '../composer/composerStore.ts'
 import { takeMacAgentNow } from '../settings/thismac/agentNow.ts'
@@ -57,6 +58,12 @@ export function shellThreadName(raw: string): string {
   }
   out = out.trim()
   return out || 'A thread'
+}
+
+/** The Mac's web view goes back a page on Backspace when nothing else takes the key, and forward with Shift. Only Back does that. */
+function keepPage(e: KeyboardEvent) {
+  const el = e.composedPath()[0] as HTMLInputElement
+  if (e.key === 'Backspace' && !(isEditable(el) && !el.readOnly)) e.preventDefault()
 }
 
 type Nav = (path: string) => void
@@ -223,7 +230,10 @@ export function attachShell(shell: Shell, client: TalosClient, opts: Opts = {}) 
   const offStore = client.store.subscribe(mirror)
   const offNotify = startNativeNotify(client, bridge)
   const feed = startCompanionFeed(client, bridge, { onNeedsYou: badge })
+  const page = typeof window === 'undefined' ? null : window // none in the node tests, as notify.ts allows for
+  page?.addEventListener('keydown', keepPage)
   return () => {
+    page?.removeEventListener('keydown', keepPage)
     setCompanionReplies(false) // a detached shell is a lost shell
     delete shell.drafts
     feed.stop()

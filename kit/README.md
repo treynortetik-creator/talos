@@ -216,7 +216,7 @@ accident or carelessly. Someone who does it on purpose can switch the warning of
 | **A daily STATE check** | the `talos-state-sweep` job (read-only): size, rows that look finished, stale rows, overdue hard dates, dates coming up. `python3 scripts/state-sweep.py` runs it by hand |
 | **A decision council** | the `talos-agora` skill: five adversarial seats, two rounds, a short memo (about ten sub-agent runs; on demand only) |
 | **Idea Miner** | Ask “What should I build next?” for a ranked list based on today’s and yesterday’s notes. |
-| **Social drafts** | Ask “Draft a post about this” or paste a post and ask for a reply. Copy and share the draft when you’re ready. |
+| **Social drafts** | Ask “Draft a post about this” or paste a post and ask for a reply. Copy and share the draft yourself, or have your agent post it after you approve the card. |
 | **Meeting prep and transcript ingest** | the `talos-meeting-prep` and `talos-transcript-ingest` skills (the second reports the delta against the wiki) |
 | **Your own ChatGPT as a helper** | for images and second opinions: install the Codex CLI and run `codex login`; the agent does the rest with the Talos app's `codex-delegate` skill. It uses your ChatGPT plan's limits. Anything sent goes to OpenAI: keep private data out |
 | **A pre-ship gate** | the `qa-gate` sub-agent: defaults to BLOCKED, runs read-only checks, says SHIP only on evidence |

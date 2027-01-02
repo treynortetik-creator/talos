@@ -15,7 +15,7 @@
 // the feature off closes it. Ending: `Browser.close`, because a signal ends Chrome without writing its newest cookies, and a
 // login would be lost. Chrome runs in its own process group, so a signal to the bridge's group does not cut it off mid-write.
 import { spawn as nodeSpawn } from 'node:child_process'
-import { existsSync, mkdirSync, readlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readlinkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { hostname as osHostname } from 'node:os'
 import { join } from 'node:path'
 import type { Clock } from '../clock.ts'
@@ -93,6 +93,9 @@ export function chromeArgs(
     `--user-data-dir=${profileDir}`,
     '--no-first-run',
     '--no-default-browser-check',
+    // After a hard end (a crash, the Mac going off) Chrome offers the old tabs in a bubble and saves no tabs until it is answered.
+    // Nobody sees it here, so the tabs would be lost at every rest from then on
+    '--hide-crash-restore-bubble',
     '--deny-permission-prompts',
     '--disable-notifications',
     '--disable-media-stream',
@@ -274,6 +277,26 @@ export class ChromeKeeper {
 
   private get restoreMark(): string {
     return join(this.d.profileDir, 'talos-restore-tabs')
+  }
+
+  /**
+   * Whether the last browser ended hard. Its stored session may be from long before, with tabs closed since then, so it is not brought
+   * back. Chrome's mark of it is taken away: a blank start with the mark saves no tabs and keeps the mark, at every rest from then on.
+   */
+  private crashed(): boolean {
+    const file = join(this.d.profileDir, 'Default', 'Preferences')
+    try {
+      const was = readFileSync(file, 'utf8')
+      const now = was.replace('"exit_type":"Crashed"', '"exit_type":"Normal"')
+      if (now === was) return false
+      writeFileSync(`${file}.talos`, now, { mode: 0o600 })
+      renameSync(`${file}.talos`, file)
+      return true
+    } catch (e) {
+      const none = (e as NodeJS.ErrnoException).code === 'ENOENT'
+      if (!none) this.d.log.warn('the browser profile could not be read or mended')
+      return !none
+    }
   }
 
   private async endChild(): Promise<void> {
@@ -497,9 +520,10 @@ export class ChromeKeeper {
     }
     mkdirSync(this.d.profileDir, { recursive: true, mode: 0o700 })
     const rested = existsSync(this.restoreMark)
+    const crashed = this.crashed()
     const child = (this.d.spawn ?? spawnChrome)(
       binary,
-      chromeArgs(this.d.profileDir, this.d.port, chromeUserAgent(binary), this.restore || rested),
+      chromeArgs(this.d.profileDir, this.d.port, chromeUserAgent(binary), !crashed && (this.restore || rested)),
       chromeEnv(this.d.env ?? process.env),
     )
     if (rested) {

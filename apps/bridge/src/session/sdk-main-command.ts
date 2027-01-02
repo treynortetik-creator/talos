@@ -139,7 +139,7 @@ export async function takeMainCommand(
   home: string,
   now: () => number,
   epoch: () => string | undefined,
-  run: (text: string) => Promise<{ ok: boolean; text: string; url?: string; status?: string }>,
+  run: (text: string, typedAt: number) => Promise<{ ok: boolean; text: string; url?: string; status?: string }>,
 ): Promise<void> {
   const path = requestFile(home)
   const data = readSmallFile(path, 16 * 1024)
@@ -163,7 +163,7 @@ export async function takeMainCommand(
     answer = { ok: false, text: MAIN_COMMAND_WORDS.stale }
   else
     try {
-      answer = await run(req.text)
+      answer = await run(req.text, req.at)
     } catch {
       answer = { ok: false, text: MAIN_COMMAND_WORDS.notRunning }
     }

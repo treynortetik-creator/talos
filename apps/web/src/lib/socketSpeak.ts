@@ -58,13 +58,14 @@ const isRef = (v: unknown): v is AttachmentRefT =>
 
 export function createSocketSpeak(d: SocketSpeakDeps): SpeakClient {
   return {
-    async request({ messageId, threadId, fresh }) {
+    async request({ messageId, threadId, fresh, again }) {
       const f = await d.ask({
         type: 'speak.request',
         request_id: newUlid(),
         message_id: messageId,
         thread_id: threadId,
         fresh,
+        ...(again ? { again: true } : {}),
       })
       return toSpeakAnswer(f)
     },

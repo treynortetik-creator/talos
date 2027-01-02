@@ -33,6 +33,7 @@ import { cn } from '../../ui/cn.ts'
 import { useAnswerDraft } from './answerDrafts.ts'
 import { DialogQuestions } from './DialogQuestions.tsx'
 import {
+  answeredInClaude,
   awaitingConfirmation,
   expiredDialogReasonLine,
   expiredReasonLine,
@@ -187,7 +188,7 @@ export function DialogCard({
   const reasonOf = signInUrl === undefined ? expiredDialogReasonLine : expiredReasonLine
   const reasonLine = phase === 'expired' ? reasonOf(card, host) : null
   // With a reason to show, a prompt's stock sentence would contradict it ("still waiting" after the agent went on). A sign-in's does not.
-  const endedText = reasonLine && signInUrl === undefined ? 'Expired.' : expiredText
+  const endedText = answeredInClaude(card) ?? (reasonLine && signInUrl === undefined ? 'Expired.' : expiredText)
   const resultText = phase === 'expired' ? endedText : (result ?? '')
 
   // an answered card folds to one line, like every other decided card (CardView's collapsed line); a tap opens the rest

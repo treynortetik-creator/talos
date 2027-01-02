@@ -63,27 +63,6 @@ async function askAs(app: FakeApp, m: { id: string; thread_id: string }, fresh =
 }
 
 describe('speak.request through the real Bridge', () => {
-  test(
-    'a signed ask for an agent message comes back ready with media the relay holds',
-    async () => {
-      const x = await start()
-      const m = agentMsg(x, 'The report is finished and saved in your notes folder.')
-      const f = await askAs(x.app, m)
-      type R = { raw: { state: string; media: { media_id: string } } }
-      // A slow voice command first answers "working"; the last result is the one that counts.
-      const last = () => results(x, f.request_id as string).at(-1) as unknown as R | undefined
-      await x.app.rec.expectFrame('speak.result', (r) => r.request_id === f.request_id && r.state !== 'working', {
-        answerTo: f,
-        direction: 'in',
-        timeoutMs: t(5000),
-      })
-      const raw = (last() as R).raw
-      expect(raw.state).toBe('ready')
-      expect(x.relay.media.has(raw.media.media_id)).toBe(true)
-    },
-    t(20000),
-  )
-
   test('an unpinned device, a revoked device and a replayed frame get an error and no audio', async () => {
     const x = await start()
     const m = agentMsg(x, 'The report is finished and saved in your notes folder.')

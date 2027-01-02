@@ -1,19 +1,26 @@
 // A voice command kept running between pieces (TALOS_APP_TTS_SERVE=1): a model that loads in seconds loads once, not once per
 // piece. Only an optimisation: anything that goes wrong (no ready line, a crash, a timeout, an error answer, a line that is not
-// the answer, a busy process) makes that piece run the plain way, one command per piece, and read aloud never depends on it.
+// the answer) makes that piece run the plain way, one command per piece, and read aloud never depends on it. One piece is made at a
+// time: a second one waits for its turn, it never starts another process (a second copy would load the model again).
 //
 // The contract, for any command that wants it: started as the command with its `{out}` and `{text}` arguments left out and
 // `--serve` added; it prints a line `ready` once it can take work; then for each line it reads on stdin, a JSON object
 // {"id": "<request id>", "out": "<file to write>", "text": "<what to say>"}, it writes the file and answers one line:
 // `ok <id>`, or `error <id> <why>`. It stops when stdin closes. It runs in a process group of its own (killed as a group), with
 // the same environment as a plain run. Any other line in answer to a request is a fault: the process is stopped.
+// A request may carry `"raw": true`: write the samples as they are, 16-bit mono WAV whatever the name says, cut of the quiet at
+// both ends, with no change of level. Talos lays the pieces of one message after each other and encodes once. A command that does
+// not know the field writes what it always did; Talos then reads that file as it comes (one piece, as before).
+// A request may carry `"ahead": true`: nobody asked for this yet; never use a paid backup for it. Talos sends it only when the owner
+// said the command costs nothing (TALOS_APP_TTS_FREE=1), and runs no plain command for it when this process is not there.
 import type { Subprocess } from 'bun'
 import type { BridgeEnv } from '../config.ts'
+import type { SayOpts } from '../tts.ts'
 
 /** How long a starting process may take to say `ready` (loading a model), at most. */
 export const SERVE_READY_MS = 60_000
-/** A process with no work for this long is stopped, so a model does not sit in memory all day. */
-export const SERVE_IDLE_MS = 5 * 60_000
+/** A process with no work for this long is stopped, so a model does not sit in memory all night (it loads in under a second, but a press should not wait for that). */
+export const SERVE_IDLE_MS = 60 * 60_000
 /** After this many failures in a row the warm process is not tried again for SERVE_BACKOFF_MS. */
 const MAX_FAILURES = 2
 export const SERVE_BACKOFF_MS = 10 * 60_000
@@ -36,7 +43,8 @@ export class TtsServer {
   private ready: Promise<boolean> | null = null
   private lines: string[] = []
   private wake: (() => void) | null = null
-  private busy = false
+  /** The piece being made, and the ones waiting: each waits for the one before it. */
+  private tail: Promise<void> = Promise.resolve()
   private failures = 0
   private offUntil = 0
   private idle: ReturnType<typeof setTimeout> | null = null
@@ -52,20 +60,36 @@ export class TtsServer {
     private readyMs = SERVE_READY_MS,
   ) {}
 
-  /** Whether a piece may be sent here now (set up, not backing off, not busy with another piece). */
+  /** Whether a piece may be sent here now (set up and not backing off). */
   usable(): boolean {
-    return Boolean(this.env.ttsServe && this.env.ttsCmd && !this.closed && !this.busy && this.now() >= this.offUntil)
+    return Boolean(this.env.ttsServe && this.env.ttsCmd && !this.closed && this.now() >= this.offUntil)
   }
 
   /**
-   * Makes one piece. null: not made here (the caller runs the command the plain way). `signal` stops it: a request cannot be
-   * taken back, so the process is ended, and the next piece starts a new one.
+   * Makes one piece, after the ones asked for before it. null: not made here (the caller runs the command the plain way).
+   * `signal` stops it: a request cannot be taken back, so the process is ended, and the next piece starts a new one.
    */
-  async say(text: string, out: string, signal?: AbortSignal): Promise<ServeAnswer | null> {
+  async say(text: string, out: string, signal?: AbortSignal, o: SayOpts = {}): Promise<ServeAnswer | null> {
+    const before = this.tail
+    let leave: () => void = () => {}
+    this.tail = new Promise<void>((r) => (leave = r))
+    await before
+    try {
+      return await this.makeNow(text, out, signal, o)
+    } finally {
+      leave()
+    }
+  }
+
+  private async makeNow(
+    text: string,
+    out: string,
+    signal: AbortSignal | undefined,
+    o: SayOpts,
+  ): Promise<ServeAnswer | null> {
     if (this.closed) return STOPPED
     if (signal?.aborted) return CUT
     if (!this.usable()) return null
-    this.busy = true
     this.cut = false
     this.clearIdle()
     const onAbort = () => {
@@ -81,7 +105,10 @@ export class TtsServer {
       if (!p) return notMade()
       const id = `r${++this.seq}`
       this.lines = [] // anything printed before this request is not its answer
-      p.stdin.write(`${JSON.stringify({ id, out, text })}\n`)
+      o.began?.()
+      p.stdin.write(
+        `${JSON.stringify({ id, out, text, ...(o.raw ? { raw: true } : {}), ...(o.ahead ? { ahead: true } : {}) })}\n`,
+      )
       p.stdin.flush()
       const line = await this.nextLine(this.env.ttsTimeoutS * 1000)
       if (this.closed || this.cut) return notMade() // stopped while the piece was being made: nothing more is started
@@ -109,7 +136,6 @@ export class TtsServer {
       return notMade()
     } finally {
       signal?.removeEventListener('abort', onAbort)
-      this.busy = false
       this.armIdle()
     }
   }

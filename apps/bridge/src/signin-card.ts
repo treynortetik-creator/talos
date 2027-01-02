@@ -260,7 +260,7 @@ export class SignInCards {
     // what was said about another answer (another program's file, or an earlier card's tap) says nothing about this one
     const outcome = last && (!ABOUT_ONE_ANSWER.has(last.outcome) || last.answer === rec.answer) ? last.outcome : null
     if (outcome) {
-      this.finish(id, rec, outcome)
+      this.finish(id, rec, outcome, this.takeBack(id))
       return false
     }
     if (this.ctx.clock.now() - rec.at < SIGNIN_RESULT_WAIT_MS) return true
@@ -359,7 +359,9 @@ export class SignInCards {
       not_taken: [false, SIGNIN_NOT_TAKEN_TEXT, false],
       ended: [false, SIGNIN_ENDED_TEXT, 'unknown'],
     }
-    const [ok, text, ran] = outcome ? said[outcome] : [false, SIGNIN_UNCONFIRMED_TEXT, 'unknown' as const]
+    // an answer nobody took was not used, however its login ended
+    const what = untaken && outcome !== 'signed_in' ? 'not_taken' : outcome
+    const [ok, text, ran] = what ? said[what] : [false, SIGNIN_UNCONFIRMED_TEXT, 'unknown' as const]
     const row = this.ctx.ledger.get(rec.card_id)
     if (row) this.end(row, ok, text, ran)
     const noCodeWentIn = untaken || (outcome !== null && ABOUT_ONE_ANSWER.has(outcome))
@@ -420,6 +422,9 @@ export class SignInCards {
     try {
       const text = JSON.stringify(parsed.data)
       if (Buffer.byteLength(text) > SIGNIN_ANSWER_MAX_BYTES) throw new Error('answer too large')
+      // there is one answer file: an earlier card's answer that nobody took is taken back before this one replaces it
+      for (const [id, r] of this.all())
+        if (id !== d.dialog_id && r.phase === 'answering' && this.takeBack(id)) this.finish(id, r, null, true)
       writeFileAtomic(this.path(SIGNIN_FILES.answer), text, 0o600)
     } catch (e) {
       return failed((e as Error).message)

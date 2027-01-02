@@ -1,30 +1,22 @@
 // CC-C3: the session store, sheet panel, header chip and composer `/` picker, against the scripted fake session.
 
 import { agentRowSample, agentsSnapshotSample } from '@talos-app/testkit'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
 import { SessionPanel } from '../../src/features/session/SessionPanel.tsx'
 import { createSessionController } from '../../src/features/session/store.ts'
-import { ClientProvider, NoAnswerError } from '../../src/lib/client.ts'
+import { NoAnswerError } from '../../src/lib/client.ts'
 import type { FakeClientOptions } from '../../src/lib/fakeClient.ts'
-import { createMemoryStorage } from '../../src/lib/storage.ts'
-import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
+import { renderApp } from '../helpers/app.tsx'
 
 afterEach(cleanup)
 
 function mount(opts: FakeClientOptions = {}, ui?: (client: ReturnType<typeof setup>) => React.ReactElement) {
   const client = setup(opts)
-  render(
-    <StorageProvider storage={createMemoryStorage()}>
-      <ClientProvider client={client}>
-        <MemoryRouter>{ui ? ui(client) : <SessionPanel threadId="general" />}</MemoryRouter>
-      </ClientProvider>
-    </StorageProvider>,
-  )
+  renderApp(client, ui ? ui(client) : <SessionPanel threadId="general" />)
   return client
 }
 

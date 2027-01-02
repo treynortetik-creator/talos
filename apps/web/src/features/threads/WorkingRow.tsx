@@ -1,7 +1,7 @@
 // D15: the working indicator. The bar is a thin line on the top edge of the message box that takes no room (a zero-height
 // element, so nothing is pushed or covered). Stop is on the working line under the newest message (WorkingLine, 2026-11-20,
 // Option B), which also says "is working" to screen readers: the bar is silent.
-import { ownValue, type ThreadStatusT, threadSessionMode } from '@talos-app/protocol'
+import { leadThreadFor, type ThreadStatusT, threadSessionMode } from '@talos-app/protocol'
 import { useStore } from 'zustand'
 import { useTalos } from '../../lib/client.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
@@ -13,19 +13,32 @@ export function useDedicated(threadId: string): boolean {
   return useTalos((s) => (s.config ? threadSessionMode(s.config, threadId) === 'dedicated' : false))
 }
 
+/** The thread's own session (or its parent's) is in a turn that answers the owner's message here: the session's state says so, as Main's does. */
+function useOwnTurnHere(threadId: string): boolean {
+  const ctl = useSessionController()
+  const lead = useTalos((s) => (s.config ? leadThreadFor(s.config, threadId) : undefined))
+  const macOnline = useTalos((s) => s.presence.bridge_online) // a Mac that went away never said that the turn ended
+  const here = useStore(ctl.store, (s) => {
+    const st = lead ? s.threadStates[lead] : undefined
+    return st?.busy === true && st.turn_thread_id === threadId
+  })
+  return macOnline && here
+}
+
 /**
  * The state this thread shows. The mod's `busy` is global (main's) and carries no thread, so it only counts here when
  * the thread is on main's session and the newest row is the owner's (a turn the owner started that nothing has answered
- * yet). Otherwise the thread's own status wins. An old working row has already been read as idle (D17).
+ * yet). A session of its own says itself which thread its turn answers. Otherwise the thread's own status wins. An old working row has already been read as idle (D17).
  */
 export function useThreadState(threadId: string): ThreadStatusT['state'] | undefined {
   const status = useThreadStatus(threadId)
   const dedicated = useDedicated(threadId)
   // Main's turn counts here only when it is this thread's (session/useMainTurnHere.ts)
   const mainHere = useMainTurnHere(threadId)
+  const ownHere = useOwnTurnHere(threadId)
   if (status?.state === 'on_call' || status?.state === 'needs_you') return status.state
   if (status?.state === 'working') return 'working'
-  if (mainHere && !dedicated) return 'working'
+  if (ownHere || (mainHere && !dedicated)) return 'working'
   return status?.state
 }
 

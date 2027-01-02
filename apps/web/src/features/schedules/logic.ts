@@ -507,6 +507,16 @@ export function runnerWords(s: RunnerFields): string {
   if (s.runner === 'session') return 'With your live agent (a helper agent does the work)'
   return 'Your agent, with a background backup (set outside Talos)'
 }
+
+/**
+ * Where a job posts. A failed background job always reaches the thread, also with "Never" (docs/SCHEDULES.md S3.6). No word on
+ * when a good run posts: the job may post by itself, and the alert of "Every time it runs" can go elsewhere (kit/notify).
+ */
+export function postsWords(s: RunnerFields, thread: string): string {
+  if (s.runner === 'both' || runsInSession(s)) return `Posts to ${thread}`
+  return `Posts to ${thread}. If it fails, you always hear it there.`
+}
+
 export function permissionWords(s: Pick<ScheduleT, 'permissions' | 'allowed_tools' | 'runner'>): string {
   if (s.permissions === 'full')
     return s.runner === 'headless' ? 'Full permissions, nobody watching' : 'As your live agent (its permissions)'

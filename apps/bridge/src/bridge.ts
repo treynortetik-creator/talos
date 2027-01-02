@@ -2,7 +2,13 @@
 
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
-import { AGENTS_FEATURE, neutralizeControlTags, projectOf, supervisorFresh } from '@talos-app/protocol'
+import {
+  AGENTS_FEATURE,
+  neutralizeControlTags,
+  projectOf,
+  SPEAK_AHEAD_FEATURE,
+  supervisorFresh,
+} from '@talos-app/protocol'
 import { defaultKeychainRunner, ServerSecrets } from './apps/keychain.ts'
 import { AppService } from './apps/service.ts'
 import { attestHandler } from './attest.ts'
@@ -489,7 +495,11 @@ export class Bridge {
         loadKeys: () => this.loadKeyCandidates(),
         client: { name: BRIDGE_CLIENT_NAME, version: BRIDGE_VERSION.slice(0, 40) },
         // read at each hello: search/memory/health appear once their services are installed
-        features: () => bridgeFeatures(withPaneRun(this.ctx, () => void this.client?.restartNow({ keepKey: true }))),
+        features: () => [
+          ...bridgeFeatures(withPaneRun(this.ctx, () => void this.client?.restartNow({ keepKey: true }))),
+          // last, so an older page goes without it: it never asks before a tap
+          ...(this.ctx.speak?.available ? [SPEAK_AHEAD_FEATURE] : []),
+        ],
         agentConfigRev: () => this.ctx.config.config.rev,
         clock: this.clock,
         log: this.log,
@@ -894,6 +904,9 @@ export class Bridge {
     try {
       if (this.mediaRetention) noteChatKeep(this.ctx)
       this.mediaRetention?.tick()
+      void this.ctx.speak
+        ?.sweep?.()
+        .catch((e) => this.log.warn('read-aloud audio not put away', { error: (e as Error).message }))
     } catch (e) {
       this.log.warn('media retention tick failed', { error: (e as Error).message })
     }

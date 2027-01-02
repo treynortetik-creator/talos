@@ -110,6 +110,8 @@ export interface PtyHost {
    * could not be read (a failed or timed-out capture): that says nothing about the screen and is never an empty one.
    */
   visibleRows(opts?: { scrollback?: number }): Promise<string[] | null>
+  /** The visible rows with their colours, from a host that can tell: a draft and the grey hint in an empty box differ only there. */
+  visibleRowsEscaped?(): Promise<string[] | null>
   lastOutputAt(): Promise<number | null>
   /**
    * When each attached viewer last typed (ms epoch). Empty = nobody attached. Null = the clients could not be read, which the

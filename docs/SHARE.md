@@ -87,6 +87,9 @@ fails, it leaves an unsigned `*.unsigned.shortcut` and prints the exact `shortcu
 the by-hand steps above. A Shortcut made this way is the same untrusted Inbox data as one you build by hand: there is no
 "trusted" option.
 
+Making or revoking a link with these commands puts one line in your main chat, whether you or your agent ran them. A link you make in
+Settings does not.
+
 **The file contains the key.** Forwarding it forwards the key. Revoke it from Settings, or:
 
 ```sh

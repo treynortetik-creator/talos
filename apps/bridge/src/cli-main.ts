@@ -1556,7 +1556,7 @@ export async function runCli(
       return 1
     }
   }
-  if (agentCmd) {
+  if (agentCmd || argv[0] === 'share') {
     const no = (await import('./agent-cli.ts')).agentCliRefusal(env, argv, {
       terminal: io.isTerminal !== false,
       raw,

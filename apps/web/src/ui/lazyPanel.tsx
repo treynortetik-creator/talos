@@ -199,11 +199,13 @@ function useCode<P extends object>(code: Code<P>, before?: unknown) {
       (error) => setFailed({ error, again: misses.current++ > 0 }),
     )
   }
+  // What this render saw: the code can land before the commit, and then only asking draws it.
+  const { Part } = code
   // biome-ignore lint/correctness/useExhaustiveDependencies: each opening asks once, "Try again" asks for the rest
   useLayoutEffect(() => {
-    if (!code.Part && !failed) ask()
+    if (!Part && !failed) ask()
   }, [])
-  return { Part: code.Part, failed, ask }
+  return { Part, failed, ask }
 }
 
 // A panel or a row can load without replacing the chat around it with the route's fallback, and can fail without taking it down.

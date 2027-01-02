@@ -3,12 +3,12 @@
 // session". A stored rule NEVER answers a later call here (always-allow-settings.test.ts); a call not allowed still raises its card.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
-import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import { alwaysToolHash, type CardT, type SessionRuleT, sessionRulesHash } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { pgidOf } from '../src/hub/server.ts'
 import { eventually, type Harness, startHarness, waitFor } from './helpers.ts'
+import { rawCaller } from './raw-call.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -85,25 +85,7 @@ async function start(opts: { sessionPids?: number[] } = {}) {
 }
 
 type Answer = Record<string, unknown> & { t: string; id: string; decision: string }
-function rawCall(home: string, line: Record<string, unknown>) {
-  const sock = createConnection(join(home, 'run', 'hub.sock'))
-  sockets.push(sock)
-  sock.setEncoding('utf8')
-  let buf = ''
-  let settle: (a: Answer | null) => void = () => {}
-  const result = new Promise<Answer | null>((r) => {
-    settle = r
-  })
-  sock.on('data', (d: string) => {
-    buf += d
-    const nl = buf.indexOf('\n')
-    if (nl >= 0) settle(JSON.parse(buf.slice(0, nl)) as Answer)
-  })
-  sock.on('close', () => settle(null))
-  sock.on('error', () => settle(null))
-  sock.on('connect', () => sock.write(`${JSON.stringify(line)}\n`))
-  return { result }
-}
+const rawCall = rawCaller<Answer>(sockets)
 
 const cmd = (rules: SessionRuleT[]) => ({ command: rules[0]?.content ?? '' })
 const line = (who: Record<string, unknown>, rules: SessionRuleT[] | undefined, id = 'req-1', tool = 'Bash') => ({

@@ -1,5 +1,5 @@
 import type { MessageT } from '@talos-app/protocol'
-import { useEffect, useLayoutEffect } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
 import { usePlaceWords } from '../../lib/hostWords.ts'
 import { cn } from '../../ui/cn.ts'
@@ -9,7 +9,8 @@ import { AudioLine, useAudioLine } from './AudioLines.tsx'
 import { audioPlayer, useAudio } from './audioPlayer.ts'
 import { REVEAL } from './messageRow.ts'
 import { useReadAlong } from './readMark.ts'
-import { cancelSpeak, forgetNoVoice, speakKey, startSpeak, useSpeak } from './speak.ts'
+import { cancelSpeak, forgetNoVoice, prepareSpeak, speakKey, startSpeak, useSpeak } from './speak.ts'
+import { DWELL_MS, stopPreparing } from './speakAhead.ts'
 
 const SETTINGS_VOICE = '/settings/notifications-voice?section=voice'
 const ACTION =
@@ -42,6 +43,25 @@ export function SpeakButton({ m }: { m: MessageT }) {
   const loading = asking || starting
   const failed = view.status === 'failed' || dockFailed
   const along = useReadAlong()
+  // once the button has stayed on screen for a moment, the audio is fetched so that a tap plays it at once
+  const shownRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const el = shownRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const watch = new IntersectionObserver((seen) => {
+      clearTimeout(timer)
+      if (seen.at(-1)?.isIntersecting)
+        timer = setTimeout(() => prepareSpeak(client, { id: m.id, thread_id: m.thread_id }), DWELL_MS)
+      else stopPreparing(m.id) // off the screen: the Mac hears no more asks and leaves it unmade
+    })
+    watch.observe(el)
+    return () => {
+      clearTimeout(timer)
+      watch.disconnect()
+      stopPreparing(m.id)
+    }
+  }, [client, m.id, m.thread_id])
   const live = loading || (mine && !dockFailed)
   useEffect(() => (live ? () => along?.over(m.id) : undefined), [live, along, m.id])
   const label = loading
@@ -73,6 +93,7 @@ export function SpeakButton({ m }: { m: MessageT }) {
         </Link>
       ) : (
         <button
+          ref={shownRef}
           type="button"
           data-testid="speak"
           data-state={

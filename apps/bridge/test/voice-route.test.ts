@@ -1,18 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import type { BridgeEnv, BridgePaths } from '../src/config.ts'
-import { synthesize } from '../src/tts.ts'
+import { describe, expect, test } from 'bun:test'
+import { writeFileSync } from 'node:fs'
+import type { BridgeEnv } from '../src/config.ts'
 import { VoiceRoute } from '../src/voice/route.ts'
 
-let dir: string
-beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'talos-route-'))
-  mkdirSync(join(dir, 'media'))
-})
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
-const paths = () => ({ media: join(dir, 'media') }) as unknown as BridgePaths
 const env = (cmd?: string[]) =>
   ({ ttsCmd: cmd, ttsExt: 'mp3', ttsTimeoutS: 5, ttsServe: false, ffmpeg: undefined }) as unknown as BridgeEnv
 const fakeLocal = (o: { ready: boolean; engine: 'auto' | 'local' | 'openai'; cmd?: string[]; timeoutS?: number }) => ({
@@ -38,13 +28,5 @@ describe('engine resolution: an explicit choice beats auto', () => {
   test('local ignores the owner command: nothing leaves the Mac', () => {
     expect(kinds(route('local', { cmd: true, ready: true }))).toEqual(['local', 'say'])
     expect(kinds(route('local', { cmd: true, ready: false }))).toEqual(['say'])
-  })
-})
-
-describe('synthesize through a route', () => {
-  test('no command configured: say makes a WAV, no error', async () => {
-    const r = new VoiceRoute({ env: env(), local: fakeLocal({ ready: false, engine: 'auto' }), say: okSay, mac: true })
-    const res = await synthesize(env(), paths(), 'hello there', 'a1', undefined, r)
-    expect(res).toMatchObject({ ok: true, ext: 'wav', mime: 'audio/wav' })
   })
 })

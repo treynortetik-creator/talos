@@ -9,7 +9,7 @@ import { MCP_SIGNIN_NEEDS_FILE } from '../mcp-signin-files.ts'
 import { MCP_SIGN_IN, MCP_SIGN_IN_CALL_MS, type McpSignInFlow } from '../sdk-thread/mcp-signin.ts'
 import type { SdkQuery } from '../sdk-thread/port.ts'
 import { bounded } from '../sdk-thread/runner-util.ts'
-import { needsOf, writeMcpNeeds } from '../session/mcp-signin-needs.ts'
+import { needsOf, unsettledOf, writeMcpNeeds } from '../session/mcp-signin-needs.ts'
 import { McpClientSecrets } from './main-mcp-client-secret.ts'
 
 /** How often the host looks again at which servers need a sign-in. */
@@ -92,7 +92,8 @@ export class MainMcpSignIn {
     }
     if (this.d.current() !== q) return
     try {
-      writeMcpNeeds(this.d.home(), { epoch: this.d.epoch(), at: this.d.wallMs(), servers: needsOf(list) })
+      const needs = { servers: needsOf(list), unsettled: unsettledOf(list) }
+      writeMcpNeeds(this.d.home(), { epoch: this.d.epoch(), at: this.d.wallMs(), ...needs })
     } catch {
       this.d.audit('main_mcp_needs_failed')
     }

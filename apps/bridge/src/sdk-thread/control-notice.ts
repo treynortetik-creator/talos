@@ -97,7 +97,7 @@ export async function carryOutControl(
         : `Talos started a fresh conversation for this thread (${WAKE_REASON_TEXT[wake.reason]}).`,
     )
   if (wake.action === 'park') {
-    const cancelled = await runner.park(id, wake.reason === 'governor' ? 'cap' : 'owner')
+    const cancelled = await runner.park(id, wake.reason === 'governor' ? 'cap' : 'owner', wake.until)
     if (cancelled) return say(cancelledLine(wake, cancelled))
     if ((state === 'idle' || state === 'stopping') && pending !== 'restart' && runner.stateOf(id) === 'parked')
       return done()

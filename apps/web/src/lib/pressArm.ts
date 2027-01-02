@@ -116,10 +116,12 @@ function coveredAt(el: HTMLElement, r: DOMRect): boolean {
   if (r.height === 0) return false
   // a disabled button lets the hit test through to what it stands in; a sheet over it is still a cover
   const own = el.matches(':disabled') ? (el.parentElement ?? el) : el
+  // so does a card that stands still at first on the Hands-free screen (card-slot.tsx): the wait runs from when it can be seen
+  const still = el.closest('.hf-card[inert]')
   const y = r.top + r.height / 2
   return [r.left + r.width / 2, r.left + 10, r.right - 10].some((x) => {
     const hit = document.elementFromPoint?.(x, y)
-    return Boolean(hit && !own.contains(hit))
+    return Boolean(hit && !own.contains(hit) && !(still && hit.contains(still)))
   })
 }
 

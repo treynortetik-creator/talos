@@ -131,10 +131,11 @@ export type SpeakAnswer =
 export interface SpeakClient {
   /**
    * `speak.request` -> `speak.result`: asks the Mac to read one of its stored agent messages aloud. `fresh` is true on the first
-   * ask of a tap (a remembered failure is forgotten, so Retry really retries) and false on the follow-up asks. Rejects with
+   * ask of a tap (a remembered failure is forgotten, so Retry really retries) and false on the follow-up asks. `again`: what the Mac made could
+   * not be played, so it is made once more (only to a Mac that lists SPEAK_AHEAD_FEATURE). Rejects with
    * `TalosClientError` (`mac_offline`, `rate_limited`, `device_not_pinned`, ...).
    */
-  request(args: { messageId: string; threadId: string; fresh: boolean }): Promise<SpeakAnswer>
+  request(args: { messageId: string; threadId: string; fresh: boolean; again?: boolean }): Promise<SpeakAnswer>
 }
 
 /** What the Mac answered to one `fs.list`: folder names only (src/folders in the bridge). */

@@ -69,6 +69,7 @@ export function detachChild(rec: Rec, p: SdkThreadPort, bounds: GroupBounds): vo
   rec.ending?.finish()
   rec.ending = null
   rec.asks.withdrawAll()
+  rec.remote?.ended()
   try {
     rec.input?.end()
     rec.q?.close()

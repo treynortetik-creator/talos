@@ -58,7 +58,7 @@ export const card: ToolRecord = {
   headless: true,
   ...OWN_THREAD,
   description:
-    'Ask the owner to approve something. On a card_action with action PRIMARY, do exactly what was approved, then call card_result. "approved without a card" means the owner always allows that kind: do it now. A card has two buttons, yes and no. For a choice between options, use `choices` in reply.',
+    'Ask the owner to approve something. On a card_action with action PRIMARY, do exactly what was approved, then call card_result. "approved without a card" means the owner always allows that kind: do it now. Make none where Talos itself will ask when you do it, as with a delete on "Ask me" and "Auto": one question, not two. A card has two buttons, yes and no. For a choice between options, use `choices` in reply.',
   inputSchema: {
     type: 'object',
     properties: {

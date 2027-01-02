@@ -86,7 +86,7 @@ export const SessionState = z.strictObject({
   busy: z.boolean().optional(),
   turn_id: z.string().max(64).optional(), // the running turn, for Stop
   /**
-   * The thread the running turn is answering (SDK Main only), so Stop shows in that thread alone. Absent from an older bridge, and
+   * The thread the running turn is answering (an SDK session), so "is working" and Main's Stop show in that thread alone. Absent from an older bridge, and
    * from a turn that read no owner words. Sent only to a relay that lists SESSION_TURN_THREAD_FEATURE: an older relay or app reads
    * this object strictly and refuses the whole state.
    */
@@ -433,6 +433,9 @@ export function planPaletteRun(pick: { source: string; name: string; args: strin
   const listed = ctx.inventory
     ? ctx.inventory.commands.find((c) => c.name === pick.name && c.source === pick.source)
     : pick.source === 'builtin' && isFixedBuiltin(pick.name)
+  // No session lists it, since a terminal has it as a dialog; Talos runs it for an SDK session
+  if (!listed && pick.source === 'builtin' && pick.name === SDK_ONLY_COMMAND && ctx.host === 'sdk')
+    return { ok: true, kind: 'control', action: 'type_command', command: pick.name, ...(args ? { args } : {}) }
   // A listed skill of the same name still runs. Before the list arrives, avoid sending an SDK thread a command it cannot run.
   if (pick.source === 'builtin' && (ctx.inventory ? !listed : ctx.host === 'sdk')) {
     const hint = sdkCommandHint(pick.name)
@@ -604,6 +607,9 @@ function checkTyped(c: SessionControlCheckInput, ctx: SessionControlCheckContext
     return fail('command_not_allowed', 'Only built-in commands are typed.')
   if (rows.some((r) => r.source === source.data && r.at_mac_only === true))
     return fail('command_not_allowed', 'Run this at the Mac.')
+  // Talos's own answer, for an SDK session only (`typesSkills`)
+  if (source.data === 'builtin' && c.command === SDK_ONLY_COMMAND && ctx.typesSkills && argsWellFormed(c.args))
+    return { ok: true }
   // A typed `/model <x>` skips planPaletteRun's `model` case, so the owner's model list bounds it here (typed-model.ts).
   const plan =
     typedModelRefusal(source.data, c.command, c.args, ctx.allowedModels) ??
@@ -681,6 +687,8 @@ const SDK_COMMAND_HINTS: ReadonlyMap<string, string> = new Map([
   ['theme', 'Choose a theme under Appearance in Settings.'],
   ['vim', CODE_ONLY],
 ])
+/** Claude Code's own command that an SDK session never lists: typed by hand, Talos answers it (bridge, sdk-thread/remote-control.ts). */
+export const SDK_ONLY_COMMAND = 'remote-control'
 export const sdkCommandHint = (name: string): string | undefined => SDK_COMMAND_HINTS.get(name.toLowerCase())
 /**
  * Built-ins an SDK session lists as its own and yet does nothing for (each was typed into one, Claude Code 2.1.x): `/focus` says it "isn't

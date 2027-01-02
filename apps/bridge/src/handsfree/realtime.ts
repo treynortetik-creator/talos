@@ -54,6 +54,7 @@ export type LiveEvent = {
   response?: { id?: string; usage?: Usage; status?: string; metadata?: { delivery?: string } }
   usage?: Usage
   error?: { code?: string }
+  transcript?: string
 }
 
 // The bench rates per million tokens (cached audio and text both $0.40), plus transcription.

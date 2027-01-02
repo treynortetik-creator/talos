@@ -72,12 +72,6 @@ describe('status awareness', () => {
     renderWith(<ThreadScreen />, client, `/t/${id}`, '/t/:thread')
   }
 
-  const working = (client: FakeClient, id = 'general', ageMs = 0) =>
-    client.store.setState((s) => ({
-      ...s,
-      statuses: { [id]: { thread_id: id, state: 'working', since: new Date(Date.now() - ageMs).toISOString() } },
-    }))
-
   it('announces work and replies in a dedicated thread without offering Stop for the main session', () => {
     vi.useFakeTimers()
     const client = setup()
@@ -98,9 +92,15 @@ describe('status awareness', () => {
             : s.config,
         }) as typeof s,
     )
-    working(client, 'build')
     openThread(client, 'build')
     act(() => client.session.patch({ busy: true, turn_id: 'turn_main' }))
+    const own = (answers?: string) => {
+      const turn = { busy: true, turn_id: 'turn_own', ...(answers ? { turn_thread_id: answers } : {}) }
+      act(() => client.session.patch({ ...turn, scope: { thread_id: 'build' } }))
+    }
+    own() // a schedule's turn: nobody wrote here
+    expect(screen.queryByTestId('working-row')).toBeNull()
+    own('build')
     screen.getByTestId('working-row')
     act(() => void vi.advanceTimersByTime(300))
     const speech = () => document.getElementById('talos-announcer')?.textContent

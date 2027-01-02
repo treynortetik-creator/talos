@@ -10,7 +10,7 @@ import { type McpEntry, mcpEntry, mergeMcpConfig } from '../src/mcp-config.ts'
 import { readSupervisorConfig } from '../src/supervisor/main-config.ts'
 import { noticeOutbox } from '../src/supervisor/notice-outbox.ts'
 import { postSystemFrame, postSystemRow, systemRowFrame } from '../src/system-post.ts'
-import { type Harness, startHarness, tempHome, writeKit } from './helpers.ts'
+import { cliIO, type Harness, startHarness, tempHome, writeKit } from './helpers.ts'
 import { readyClaude } from './ready-claude.ts'
 
 let h: Harness | undefined
@@ -19,21 +19,6 @@ afterEach(async () => {
   h = undefined
 })
 
-function cliIO() {
-  const out: string[] = []
-  const err: string[] = []
-  return {
-    out,
-    err,
-    io: {
-      out: (l: string) => out.push(l),
-      err: (l: string) => err.push(l),
-      prompt: async () => 'n',
-      sleep: async () => {},
-      now: () => Date.now(),
-    },
-  }
-}
 const mode = (p: string) => statSync(p).mode & 0o777
 
 describe('talos-app init', () => {

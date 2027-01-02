@@ -114,7 +114,7 @@ export const THREAD_FIELD_RULES: Readonly<Record<ThreadField, ThreadFieldRow>> =
     rule: {
       label: 'own session',
       phrase: 'thread sessions',
-      hint: '"dedicated" (its own Claude Code session) or "shared" (the main session answers)',
+      hint: '"dedicated" (its own Claude Code session, on the same plan) or "shared" (the main session answers)',
       value: ThreadSessionValue,
     },
     read: (t) => t.session ?? 'shared',

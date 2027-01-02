@@ -1,7 +1,8 @@
 // The hub's one-shot hook lines: the Notification hook's line, the permission hook's `perm_over`, and the kit's
 // action-rule asks (docs/OPTION-C.md "The hub socket"). Each is answered on its own connection; server.ts routes the line here.
-import { type HubAskRuleT, HubNotify, type HubRuleTakeT } from '@talos-app/protocol'
+import { type HubAskRuleT, HubNotify, type HubPermOverT, type HubRuleTakeT, PERM_IN_CLAUDE } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
+import { cardUpdateFrame } from '../frames-out.ts'
 import type { Conn } from './conn.ts'
 
 /** What these handlers use of the hub: its context, a line writer and the one proof of who asks. */
@@ -40,10 +41,26 @@ export async function onNotify(h: HookHost, c: Conn, raw: unknown) {
 /**
  * The hook's last line (docs/CLAUDE-CODE.md C3.5): its prompt has ended. Only on the connection that carries its own `perm` and only
  * for that request id; anything else (before the request, another id) is ignored. It decides nothing by itself: it only changes why the
- * card closes when the connection does.
+ * card closes when the connection does. The sdk runner's `back` closes it at once, so no tap counts while the call runs; what it says
+ * after that only corrects the closed card's words.
  */
-export function onPermOver(c: Conn, msg: { id: string }) {
-  if (c.perm && c.permId === msg.id) c.permOver = true
+export function onPermOver(h: HookHost, c: Conn, msg: HubPermOverT) {
+  if (!c.perm || c.permId !== msg.id) return
+  c.permOver = true
+  const { ctx } = h
+  if (msg.why === 'back') {
+    c.permAck?.(false) // a yes on its way to the runner comes too late
+    const open = ctx.ledger.list('pending')
+    ctx.session.closingAs(PERM_IN_CLAUDE.back, () => c.perm?.abort('prompt_over'))
+    c.permBack = open.flatMap(({ id }) => (ctx.ledger.get(id)?.state === 'expired' ? [id] : []))
+  } else if (msg.why === 'allowed' || msg.why === 'refused') {
+    const reason = PERM_IN_CLAUDE[msg.why]
+    for (const card_id of c.permBack ?? [])
+      ctx.transport
+        .sendDurable(cardUpdateFrame(ctx.clock.now(), { card_id, state: 'expired', reason }))
+        .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
+    delete c.permBack
+  }
 }
 
 /**

@@ -1,19 +1,23 @@
 // One thread's record in the SDK thread runner (runner.ts): its state, its entry, its query and input, and the timers and flags a start,
 // a turn and an end keep. Kept apart so the runner stays within its size budget.
 
-import { AbsolutePath, WORKER_TIMING, type WorkerEntryT, type WorkerThread } from '@talos-app/protocol'
+import { AbsolutePath, type FleetModeT, WORKER_TIMING, type WorkerEntryT, type WorkerThread } from '@talos-app/protocol'
 import { paths } from '../config.ts'
+import { isNarrower, parseFleetMode } from '../peer/fleet-mode.ts'
 import type { UsageLimitHit } from '../router/stop-reason-words.ts'
 import type { MainLastReply } from '../supervisor/main-last-reply.ts'
 import { type LaunchDebounce, NO_CHANGE_PENDING, SDK_HOLD_S, type WorkerAsked } from '../worker-lifecycle/index.ts'
 import { helperRuns } from './background-tasks.ts'
 import { createToolAsks, type ToolAskSink, type ToolAsks } from './can-use-tool.ts'
+import type { OwnTimer } from './cron-hook.ts'
 import { saysFolderGone } from './folder-gone.ts'
 import { settingsFileFor } from './host-gate.ts'
 import type { SdkInput } from './input.ts'
 import type { McpSkip } from './mcp-stall.ts'
 import { askRuleSettings, closedFolders, mainModeNow } from './no-card.ts'
+import { changedFrom, outsideModeLine } from './outside-mode.ts'
 import type { Clock, RewindResult, SdkMessage, SdkQuery, StoredSdk } from './port.ts'
+import type { RemoteControl } from './remote-control.ts'
 import { askInstead, forgetCut, type TurnRecord } from './rerun.ts'
 import { isoOf } from './runner-util.ts'
 import { SlashReply } from './slash-reply.ts'
@@ -65,6 +69,10 @@ export type Rec = {
   idleTimer: unknown
   /** The session's own cron jobs (/loop, CronCreate) as the last Stop hook reported them: while any is live, an idle session is not parked (they live only in the child). */
   hasCrons: boolean
+  /** The one-shots among them: one set in work asked aloud carries that on (handsfree/spoken-turns.ts). Undefined: none named since the child started. */
+  timers: OwnTimer[] | undefined
+  /** Remote Control of this chat; wanted, an idle session is not parked and takes no slot while it rests. */
+  remote: RemoteControl | null
   holdTimer: unknown
   /** When the wait of a start that is held began, whoever asked first. */
   holdSince: number | null
@@ -86,6 +94,8 @@ export type Rec = {
   rerunOf?: string | undefined
   /** The background work the last bridge's end cut off, until the thread was told (lost-work.ts). Kept in the file. */
   lostWork: string[]
+  /** When the plan's limit it was last parked for resets (ms). Kept in the file. */
+  limitUntil: number | null
   /** When it was last woken for that (ms). Kept in the file. */
   workWokeAt: number | null
   /** Did the reply a cut turn was sending go out? Until the session is told (rerun.ts `REPLY_WORDS`). Kept in the file. */
@@ -141,6 +151,10 @@ export type Rec = {
     started?: string
     /** Ask me or Auto, once the owner changed it here. The session runs in Claude Code's `default` under both (no-card.ts). */
     chosen?: 'default' | 'auto'
+    /** The mode a plan interrupted (outside-mode.ts). */
+    plan?: { before?: string }
+    /** The mode before it was loosened outside Talos: a job for another computer is given no more than this. */
+    own?: FleetModeT
   }
   reportedMode?: string
   mode: string | undefined
@@ -216,6 +230,9 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
     parkWait: null,
     idleTimer: null,
     hasCrons: false,
+    timers: undefined,
+    remote: null,
+    limitUntil: null,
     holdTimer: null,
     holdSince: null,
     messageAt: null,
@@ -273,6 +290,15 @@ export function deferPark(rec: Rec, why: NonNullable<Rec['parkAfterTurn']>, cloc
   rec.parkWait = { deadline, timer: clock.setTimeout(expire, ms) }
 }
 
+/** Does the owner want this session reachable from outside (only Claude's own can be)? */
+export const staysUp = (rec: Rec): boolean => rec.agent === null && rec.remote?.wanted === true
+
+/** Is such a session started again by itself? Not after the owner's own park, nor after one for the plan's limit until that resets. */
+export const comesBack = (rec: Rec, now: number): boolean => {
+  const why = rec.entry.stopped_why
+  return staysUp(rec) && why !== 'owner' && !(why === 'cap' && now < (rec.limitUntil ?? 0))
+}
+
 export function clearParkWait(rec: Rec, clock: Clock): void {
   if (rec.parkWait) clock.clearTimeout(rec.parkWait.timer)
   rec.parkWait = null
@@ -317,6 +343,7 @@ export function recAsks(
           r.mode = m
           delete r.reportedMode // wait for the child to confirm the mode update
           delete r.permission?.started
+          delete r.permission?.own
           save(r)
         }
       },
@@ -399,6 +426,7 @@ export function dropChild(rec: Rec): void {
   } catch {
     // already closed
   }
+  rec.remote?.ended()
   rec.q = null
   rec.input = null
 }
@@ -479,6 +507,7 @@ export function restoreRec(rec: Rec, s: StoredSdk): void {
   settleMove(rec, 'parked')
   rec.rewindResult = s.rewindResult
   rec.workWokeAt = s.workWokeAt ?? null
+  rec.limitUntil = s.limitUntil ?? null
   rec.replyNote = s.replyNote ?? null
   rec.switchingUntil = s.switchingUntil ?? null
   rec.owed = s.owed // on every path (an old group that will not end too): a later save must not drop the message
@@ -494,11 +523,27 @@ export function restoreRec(rec: Rec, s: StoredSdk): void {
   rec.turn = stateFromFile(s.entry.state) === 'running' ? (s.turn ?? null) : null // by the file: a stuck group forces `failed`
 }
 
+/** A status with another mode than the chat ran in, and no change of Talos's own under way: somebody changed it in the Claude app. */
+function noteOutsideMode(rec: Rec, mode: string): string | undefined {
+  const launch = rec.permission
+  if (!launch) return
+  launch.plan ??= {}
+  const from = changedFrom(launch.plan, rec.mode, mode)
+  if (from === undefined || launch.changing) return
+  const [was, now] = [parseFleetMode(from), parseFleetMode(mode)]
+  if (was && now && isNarrower(was, now)) launch.own ??= was
+  if (mode === 'default') launch.chosen = 'default' // asked for, so it holds in a project on Auto too
+  if (mode === 'bypassPermissions') delete launch.chosen
+  return outsideModeLine(mode, false)
+}
+
 /** Only the current query's stream reaches here. An init without a recognised mode clears the previous report. */
-export function recordReportedMode(rec: Rec, m: SdkMessage): boolean {
+export function recordReportedMode(rec: Rec, m: SdkMessage, tell: (line: string) => void): boolean {
   if (m.type !== 'system' || (m.subtype !== 'init' && m.subtype !== 'status')) return false
   if (m.subtype === 'status' && !('permissionMode' in m)) return false
   const mode = 'permissionMode' in m && typeof m.permissionMode === 'string' ? m.permissionMode : undefined
+  const line = mode && m.subtype === 'status' ? noteOutsideMode(rec, mode) : undefined
+  if (line) tell(line)
   if (mode) rec.mode = mode
   const started = rec.permission?.started !== undefined
   delete rec.permission?.started

@@ -213,6 +213,8 @@ export const messagesFrames = {
       this.inflight.delete(it.frame.id)
       return
     }
+    // a spoken message that still waits for the session is marked again when it is handed over
+    if (!f.handsfree && !f.share_content && f.text.trim()) ctx.handsfree?.turns.typed(f.thread_id)
     await ctx.emit(
       textNotification({
         thread,

@@ -86,6 +86,9 @@ export type CliOpDeps = {
   terminal?: boolean
   /** The process at the other end of the socket carries an agent session's environment (hub/peer-agent.ts); absent = not known. */
   peerIsAgent?: () => boolean
+  /** The owner's line for a link that lets a device send to Talos (share/notice.ts). */
+  shareMade?: (id: string, label: string) => void
+  shareRevoked?: (id: string) => void
   /** Keeps a note for the agent to read with the owner's next message (`agent_later:<id>`, context.ts). */
   noteForAgent?: (messageId: string, text: string) => void
   /**
@@ -164,15 +167,19 @@ export const CLI_OPS: Record<string, Op> = {
     const dev = d.devices.list().find((x) => x.id === a.device_id)
     if (!dev?.pinned_at || dev.revoked_at)
       throw new OpRefusal('device_not_pinned', `${a.device_id} is not a pinned device on this computer.`)
-    return d.http.createShareToken({
+    const made = await d.http.createShareToken({
       label: a.label,
       device_id: a.device_id,
       scopes: a.files ? ['text', 'files'] : ['text'],
     })
+    d.shareMade?.(made.token.id, a.label)
+    return made
   }),
-  share_revoke: op(z.strictObject({ id: ShareTokenId }), async (d, a) => ({
-    revoked: await d.http.revokeShareToken(a.id),
-  })),
+  share_revoke: op(z.strictObject({ id: ShareTokenId }), async (d, a) => {
+    const revoked = await d.http.revokeShareToken(a.id)
+    if (revoked) d.shareRevoked?.(a.id)
+    return { revoked }
+  }),
   peer_create: op(
     z.strictObject({
       name: PeerName,

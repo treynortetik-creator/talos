@@ -6,7 +6,7 @@ import type { WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeSdkQuery, t } from '@talos-app/testkit'
 import { pgidOf } from '../../src/hub/server.ts'
 import { agentRoot, nyxHeader } from '../../src/nyx-agents/hub.ts'
-import { activeFleetMode } from '../../src/peer/fleet-session.ts'
+import { activeFleetMode, senderFleetMode } from '../../src/peer/fleet-session.ts'
 import { processStartTime } from '../../src/proc-identity.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
@@ -322,7 +322,7 @@ describe('an SDK agent whose parent is the live supervisor.lock holder, not the 
   const NOT_OWNER = ['not_owner', 'not_owner']
 
   it('with a stale workers.json a wrong nonce, pid or peer is refused, and so is a pane hook', async () => {
-    const { runner, server, proof, app, both, code } = await staleAgent()
+    const { hh, runner, server, proof, app, both, code } = await staleAgent()
     expect(both()).toEqual(NONE)
     expect(both({ nonce: 'x'.repeat(20) })).toEqual(NOT_OWNER)
     expect(both({ pid: process.pid })).toEqual(NOT_OWNER)
@@ -331,6 +331,9 @@ describe('an SDK agent whose parent is the live supervisor.lock holder, not the 
     expect(both({}, app)).toEqual(NOT_OWNER)
     expect(server.checkHello(proof, undefined)?.code).toBe('not_owner')
     expect(code('pane-hook')).toBe('worker_unavailable')
+    patchEntry(hh.home, 'trip', { sdk_reported_mode: 'acceptEdits', sdk_own_mode: 'default' }) // set in the Claude app
+    expect(await activeFleetMode(hh.bridge.ctx, 'trip')).toBe('acceptEdits')
+    expect((await senderFleetMode(hh.bridge.ctx, 'trip')).mode).toBe('default')
     await runner.stop('trip')
   })
 

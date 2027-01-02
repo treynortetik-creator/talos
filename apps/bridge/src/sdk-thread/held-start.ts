@@ -73,3 +73,7 @@ export function hasConversation(rec: Rec | undefined, p: Pick<SdkThreadPort, 'lo
   const env = p.loginEnv()
   return !env || p.sessionSaved(rec.entry.cwd, id, env) // no login environment: where it is saved is not known, so it may be there
 }
+
+/** A conversation the terminal handed over that has not started here yet: it rests like any other, it is no new chat. */
+export const handedOver = (rec: Rec, p: Pick<SdkThreadPort, 'loginEnv' | 'sessionSaved'>): boolean =>
+  rec.state === 'off' && !rec.entry.started_at && hasConversation(rec, p)

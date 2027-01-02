@@ -228,6 +228,9 @@ export const readInboundTool: ToolRecord = {
       for (const m of claimed.messages)
         ctx.seen?.debt?.arm('main', String(m.meta.thread_id ?? ''), m.meta.message_id ?? '', m.content, m.meta)
       mainReceipts(ctx, claimed.messages)
+      // maybe long after they were said: Main was not running
+      for (const m of claimed.messages)
+        ctx.handsfree?.turns.handed(String(m.meta.message_id ?? ''), ctx.config.config.default_thread)
       // the owner's words reach SDK Main only through here (it is typed a fixed pointer line, or this very result), so this is where it is pointed at
       // the notes they name, under its own sent list (reflex-sessions/thread-main.json)
       const messages = claimed.messages.map((m) => {
