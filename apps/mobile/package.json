@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@capacitor/core": "8.5.3",
-    "@capacitor/haptics": "8.0.2",
+    "@capacitor/haptics": "9.0.0",
     "@capacitor/ios": "8.5.3",
     "@capacitor/keyboard": "8.0.6"
   },
